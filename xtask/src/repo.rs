@@ -1,4 +1,4 @@
-//! Checks that no lint expresses: file size and plain comments.
+//! Checks that no lint expresses: file size, the `AGENTS.md` budget, and plain comments.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -8,6 +8,7 @@ use std::process::Command;
 use crate::Problems;
 
 const MAX_TOKENS: usize = 3_000;
+const AGENTS_MAX_TOKENS: usize = 1_000;
 const BYTES_PER_TOKEN: usize = 4;
 const SKIPPED: &[&str] = &["Cargo.lock"];
 
@@ -64,6 +65,13 @@ fn check_file(path: &str) -> Problems {
 
 fn oversized(path: &str, bytes: usize) -> Option<String> {
     let tokens = bytes / BYTES_PER_TOKEN;
+    if path == "AGENTS.md" {
+        return (tokens > AGENTS_MAX_TOKENS).then(|| {
+            format!(
+                "{path}: {tokens} tokens, over {AGENTS_MAX_TOKENS}. Every agent loads it on every turn: move detail into a doc it points to."
+            )
+        });
+    }
     (tokens > MAX_TOKENS).then(|| {
         format!(
             "{path}: {tokens} tokens, over {MAX_TOKENS}. Split it into files named for each job."
@@ -118,5 +126,11 @@ mod tests {
     fn size_limit_is_three_thousand_tokens() {
         assert!(oversized("a.rs", 12_000).is_none());
         assert!(oversized("a.rs", 12_004).is_some());
+    }
+
+    #[test]
+    fn agents_md_limit_is_one_thousand_tokens() {
+        assert!(oversized("AGENTS.md", 4_000).is_none());
+        assert!(oversized("AGENTS.md", 4_004).is_some());
     }
 }

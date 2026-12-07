@@ -1,0 +1,67 @@
+name: Detection report
+description: A site detects or blocks stophium.
+title: "detection: "
+labels: [detection]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Page
+      description: The URL that detects stophium.
+    validations:
+      required: true
+  - type: dropdown
+    id: vendor
+    attributes:
+      label: Anti-bot vendor
+      options:
+        - Cloudflare
+        - Akamai
+        - DataDome
+        - HUMAN (PerimeterX)
+        - Kasada
+        - Imperva
+        - AWS WAF
+        - reCAPTCHA
+        - hCaptcha
+        - Other
+        - Don't know
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened
+      description: A block page, a challenge that never clears, a low score. Screenshots help.
+    validations:
+      required: true
+  - type: dropdown
+    id: stock
+    attributes:
+      label: Does stock Google Chrome pass on the same machine, network and proxy?
+      options:
+        - "Yes, stock Chrome passes"
+        - "No, stock Chrome fails too"
+        - Didn't check
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network
+      options:
+        - No proxy
+        - Residential proxy
+        - Mobile proxy
+        - ISP proxy
+        - Datacenter proxy
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: stophium version, persona, headless or headed, and the tool driving it (Playwright, Puppeteer, browser-use...).
+      render: text
+    validations:
+      required: true
