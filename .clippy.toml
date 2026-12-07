@@ -1,0 +1,13 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+too-many-lines-threshold = 80
+cognitive-complexity-threshold = 15
+too-many-arguments-threshold = 4
+excessive-nesting-threshold = 3
+max-struct-bools = 2
+max-fn-params-bools = 1
+disallowed-methods = [
+  { path = "std::process::exit", reason = "Return ExitCode from main so drop handlers run." },
+]
