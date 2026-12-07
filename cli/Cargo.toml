@@ -1,0 +1,16 @@
+[package]
+name = "stophium"
+description = "Stophy's stealth Chromium, ready for scraping and AI agents."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "stophium"
+path = "src/main.rs"
+
+[lints]
+workspace = true
