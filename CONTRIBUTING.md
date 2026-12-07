@@ -1,6 +1,6 @@
 # Contributing to stophium
 
-stophium is built by a small team at Stophy. Review time is the bottleneck, so these are the contributions that help most, in order.
+stophium has one maintainer, so review time is the bottleneck. These are the contributions that help most, in order.
 
 ## 1. Detection reports
 
