@@ -1,4 +1,4 @@
-# Stophium
+# stophium
 
 Open-source stealth Chromium for scraping and AI agents: fingerprints patched in C++, identities captured from real devices, one `stophium` CLI with thin Python and Node wrappers.
 
