@@ -1,56 +1,43 @@
 <p align="center">
-  <img src="assets/icon.svg" width="88" height="88" alt="stophium">
+  <a href="https://stophy.dev">
+    <img src="assets/icon.svg" width="80" height="80" alt="stophium logo">
+  </a>
 </p>
 
 <h1 align="center">stophium</h1>
 
-<p align="center">
-  <strong>The open-source stealth Chromium for scraping and AI agents.</strong><br>
-  Fingerprints patched in C++, identities captured from real devices.<br>
-  No license key. No session limits.
-</p>
+<p align="center">The open-source stealth browser for scrapers and AI agents.</p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/status-pre--alpha-orange" alt="pre-alpha">
+  <a href="https://github.com/stophydotdev/stophium/discussions"><strong>Discussions</strong></a> ·
+  <a href="https://github.com/stophydotdev/stophium/issues/new?template=detection_report.yml">Report a detection</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://stophy.dev">Stophy</a>
 </p>
 
----
+stophium is Chromium with its fingerprints patched in C++. Point Playwright, Puppeteer or your agent at it, and a website sees an ordinary desktop browser instead of automation.
 
-## Why
+It works with anything that speaks the Chrome DevTools Protocol: Playwright, Puppeteer, browser-use, Crawl4AI, Stagehand, and your own code.
 
-Anti-bot systems don't just check what your browser says. They check whether it all adds up.
-
-Stealth plugins inject JavaScript into stock Chrome, and that injection is itself detectable. Closed stealth builds patch the browser properly, but you can't read the patches, and they charge for every concurrent session.
-
-stophium patches Chromium's source, publishes every patch, and runs as many sessions as your hardware can hold.
+> [!NOTE]
+> stophium is pre-alpha. The patches are moving over from Stophy's Chromium fork now, and v0.1 ships a Linux build with Python and Node packages.
 
 ## What you get
 
-- **Patches in the engine, not on the page.** Canvas, WebGL, WebGPU, audio, fonts, screen, hardware, client hints, WebRTC, proxy timing and CDP input are each changed in C++, one surface per patch. Nothing is injected, so there's no script for a page to find.
-- **Identities that agree with themselves.** Every persona is captured from a real device, so the GPU, fonts, screen, platform and timezone tell one story. A Linux server can pass as a Windows, macOS or Linux desktop.
-- **Your tools, unchanged.** Playwright, Puppeteer, browser-use, Crawl4AI, Stagehand: anything that speaks the Chrome DevTools Protocol connects to stophium.
-- **One binary, any language.** The `stophium` CLI fetches, launches and serves the browser. The Python and Node packages are thin wrappers around it.
-- **Built to run hot.** A profile-optimised release build like Google Chrome's, many identities per browser process, and no virtual display.
+- **Nothing to detect.** Every change lives in Chromium's C++. There are no injected scripts and no telltale flags for a page to find.
+- **Real identities.** Each persona is captured from a real device, so the GPU, fonts, screen and timezone agree with each other. Run on a Linux server and look like a Windows laptop.
+- **Your code, unchanged.** Keep your Playwright or Puppeteer scripts. Swap the browser, not the API.
+- **Any language.** One `stophium` binary fetches, launches and serves the browser. Python and Node get thin packages; everything else connects over CDP.
+- **No keys, no caps.** No account, no license key, no session limit. Run as many browsers as your machine can hold.
+- **Open.** Every patch is public under Apache-2.0, one fingerprint surface per patch. Read exactly what changes, and why.
 
-## How it compares
+## Try it
 
-| | Stock Playwright | JS stealth plugins | Closed stealth builds | **stophium** |
-|---|---|---|---|---|
-| Where fingerprints change | nowhere | injected JavaScript | Chromium C++ | **Chromium C++** |
-| Patches you can read | n/a | yes | no | **yes** |
-| Identities | headless defaults | randomised | randomised | **captured from real devices** |
-| License key / session cap | no | no | yes | **no** |
-
-Pass rates against public detection pages will be published from a nightly scoreboard, not claimed in this README.
-
-## Quick look
-
-Planned for v0.1. The API may change before release.
+Coming with v0.1:
 
 ```bash
-pip install stophium        # or: npm i stophium
-stophium serve              # prints a CDP endpoint
+pip install stophium     # or: npm i stophium
+stophium serve           # prints a CDP endpoint
 ```
 
 ```python
@@ -58,33 +45,27 @@ from playwright.sync_api import sync_playwright
 import stophium
 
 with sync_playwright() as p:
-    browser = p.chromium.connect_over_cdp(stophium.serve(persona="windows-desktop"))
+    browser = p.chromium.connect_over_cdp(stophium.serve(persona="windows-laptop"))
     page = browser.new_page()
     page.goto("https://example.com")
 ```
 
-## Roadmap
+## "So what's the catch?"
 
-- [x] Workspace and strict gates
-- [ ] Chromium patch set and reproducible builds
-- [ ] `stophium fetch`, `launch` and `serve`
-- [ ] Nightly detection scoreboard
-- [ ] Python and Node packages
-- [ ] macOS and Windows builds
+There isn't one. stophium comes out of [Stophy](https://stophy.dev)'s scraping API, which has to get past real bot walls every day. Stophy earns its money from that hosted service, not by selling you the browser.
+
+Other stealth browsers keep their patches closed and charge for every concurrent session. We think the browser should be open: you can read every patch, run it anywhere, and fork it if we ever head the wrong way.
 
 ## Contributing
 
-```bash
-git config core.hooksPath .githooks
-cargo xtask ci
-```
+There is one maintainer, so small, focused changes are the ones that get merged.
 
-`cargo xtask ci` runs every gate CI runs. [AGENTS.md](AGENTS.md) has the rules, for people and coding agents alike.
-
-## Use it responsibly
-
-stophium is built for scraping public data, testing, research and automating your own accounts. Respect each site's terms and the law where you run it.
+- The most useful thing you can send is a [detection report](https://github.com/stophydotdev/stophium/issues/new?template=detection_report.yml): a page that catches stophium, and whether stock Chrome passes there.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. `cargo xtask ci` runs every check CI runs.
+- Put ideas and questions in [Discussions](https://github.com/stophydotdev/stophium/discussions).
 
 ## License
 
-[Apache-2.0](LICENSE). Built by [Stophy](https://stophy.dev).
+The source code is licensed under [Apache-2.0](LICENSE). The license doesn't cover the stophium and Stophy names or logo: fork freely, under your own name. See [TRADEMARK.md](TRADEMARK.md).
+
+Use stophium to collect public data, test, research and automate your own accounts, within each site's terms and the law where you run it.
