@@ -1,6 +1,6 @@
 [package]
 name = "stophium"
-description = "Stophy's stealth Chromium, ready for scraping and AI agents."
+description = "Open-source stealth Chromium for scraping and AI agents: fingerprints patched in C++, identities from real devices, no license key."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
