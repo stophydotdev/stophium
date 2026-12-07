@@ -1,5 +1,6 @@
 //! Repository gates: `cargo xtask ci` runs every gate, `cargo xtask repo` runs the fast ones.
 
+mod pr;
 mod repo;
 
 use std::io::{self, Write};
@@ -45,6 +46,7 @@ fn main() -> ExitCode {
 
 fn ci() -> Result<(), Problems> {
     repo::check()?;
+    pr::check()?;
     for step in CI_STEPS {
         run(step).map_err(|problem| vec![problem])?;
     }

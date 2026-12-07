@@ -31,4 +31,5 @@ Tool configs are dotfiles at the root (`.clippy.toml`, `.rustfmt.toml`, `.typos.
 
 - Title: `type(scope): what changed`, lowercase. Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `ci`. Scope is the folder, or `repo` for root files.
 - Body sections: What, Why, How, Proof (command and output, or a screenshot). End with `Built by <model> (<model id>) in <harness>`.
+- One problem per PR, under 1,500 changed lines. `Cargo.lock`, `LICENSE` and `.patch` files don't count.
 - Squash-merge with the PR title.
