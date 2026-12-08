@@ -150,6 +150,9 @@ fn wait_for_endpoint(
 ) -> Result<String, String> {
     let started = Instant::now();
     loop {
+        if stop.load(Ordering::SeqCst) {
+            return Err("stopped before chromium was ready".to_owned());
+        }
         if let Ok(text) = fs::read_to_string(ready_file)
             && let Some(url) = endpoint_from(&text)
         {
@@ -157,9 +160,6 @@ fn wait_for_endpoint(
         }
         if let Ok(Some(status)) = child.try_wait() {
             return Err(format!("chromium exited before it was ready: {status}"));
-        }
-        if stop.load(Ordering::SeqCst) {
-            return Err("stopped before chromium was ready".to_owned());
         }
         if started.elapsed() > READY_TIMEOUT {
             return Err(format!(
