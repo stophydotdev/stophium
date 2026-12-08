@@ -1,8 +1,8 @@
 # Trademarks
 
-The code is open under [Apache-2.0](LICENSE). The names and marks are not.
+The code is open under the [MIT License](LICENSE). The names and marks are not.
 
-"stophium" and "Stophy", and the Stophy logo, are trademarks of Stophy. Apache-2.0 section 6 does not grant permission to use them.
+"stophium" and "Stophy", and the Stophy logo, are trademarks of Stophy. The MIT License covers the code only and grants no rights to them.
 
 ## You can
 
