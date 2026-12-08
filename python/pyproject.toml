@@ -1,0 +1,51 @@
+[project]
+name = "stophium"
+version = "0.1.0"
+description = "The open-source stealth browser for scrapers and AI agents."
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["playwright>=1.50"]
+
+[project.urls]
+Repository = "https://github.com/stophydotdev/stophium"
+
+[dependency-groups]
+dev = ["basedpyright==1.40.2", "pytest==9.2.0", "ruff==0.17.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+  "COM812", # the formatter owns trailing commas
+  "CPY001", # LICENSE covers every file
+  "D203",   # conflicts with D211: no blank line before a class docstring
+  "D213",   # conflicts with D212: the summary starts on the first line
+]
+
+[tool.ruff.lint.pylint]
+max-args = 7 # keyword-only identity options are the API
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+  "D",       # test names describe the behaviour
+  "S101",    # pytest asserts
+  "INP001",  # tests are not a package
+  "PLC2701", # tests reach the private parser
+]
+
+[tool.basedpyright]
+typeCheckingMode = "all"
+reportAny = "error"
+reportExplicitAny = "error"
+reportUnusedCallResult = "none"
+reportImplicitOverride = "error"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

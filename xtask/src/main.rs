@@ -37,6 +37,20 @@ const CI_STEPS: &[&[&str]] = &[
     &["npm", "ci", "--prefix", "node", "--silent"],
     &["npm", "run", "--prefix", "node", "check"],
     &["npm", "test", "--prefix", "node"],
+    &["uv", "sync", "--directory", "python", "--locked", "--quiet"],
+    &[
+        "uv",
+        "run",
+        "--directory",
+        "python",
+        "ruff",
+        "format",
+        "--check",
+        ".",
+    ],
+    &["uv", "run", "--directory", "python", "ruff", "check", "."],
+    &["uv", "run", "--directory", "python", "basedpyright"],
+    &["uv", "run", "--directory", "python", "pytest", "-q"],
 ];
 
 fn main() -> ExitCode {

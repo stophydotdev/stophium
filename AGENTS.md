@@ -19,7 +19,7 @@ Each top-level folder is lowercase, one word, and exists only once it holds code
 - `cli/` the `stophium` binary: fetch, launch, serve, detect.
 - `node/` the `stophium` npm package: `launch()` runs `stophium args`, then Playwright's own `chromium.launch()`.
 - `xtask/` the repository gates.
-- Coming with its own PR: `python/`.
+- `python/` the `stophium` PyPI package: `launch(playwright)` and `launch_async`, the same flow as `node/`.
 
 Files imported from Stophy's fork that are over the size limit are listed in `SIZE_EXCEPTIONS` in `xtask/src/repo.rs`. Split one only once a build verifies it, then delete its line.
 
