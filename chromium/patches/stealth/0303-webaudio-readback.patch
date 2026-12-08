@@ -1,0 +1,119 @@
+diff --git a/third_party/blink/renderer/modules/webaudio/BUILD.gn b/third_party/blink/renderer/modules/webaudio/BUILD.gn
+index 170ae804..687dda3b 100644
+--- a/third_party/blink/renderer/modules/webaudio/BUILD.gn
++++ b/third_party/blink/renderer/modules/webaudio/BUILD.gn
+@@ -194,6 +194,7 @@ blink_modules_sources("webaudio") {
+   }
+   deps = [
+     "//services/metrics/public/cpp:ukm_builders",
++    "//stophium/noise",
+     "//third_party/blink/renderer/modules/mediastream",
+     "//third_party/blink/renderer/modules/peerconnection",
+     "//third_party/blink/renderer/modules/permissions",
+diff --git a/third_party/blink/renderer/modules/webaudio/DEPS b/third_party/blink/renderer/modules/webaudio/DEPS
+index 077bc2dd..8cda410b 100644
+--- a/third_party/blink/renderer/modules/webaudio/DEPS
++++ b/third_party/blink/renderer/modules/webaudio/DEPS
+@@ -5,6 +5,7 @@ include_rules = [
+     "+media/mojo",
+     "+services/metrics/public/cpp/ukm_builders.h",
+     "+services/metrics/public/cpp/ukm_recorder.h",
++    "+stophium/noise",
+     "-third_party/blink/renderer/modules",
+     "+third_party/blink/renderer/modules/event_modules.h",
+     "+third_party/blink/renderer/modules/event_target_modules.h",
+diff --git a/third_party/blink/renderer/modules/webaudio/audio_worklet_processor.cc b/third_party/blink/renderer/modules/webaudio/audio_worklet_processor.cc
+index dcb60bb7..174543a6 100644
+--- a/third_party/blink/renderer/modules/webaudio/audio_worklet_processor.cc
++++ b/third_party/blink/renderer/modules/webaudio/audio_worklet_processor.cc
+@@ -9,6 +9,7 @@
+ #include "base/compiler_specific.h"
+ #include "base/containers/span.h"
+ #include "base/not_fatal_until.h"
++#include "stophium/noise/noise.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_microtasks_scope.h"
+ #include "third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_blink_audio_worklet_process_callback.h"
+@@ -220,10 +221,12 @@ void CopyPortToArrayBuffers(v8::Isolate* isolate,
+                                .Get(isolate)
+                                ->GetBackingStore();
+       DCHECK_EQ(backing_store->ByteLength(), bus_length * sizeof(float));
+-      base::subtle::reinterpret_span<float>(
+-          ArrayBufferContents(std::move(backing_store)).ByteSpan())
+-          .first(bus_length)
+-          .copy_from(audio_bus->Channel(channel_index)->Span());
++      ArrayBufferContents contents(std::move(backing_store));
++      base::span<float> samples =
++          base::subtle::reinterpret_span<float>(contents.ByteSpan())
++              .first(bus_length);
++      samples.copy_from(audio_bus->Channel(channel_index)->Span());
++      stophium::noise::PerturbSamples(samples);
+     }
+   }
+ }
+diff --git a/third_party/blink/renderer/modules/webaudio/offline_audio_destination_handler.cc b/third_party/blink/renderer/modules/webaudio/offline_audio_destination_handler.cc
+index 7a4de07b..a916578f 100644
+--- a/third_party/blink/renderer/modules/webaudio/offline_audio_destination_handler.cc
++++ b/third_party/blink/renderer/modules/webaudio/offline_audio_destination_handler.cc
+@@ -10,6 +10,7 @@
+ #include "base/trace_event/typed_macros.h"
+ #include "media/base/audio_bus.h"
+ #include "media/base/audio_glitch_info.h"
++#include "stophium/noise/noise.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_node_input.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_node_output.h"
+@@ -242,6 +243,9 @@ void OfflineAudioDestinationHandler::DoOfflineRendering() {
+                                     render_bus_->Channel(channel_index)
+                                         ->Span()
+                                         .first(frames_available_to_copy)));
++      stophium::noise::PerturbSamples(
++          shared_render_target_->ChannelSpan(channel_index)
++              .subspan(frames_processed_, frames_available_to_copy));
+     }
+ 
+     frames_processed_ += frames_available_to_copy;
+diff --git a/third_party/blink/renderer/modules/webaudio/realtime_analyser.cc b/third_party/blink/renderer/modules/webaudio/realtime_analyser.cc
+index 3a6e46a3..a14f7d7a 100644
+--- a/third_party/blink/renderer/modules/webaudio/realtime_analyser.cc
++++ b/third_party/blink/renderer/modules/webaudio/realtime_analyser.cc
+@@ -33,6 +33,7 @@
+ 
+ #include "base/compiler_specific.h"
+ #include "media/base/audio_bus.h"
++#include "stophium/noise/noise.h"
+ #include "third_party/blink/renderer/platform/audio/audio_bus.h"
+ #include "third_party/blink/renderer/platform/audio/audio_utilities.h"
+ #include "third_party/blink/renderer/platform/audio/vector_math.h"
+@@ -244,6 +245,8 @@ void RealtimeAnalyser::WriteInput(AudioBus* bus, uint32_t frames_to_process) {
+   // Then save the result in the m_inputBuffer at the appropriate place.
+   down_mix_bus_->Zero();
+   down_mix_bus_->SumFrom(*bus);
++  stophium::noise::PerturbSamples(
++      down_mix_bus_->Channel(0)->MutableSpan().first(frames_to_process));
+ 
+   base::span<const float> src =
+       down_mix_bus_->Channel(0)->Span().first(frames_to_process);
+diff --git a/third_party/blink/renderer/modules/webaudio/script_processor_handler.cc b/third_party/blink/renderer/modules/webaudio/script_processor_handler.cc
+index 63181930..d4e67233 100644
+--- a/third_party/blink/renderer/modules/webaudio/script_processor_handler.cc
++++ b/third_party/blink/renderer/modules/webaudio/script_processor_handler.cc
+@@ -10,6 +10,7 @@
+ #include "base/synchronization/waitable_event.h"
+ #include "base/trace_event/trace_event.h"
+ #include "media/base/audio_bus.h"
++#include "stophium/noise/noise.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/public/platform/task_type.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+@@ -175,6 +176,10 @@ void ScriptProcessorHandler::Process(uint32_t frames_to_process) {
+     if (number_of_input_channels_) {
+       internal_input_bus_->CopyFrom(*input_bus);
+     }
++    for (uint32_t i = 0; i < number_of_input_channels_; ++i) {
++      stophium::noise::PerturbSamples(
++          internal_input_bus_->Channel(i)->MutableSpan());
++    }
+ 
+     for (uint32_t i = 0; i < number_of_output_channels_; ++i) {
+       as_writable_bytes(

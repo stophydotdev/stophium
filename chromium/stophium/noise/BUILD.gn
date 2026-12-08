@@ -1,0 +1,18 @@
+source_set("noise") {
+  sources = [
+    "noise.cc",
+    "noise.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "noise_unittest.cc" ]
+  deps = [
+    ":noise",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gtest",
+  ]
+}
