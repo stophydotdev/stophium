@@ -50,6 +50,48 @@ with sync_playwright() as p:
     page.goto("https://example.com")
 ```
 
+### Crawl with Crawlee
+
+[Crawlee](https://crawlee.dev) brings the request queue, retries, concurrency and storage; stophium brings the browser. `crawleeOptions()` and `crawlee_options()` turn off Crawlee's own fingerprint injection, which would contradict the persona, and keep Crawlee from adding a user agent of its own.
+
+```bash
+npm i stophium crawlee playwright   # or: pip install "stophium[crawlee]"
+```
+
+```ts
+import { PlaywrightCrawler } from "crawlee";
+import { crawleeOptions } from "stophium/crawlee";
+
+const { browserPool } = await crawleeOptions({ persona: "windows-laptop" });
+const crawler = new PlaywrightCrawler({
+  browserPool,
+  requestHandler: async ({ page, enqueueLinks }) => {
+    console.log(await page.title());
+    await enqueueLinks();
+  },
+});
+await crawler.run(["https://example.com"]);
+await browserPool.destroy();
+```
+
+```python
+from crawlee.crawlers import PlaywrightCrawler, PlaywrightCrawlingContext
+from stophium.crawlee import crawlee_options
+
+crawler = PlaywrightCrawler(**crawlee_options(persona="windows-laptop"))
+
+
+@crawler.router.default_handler
+async def handle(context: PlaywrightCrawlingContext) -> None:
+    print(await context.page.title())
+    await context.enqueue_links()
+
+
+await crawler.run(["https://example.com"])
+```
+
+Crawlee still opens pages in a Playwright persistent context, and in Node it routes the browser through a local proxy server, as it does for every browser. In Python, pass the browser options (`headless`, `proxy`, `args`) to `crawlee_options()`, not to `PlaywrightCrawler`: Crawlee rejects them next to a `browser_pool`.
+
 ## "So what's the catch?"
 
 There isn't one. stophium comes out of [Stophy](https://stophy.dev)'s scraping API, which has to get past real bot walls every day. Stophy earns its money from that hosted service, not by selling you the browser.

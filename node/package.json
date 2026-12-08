@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./crawlee": {
+      "types": "./dist/crawlee.d.ts",
+      "default": "./dist/crawlee.js"
     }
   },
   "files": ["dist"],
@@ -22,10 +26,18 @@
     "test": "node --test \"test/**/*.test.ts\""
   },
   "peerDependencies": {
+    "crawlee": ">=4",
     "playwright-core": ">=1.50"
+  },
+  "peerDependenciesMeta": {
+    "crawlee": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "26.6.11",
+    "crawlee": "4.0.0",
+    "playwright": "1.65.2",
     "playwright-core": "1.65.2",
     "typescript": "7.0.2"
   }
