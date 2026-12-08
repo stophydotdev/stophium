@@ -20,9 +20,13 @@ mod chromium;
 mod error;
 mod identity;
 mod page;
+mod snapshot;
 
 pub use browser::Browser;
 pub use chromium::{Chromium, Options};
 pub use error::{Error, Result};
 pub use identity::Identity;
 pub use page::Page;
+pub use snapshot::{
+    ElementState, ParseRefError, Rect, Ref, Snapshot, SnapshotNode, SnapshotOptions,
+};
