@@ -19,7 +19,9 @@ apply_patch() {
 }
 
 apply_series() {
-  git -C "$work/src" checkout -q -f HEAD
+  git -C "$work/src" checkout -q -f HEAD || return 1
+  [ -e "$work/src/v8/.git" ] || { echo "$work/src/v8 is not its own git checkout" >&2; return 1; }
+  git -C "$work/src/v8" checkout -q -f HEAD || return 1
   rm -rf "$work/src/stophium"
   if [ -d "$here/stophium" ] && [ -n "$(ls -A "$here/stophium")" ]; then cp -r "$here/stophium" "$work/src/stophium"; fi
   local patch
