@@ -1,0 +1,50 @@
+diff --git a/ui/native_theme/DEPS b/ui/native_theme/DEPS
+index 8600064e..de521ffc 100644
+--- a/ui/native_theme/DEPS
++++ b/ui/native_theme/DEPS
+@@ -1,6 +1,7 @@
+ include_rules = [
+   "+cc/paint",
+   "+skia/ext",
++  "+stophium/persona",
+   "+third_party/skia",
+   "+ui/accessibility",
+   "+ui/base",
+diff --git a/ui/native_theme/features/BUILD.gn b/ui/native_theme/features/BUILD.gn
+index 4c8800b7..717f5aca 100644
+--- a/ui/native_theme/features/BUILD.gn
++++ b/ui/native_theme/features/BUILD.gn
+@@ -12,5 +12,8 @@ component("features") {
+     "native_theme_features.h",
+   ]
+ 
+-  deps = [ "//base" ]
++  deps = [
++    "//base",
++    "//stophium:persona",
++  ]
+ }
+diff --git a/ui/native_theme/features/native_theme_features.cc b/ui/native_theme/features/native_theme_features.cc
+index 13c7661b..d9fad34e 100644
+--- a/ui/native_theme/features/native_theme_features.cc
++++ b/ui/native_theme/features/native_theme_features.cc
+@@ -7,6 +7,7 @@
+ #include "base/feature_list.h"
+ #include "base/metrics/field_trial_params.h"
+ #include "build/build_config.h"
++#include "stophium/persona/persona.h"
+ 
+ namespace features {
+ 
+@@ -74,6 +75,11 @@ bool IsOverlayScrollbarEnabledByFeatureFlag() {
+ }
+ 
+ bool ShouldUseOverlayScrollbar(bool os_prefers_overlay_scrollbars) {
++  // macOS shows overlay scrollbars, which take no layout width, unless a mouse
++  // is attached.
++  if (stophium::persona::Current().platform_os == "macos") {
++    return true;
++  }
+   if (!base::FeatureList::IsEnabled(features::kOverlayScrollbar)) {
+     return false;
+   }

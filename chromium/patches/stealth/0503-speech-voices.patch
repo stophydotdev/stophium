@@ -1,0 +1,33 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index f72741b0..451f97fa 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1446,6 +1446,7 @@ source_set("core") {
+     "//services/metrics",
+     "//stophium/noise",
+     "//stophium:persona",
++    "//stophium:persona_browser",
+     "//ui/base:ozone_buildflags",
+     "//ui/display/util",
+     "//ui/events/blink:blink_features",
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 241da36d..eb03351e 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -446,6 +446,7 @@
+ #include "services/network/public/mojom/websocket.mojom.h"
+ #include "stophium/noise/noise.h"
+ #include "stophium/persona/persona.h"
++#include "stophium/persona/voices.h"
+ #include "storage/browser/file_system/in_memory_file_system_backend.h"
+ #include "third_party/blink/public/common/chrome_debug_urls.h"
+ #include "third_party/blink/public/common/features.h"
+@@ -4710,7 +4711,7 @@ content::TtsPlatform* ChromeContentBrowserClient::GetTtsPlatform() {
+ #if BUILDFLAG(IS_CHROMEOS)
+   return TtsPlatformImplChromeOs::GetInstance();
+ #else
+-  return nullptr;
++  return stophium::persona::GetTtsPlatform();
+ #endif
+ }
+ 

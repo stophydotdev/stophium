@@ -1,0 +1,270 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index 06bfcf5a..139eb2db 100644
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -320,6 +320,7 @@ if (!is_android && !is_mac) {
+         # Needed to use the master_preferences functions
+         "//chrome/installer/util:with_no_strings",
+         "//content/public/app",
++        "//stophium:persona",
+       ]
+ 
+       public_deps = [
+diff --git a/chrome/app/BUILD.gn b/chrome/app/BUILD.gn
+index fec2772c..a14799dd 100644
+--- a/chrome/app/BUILD.gn
++++ b/chrome/app/BUILD.gn
+@@ -186,6 +186,7 @@ static_library("test_support") {
+     "//extensions/buildflags",
+     "//printing/buildflags",
+     "//services/tracing/public/cpp",
++    "//stophium:persona",
+     "//ui/base",
+     "//v8:v8_headers",
+   ]
+diff --git a/chrome/app/DEPS b/chrome/app/DEPS
+index 628fa3d5..1975f26d 100644
+--- a/chrome/app/DEPS
++++ b/chrome/app/DEPS
+@@ -35,6 +35,7 @@ include_rules = [
+   "+components/webui/about",
+   "+services/screen_ai/buildflags",
+   "+services/tracing/public/cpp/stack_sampling/tracing_sampler_profiler.h",
++  "+stophium/persona",
+   "+components/upload_list",
+   "+components/version_info",
+   "+content/public/app",
+diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
+index 33a3b384..3d510505 100644
+--- a/chrome/app/chrome_main_delegate.cc
++++ b/chrome/app/chrome_main_delegate.cc
+@@ -87,6 +87,7 @@
+ #include "pdf/buildflags.h"
+ #include "printing/buildflags/buildflags.h"
+ #include "services/tracing/public/cpp/stack_sampling/tracing_sampler_profiler.h"
++#include "stophium/persona/persona.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/resource/resource_bundle.h"
+@@ -1252,6 +1253,18 @@ std::optional<int> ChromeMainDelegate::BasicStartupComplete() {
+     LOG(ERROR) << "Remote debugging pipe file descriptors are not open.";
+     return CHROME_RESULT_CODE_UNSUPPORTED_PARAM;
+   }
++
++  // After the pipe check above, which must run before any file is opened, and
++  // before anything creates a display::Display or reads the persona.
++  if (is_browser) {
++    if (base::expected<void, std::string> persona =
++            stophium::persona::InitializeBrowserProcess(
++                *base::CommandLine::ForCurrentProcess());
++        !persona.has_value()) {
++      LOG(ERROR) << persona.error();
++      return CHROME_RESULT_CODE_UNSUPPORTED_PARAM;
++    }
++  }
+ #elif BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   const bool is_browser = false;
+ #endif  // !defined(BUILDING_CHROME_RENDERER)
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index f0f52990..e0276eb8 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1444,6 +1444,7 @@ source_set("core") {
+     "//services/device/public/cpp/geolocation",
+     "//services/device/public/cpp/geolocation:buildflags",
+     "//services/metrics",
++    "//stophium:persona",
+     "//ui/base:ozone_buildflags",
+     "//ui/display/util",
+     "//ui/events/blink:blink_features",
+diff --git a/chrome/browser/DEPS b/chrome/browser/DEPS
+index bc377706..fa431afd 100644
+--- a/chrome/browser/DEPS
++++ b/chrome/browser/DEPS
+@@ -502,6 +502,7 @@ include_rules = [
+   "+services/viz/privileged",
+   "+skia/ext",
+   "+skia/rusty_jpeg_feature.h",
++  "+stophium/persona",
+   "+third_party/boringssl/src/include",
+   "+third_party/content_analysis_sdk",
+   "+third_party/crashpad",
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 565bd580..96ccffd8 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -444,6 +444,7 @@
+ #include "services/network/public/mojom/url_loader_factory.mojom.h"
+ #include "services/network/public/mojom/web_transport.mojom.h"
+ #include "services/network/public/mojom/websocket.mojom.h"
++#include "stophium/persona/persona.h"
+ #include "storage/browser/file_system/in_memory_file_system_backend.h"
+ #include "third_party/blink/public/common/chrome_debug_urls.h"
+ #include "third_party/blink/public/common/features.h"
+@@ -3191,6 +3192,12 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+     }
+ #endif
+ 
++    static const char* const kStophiumPersonaSwitches[] = {
++        stophium::persona::kRecordSwitch,
++    };
++    command_line->CopySwitchesFrom(browser_command_line,
++                                   kStophiumPersonaSwitches);
++
+     MaybeCopyDisableWebRtcEncryptionSwitch(command_line, browser_command_line,
+                                            chrome::GetChannel());
+     if (process) {
+diff --git a/storage/DEPS b/storage/DEPS
+index c279d9b1..e86382bd 100644
+--- a/storage/DEPS
++++ b/storage/DEPS
+@@ -9,6 +9,7 @@ include_rules = [
+   "+services/network/public/cpp",
+   "+services/network/public/mojom",
+   "+sql",
++  "+stophium/persona",
+   "+third_party/blink/public/common",
+   "+third_party/blink/public/mojom",
+   "+third_party/blink/public/platform",
+diff --git a/storage/browser/BUILD.gn b/storage/browser/BUILD.gn
+index afb01f59..6afb0fb7 100644
+--- a/storage/browser/BUILD.gn
++++ b/storage/browser/BUILD.gn
+@@ -236,6 +236,7 @@ component("browser") {
+     "//services/network/public/cpp",
+     "//services/network/public/mojom",
+     "//sql",
++    "//stophium:persona",
+     "//storage/browser/quota:mojo_bindings",
+     "//third_party/blink/public/common",
+     "//third_party/leveldatabase",
+diff --git a/third_party/blink/common/BUILD.gn b/third_party/blink/common/BUILD.gn
+index 14ec7352..b3d04549 100644
+--- a/third_party/blink/common/BUILD.gn
++++ b/third_party/blink/common/BUILD.gn
+@@ -318,6 +318,7 @@ source_set("common") {
+     "//services/metrics/public/mojom",
+     "//services/network/public/cpp",
+     "//services/network/public/mojom:mojom_permissions_policy",
++    "//stophium:persona",
+     "//third_party/blink/common/rust_crash",
+     "//third_party/blink/public/common:buildflags",
+     "//third_party/re2",
+diff --git a/third_party/blink/common/DEPS b/third_party/blink/common/DEPS
+index d4a9b70f..cc0cc761 100644
+--- a/third_party/blink/common/DEPS
++++ b/third_party/blink/common/DEPS
+@@ -32,6 +32,7 @@ include_rules = [
+     "+services/viz/public/mojom/compositing/local_surface_id.mojom.h",
+     "+services/viz/public/mojom/compositing/view_transition_element_resource_id.mojom.h",
+     "+skia/public/mojom/bitmap_skbitmap_mojom_traits.h",
++    "+stophium/persona",
+     "+testing/gmock/include/gmock",
+     "+testing/gtest/include/gtest",
+     "+third_party/blink/common",
+diff --git a/third_party/blink/renderer/core/BUILD.gn b/third_party/blink/renderer/core/BUILD.gn
+index a96e9c9d..de4f4060 100644
+--- a/third_party/blink/renderer/core/BUILD.gn
++++ b/third_party/blink/renderer/core/BUILD.gn
+@@ -428,6 +428,7 @@ component("core") {
+     "//services/service_manager/public/cpp",
+     "//skia",
+     "//skia:skcms",
++    "//stophium:persona",
+     "//storage/common",
+     "//third_party/blink/public:buildflags",
+     "//third_party/blink/public:image_resources_grit",
+diff --git a/third_party/blink/renderer/core/DEPS b/third_party/blink/renderer/core/DEPS
+index db7a924b..602c07f1 100644
+--- a/third_party/blink/renderer/core/DEPS
++++ b/third_party/blink/renderer/core/DEPS
+@@ -103,6 +103,7 @@ include_rules = [
+     "+services/network/public/cpp/web_sandbox_flags.h",
+     "+services/service_manager/public",
+     "+skia/public/mojom",
++    "+stophium/persona",
+     "+third_party/blink/public/common",
+     "+third_party/blink/public/mojom",
+     "+third_party/blink/public/public_buildflags.h",
+diff --git a/third_party/blink/renderer/core/exported/BUILD.gn b/third_party/blink/renderer/core/exported/BUILD.gn
+index 1885179b..cc788a9f 100644
+--- a/third_party/blink/renderer/core/exported/BUILD.gn
++++ b/third_party/blink/renderer/core/exported/BUILD.gn
+@@ -25,6 +25,7 @@ blink_core_sources("exported") {
+   sources = blink_core_sources_exported
+ 
+   deps = [
++    "//stophium:persona",
+     "//third_party/blink/renderer/core:core_generated",
+     "//third_party/blink/renderer/core/probe",
+     "//third_party/blink/renderer/core/url_pattern",
+diff --git a/third_party/blink/renderer/modules/webgl/BUILD.gn b/third_party/blink/renderer/modules/webgl/BUILD.gn
+index d6112079..14a9b9ae 100644
+--- a/third_party/blink/renderer/modules/webgl/BUILD.gn
++++ b/third_party/blink/renderer/modules/webgl/BUILD.gn
+@@ -198,6 +198,7 @@ blink_modules_sources("webgl") {
+     "//device/vr/buildflags",
+     "//gpu/command_buffer/client:gles2_implementation",
+     "//gpu/command_buffer/client:gles2_interface",
++    "//stophium:persona",
+     "//third_party/blink/renderer/modules/webcodecs",
+     "//third_party/blink/renderer/modules/xr",
+     "//ui/gl",
+diff --git a/third_party/blink/renderer/modules/webgl/DEPS b/third_party/blink/renderer/modules/webgl/DEPS
+index 36f39a2c..f3a4fdf5 100644
+--- a/third_party/blink/renderer/modules/webgl/DEPS
++++ b/third_party/blink/renderer/modules/webgl/DEPS
+@@ -26,6 +26,7 @@ include_rules = [
+     "+media/gfx/mappable_shared_image_video_frame_pool.h",
+     "+partition_alloc/partition_alloc_constants.h",
+     "+skia/ext",
++    "+stophium/persona",
+     "+third_party/angle/include",
+     "+third_party/blink/renderer/modules/webcodecs",
+     "+ui/gfx/extension_set.h",
+diff --git a/third_party/blink/renderer/modules/webgpu/BUILD.gn b/third_party/blink/renderer/modules/webgpu/BUILD.gn
+index f883ab27..f306404d 100644
+--- a/third_party/blink/renderer/modules/webgpu/BUILD.gn
++++ b/third_party/blink/renderer/modules/webgpu/BUILD.gn
+@@ -115,6 +115,7 @@ blink_modules_sources("webgpu") {
+     "//services/metrics/public/cpp:ukm_builders",
+     "//skia",
+     "//skia:skcms",
++    "//stophium:persona",
+     "//third_party/blink/renderer/modules/webcodecs",
+   ]
+ 
+diff --git a/third_party/blink/renderer/modules/webgpu/DEPS b/third_party/blink/renderer/modules/webgpu/DEPS
+index c6de52ce..8944d909 100644
+--- a/third_party/blink/renderer/modules/webgpu/DEPS
++++ b/third_party/blink/renderer/modules/webgpu/DEPS
+@@ -20,4 +20,5 @@ include_rules = [
+     "+media/base/wait_and_replace_sync_token_client.h",
+     "+media/gfx/paint_canvas_video_renderer.h",
+     "+services/metrics/public/cpp/ukm_builders.h",
++    "+stophium/persona",
+ ]
+diff --git a/ui/display/BUILD.gn b/ui/display/BUILD.gn
+index 6f419c12..a1390b29 100644
+--- a/ui/display/BUILD.gn
++++ b/ui/display/BUILD.gn
+@@ -133,6 +133,7 @@ component("display") {
+     "//components/device_event_log",
+     "//components/viz/common/resources:shared_image_format",
+     "//mojo/public/cpp/bindings:struct_traits",
++    "//stophium:persona",
+     "//ui/display/mojom:mojom_shared_cpp_sources",
+     "//ui/display/util",
+     "//ui/gfx",
+diff --git a/ui/display/DEPS b/ui/display/DEPS
+index 4b202f5b..60b4ee81 100644
+--- a/ui/display/DEPS
++++ b/ui/display/DEPS
+@@ -3,6 +3,7 @@ include_rules = [
+   "+mojo/public",
+   "+skia/ext",
+   "+skia/public/mojom",
++  "+stophium/persona",
+   "+third_party/cros_system_api",
+   "+third_party/re2",
+   "+third_party/skia/modules/skcms",

@@ -1,0 +1,36 @@
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
+index 5d35a355..0ab3a94c 100644
+--- a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
++++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
+@@ -5,6 +5,7 @@
+ #include "third_party/blink/renderer/modules/webgpu/gpu_adapter.h"
+ 
+ #include "services/metrics/public/cpp/ukm_builders.h"
++#include "stophium/persona/persona.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_object_builder.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_gpu_device_descriptor.h"
+@@ -104,6 +105,23 @@ GPUAdapter::GPUAdapter(
+   }
+   description_ = String::FromUtf8(info.device);
+   driver_ = String::FromUtf8(info.description);
++  // GPUAdapter.info and GPUDevice.adapterInfo are both built from these.
++  const stophium::persona::Persona& persona = stophium::persona::Current();
++  if (persona.webgpu_vendor) {
++    vendor_ = String::FromUtf8(*persona.webgpu_vendor);
++  }
++  if (persona.webgpu_architecture) {
++    architecture_ = String::FromUtf8(*persona.webgpu_architecture);
++  }
++  if (persona.webgpu_device) {
++    device_ = String::FromUtf8(*persona.webgpu_device);
++  }
++  if (persona.webgpu_description) {
++    description_ = String::FromUtf8(*persona.webgpu_description);
++  }
++  if (persona.webgpu_vendor || persona.webgpu_description) {
++    driver_ = String();
++  }
+   if (supportsPropertiesD3D) {
+     d3d_shader_model_ = d3dProperties.shaderModel;
+   }

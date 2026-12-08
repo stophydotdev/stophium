@@ -1,0 +1,30 @@
+diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc b/third_party/blink/renderer/core/execution_context/navigator_base.cc
+index 83f427c5..3ae7586d 100644
+--- a/third_party/blink/renderer/core/execution_context/navigator_base.cc
++++ b/third_party/blink/renderer/core/execution_context/navigator_base.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/feature_list.h"
+ #include "build/build_config.h"
++#include "stophium/persona/persona.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+ #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
+@@ -32,6 +33,17 @@ constexpr char kLinuxX86_64[] = "Linux x86_64";
+ #endif
+ 
+ String GetReducedNavigatorPlatform() {
++  // Chrome's reduced navigator.platform on each desktop OS, whatever the CPU.
++  if (const std::optional<std::string>& os =
++          stophium::persona::Current().platform_os) {
++    if (*os == "windows") {
++      return "Win32";
++    }
++    if (*os == "macos") {
++      return "MacIntel";
++    }
++    return "Linux x86_64";
++  }
+ #if BUILDFLAG(IS_ANDROID)
+   if (base::android::device_info::is_desktop() ||
+       base::android::device_info::is_xr()) {

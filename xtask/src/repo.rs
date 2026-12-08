@@ -12,13 +12,20 @@ const AGENTS_MAX_TOKENS: usize = 1_000;
 const BYTES_PER_TOKEN: usize = 4;
 const SKIPPED: &[&str] = &["Cargo.lock"];
 
+/// Files imported from Stophy's Chromium fork that are over the size limit.
+/// Split each one once a build can verify the change, then delete its line: a line for a file
+/// that is back under the limit, or gone, fails the check.
+const SIZE_EXCEPTIONS: &[&str] = &["chromium/stophium/persona/parse.cc"];
+
 pub(crate) fn check() -> Result<(), Problems> {
-    let problems: Problems = files()
-        .map_err(|problem| vec![problem])?
+    let files = files().map_err(|problem| vec![problem])?;
+    let mut problems: Problems = files
         .iter()
         .filter(|path| !SKIPPED.contains(&path.as_str()))
         .flat_map(|path| check_file(path))
         .collect();
+    problems.extend(stale_exceptions(&files));
+    problems.extend(crate::chromium::check(&files));
     if problems.is_empty() {
         Ok(())
     } else {
@@ -63,7 +70,27 @@ fn check_file(path: &str) -> Problems {
     problems
 }
 
+fn stale_exceptions(files: &[String]) -> Problems {
+    SIZE_EXCEPTIONS
+        .iter()
+        .filter(|exception| {
+            let size = fs::metadata(exception).map(|metadata| metadata.len());
+            let still_oversized = files.iter().any(|path| path == *exception)
+                && size.is_ok_and(|bytes| {
+                    usize::try_from(bytes).is_ok_and(|bytes| bytes / BYTES_PER_TOKEN > MAX_TOKENS)
+                });
+            !still_oversized
+        })
+        .map(|exception| {
+            format!("{exception}: no longer over the size limit. Remove it from SIZE_EXCEPTIONS.")
+        })
+        .collect()
+}
+
 fn oversized(path: &str, bytes: usize) -> Option<String> {
+    if SIZE_EXCEPTIONS.contains(&path) {
+        return None;
+    }
     let tokens = bytes / BYTES_PER_TOKEN;
     if path == "AGENTS.md" {
         return (tokens > AGENTS_MAX_TOKENS).then(|| {

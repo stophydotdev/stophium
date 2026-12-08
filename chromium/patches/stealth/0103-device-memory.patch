@@ -1,0 +1,24 @@
+diff --git a/third_party/blink/common/device_memory/approximated_device_memory.cc b/third_party/blink/common/device_memory/approximated_device_memory.cc
+index 7fd53ebb..56aaec29 100644
+--- a/third_party/blink/common/device_memory/approximated_device_memory.cc
++++ b/third_party/blink/common/device_memory/approximated_device_memory.cc
+@@ -8,6 +8,7 @@
+ #include "base/check_op.h"
+ #include "base/feature_list.h"
+ #include "base/system/sys_info.h"
++#include "stophium/persona/persona.h"
+ #include "third_party/blink/public/common/features.h"
+ 
+ namespace blink {
+@@ -27,6 +28,11 @@ void ApproximatedDeviceMemory::Initialize() {
+ 
+ // static
+ float ApproximatedDeviceMemory::GetApproximatedDeviceMemory() {
++  // navigator.deviceMemory and the Device-Memory client hints all read this,
++  // in the browser and in renderers.
++  if (std::optional<float> memory = stophium::persona::Current().device_memory) {
++    return *memory;
++  }
+   return approximated_device_memory_gb_;
+ }
+ 

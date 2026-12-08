@@ -1,0 +1,10 @@
+is_official_build = true
+is_debug = false
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+enable_widevine = true
+chrome_pgo_phase = 0
+treat_warnings_as_errors = false

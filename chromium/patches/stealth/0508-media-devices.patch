@@ -1,0 +1,58 @@
+diff --git a/third_party/blink/renderer/modules/mediastream/BUILD.gn b/third_party/blink/renderer/modules/mediastream/BUILD.gn
+index 11111111..22222222 100644
+--- a/third_party/blink/renderer/modules/mediastream/BUILD.gn
++++ b/third_party/blink/renderer/modules/mediastream/BUILD.gn
+@@ -140,6 +140,7 @@ blink_modules_sources("mediastream") {
+     "//media/capture/mojom:image_capture_blink",
+     "//media/webrtc",
+     "//services/viz/public/cpp/gpu",
++    "//stophium:persona",
+     "//third_party/blink/public/common",
+     "//third_party/blink/renderer/modules/imagecapture",
+     "//third_party/blink/renderer/modules/screen_details",
+diff --git a/third_party/blink/renderer/modules/mediastream/DEPS b/third_party/blink/renderer/modules/mediastream/DEPS
+index 11111111..22222222 100644
+--- a/third_party/blink/renderer/modules/mediastream/DEPS
++++ b/third_party/blink/renderer/modules/mediastream/DEPS
+@@ -26,6 +26,7 @@ include_rules = [
+     "+media/gfx/mappable_shared_image_video_frame_pool.h",
+     "+services/viz/public/cpp/gpu/context_provider_command_buffer.h",
+     "+skia/ext/platform_canvas.h",
++    "+stophium/persona",
+ 
+     "+base/files/file.h",
+     "+base/metrics/field_trial.h",
+diff --git a/third_party/blink/renderer/modules/mediastream/media_devices.cc b/third_party/blink/renderer/modules/mediastream/media_devices.cc
+index 11111111..22222222 100644
+--- a/third_party/blink/renderer/modules/mediastream/media_devices.cc
++++ b/third_party/blink/renderer/modules/mediastream/media_devices.cc
+@@ -16,6 +16,8 @@
+ #include "build/build_config.h"
+ #include "media/base/media_permission.h"
+ #include "mojo/public/cpp/bindings/remote.h"
++#include "base/command_line.h"
++#include "stophium/persona/persona.h"
+ #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/common/mediastream/media_devices.h"
+@@ -1495,6 +1497,20 @@ void MediaDevices::DevicesEnumerated(
+     }
+   }
+ 
++  // Containers have no physical audio/video devices; when a persona is active,
++  // report the standard pre-permission desktop trio instead of an empty list.
++  if (media_devices.empty() && stophium::persona::Current().platform_os) {
++    media_devices.push_back(MakeGarbageCollected<InputDeviceInfo>(
++        String(""), String(""), String(""),
++        mojom::blink::MediaDeviceType::kMediaAudioInput));
++    media_devices.push_back(MakeGarbageCollected<InputDeviceInfo>(
++        String(""), String(""), String(""),
++        mojom::blink::MediaDeviceType::kMediaVideoInput));
++    media_devices.push_back(MakeGarbageCollected<MediaDeviceInfo>(
++        String(""), String(""), String(""),
++        mojom::blink::MediaDeviceType::kMediaAudioOutput));
++  }
++
+   ReportCompletedEnumerateDevices(result_contains_nonempty_input_device_ids);
+   result_tracker->Resolve(media_devices);
+   tracer->End();

@@ -1,0 +1,26 @@
+diff --git a/ui/base/pointer/pointer_device_linux.cc b/ui/base/pointer/pointer_device_linux.cc
+index 5c9bf105..c591df20 100644
+--- a/ui/base/pointer/pointer_device_linux.cc
++++ b/ui/base/pointer/pointer_device_linux.cc
+@@ -8,7 +8,9 @@
+ #include <functional>
+ #include <utility>
+ 
++#include "base/command_line.h"
+ #include "ui/events/devices/device_data_manager.h"
++#include "ui/gfx/switches.h"
+ 
+ namespace ui {
+ 
+@@ -19,6 +21,11 @@ bool IsTouchDevicePresent() {
+ }
+ 
+ bool IsMouseOrTouchpadPresent() {
++  // Headless mode has no input devices; report the mouse a desktop has.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          ::switches::kHeadless)) {
++    return true;
++  }
+   DeviceDataManager* device_data_manager = DeviceDataManager::GetInstance();
+   return std::ranges::any_of(device_data_manager->GetTouchpadDevices(),
+                              std::identity(), &InputDevice::enabled) ||

@@ -1,2 +1,15 @@
 [files]
 extend-exclude = ["Cargo.lock"]
+
+[default]
+extend-ignore-re = ["(?m)^index [0-9a-f]+\\.\\.[0-9a-f]+"]
+
+[default.extend-words]
+cros = "cros"
+heros = "heros"
+lod = "lod"
+platfrom = "platfrom"
+widht = "widht"
+
+[default.extend-identifiers]
+CHECKs = "CHECKs"
