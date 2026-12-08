@@ -1,4 +1,4 @@
-//! Starting Chromium with a stophium identity and finding its DevTools address.
+//! Starting the Chromium process with a stophium identity and finding its DevTools address.
 
 use std::fs;
 use std::io;
@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, geteuid, kill_process_group};
 
+use crate::error::{Error, Result};
 use crate::identity::{Identity, random_seed};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -19,29 +20,80 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 /// How to start the browser.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Options {
-    pub(crate) identity: Identity,
-    pub(crate) headed: bool,
-    pub(crate) proxy: Option<String>,
-    pub(crate) user_data_dir: Option<PathBuf>,
+pub struct Options {
+    /// The binary and the identity it presents.
+    pub identity: Identity,
+    /// Show a window instead of running headless.
+    pub headed: bool,
+    /// Proxy server, such as `http://host:port`. Chromium takes no credentials here.
+    pub proxy: Option<String>,
+    /// Keep the profile in this folder. A fresh profile is made and removed otherwise.
+    pub user_data_dir: Option<PathBuf>,
 }
 
-/// A running browser. Dropping it stops Chromium and removes a profile it created.
-pub(crate) struct Browser {
+/// A running Chromium process. Dropping it stops Chromium and removes a profile it created.
+pub struct Chromium {
     child: Child,
     profile: PathBuf,
     owns_profile: bool,
-    pub(crate) ws_url: String,
+    ws_url: String,
 }
 
-impl Browser {
+impl Chromium {
+    /// Starts Chromium and returns once its DevTools endpoint is listening, or with an error
+    /// once `stop` is set.
+    ///
+    /// Run as root, as in most containers, Chromium refuses to start with its sandbox, so
+    /// it gets `--no-sandbox` there.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Launch`] when the binary does not start, exits before DevTools is ready, or
+    /// `stop` is set first.
+    pub fn spawn(options: &Options, stop: &AtomicBool) -> Result<Self> {
+        let (profile, owns_profile) = match &options.user_data_dir {
+            Some(dir) => (dir.clone(), false),
+            None => (
+                fresh_profile_dir().map_err(|error| Error::Launch(format!("profile: {error}")))?,
+                true,
+            ),
+        };
+        let ready_file = profile.join("DevToolsActivePort");
+        fs::remove_file(&ready_file).ok();
+        let chrome = &options.identity.chrome;
+        let spawned = Command::new(chrome)
+            .args(arguments(options, &profile))
+            .envs(options.identity.env())
+            .process_group(0)
+            .spawn();
+        if spawned.is_err() && owns_profile {
+            remove_profile(&profile);
+        }
+        let child =
+            spawned.map_err(|error| Error::Launch(format!("{}: {error}", chrome.display())))?;
+        let mut chromium = Self {
+            child,
+            profile,
+            owns_profile,
+            ws_url: String::new(),
+        };
+        chromium.ws_url = wait_for_endpoint(&mut chromium.child, &ready_file, stop)?;
+        Ok(chromium)
+    }
+
+    /// The browser's DevTools WebSocket address.
+    #[must_use]
+    pub fn ws_url(&self) -> &str {
+        &self.ws_url
+    }
+
     /// Whether Chromium is still running.
-    pub(crate) fn running(&mut self) -> bool {
+    pub fn running(&mut self) -> bool {
         self.child.try_wait().is_ok_and(|status| status.is_none())
     }
 }
 
-impl Drop for Browser {
+impl Drop for Chromium {
     fn drop(&mut self) {
         self.stop();
         if self.owns_profile {
@@ -50,7 +102,7 @@ impl Drop for Browser {
     }
 }
 
-impl Browser {
+impl Chromium {
     /// Asks Chromium and its helper processes to shut down, then forces them after a grace
     /// period. Chromium runs in its own process group, so signalling the group reaches the
     /// network service and renderers, which would otherwise outlive a killed browser
@@ -72,43 +124,6 @@ fn signal_group(group: Pid, signal: Signal) {
     kill_process_group(group, signal).ok();
 }
 
-/// Starts Chromium and returns once its DevTools endpoint is listening, or with an error once
-/// `stop` is set.
-pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, String> {
-    let (profile, owns_profile) = match &options.user_data_dir {
-        Some(dir) => (dir.clone(), false),
-        None => (
-            fresh_profile_dir().map_err(|error| format!("profile: {error}"))?,
-            true,
-        ),
-    };
-    let ready_file = profile.join("DevToolsActivePort");
-    fs::remove_file(&ready_file).ok();
-    let chrome = &options.identity.chrome;
-    let spawned = Command::new(chrome)
-        .args(arguments(options, &profile))
-        .envs(options.identity.env())
-        .process_group(0)
-        .spawn();
-    let child = match spawned {
-        Ok(child) => child,
-        Err(error) => {
-            if owns_profile {
-                remove_profile(&profile);
-            }
-            return Err(format!("{}: {error}", chrome.display()));
-        }
-    };
-    let mut browser = Browser {
-        child,
-        profile,
-        owns_profile,
-        ws_url: String::new(),
-    };
-    browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file, stop)?;
-    Ok(browser)
-}
-
 fn arguments(options: &Options, profile: &Path) -> Vec<String> {
     let mut args = vec![
         "--remote-debugging-port=0".to_owned(),
@@ -122,6 +137,9 @@ fn arguments(options: &Options, profile: &Path) -> Vec<String> {
     if let Some(proxy) = &options.proxy {
         args.push(format!("--proxy-server={proxy}"));
     }
+    if geteuid().is_root() {
+        args.push("--no-sandbox".to_owned());
+    }
     args.extend(options.identity.switches());
     args.push("about:blank".to_owned());
     args
@@ -129,15 +147,13 @@ fn arguments(options: &Options, profile: &Path) -> Vec<String> {
 
 /// Chromium writes `DevToolsActivePort` only when it picks the port itself, so the port is
 /// always 0.
-fn wait_for_endpoint(
-    child: &mut Child,
-    ready_file: &Path,
-    stop: &AtomicBool,
-) -> Result<String, String> {
+fn wait_for_endpoint(child: &mut Child, ready_file: &Path, stop: &AtomicBool) -> Result<String> {
     let started = Instant::now();
     loop {
         if stop.load(Ordering::SeqCst) {
-            return Err("stopped before chromium was ready".to_owned());
+            return Err(Error::Launch(
+                "stopped before chromium was ready".to_owned(),
+            ));
         }
         if let Ok(text) = fs::read_to_string(ready_file)
             && let Some(url) = endpoint_from(&text)
@@ -145,13 +161,15 @@ fn wait_for_endpoint(
             return Ok(url);
         }
         if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!("chromium exited before it was ready: {status}"));
+            return Err(Error::Launch(format!(
+                "chromium exited before it was ready: {status}"
+            )));
         }
         if started.elapsed() > READY_TIMEOUT {
-            return Err(format!(
+            return Err(Error::Launch(format!(
                 "chromium did not open DevTools within {} seconds",
                 READY_TIMEOUT.as_secs()
-            ));
+            )));
         }
         thread::sleep(READY_POLL);
     }

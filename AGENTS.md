@@ -16,6 +16,7 @@ Each top-level folder is lowercase, one word, and exists only once it holds code
 
 - `chromium/` the patches, our C++ in `stophium/`, and `build.sh`. Its README covers building and writing a patch.
 - `personas/` the persona schema and the page that captures a record on a real device.
+- `rust/` the `stophium` crate: launch or connect, then drive pages over DevTools. Everything else builds on it.
 - `cli/` the `stophium` binary: fetch, launch, serve, detect.
 - `node/` the `stophium` npm package: `launch()` runs `stophium args`, then Playwright's own `chromium.launch()`.
 - `xtask/` the repository gates.
@@ -30,7 +31,7 @@ Tool configs are dotfiles at the root (`.clippy.toml`, `.rustfmt.toml`, `.typos.
 - Names carry the meaning. `///` docs on public items are the only comments; a constraint we cannot change goes in the docs of the item it binds.
 - Each file stays under 3,000 tokens. Split a growing file into siblings named for each job.
 - Write output through `std::io::Write` on a locked handle; return `ExitCode` from `main`.
-- Tests cover behaviour that matters, next to the code in `#[cfg(test)] mod tests`.
+- Tests cover behaviour that matters, next to the code in `#[cfg(test)] mod tests`. Browser tests launch `STOPHIUM_CHROME`: a stophium build, or any Chromium binary.
 
 ## Pull requests
 

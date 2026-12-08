@@ -1,0 +1,19 @@
+[package]
+name = "stophium"
+description = "Drive the stophium stealth browser from Rust: scripted pages, scraping and AI agents."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+rustix = { version = "1.1.6", features = ["process"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+tungstenite = "0.30.0"

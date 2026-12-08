@@ -1,8 +1,5 @@
 //! The `stophium` command line.
 
-mod identity;
-mod launch;
-
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -14,8 +11,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use serde::Serialize;
-
-use crate::identity::Identity;
+use stophium::{Chromium, Identity, Options};
 
 /// The open-source stealth browser for scrapers and AI agents.
 #[derive(Parser)]
@@ -30,13 +26,49 @@ enum Commands {
     /// Start the browser and print its DevTools address for Playwright, Puppeteer or any CDP client.
     Serve(Serve),
     /// Print the binary, switches and environment for Playwright's own `launch()`, as JSON.
-    Args(Identity),
+    Args(IdentityArgs),
+}
+
+/// The binary and the identity it presents, shared by `serve` and `args`.
+#[derive(clap::Args)]
+struct IdentityArgs {
+    /// The stophium Chromium binary itself, not a launcher script that forks it.
+    #[arg(long, env = "STOPHIUM_CHROME")]
+    chrome: PathBuf,
+    /// A persona record captured with personas/capture.html.
+    #[arg(long)]
+    persona: Option<PathBuf>,
+    /// Seed for canvas, audio and WebGL readback noise. Random when left out.
+    #[arg(long)]
+    seed: Option<u64>,
+    /// IANA time zone the browser reports, such as `America/New_York`. Match it to the proxy's exit.
+    #[arg(long)]
+    timezone: Option<String>,
+    /// Public IP that WebRTC reports. Match it to the proxy's exit.
+    #[arg(long)]
+    webrtc_ip: Option<String>,
+    /// Extra Chromium switches, after `--`.
+    #[arg(last = true)]
+    extra: Vec<String>,
+}
+
+impl From<IdentityArgs> for Identity {
+    fn from(args: IdentityArgs) -> Self {
+        Self {
+            chrome: args.chrome,
+            persona: args.persona,
+            seed: args.seed,
+            timezone: args.timezone,
+            webrtc_ip: args.webrtc_ip,
+            extra: args.extra,
+        }
+    }
 }
 
 #[derive(clap::Args)]
 struct Serve {
     #[command(flatten)]
-    identity: Identity,
+    identity: IdentityArgs,
     /// Show a window instead of running headless.
     #[arg(long)]
     headed: bool,
@@ -59,13 +91,13 @@ struct LaunchArgs {
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
-        Commands::Serve(serve) => serve_browser(&launch::Options {
-            identity: serve.identity,
+        Commands::Serve(serve) => serve_browser(&Options {
+            identity: serve.identity.into(),
             headed: serve.headed,
             proxy: serve.proxy,
             user_data_dir: serve.user_data_dir,
         }),
-        Commands::Args(identity) => print_args(&identity),
+        Commands::Args(identity) => print_args(&identity.into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -86,7 +118,7 @@ fn print_args(identity: &Identity) -> Result<(), String> {
     writeln!(io::stdout().lock(), "{json}").map_err(|error| format!("stdout: {error}"))
 }
 
-fn serve_browser(options: &launch::Options) -> Result<(), String> {
+fn serve_browser(options: &Options) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
     for signal in signal_hook::consts::TERM_SIGNALS
         .iter()
@@ -95,9 +127,9 @@ fn serve_browser(options: &launch::Options) -> Result<(), String> {
         signal_hook::flag::register(*signal, Arc::clone(&stop))
             .map_err(|error| format!("signal handler: {error}"))?;
     }
-    let mut browser = launch::launch(options, &stop)?;
+    let mut browser = Chromium::spawn(options, &stop).map_err(|error| error.to_string())?;
     let mut stdout = io::stdout().lock();
-    writeln!(stdout, "{}", browser.ws_url)
+    writeln!(stdout, "{}", browser.ws_url())
         .and_then(|()| stdout.flush())
         .map_err(|error| format!("stdout: {error}"))?;
     while browser.running() && !stop.load(Ordering::SeqCst) {

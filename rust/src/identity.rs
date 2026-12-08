@@ -4,32 +4,27 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::path::PathBuf;
 
-/// The binary and the identity it presents, shared by `serve` and `args`.
-#[derive(clap::Args, Debug, Clone, Default)]
-pub(crate) struct Identity {
+/// The binary and the identity it presents.
+#[derive(Debug, Clone, Default)]
+pub struct Identity {
     /// The stophium Chromium binary itself, not a launcher script that forks it.
-    #[arg(long, env = "STOPHIUM_CHROME")]
-    pub(crate) chrome: PathBuf,
+    pub chrome: PathBuf,
     /// A persona record captured with personas/capture.html.
-    #[arg(long)]
-    pub(crate) persona: Option<PathBuf>,
+    pub persona: Option<PathBuf>,
     /// Seed for canvas, audio and WebGL readback noise. Random when left out.
-    #[arg(long)]
-    pub(crate) seed: Option<u64>,
+    pub seed: Option<u64>,
     /// IANA time zone the browser reports, such as `America/New_York`. Match it to the proxy's exit.
-    #[arg(long)]
-    pub(crate) timezone: Option<String>,
+    pub timezone: Option<String>,
     /// Public IP that WebRTC reports. Match it to the proxy's exit.
-    #[arg(long)]
-    pub(crate) webrtc_ip: Option<String>,
-    /// Extra Chromium switches, after `--`.
-    #[arg(last = true)]
-    pub(crate) extra: Vec<String>,
+    pub webrtc_ip: Option<String>,
+    /// Extra Chromium switches.
+    pub extra: Vec<String>,
 }
 
 impl Identity {
     /// The stophium switches for this identity, with a random seed when none was given.
-    pub(crate) fn switches(&self) -> Vec<String> {
+    #[must_use]
+    pub fn switches(&self) -> Vec<String> {
         let mut switches = vec![format!(
             "--stophium-seed={}",
             self.seed.unwrap_or_else(random_seed)
@@ -46,7 +41,8 @@ impl Identity {
 
     /// Environment variables Chromium needs. The time zone is read from `TZ` at startup,
     /// so every Intl and Date API in pages and workers agrees with it.
-    pub(crate) fn env(&self) -> Vec<(&'static str, String)> {
+    #[must_use]
+    pub fn env(&self) -> Vec<(&'static str, String)> {
         self.timezone
             .iter()
             .map(|timezone| ("TZ", timezone.clone()))
