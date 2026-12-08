@@ -1,5 +1,6 @@
 //! Repository gates: `cargo xtask ci` runs every gate, `cargo xtask repo` runs the fast ones.
 
+mod chromium;
 mod pr;
 mod repo;
 

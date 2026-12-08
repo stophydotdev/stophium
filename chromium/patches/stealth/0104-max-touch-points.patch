@@ -1,0 +1,23 @@
+diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
+index 9dc9609f..fd875e34 100644
+--- a/third_party/blink/renderer/core/exported/web_view_impl.cc
++++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
+@@ -45,6 +45,7 @@
+ #include "cc/layers/picture_layer.h"
+ #include "components/viz/common/features.h"
+ #include "media/base/media_switches.h"
++#include "stophium/persona/persona.h"
+ #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/common/fingerprinting_protection/noise_token.h"
+@@ -1805,7 +1806,9 @@ void WebView::ApplyWebPreferences(const web_pref::WebPreferences& prefs,
+ 
+   RuntimeEnabledFeatures::SetTouchEventFeatureDetectionEnabled(
+       prefs.touch_event_feature_detection_enabled);
+-  settings->SetMaxTouchPoints(prefs.pointer_events_max_touch_points);
++  settings->SetMaxTouchPoints(
++      stophium::persona::Current().max_touch_points.value_or(
++          prefs.pointer_events_max_touch_points));
+   settings->SetAvailablePointerTypes(prefs.available_pointer_types);
+   settings->SetPrimaryPointerType(prefs.primary_pointer_type);
+   settings->SetAvailableHoverTypes(prefs.available_hover_types);

@@ -1,0 +1,16 @@
+diff --git a/chrome/renderer/chrome_content_renderer_client.cc b/chrome/renderer/chrome_content_renderer_client.cc
+index 48e197c1..d10dc9a0 100644
+--- a/chrome/renderer/chrome_content_renderer_client.cc
++++ b/chrome/renderer/chrome_content_renderer_client.cc
+@@ -1533,6 +1533,11 @@ void ChromeContentRendererClient::
+       os == "windows" || os == "macos") {
+     blink::WebRuntimeFeatures::EnableWebShare(true);
+   }
++  // Chrome on macOS has a built-in barcode detector. Linux's shape detection
++  // service answers it with no supported formats.
++  if (stophium::persona::Current().platform_os == "macos") {
++    blink::WebRuntimeFeatures::EnableFeatureFromString("BarcodeDetector", true);
++  }
+ 
+   if (base::FeatureList::IsEnabled(
+           autofill::features::kAutofillPolicyControlledFeatureAutofill)) {

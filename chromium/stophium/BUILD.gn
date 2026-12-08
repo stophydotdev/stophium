@@ -1,0 +1,46 @@
+import("//testing/test.gni")
+
+source_set("persona") {
+  sources = [
+    "persona/fields.cc",
+    "persona/fields.h",
+    "persona/parse.cc",
+    "persona/persona.cc",
+    "persona/persona.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+source_set("persona_browser") {
+  sources = [
+    "persona/share.cc",
+    "persona/share.h",
+    "persona/voices.cc",
+    "persona/voices.h",
+  ]
+  public_deps = [
+    "//mojo/public/cpp/bindings",
+    "//third_party/blink/public/mojom:android_mojo_bindings",
+  ]
+  deps = [
+    ":persona",
+    "//base",
+    "//content/public/browser",
+    "//url",
+  ]
+}
+
+test("stophium_unittests") {
+  sources = [ "persona/persona_unittest.cc" ]
+  deps = [
+    ":persona",
+    "//base",
+    "//base/test:run_all_unittests",
+    "//base/test:test_support",
+    "//stophium/fonts:unit_tests",
+    "//stophium/network:unit_tests",
+    "//stophium/noise:unit_tests",
+    "//testing/gmock",
+    "//testing/gtest",
+  ]
+}

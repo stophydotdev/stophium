@@ -1,0 +1,25 @@
+diff --git a/third_party/blink/renderer/core/layout/layout_theme_linux.cc b/third_party/blink/renderer/core/layout/layout_theme_linux.cc
+index caffc334..a5a81751 100644
+--- a/third_party/blink/renderer/core/layout/layout_theme_linux.cc
++++ b/third_party/blink/renderer/core/layout/layout_theme_linux.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/core/layout/layout_theme_linux.h"
+ 
++#include "stophium/persona/persona.h"
+ #include "third_party/blink/public/resources/grit/blink_resources.h"
+ #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
+ #include "third_party/blink/renderer/platform/data_resource_helper.h"
+@@ -20,6 +21,12 @@ LayoutTheme& LayoutTheme::NativeTheme() {
+ }
+ 
+ String LayoutThemeLinux::ExtraDefaultStyleSheet() {
++  // linux.css styles <select> and range inputs as only Chrome on Linux does.
++  if (const std::optional<std::string>& os =
++          stophium::persona::Current().platform_os;
++      os && *os != "linux") {
++    return LayoutThemeDefault::ExtraDefaultStyleSheet();
++  }
+   String stylesheet = StrCat(
+       {LayoutThemeDefault::ExtraDefaultStyleSheet(),
+        UncompressResourceAsASCIIString(IDR_UASTYLE_THEME_CHROMIUM_LINUX_CSS)});

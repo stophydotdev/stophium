@@ -1,0 +1,85 @@
+diff --git a/components/embedder_support/BUILD.gn b/components/embedder_support/BUILD.gn
+index 4fcfc891..8375b54b 100644
+--- a/components/embedder_support/BUILD.gn
++++ b/components/embedder_support/BUILD.gn
+@@ -60,6 +60,7 @@ static_library("user_agent") {
+     "//build:branding_buildflags",
+     "//components/version_info",
+     "//net",
++    "//stophium:persona",
+     "//third_party/blink/public/common:headers",
+     "//ui/base",
+   ]
+diff --git a/components/embedder_support/DEPS b/components/embedder_support/DEPS
+index 85fc43cf..76cb44ae 100644
+--- a/components/embedder_support/DEPS
++++ b/components/embedder_support/DEPS
+@@ -15,6 +15,7 @@ include_rules = [
+   "+services/device/public/cpp/device_features.h",
+   "+services/device/public/cpp/geolocation/buildflags.h",
+   "+services/network/public/cpp/features.h",
++  "+stophium/persona",
+   "+third_party/blink/public/common",
+   "+third_party/blink/public/mojom/worker/shared_worker_info.mojom.h",
+   "+third_party/re2",
+diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
+index 88ed9e9f..17c1ca61 100644
+--- a/components/embedder_support/user_agent_utils.cc
++++ b/components/embedder_support/user_agent_utils.cc
+@@ -28,6 +28,7 @@
+ #include "components/embedder_support/switches.h"
+ #include "components/version_info/version_info.h"
+ #include "net/http/http_util.h"
++#include "stophium/persona/persona.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
+ 
+@@ -273,6 +274,17 @@ std::string GetUserAgentPlatform() {
+ }
+ 
+ std::string GetUnifiedPlatform() {
++  // Chrome's reduced user agent on each desktop OS, whatever the CPU.
++  if (const std::optional<std::string>& os =
++          stophium::persona::Current().platform_os) {
++    if (*os == "windows") {
++      return "Windows NT 10.0; Win64; x64";
++    }
++    if (*os == "macos") {
++      return "Macintosh; Intel Mac OS X 10_15_7";
++    }
++    return "X11; Linux x86_64";
++  }
+ #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS)
+   // This constant is only used on Android (desktop) and Linux.
+   constexpr char kUnifiedPlatformChromeOSX64[] = "X11; CrOS x86_64 14541.0.0";
+@@ -595,6 +607,16 @@ std::string GetPlatformVersion() {
+ }
+ 
+ std::string GetPlatformForUAMetadata() {
++  if (const std::optional<std::string>& os =
++          stophium::persona::Current().platform_os) {
++    if (*os == "windows") {
++      return "Windows";
++    }
++    if (*os == "macos") {
++      return "macOS";
++    }
++    return "Linux";
++  }
+ #if BUILDFLAG(IS_ANDROID)
+   if (base::android::device_info::is_desktop() ||
+       base::android::device_info::is_xr()) {
+@@ -662,6 +684,13 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
+   metadata.bitness = GetCpuBitness();
+   metadata.wow64 = IsWoW64();
+   metadata.platform_version = GetPlatformVersion();
++  // A record has all four platform fields or none.
++  if (const stophium::persona::Persona& persona = stophium::persona::Current();
++      persona.platform_os) {
++    metadata.architecture = *persona.platform_architecture;
++    metadata.bitness = *persona.platform_bitness;
++    metadata.platform_version = *persona.platform_version;
++  }
+   return metadata;
+ }
+ 

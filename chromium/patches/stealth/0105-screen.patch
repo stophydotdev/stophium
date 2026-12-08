@@ -1,0 +1,112 @@
+diff --git a/ui/display/display.cc b/ui/display/display.cc
+index 43c6b5a9..6571879a 100644
+--- a/ui/display/display.cc
++++ b/ui/display/display.cc
+@@ -13,6 +13,7 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/stringprintf.h"
+ #include "build/build_config.h"
++#include "stophium/persona/persona.h"
+ #include "ui/display/display_switches.h"
+ #include "ui/display/util/display_util.h"
+ #include "ui/gfx/geometry/insets.h"
+@@ -37,12 +38,19 @@ float g_forced_device_scale_factor = -1.0;
+ // expected DP display size.
+ constexpr float kDisplaySizeAllowanceEpsilon = 0.01f;
+ 
++// A persona's devicePixelRatio acts as --force-device-scale-factor, so the
++// browser lays out, rasterizes and reports the same scale.
+ bool HasForceDeviceScaleFactorImpl() {
+-  return base::CommandLine::ForCurrentProcess()->HasSwitch(
+-      switches::kForceDeviceScaleFactor);
++  return stophium::persona::Current().screen_device_pixel_ratio ||
++         base::CommandLine::ForCurrentProcess()->HasSwitch(
++             switches::kForceDeviceScaleFactor);
+ }
+ 
+ float GetForcedDeviceScaleFactorImpl() {
++  if (std::optional<float> ratio =
++          stophium::persona::Current().screen_device_pixel_ratio) {
++    return *ratio;
++  }
+   double scale_in_double = 1.0;
+   if (HasForceDeviceScaleFactorImpl()) {
+     std::string value =
+diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
+index c546495a..db2f028f 100644
+--- a/ui/display/display_util.cc
++++ b/ui/display/display_util.cc
+@@ -6,14 +6,60 @@
+ 
+ #include "base/notreached.h"
+ #include "build/build_config.h"
++#include "stophium/persona/persona.h"
+ #include "ui/display/display.h"
+ #include "ui/display/screen.h"
+ 
+ namespace display {
+ 
++namespace {
++
++// Pages see the persona's screen; the browser's own windowing keeps the real
++// one. Everything below derives from this Display, so orientation follows the
++// persona's size too.
++Display WithPersonaScreen(const Display& real) {
++  const stophium::persona::Persona& persona = stophium::persona::Current();
++  Display display = real;
++  gfx::Rect bounds = display.bounds();
++  if (persona.screen_width) {
++    bounds.set_width(*persona.screen_width);
++  }
++  if (persona.screen_height) {
++    bounds.set_height(*persona.screen_height);
++  }
++  display.set_bounds(bounds);
++  gfx::Rect work_area = display.work_area();
++  if (persona.screen_avail_left) {
++    work_area.set_x(bounds.x() + *persona.screen_avail_left);
++  }
++  if (persona.screen_avail_top) {
++    work_area.set_y(bounds.y() + *persona.screen_avail_top);
++  }
++  if (persona.screen_avail_width) {
++    work_area.set_width(*persona.screen_avail_width);
++  }
++  if (persona.screen_avail_height) {
++    work_area.set_height(*persona.screen_avail_height);
++  }
++  // A record that sets only some sizes must still keep the work area on the
++  // screen. Without a persona nothing changed, and nothing may.
++  if (bounds != real.bounds() || work_area != real.work_area()) {
++    work_area.Intersect(bounds);
++  }
++  display.set_work_area(work_area);
++  if (persona.screen_color_depth) {
++    display.set_color_depth(*persona.screen_color_depth);
++    display.set_depth_per_component(*persona.screen_color_depth / 3);
++  }
++  return display;
++}
++
++}  // namespace
++
+ // static
+ void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
+-                                      const Display& display) {
++                                      const Display& real_display) {
++  const Display display = WithPersonaScreen(real_display);
+   screen_info->rect = display.bounds();
+   // TODO(husky): Remove any Android system controls from availableRect.
+   screen_info->available_rect = display.work_area();
+@@ -101,8 +147,9 @@ void DisplayUtil::DisableHdrAndHighBitDepth(ScreenInfo* screen_info) {
+   // The CSS OM spec is clear that color depth should exclude the alpha
+   // channel, but several tests set it to 32 inappropriately. Work around
+   // this by only changing color depth if depth per component indicates
+-  // high bit depth.
+-  if (screen_info->depth_per_component > Display::kDefaultBitsPerComponent) {
++  // high bit depth. A persona's color depth stays, GPU or not.
++  if (screen_info->depth_per_component > Display::kDefaultBitsPerComponent &&
++      !stophium::persona::Current().screen_color_depth) {
+     screen_info->depth = Display::kDefaultBitsPerPixel;
+     screen_info->depth_per_component = Display::kDefaultBitsPerComponent;
+   }

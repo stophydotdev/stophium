@@ -1,0 +1,34 @@
+# chromium
+
+Chromium at the tag in `VERSION`, with our C++ in `stophium/` and our changes in `patches/`.
+
+## Layout
+
+- `VERSION`: the Chromium tag every patch applies to.
+- `args.gn`: release build flags. They include Google Chrome's H.264 and AAC codecs, because plain Chromium lacks them and pages can tell.
+- `stophium/`: our own C++. `build.sh` copies it to `src/stophium/` in the Chromium tree. New behaviour lives here, so the patches stay small and survive each Chromium major.
+- `patches/series`: the order patches apply in, one path per line, relative to `patches/`.
+- `patches/parity/`: makes Chromium report what Google Chrome reports.
+- `patches/stealth/`: one fingerprint surface per patch. `01xx` persona (hardware, screen, GPU strings, storage quota), `02xx` headless, `03xx` readback noise, `04xx` fonts, `05xx` OS identity and voices, `06xx` WebRTC and proxy timing, `07xx` CDP input, `08xx` WebGL and WebGPU profile.
+
+A patch never creates a file: new files go in `stophium/`. `cargo xtask repo` enforces that, and that `series` lists every patch exactly once.
+
+## Build
+
+A build needs a Linux machine with about 100 GB of free disk and as many cores as you can get.
+
+```sh
+chromium/build.sh fetch ~/w             # depot_tools, the Chromium source at VERSION, build deps
+chromium/build.sh check ~/w             # apply the series, build out/dev/chrome and stophium_unittests, run the tests
+chromium/build.sh build ~/w release     # the optimised release build
+```
+
+`check` prints `CHECK PASS`, or the patch that failed to apply, or the compile errors.
+
+## Write a patch
+
+1. In `~/w/src`, commit the series as it applies today, then edit on top of it.
+2. Save your change as one surface: `git -C ~/w/src diff --src-prefix=a/ --dst-prefix=b/ HEAD > chromium/patches/stealth/0NNN-<surface>.patch`.
+3. Add it to `series` and run `chromium/build.sh check ~/w`.
+
+A patch earns its place by changing a detection result. One that only looks closer to Chrome on paper is cut.
