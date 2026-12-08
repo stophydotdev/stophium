@@ -1,8 +1,6 @@
 //! Starting Chromium with a stophium identity and finding its DevTools address.
 
-use std::collections::hash_map::RandomState;
 use std::fs;
-use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -13,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process_group};
 
+use crate::identity::{Identity, random_seed};
+
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const READY_POLL: Duration = Duration::from_millis(50);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
@@ -20,15 +20,10 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// How to start the browser.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Options {
-    pub(crate) chrome: PathBuf,
+    pub(crate) identity: Identity,
     pub(crate) headed: bool,
-    pub(crate) persona: Option<PathBuf>,
-    pub(crate) seed: Option<u64>,
     pub(crate) proxy: Option<String>,
-    pub(crate) timezone: Option<String>,
-    pub(crate) webrtc_ip: Option<String>,
     pub(crate) user_data_dir: Option<PathBuf>,
-    pub(crate) extra: Vec<String>,
 }
 
 /// A running browser. Dropping it stops Chromium and removes a profile it created.
@@ -89,18 +84,19 @@ pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, St
     };
     let ready_file = profile.join("DevToolsActivePort");
     fs::remove_file(&ready_file).ok();
-    let mut command = Command::new(&options.chrome);
-    command.args(arguments(options, &profile)).process_group(0);
-    if let Some(timezone) = &options.timezone {
-        command.env("TZ", timezone);
-    }
-    let child = match command.spawn() {
+    let chrome = &options.identity.chrome;
+    let spawned = Command::new(chrome)
+        .args(arguments(options, &profile))
+        .envs(options.identity.env())
+        .process_group(0)
+        .spawn();
+    let child = match spawned {
         Ok(child) => child,
         Err(error) => {
             if owns_profile {
                 remove_profile(&profile);
             }
-            return Err(format!("{}: {error}", options.chrome.display()));
+            return Err(format!("{}: {error}", chrome.display()));
         }
     };
     let mut browser = Browser {
@@ -119,24 +115,14 @@ fn arguments(options: &Options, profile: &Path) -> Vec<String> {
         format!("--user-data-dir={}", profile.display()),
         "--no-first-run".to_owned(),
         "--no-default-browser-check".to_owned(),
-        format!(
-            "--stophium-seed={}",
-            options.seed.unwrap_or_else(random_seed)
-        ),
     ];
     if !options.headed {
         args.push("--headless".to_owned());
     }
-    if let Some(persona) = &options.persona {
-        args.push(format!("--stophium-persona={}", persona.display()));
-    }
     if let Some(proxy) = &options.proxy {
         args.push(format!("--proxy-server={proxy}"));
     }
-    if let Some(ip) = &options.webrtc_ip {
-        args.push(format!("--stophium-webrtc-ip={ip}"));
-    }
-    args.extend(options.extra.iter().cloned());
+    args.extend(options.identity.switches());
     args.push("about:blank".to_owned());
     args
 }
@@ -197,17 +183,12 @@ fn fresh_profile_dir() -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn random_seed() -> u64 {
-    let mut hasher = RandomState::new().build_hasher();
-    hasher.write_u32(std::process::id());
-    hasher.finish()
-}
-
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     use super::{Options, arguments, endpoint_from};
+    use crate::identity::Identity;
 
     #[test]
     fn endpoint_needs_a_port_and_a_browser_path() {
@@ -221,12 +202,12 @@ mod tests {
     }
 
     #[test]
-    fn identity_options_become_stophium_switches() {
+    fn serve_adds_its_own_switches_around_the_identity() {
         let options = Options {
-            chrome: PathBuf::from("chrome"),
-            seed: Some(7),
-            persona: Some(PathBuf::from("/p/windows.json")),
-            webrtc_ip: Some("203.0.113.7".to_owned()),
+            identity: Identity {
+                seed: Some(7),
+                ..Identity::default()
+            },
             proxy: Some("http://127.0.0.1:8080".to_owned()),
             ..Options::default()
         };
@@ -234,25 +215,22 @@ mod tests {
         for expected in [
             "--remote-debugging-port=0",
             "--user-data-dir=/tmp/profile",
-            "--stophium-seed=7",
             "--headless",
-            "--stophium-persona=/p/windows.json",
-            "--stophium-webrtc-ip=203.0.113.7",
             "--proxy-server=http://127.0.0.1:8080",
+            "--stophium-seed=7",
         ] {
             assert!(args.iter().any(|arg| arg == expected), "missing {expected}");
         }
+        assert_eq!(args.last().map(String::as_str), Some("about:blank"));
     }
 
     #[test]
-    fn headed_drops_headless_and_seed_is_always_set() {
+    fn headed_drops_headless() {
         let options = Options {
-            chrome: PathBuf::from("chrome"),
             headed: true,
             ..Options::default()
         };
         let args = arguments(&options, Path::new("/tmp/profile"));
         assert!(!args.iter().any(|arg| arg == "--headless"));
-        assert!(args.iter().any(|arg| arg.starts_with("--stophium-seed=")));
     }
 }
