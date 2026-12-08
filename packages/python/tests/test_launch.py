@@ -11,7 +11,7 @@ from stophium import launch, launch_args, launch_async
 from stophium._options import parse
 
 os.environ.setdefault(
-    "STOPHIUM_BIN", str(Path(__file__).resolve().parents[2] / "target" / "debug" / "stophium")
+    "STOPHIUM_BIN", str(Path(__file__).resolve().parents[3] / "target" / "debug" / "stophium")
 )
 
 

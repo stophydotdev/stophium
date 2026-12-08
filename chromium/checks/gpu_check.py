@@ -14,9 +14,9 @@ import tempfile
 import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-with open(os.path.join(HERE, "test-record.json")) as f:
+with open(os.path.join(HERE, "gpu_test_record.json")) as f:
     TEST_RECORD = json.load(f)
-with open(os.path.join(HERE, "probe.js")) as f:
+with open(os.path.join(HERE, "gpu_probe.js")) as f:
     PROBE_JS = f.read()
 
 ENUMS1 = [3379, 3386, 3408, 33901, 33902, 34024, 34076, 34921, 34930, 35660,

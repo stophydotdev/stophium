@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://stophy.dev">
-    <img src="assets/icon.svg" width="80" height="80" alt="stophium logo">
+    <img src=".github/icon.svg" width="80" height="80" alt="stophium logo">
   </a>
 </p>
 
@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/stophydotdev/stophium/discussions"><strong>Discussions</strong></a> ·
   <a href="https://github.com/stophydotdev/stophium/issues/new?template=detection_report.yml">Report a detection</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href=".github/CONTRIBUTING.md">Contributing</a> ·
   <a href="https://stophy.dev">Stophy</a>
 </p>
 
@@ -61,11 +61,11 @@ Other stealth browsers keep their patches closed and charge for every concurrent
 There is one maintainer, so small, focused changes are the ones that get merged.
 
 - The most useful thing you can send is a [detection report](https://github.com/stophydotdev/stophium/issues/new?template=detection_report.yml): a page that catches stophium, and whether stock Chrome passes there.
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. `cargo xtask ci` runs every check CI runs.
+- Read [CONTRIBUTING.md](.github/CONTRIBUTING.md) before you open a pull request. `cargo xtask ci` runs every check CI runs.
 - Put ideas and questions in [Discussions](https://github.com/stophydotdev/stophium/discussions).
 
 ## License
 
-The source code is licensed under the [MIT License](LICENSE). The license doesn't cover the stophium and Stophy names or logo: fork freely, under your own name. See [TRADEMARK.md](TRADEMARK.md).
+The source code is licensed under the [MIT License](LICENSE). The license doesn't cover the stophium and Stophy names or logo: fork freely, under your own name. See [TRADEMARK.md](.github/TRADEMARK.md).
 
 Use stophium to collect public data, test, research and automate your own accounts, within each site's terms and the law where you run it.

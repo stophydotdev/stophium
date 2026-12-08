@@ -11,7 +11,7 @@ export PATH="$work/depot_tools:$PATH" DEPOT_TOOLS_UPDATE=0
 
 apply_patch() {
   if git -C "$work/src" apply --summary "$here/patches/$1" | grep -q '^ create mode'; then
-    echo "$1 adds a file: new files belong in stophium/, where apply can remove them" >&2
+    echo "$1 adds a file: new files belong in src/, where apply can remove them" >&2
     return 1
   fi
   git -C "$work/src" apply --whitespace=nowarn "$here/patches/$1" || { echo "patch failed: $1" >&2; return 1; }
@@ -23,7 +23,7 @@ apply_series() {
   [ -e "$work/src/v8/.git" ] || { echo "$work/src/v8 is not its own git checkout" >&2; return 1; }
   git -C "$work/src/v8" checkout -q -f HEAD || return 1
   rm -rf "$work/src/stophium"
-  if [ -d "$here/stophium" ] && [ -n "$(ls -A "$here/stophium")" ]; then cp -r "$here/stophium" "$work/src/stophium"; fi
+  if [ -d "$here/src" ] && [ -n "$(ls -A "$here/src")" ]; then cp -r "$here/src" "$work/src/stophium"; fi
   local patch
   while read -r patch; do
     [ -z "$patch" ] || apply_patch "$patch" || return 1

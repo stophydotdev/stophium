@@ -1,6 +1,6 @@
 # Trademarks
 
-The code is open under the [MIT License](LICENSE). The names and marks are not.
+The code is open under the [MIT License](../LICENSE). The names and marks are not.
 
 "stophium" and "Stophy", and the Stophy logo, are trademarks of Stophy. The MIT License covers the code only and grants no rights to them.
 

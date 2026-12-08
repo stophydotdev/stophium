@@ -62,3 +62,19 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+[workspace.metadata.typos.files]
+extend-exclude = ["Cargo.lock"]
+
+[workspace.metadata.typos.default]
+extend-ignore-re = ["(?m)^index [0-9a-f]+\\.\\.[0-9a-f]+"]
+
+[workspace.metadata.typos.default.extend-words]
+cros = "cros"
+heros = "heros"
+lod = "lod"
+platfrom = "platfrom"
+widht = "widht"
+
+[workspace.metadata.typos.default.extend-identifiers]
+CHECKs = "CHECKs"

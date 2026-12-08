@@ -10,7 +10,7 @@ pub(crate) struct Identity {
     /// The stophium Chromium binary itself, not a launcher script that forks it.
     #[arg(long, env = "STOPHIUM_CHROME")]
     pub(crate) chrome: PathBuf,
-    /// A persona record captured with personas/capture.html.
+    /// A persona record captured with chromium/personas/capture.html.
     #[arg(long)]
     pub(crate) persona: Option<PathBuf>,
     /// Seed for canvas, audio and WebGL readback noise. Random when left out.
