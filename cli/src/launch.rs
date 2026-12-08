@@ -4,12 +4,12 @@ use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
 use crate::identity::{Identity, random_seed};
 
@@ -75,6 +75,74 @@ fn signal_group(group: Pid, signal: Signal) {
 /// Starts Chromium and returns once its DevTools endpoint is listening, or with an error once
 /// `stop` is set.
 pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, String> {
+    let started = start(options, Output::Inherit, stop)?;
+    Ok(Browser {
+        child: started.child,
+        profile: started.profile,
+        owns_profile: started.owns_profile,
+        ws_url: started.ws_url,
+    })
+}
+
+/// A browser that keeps running after this process exits, for a named session.
+#[derive(Debug)]
+pub(crate) struct Detached {
+    pub(crate) pid: i32,
+    pub(crate) profile: PathBuf,
+    pub(crate) owns_profile: bool,
+    pub(crate) ws_url: String,
+}
+
+/// Starts Chromium in its own process group with no terminal output, so it outlives the
+/// command that started it. [`stop_group`] ends it.
+pub(crate) fn launch_detached(options: &Options) -> Result<Detached, String> {
+    let started = start(options, Output::Quiet, &AtomicBool::new(false))?;
+    let pid = i32::try_from(started.child.id()).map_err(|error| format!("pid: {error}"))?;
+    Ok(Detached {
+        pid,
+        profile: started.profile,
+        owns_profile: started.owns_profile,
+        ws_url: started.ws_url,
+    })
+}
+
+/// Stops a browser that [`launch_detached`] started, possibly in another process: asks its
+/// group to shut down, then forces it after the grace period.
+pub(crate) fn stop_group(pid: i32) {
+    let Some(group) = Pid::from_raw(pid) else {
+        return;
+    };
+    signal_group(group, Signal::TERM);
+    let started = Instant::now();
+    while alive(group) && started.elapsed() < SHUTDOWN_GRACE {
+        thread::sleep(READY_POLL);
+    }
+    signal_group(group, Signal::KILL);
+}
+
+/// A process that exited but was not yet reaped by its parent counts as gone.
+fn alive(pid: Pid) -> bool {
+    test_kill_process(pid).is_ok()
+        && !fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            stat.rsplit_once(')')
+                .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'))
+        })
+}
+
+#[derive(Clone, Copy)]
+enum Output {
+    Inherit,
+    Quiet,
+}
+
+struct Started {
+    child: Child,
+    profile: PathBuf,
+    owns_profile: bool,
+    ws_url: String,
+}
+
+fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started, String> {
     let (profile, owns_profile) = match &options.user_data_dir {
         Some(dir) => (dir.clone(), false),
         None => (
@@ -85,12 +153,18 @@ pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, St
     let ready_file = profile.join("DevToolsActivePort");
     fs::remove_file(&ready_file).ok();
     let chrome = &options.identity.chrome;
-    let spawned = Command::new(chrome)
+    let mut command = Command::new(chrome);
+    command
         .args(arguments(options, &profile))
         .envs(options.identity.env())
-        .process_group(0)
-        .spawn();
-    let child = match spawned {
+        .process_group(0);
+    if matches!(output, Output::Quiet) {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    }
+    let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
             if owns_profile {
@@ -99,14 +173,23 @@ pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, St
             return Err(format!("{}: {error}", chrome.display()));
         }
     };
-    let mut browser = Browser {
-        child,
-        profile,
-        owns_profile,
-        ws_url: String::new(),
-    };
-    browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file, stop)?;
-    Ok(browser)
+    match wait_for_endpoint(&mut child, &ready_file, stop) {
+        Ok(ws_url) => Ok(Started {
+            child,
+            profile,
+            owns_profile,
+            ws_url,
+        }),
+        Err(error) => {
+            drop(Browser {
+                child,
+                profile,
+                owns_profile,
+                ws_url: String::new(),
+            });
+            Err(error)
+        }
+    }
 }
 
 fn arguments(options: &Options, profile: &Path) -> Vec<String> {
@@ -168,7 +251,7 @@ fn endpoint_from(text: &str) -> Option<String> {
 
 /// Chromium's helper processes can still write to the profile for a moment after the
 /// browser process exits, so removal retries until the folder is gone.
-fn remove_profile(profile: &Path) {
+pub(crate) fn remove_profile(profile: &Path) {
     let started = Instant::now();
     while profile.exists() && started.elapsed() < Duration::from_secs(5) {
         if fs::remove_dir_all(profile).is_err() {

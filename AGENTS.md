@@ -15,7 +15,7 @@ Every lint is `deny`; nothing warns. When a lint is wrong for one item, write `#
 Each top-level folder is lowercase, one word, and exists only once it holds code.
 
 - `chromium/` the browser: `patches/`, our C++ in `src/`, `personas/`, `checks/` and `build.sh`. Its README covers building and writing a patch.
-- `cli/` the `stophium` binary: fetch, launch, serve, detect.
+- `cli/` the `stophium` binary: fetch, launch, serve, detect, and named sessions that agents drive one command at a time.
 - `packages/` one wrapper per language. `node/` and `python/` run `stophium args`, then Playwright's own `chromium.launch()`.
 - `xtask/` the repository gates.
 - `.github/` CI, templates and the contributing, security and trademark policies.

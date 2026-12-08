@@ -1,0 +1,141 @@
+//! Tabs: listing them, picking one by a short id, and attaching to it.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::cdp::Connection;
+use crate::failure::{Code, Failure, Result};
+
+/// How many characters of a tab's id the CLI prints. Any unique prefix selects the tab.
+const SHORT_ID: usize = 8;
+
+/// A tab as Chromium lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Tab {
+    #[serde(rename = "targetId")]
+    pub(crate) id: String,
+    pub(crate) url: String,
+    pub(crate) title: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+impl Tab {
+    pub(crate) fn short_id(&self) -> &str {
+        self.id.get(..SHORT_ID).unwrap_or(&self.id)
+    }
+
+    pub(crate) fn json(&self) -> Value {
+        json!({"tab": self.short_id(), "url": self.url, "title": self.title})
+    }
+}
+
+/// Every open tab, in Chromium's order.
+pub(crate) fn list(connection: &mut Connection) -> Result<Vec<Tab>> {
+    let reply = connection.call("Target.getTargets", json!({}), None)?;
+    let targets: Vec<Tab> =
+        serde_json::from_value(reply.get("targetInfos").cloned().unwrap_or(Value::Null))
+            .map_err(|error| Failure::new(Code::Protocol, format!("Target.getTargets: {error}")))?;
+    Ok(targets
+        .into_iter()
+        .filter(|tab| tab.kind == "page")
+        .collect())
+}
+
+/// The tab named by `wanted`, a prefix of its id; else the last tab used; else the first.
+pub(crate) fn pick(tabs: &[Tab], wanted: Option<&str>, last: Option<&str>) -> Result<Tab> {
+    if let Some(prefix) = wanted {
+        let prefix = prefix.to_ascii_uppercase();
+        let mut matches = tabs.iter().filter(|tab| tab.id.starts_with(&prefix));
+        return match (matches.next(), matches.next()) {
+            (Some(tab), None) if !prefix.is_empty() => Ok(tab.clone()),
+            (Some(_), _) => Err(Failure::new(
+                Code::NoTab,
+                format!("`{prefix}` matches more than one tab: give more of its id"),
+            )),
+            (None, _) => Err(Failure::new(Code::NoTab, format!("no tab `{prefix}`"))),
+        };
+    }
+    last.and_then(|id| tabs.iter().find(|tab| tab.id == id))
+        .or_else(|| tabs.first())
+        .cloned()
+        .ok_or_else(|| Failure::new(Code::NoTab, "the browser has no open tab"))
+}
+
+/// A DevTools session on one tab, with page events turned on.
+pub(crate) struct Attached {
+    pub(crate) session: String,
+    pub(crate) frame: String,
+}
+
+pub(crate) fn attach(connection: &mut Connection, tab: &Tab) -> Result<Attached> {
+    let attached = connection.call(
+        "Target.attachToTarget",
+        json!({"targetId": tab.id, "flatten": true}),
+        None,
+    )?;
+    let session = field(&attached, "/sessionId", "Target.attachToTarget")?;
+    connection.call("Page.enable", json!({}), Some(&session))?;
+    connection.call(
+        "Page.setLifecycleEventsEnabled",
+        json!({"enabled": true}),
+        Some(&session),
+    )?;
+    let tree = connection.call("Page.getFrameTree", json!({}), Some(&session))?;
+    let frame = field(&tree, "/frameTree/frame/id", "Page.getFrameTree")?;
+    Ok(Attached { session, frame })
+}
+
+pub(crate) fn create(connection: &mut Connection, url: &str) -> Result<Tab> {
+    let created = connection.call("Target.createTarget", json!({"url": url}), None)?;
+    let id = field(&created, "/targetId", "Target.createTarget")?;
+    list(connection)?
+        .into_iter()
+        .find(|tab| tab.id == id)
+        .ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the new tab closed at once"))
+}
+
+pub(crate) fn close(connection: &mut Connection, tab: &Tab) -> Result<()> {
+    connection.call("Target.closeTarget", json!({"targetId": tab.id}), None)?;
+    Ok(())
+}
+
+pub(crate) fn focus(connection: &mut Connection, tab: &Tab) -> Result<()> {
+    connection.call("Target.activateTarget", json!({"targetId": tab.id}), None)?;
+    Ok(())
+}
+
+pub(crate) fn field(reply: &Value, pointer: &str, method: &str) -> Result<String> {
+    reply
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| Failure::new(Code::Protocol, format!("{method} returned no {pointer}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Tab, pick};
+    use crate::failure::Code;
+
+    fn tab(id: &str) -> Tab {
+        Tab {
+            id: id.to_owned(),
+            url: "about:blank".to_owned(),
+            title: String::new(),
+            kind: "page".to_owned(),
+        }
+    }
+
+    #[test]
+    fn tabs_are_picked_by_prefix_then_last_used_then_first() {
+        let tabs = [tab("AB12CD34EF"), tab("AB99"), tab("C0FFEE")];
+        assert_eq!(pick(&tabs, Some("c0f"), None).unwrap().id, "C0FFEE");
+        assert_eq!(pick(&tabs, None, Some("AB99")).unwrap().id, "AB99");
+        assert_eq!(pick(&tabs, None, Some("GONE")).unwrap().id, "AB12CD34EF");
+        assert_eq!(pick(&tabs, Some("AB"), None).unwrap_err().code, Code::NoTab);
+        assert_eq!(pick(&tabs, Some("FF"), None).unwrap_err().code, Code::NoTab);
+        assert_eq!(pick(&[], None, None).unwrap_err().code, Code::NoTab);
+        assert_eq!(tabs[0].short_id(), "AB12CD34");
+    }
+}
