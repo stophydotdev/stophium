@@ -25,6 +25,8 @@ export interface LaunchArgs {
   executablePath: string;
   args: string[];
   env: Record<string, string>;
+  /** Playwright default switches that change what a page can observe. */
+  ignoreDefaultArgs: string[];
 }
 
 /** An identity plus Playwright's own launch options, such as `headless` or `proxy`. The binary comes from `chrome`. */
@@ -51,6 +53,10 @@ export async function launch(options: LaunchOptions = {}): Promise<Browser> {
     executablePath: stophium.executablePath,
     args: [...stophium.args, ...(playwright.args ?? [])],
     env: { ...process.env, ...playwright.env, ...stophium.env },
+    ignoreDefaultArgs:
+      playwright.ignoreDefaultArgs === true
+        ? true
+        : [...stophium.ignoreDefaultArgs, ...(playwright.ignoreDefaultArgs || [])],
   });
 }
 
@@ -67,11 +73,19 @@ function parseLaunchArgs(stdout: string): LaunchArgs {
     "env" in parsed &&
     typeof parsed.env === "object" &&
     parsed.env !== null &&
-    !Array.isArray(parsed.env)
+    !Array.isArray(parsed.env) &&
+    "ignoreDefaultArgs" in parsed &&
+    Array.isArray(parsed.ignoreDefaultArgs) &&
+    parsed.ignoreDefaultArgs.every((arg): arg is string => typeof arg === "string")
   ) {
     const entries = Object.entries(parsed.env);
     if (entries.every((entry): entry is [string, string] => typeof entry[1] === "string")) {
-      return { executablePath: parsed.executablePath, args: parsed.args, env: Object.fromEntries(entries) };
+      return {
+        executablePath: parsed.executablePath,
+        args: parsed.args,
+        env: Object.fromEntries(entries),
+        ignoreDefaultArgs: parsed.ignoreDefaultArgs,
+      };
     }
   }
   throw new Error(`stophium args printed unexpected output: ${stdout.slice(0, 200)}`);
