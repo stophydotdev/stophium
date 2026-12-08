@@ -1,0 +1,21 @@
+source_set("network") {
+  sources = [
+    "webrtc.cc",
+    "webrtc.h",
+  ]
+  public_deps = [
+    "//base",
+    "//third_party/webrtc_overrides:webrtc_component",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "webrtc_unittest.cc" ]
+  deps = [
+    ":network",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gtest",
+  ]
+}

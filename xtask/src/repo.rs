@@ -16,6 +16,7 @@ const SKIPPED: &[&str] = &["Cargo.lock"];
 /// Split each one once a build can verify the change, then delete its line: a line for a file
 /// that is back under the limit, or gone, fails the check.
 const SIZE_EXCEPTIONS: &[&str] = &[
+    "chromium/stophium/gpu/check.py",
     "chromium/stophium/input/input_check.py",
     "chromium/stophium/persona/parse.cc",
     "chromium/stophium/persona/persona_unittest.cc",

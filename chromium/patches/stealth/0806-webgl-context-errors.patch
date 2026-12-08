@@ -1,0 +1,28 @@
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+index 44f3c905..9d6e2076 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -703,7 +703,22 @@ static void FormatWebGLStatusString(const StringView& gl_info,
+ }
+ 
+ static String ExtractWebGLContextCreationError(
+-    const Platform::WebGLContextInfo& info) {
++    const Platform::WebGLContextInfo& context_info) {
++  Platform::WebGLContextInfo info = context_info;
++  // A persona's GPU replaces this machine's; use its PCI IDs and driver
++  // version when recorded, or fall back to unknown.
++  const stophium::persona::Persona& persona = stophium::persona::Current();
++  if (persona.webgl_unmasked_renderer) {
++    info.vendor_id = persona.webgl_vendor_id.value_or(0);
++    info.device_id = persona.webgl_device_id.value_or(0);
++    info.vendor_info =
++        String::FromUtf8(persona.webgl_unmasked_vendor.value_or(""));
++    info.renderer_info = String::FromUtf8(*persona.webgl_unmasked_renderer);
++    info.driver_version =
++        persona.webgl_driver_version
++            ? WebString(String::FromUtf8(*persona.webgl_driver_version))
++            : WebString();
++  }
+   StringBuilder builder;
+   builder.Append("Could not create a WebGL context");
+   FormatWebGLStatusString(

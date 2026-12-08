@@ -1,0 +1,60 @@
+diff --git a/third_party/blink/renderer/modules/webgl/BUILD.gn b/third_party/blink/renderer/modules/webgl/BUILD.gn
+index 14a9b9ae..25f20bd2 100644
+--- a/third_party/blink/renderer/modules/webgl/BUILD.gn
++++ b/third_party/blink/renderer/modules/webgl/BUILD.gn
+@@ -199,6 +199,7 @@ blink_modules_sources("webgl") {
+     "//gpu/command_buffer/client:gles2_implementation",
+     "//gpu/command_buffer/client:gles2_interface",
+     "//stophium:persona",
++    "//stophium/noise",
+     "//third_party/blink/renderer/modules/webcodecs",
+     "//third_party/blink/renderer/modules/xr",
+     "//ui/gl",
+diff --git a/third_party/blink/renderer/modules/webgl/DEPS b/third_party/blink/renderer/modules/webgl/DEPS
+index f3a4fdf5..b545474e 100644
+--- a/third_party/blink/renderer/modules/webgl/DEPS
++++ b/third_party/blink/renderer/modules/webgl/DEPS
+@@ -26,6 +26,7 @@ include_rules = [
+     "+media/gfx/mappable_shared_image_video_frame_pool.h",
+     "+partition_alloc/partition_alloc_constants.h",
+     "+skia/ext",
++    "+stophium/noise",
+     "+stophium/persona",
+     "+third_party/angle/include",
+     "+third_party/blink/renderer/modules/webcodecs",
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+index 9d6e2076..2286c3f6 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -64,6 +64,7 @@
+ #include "media/base/video_frame.h"
+ #include "media/gfx/paint_canvas_video_renderer.h"
+ #include "media/gfx/video_frame_shared_image_cache.h"
++#include "stophium/noise/noise.h"
+ #include "stophium/persona/persona.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/common/thread_safe_browser_interface_broker_proxy.h"
+@@ -5489,6 +5490,23 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+     }
+     ContextGL()->ReadPixels(x, y, width, height, format, type, data);
+   }
++
++  if (format == GL_RGBA && type == GL_UNSIGNED_BYTE && width > 0 &&
++      height > 0 && stophium::noise::Enabled()) {
++    // Only the pixels ReadPixels wrote: `width` per row, with rows placed by
++    // the pack parameters.
++    const WebGLImageConversion::PixelStoreParams pack =
++        GetPackPixelStoreParams();
++    const size_t row_bytes = 4u * width;
++    size_t stride = 4u * (pack.row_length > 0 ? pack.row_length : width);
++    stride += (pack.alignment - stride % pack.alignment) % pack.alignment;
++    const size_t offset = offset_in_bytes.ValueOrDie();
++    base::span<uint8_t> rows = pixels->ByteSpanMaybeShared().subspan(
++        offset + pack.skip_rows * stride + 4u * pack.skip_pixels);
++    for (GLsizei row = 0; row < height; ++row) {
++      stophium::noise::PerturbPixels(rows.subspan(row * stride, row_bytes));
++    }
++  }
+ }
+ 
+ void WebGLRenderingContextBase::RenderbufferStorageImpl(

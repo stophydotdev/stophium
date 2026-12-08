@@ -1,0 +1,220 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index f72741b0..73620e54 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1444,6 +1444,7 @@ source_set("core") {
+     "//services/device/public/cpp/geolocation",
+     "//services/device/public/cpp/geolocation:buildflags",
+     "//services/metrics",
++    "//stophium/network",
+     "//stophium/noise",
+     "//stophium:persona",
+     "//stophium:persona_browser",
+diff --git a/chrome/browser/DEPS b/chrome/browser/DEPS
+index 9fe16b6c..e19a633c 100644
+--- a/chrome/browser/DEPS
++++ b/chrome/browser/DEPS
+@@ -502,6 +502,7 @@ include_rules = [
+   "+services/viz/privileged",
+   "+skia/ext",
+   "+skia/rusty_jpeg_feature.h",
++  "+stophium/network",
+   "+stophium/noise",
+   "+stophium/persona",
+   "+third_party/boringssl/src/include",
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 241da36d..7fbf7858 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -444,6 +444,7 @@
+ #include "services/network/public/mojom/url_loader_factory.mojom.h"
+ #include "services/network/public/mojom/web_transport.mojom.h"
+ #include "services/network/public/mojom/websocket.mojom.h"
++#include "stophium/network/webrtc.h"
+ #include "stophium/noise/noise.h"
+ #include "stophium/persona/persona.h"
+ #include "stophium/persona/voices.h"
+@@ -3195,6 +3196,7 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+ #endif
+ 
+     static const char* const kStophiumSwitches[] = {
++        stophium::network::kWebRtcIpSwitch,
+         stophium::noise::kSwitch,
+         stophium::persona::kRecordSwitch,
+     };
+diff --git a/third_party/blink/renderer/modules/peerconnection/BUILD.gn b/third_party/blink/renderer/modules/peerconnection/BUILD.gn
+index 261d8764..d3c874cb 100644
+--- a/third_party/blink/renderer/modules/peerconnection/BUILD.gn
++++ b/third_party/blink/renderer/modules/peerconnection/BUILD.gn
+@@ -187,6 +187,7 @@ blink_modules_sources("peerconnection") {
+     "//media/webrtc",
+     "//services/metrics/public/cpp:ukm_builders",
+     "//services/network/public/cpp:connection_allowlist",
++    "//stophium/network",
+     "//third_party/abseil-cpp:absl",
+     "//third_party/blink/public/mojom:web_feature_mojo_bindings",
+     "//third_party/blink/renderer/modules/crypto",
+diff --git a/third_party/blink/renderer/modules/peerconnection/DEPS b/third_party/blink/renderer/modules/peerconnection/DEPS
+index 5a8821b2..f4298486 100644
+--- a/third_party/blink/renderer/modules/peerconnection/DEPS
++++ b/third_party/blink/renderer/modules/peerconnection/DEPS
+@@ -40,6 +40,7 @@ include_rules = [
+     "+services/network/public/cpp/features.h",
+     "+services/network/public/cpp/ip_address_space_util.h",
+     "+services/metrics/public/cpp/ukm_builders.h",
++    "+stophium/network",
+ ]
+ 
+ specific_include_rules = {
+diff --git a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
+index ba3d20ad..a35246e0 100644
+--- a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
++++ b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
+@@ -50,6 +50,7 @@
+ #include "services/network/public/cpp/features.h"
+ #include "services/network/public/cpp/ip_address_space_util.h"
+ #include "services/network/public/mojom/ip_address_space.mojom-shared.h"
++#include "stophium/network/webrtc.h"
+ #include "third_party/abseil-cpp/absl/functional/any_invocable.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
+@@ -801,7 +802,8 @@ void PeerConnectionDependencyFactory::CreatePeerConnectionFactory() {
+   std::unique_ptr<MdnsResponderAdapter> mdns_responder;
+ #if BUILDFLAG(ENABLE_MDNS)
+   if (base::FeatureList::IsEnabled(
+-          blink::features::kWebRtcHideLocalIpsWithMdns)) {
++          blink::features::kWebRtcHideLocalIpsWithMdns) &&
++      !stophium::network::WebRtcIp()) {
+     // Note that MdnsResponderAdapter is created on the main thread to have
+     // access to the connector to the service manager.
+     mdns_responder =
+@@ -1126,7 +1128,14 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
+   }
+ 
+   std::unique_ptr<webrtc::NetworkManager> network_manager;
+-  if (port_config.enable_multiple_routes) {
++  std::optional<webrtc::IPAddress> stophium_ip = stophium::network::WebRtcIp();
++  if (stophium_ip) {
++    // The virtual network's UDP never leaves this process, so the IP
++    // handling policy has nothing to keep off the wire.
++    port_config.enable_nonproxied_udp = true;
++    network_manager = stophium::network::CreateNetworkManager(
++        *stophium_ip, network_manager_->AsWeakPtrForSignalingThread());
++  } else if (port_config.enable_multiple_routes) {
+     network_manager = std::make_unique<FilteringNetworkManager>(
+         network_manager_.get(), media_permission, allow_mdns_obfuscation);
+   } else {
+@@ -1139,6 +1148,11 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
+       std::make_unique<LocalNetworkAccessPermissionFactory>(this));
+   if (IsValidPortRange(min_port, max_port))
+     port_allocator->SetPortRange(min_port, max_port);
++  if (stophium_ip) {
++    // A TURN allocation cannot travel over sockets that send nothing.
++    port_allocator->set_flags(port_allocator->flags() |
++                              webrtc::PORTALLOCATOR_DISABLE_UDP_RELAY);
++  }
+ 
+   return port_allocator;
+ }
+@@ -1199,8 +1213,11 @@ void PeerConnectionDependencyFactory::CreateIpcNetworkManagerOnNetworkThread(
+   DCHECK(GetChromeNetworkThread().task_runner()->BelongsToCurrentThread());
+   DCHECK(GetNetworkThread());
+ 
++  // The network service's responder would announce names on the real network.
+   network_manager_ = std::make_unique<blink::IpcNetworkManager>(
+-      p2p_socket_dispatcher_.Get(), std::move(mdns_responder));
++      p2p_socket_dispatcher_.Get(),
++      stophium::network::WebRtcIp() ? stophium::network::CreateMdnsResponder()
++                                  : std::move(mdns_responder));
+ 
+   event->Signal();
+ }
+diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
+index ec13ed07..88b2d2dd 100644
+--- a/third_party/blink/renderer/platform/BUILD.gn
++++ b/third_party/blink/renderer/platform/BUILD.gn
+@@ -1901,6 +1901,7 @@ component("platform") {
+     "//services/viz/public/cpp/gpu",
+     "//skia",
+     "//skia:skcms",
++    "//stophium/network",
+     "//third_party/abseil-cpp:absl",
+     "//third_party/blink/public:image_resources",
+     "//third_party/blink/public/common",
+diff --git a/third_party/blink/renderer/platform/p2p/DEPS b/third_party/blink/renderer/platform/p2p/DEPS
+index 2a3589b6..8f59e82e 100644
+--- a/third_party/blink/renderer/platform/p2p/DEPS
++++ b/third_party/blink/renderer/platform/p2p/DEPS
+@@ -10,4 +10,5 @@ include_rules = [
+     "+net/base/port_util.h",
+     "+net/traffic_annotation/network_traffic_annotation.h",
+     "+net/traffic_annotation/network_traffic_annotation_test_helper.h",
++    "+stophium/network",
+ ]
+diff --git a/third_party/blink/renderer/platform/p2p/host_address_request.cc b/third_party/blink/renderer/platform/p2p/host_address_request.cc
+index 201e071e..66f7e9fe 100644
+--- a/third_party/blink/renderer/platform/p2p/host_address_request.cc
++++ b/third_party/blink/renderer/platform/p2p/host_address_request.cc
+@@ -9,8 +9,10 @@
+ 
+ #include "base/feature_list.h"
+ #include "base/location.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "components/webrtc/net_address_utils.h"
+ #include "net/base/address_family.h"
++#include "stophium/network/webrtc.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/renderer/platform/p2p/socket_dispatcher.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
+@@ -35,6 +37,19 @@ void P2PAsyncAddressResolver::Start(const webrtc::SocketAddress& host_name,
+ 
+   state_ = kStateSent;
+   done_callback_ = std::move(done_callback);
++  // Resolving a .local name sends multicast UDP, which a virtual WebRTC
++  // network never sends, and nothing answers its unannounced names anyway.
++  String host(host_name.hostname());
++  if (stophium::network::WebRtcIp() &&
++      (host.EndsWithIgnoringAsciiCase(".local") ||
++       host.EndsWithIgnoringAsciiCase(".local."))) {
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, blink::BindOnce(&P2PAsyncAddressResolver::OnResponse,
++                                   scoped_refptr<P2PAsyncAddressResolver>(this),
++                                   Vector<net::IPAddress>()));
++    dispatcher_ = nullptr;
++    return;
++  }
+   bool enable_mdns = base::FeatureList::IsEnabled(
+       blink::features::kWebRtcHideLocalIpsWithMdns);
+   auto callback = blink::BindOnce(&P2PAsyncAddressResolver::OnResponse,
+@@ -46,7 +61,7 @@ void P2PAsyncAddressResolver::Start(const webrtc::SocketAddress& host_name,
+   }
+ 
+   dispatcher_->GetP2PSocketManager()->GetHostAddress(
+-      String(host_name.hostname()), family, enable_mdns, std::move(callback));
++      host, family, enable_mdns, std::move(callback));
+   dispatcher_ = nullptr;
+ }
+ 
+diff --git a/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc b/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
+index ec7c526f..11b6fab7 100644
+--- a/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
++++ b/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
+@@ -24,6 +24,7 @@
+ #include "components/webrtc/net_address_utils.h"
+ #include "net/base/ip_address.h"
+ #include "net/base/port_util.h"
++#include "stophium/network/webrtc.h"
+ #include "third_party/blink/public/platform/modules/webrtc/webrtc_logging.h"
+ #include "third_party/blink/renderer/platform/heap/cross_thread_persistent.h"
+ #include "third_party/blink/renderer/platform/p2p/host_address_request.h"
+@@ -807,6 +808,10 @@ IpcPacketSocketFactory::CreateUdpSocket(
+     const webrtc::SocketAddress& local_address,
+     uint16_t min_port,
+     uint16_t max_port) {
++  if (std::optional<webrtc::IPAddress> ip = stophium::network::WebRtcIp()) {
++    return stophium::network::CreateUdpSocket(*ip, local_address, min_port,
++                                            max_port);
++  }
+   auto socket_dispatcher = socket_dispatcher_.Lock();
+   DCHECK(socket_dispatcher);
+   auto socket_client =

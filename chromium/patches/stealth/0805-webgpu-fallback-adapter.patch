@@ -1,0 +1,15 @@
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
+index 948df61a..bbcf28ed 100644
+--- a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
++++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
+@@ -140,7 +140,9 @@ GPUAdapter::GPUAdapter(
+ }
+ 
+ GPUAdapterInfo* GPUAdapter::CreateAdapterInfoForAdapter() {
+-  bool is_fallback_adapter = adapter_type_ == wgpu::AdapterType::CPU;
++  // A persona's adapter is the real GPU it was captured on.
++  bool is_fallback_adapter = adapter_type_ == wgpu::AdapterType::CPU &&
++                             !stophium::persona::Current().webgpu_vendor;
+ 
+   GPUAdapterInfo* info;
+   if (RuntimeEnabledFeatures::WebGPUDeveloperFeaturesEnabled()) {
