@@ -20,6 +20,7 @@ apply_patch() {
 
 apply_series() {
   git -C "$work/src" checkout -q -f HEAD
+  git -C "$work/src/v8" checkout -q -f HEAD
   rm -rf "$work/src/stophium"
   if [ -d "$here/stophium" ] && [ -n "$(ls -A "$here/stophium")" ]; then cp -r "$here/stophium" "$work/src/stophium"; fi
   local patch

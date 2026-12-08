@@ -1,0 +1,105 @@
+diff --git a/v8/src/inspector/value-mirror.cc b/v8/src/inspector/value-mirror.cc
+index e4df20d9..95b42b09 100644
+--- a/v8/src/inspector/value-mirror.cc
++++ b/v8/src/inspector/value-mirror.cc
+@@ -10,6 +10,8 @@
+ 
+ #include "include/v8-container.h"
+ #include "include/v8-date.h"
++#include "include/v8-debug.h"
++#include "include/v8-exception.h"
+ #include "include/v8-function.h"
+ #include "include/v8-microtask-queue.h"
+ #include "include/v8-primitive-object.h"
+@@ -337,7 +339,13 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+   if (!object->GetOwnPropertyDescriptor(context, name).ToLocal(&descriptor)) {
+     return v8::MaybeLocal<v8::Value>();
+   }
+-  if (!descriptor->IsObject()) return object->Get(context, name);
++  if (!descriptor->IsObject()) {
++    v8::Local<v8::Value> prototype = object->GetPrototype();
++    if (!prototype->IsObject() || prototype->IsProxy()) {
++      return v8::MaybeLocal<v8::Value>();
++    }
++    return getErrorProperty(context, prototype.As<v8::Object>(), name);
++  }
+ 
+   v8::Local<v8::Object> descriptorObject = descriptor.As<v8::Object>();
+   v8::Maybe<bool> hasGet =
+@@ -365,6 +373,41 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+   return object->Get(context, name);
+ }
+ 
++// Formats the frames V8 captured when the error was created. Reading the
++// "stack" property instead would run the page's Error.prepareStackTrace, which
++// tells the page that a protocol client is listening.
++std::optional<String16> stackFromCapturedFrames(v8::Isolate* isolate,
++                                                v8::Local<v8::Object> error) {
++  v8::Local<v8::StackTrace> trace = v8::Exception::GetStackTrace(error);
++  if (trace.IsEmpty() || trace->GetFrameCount() == 0) return std::nullopt;
++  String16Builder builder;
++  for (int i = 0; i < trace->GetFrameCount(); ++i) {
++    v8::Local<v8::StackFrame> frame = trace->GetFrame(isolate, i);
++    v8::Local<v8::String> function = frame->GetFunctionName();
++    v8::Local<v8::String> script = frame->GetScriptNameOrSourceURL();
++    String16Builder location;
++    if (script.IsEmpty() || script->Length() == 0) {
++      location.append("<anonymous>");
++    } else {
++      location.append(toProtocolString(isolate, script));
++    }
++    location.append(':');
++    location.appendNumber(frame->GetLineNumber());
++    location.append(':');
++    location.appendNumber(frame->GetColumn());
++    builder.append("\n    at ");
++    if (function.IsEmpty() || function->Length() == 0) {
++      builder.append(location.toString());
++    } else {
++      builder.append(toProtocolString(isolate, function));
++      builder.append(" (");
++      builder.append(location.toString());
++      builder.append(')');
++    }
++  }
++  return builder.toString();
++}
++
+ // Build a description from an exception using the following pattern:
+ //   * The first line is "<name || constructor name>: <message property>". We
+ //     use the constructor name if the "name" property is "Error". Most custom
+@@ -391,21 +434,7 @@ String16 descriptionForError(v8::Local<v8::Context> context,
+     if (tryCatch.HasTerminated()) return String16();
+   }
+ 
+-  std::optional<String16> stack;
+-  {
+-    v8::Local<v8::Value> stackValue;
+-    if (getErrorProperty(context, object, toV8String(isolate, "stack"))
+-            .ToLocal(&stackValue) &&
+-        stackValue->IsString()) {
+-      String16 stackString =
+-          toProtocolString(isolate, stackValue.As<v8::String>());
+-      size_t pos = stackString.find("\n    at ");
+-      if (pos != String16::kNotFound) {
+-        stack = stackString.substring(pos);
+-      }
+-    }
+-    if (tryCatch.HasTerminated()) return String16();
+-  }
++  std::optional<String16> stack = stackFromCapturedFrames(isolate, object);
+ 
+   std::optional<String16> message;
+   {
+@@ -1777,8 +1806,9 @@ bool ValueMirror::getProperties(v8::Local<v8::Context> context,
+             setterMirror = ValueMirror::create(context, descriptor.set);
+           }
+           isAccessorProperty = getterMirror || setterMirror;
+-          if (name != "__proto__" && !getterFunction.IsEmpty() &&
+-              isBuiltinGetter(getterFunction) &&
++          if (name != "__proto__" &&
++              !(name == "stack" && object->IsNativeError()) &&
++              !getterFunction.IsEmpty() && isBuiltinGetter(getterFunction) &&
+               !doesAttributeHaveObservableSideEffectOnGet(context, object,
+                                                           v8Name)) {
+             v8::TryCatch tryCatchFunction(isolate);

@@ -1,0 +1,15 @@
+diff --git a/v8/src/inspector/v8-debugger.cc b/v8/src/inspector/v8-debugger.cc
+index 8eef4256..c58a05d2 100644
+--- a/v8/src/inspector/v8-debugger.cc
++++ b/v8/src/inspector/v8-debugger.cc
+@@ -1154,6 +1154,10 @@ void V8Debugger::setMaxCallStackSizeToCapture(V8RuntimeAgentImpl* agent,
+         m_maxCallStackSizeToCapture = pair.second;
+       }
+     }
++    // Capture no deeper than Error.stackTraceLimit does by default, so that
++    // throwing costs the same at any call depth as it does with no client
++    // attached: deeper capture makes that cost a timing signal pages can read.
++    m_maxCallStackSizeToCapture = std::min(m_maxCallStackSizeToCapture, 10);
+     m_isolate->SetCaptureStackTraceForUncaughtExceptions(
+         m_maxCallStackSizeToCapture > 0, m_maxCallStackSizeToCapture);
+   }

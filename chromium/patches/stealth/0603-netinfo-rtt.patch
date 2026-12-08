@@ -1,0 +1,29 @@
+diff --git a/third_party/blink/renderer/platform/network/network_state_notifier.cc b/third_party/blink/renderer/platform/network/network_state_notifier.cc
+index ad1c85e337..d173bf3436 100644
+--- a/third_party/blink/renderer/platform/network/network_state_notifier.cc
++++ b/third_party/blink/renderer/platform/network/network_state_notifier.cc
+@@ -395,9 +395,12 @@ double NetworkStateNotifier::GetRandomMultiplier(const String& host) const {
+ uint32_t NetworkStateNotifier::RoundRtt(
+     const String& host,
+     const std::optional<base::TimeDelta>& rtt) const {
++  // Real connections almost never report 0: report a typical home RTT when
++  // there is no estimate, and never less than one granularity step.
++  constexpr auto kUnknownRtt = base::Milliseconds(100);
++  constexpr auto kMinRtt = base::Milliseconds(50);
+   if (!rtt.has_value()) {
+-    // RTT is unavailable. So, return the fastest value.
+-    return 0;
++    return static_cast<uint32_t>(kUnknownRtt.InMilliseconds());
+   }
+ 
+   // Limit the maximum reported value and the granularity to reduce
+@@ -409,7 +412,8 @@ uint32_t NetworkStateNotifier::RoundRtt(
+       std::min(rtt.value() * GetRandomMultiplier(host), kMaxRtt);
+   DCHECK_GE(modified_rtt, base::TimeDelta());
+   return static_cast<uint32_t>(
+-      modified_rtt.RoundToMultiple(kGranularity).InMilliseconds());
++      std::max(modified_rtt.RoundToMultiple(kGranularity), kMinRtt)
++          .InMilliseconds());
+ }
+ 
+ double NetworkStateNotifier::RoundMbps(
