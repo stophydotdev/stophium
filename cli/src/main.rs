@@ -34,9 +34,6 @@ struct Serve {
     /// Show a window instead of running headless.
     #[arg(long)]
     headed: bool,
-    /// DevTools port. 0 picks a free one.
-    #[arg(long, default_value_t = 0)]
-    port: u16,
     /// A persona record captured with personas/capture.html.
     #[arg(long)]
     persona: Option<PathBuf>,
@@ -65,7 +62,6 @@ impl Serve {
         launch::Options {
             chrome: self.chrome,
             headed: self.headed,
-            port: self.port,
             persona: self.persona,
             seed: self.seed,
             proxy: self.proxy,
@@ -90,11 +86,14 @@ fn main() -> ExitCode {
 
 fn serve_browser(options: &launch::Options) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
-    for signal in signal_hook::consts::TERM_SIGNALS {
+    for signal in signal_hook::consts::TERM_SIGNALS
+        .iter()
+        .chain([&signal_hook::consts::SIGHUP])
+    {
         signal_hook::flag::register(*signal, Arc::clone(&stop))
             .map_err(|error| format!("signal handler: {error}"))?;
     }
-    let mut browser = launch::launch(options)?;
+    let mut browser = launch::launch(options, &stop)?;
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{}", browser.ws_url)
         .and_then(|()| stdout.flush())

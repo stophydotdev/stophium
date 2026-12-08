@@ -7,6 +7,7 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,6 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub(crate) struct Options {
     pub(crate) chrome: PathBuf,
     pub(crate) headed: bool,
-    pub(crate) port: u16,
     pub(crate) persona: Option<PathBuf>,
     pub(crate) seed: Option<u64>,
     pub(crate) proxy: Option<String>,
@@ -77,8 +77,9 @@ fn signal_group(group: Pid, signal: Signal) {
     kill_process_group(group, signal).ok();
 }
 
-/// Starts Chromium and returns once its DevTools endpoint is listening.
-pub(crate) fn launch(options: &Options) -> Result<Browser, String> {
+/// Starts Chromium and returns once its DevTools endpoint is listening, or with an error once
+/// `stop` is set.
+pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, String> {
     let (profile, owns_profile) = match &options.user_data_dir {
         Some(dir) => (dir.clone(), false),
         None => (
@@ -93,22 +94,28 @@ pub(crate) fn launch(options: &Options) -> Result<Browser, String> {
     if let Some(timezone) = &options.timezone {
         command.env("TZ", timezone);
     }
-    let child = command
-        .spawn()
-        .map_err(|error| format!("{}: {error}", options.chrome.display()))?;
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            if owns_profile {
+                remove_profile(&profile);
+            }
+            return Err(format!("{}: {error}", options.chrome.display()));
+        }
+    };
     let mut browser = Browser {
         child,
         profile,
         owns_profile,
         ws_url: String::new(),
     };
-    browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file)?;
+    browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file, stop)?;
     Ok(browser)
 }
 
 fn arguments(options: &Options, profile: &Path) -> Vec<String> {
     let mut args = vec![
-        format!("--remote-debugging-port={}", options.port),
+        "--remote-debugging-port=0".to_owned(),
         format!("--user-data-dir={}", profile.display()),
         "--no-first-run".to_owned(),
         "--no-default-browser-check".to_owned(),
@@ -134,7 +141,13 @@ fn arguments(options: &Options, profile: &Path) -> Vec<String> {
     args
 }
 
-fn wait_for_endpoint(child: &mut Child, ready_file: &Path) -> Result<String, String> {
+/// Chromium writes `DevToolsActivePort` only when it picks the port itself, so the port is
+/// always 0.
+fn wait_for_endpoint(
+    child: &mut Child,
+    ready_file: &Path,
+    stop: &AtomicBool,
+) -> Result<String, String> {
     let started = Instant::now();
     loop {
         if let Ok(text) = fs::read_to_string(ready_file)
@@ -144,6 +157,9 @@ fn wait_for_endpoint(child: &mut Child, ready_file: &Path) -> Result<String, Str
         }
         if let Ok(Some(status)) = child.try_wait() {
             return Err(format!("chromium exited before it was ready: {status}"));
+        }
+        if stop.load(Ordering::SeqCst) {
+            return Err("stopped before chromium was ready".to_owned());
         }
         if started.elapsed() > READY_TIMEOUT {
             return Err(format!(
