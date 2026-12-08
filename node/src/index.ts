@@ -27,8 +27,8 @@ export interface LaunchArgs {
   env: Record<string, string>;
 }
 
-/** An identity plus any of Playwright's own launch options, such as `headless` or `proxy`. */
-export type LaunchOptions = Identity & PlaywrightLaunchOptions;
+/** An identity plus Playwright's own launch options, such as `headless` or `proxy`. The binary comes from `chrome`. */
+export type LaunchOptions = Identity & Omit<PlaywrightLaunchOptions, "executablePath">;
 
 /** Asks the `stophium` CLI for the binary, switches and environment of an identity. */
 export async function launchArgs(identity: Identity = {}): Promise<LaunchArgs> {
@@ -66,12 +66,13 @@ function parseLaunchArgs(stdout: string): LaunchArgs {
     parsed.args.every((arg): arg is string => typeof arg === "string") &&
     "env" in parsed &&
     typeof parsed.env === "object" &&
-    parsed.env !== null
+    parsed.env !== null &&
+    !Array.isArray(parsed.env)
   ) {
-    const env = Object.fromEntries(
-      Object.entries(parsed.env).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-    );
-    return { executablePath: parsed.executablePath, args: parsed.args, env };
+    const entries = Object.entries(parsed.env);
+    if (entries.every((entry): entry is [string, string] => typeof entry[1] === "string")) {
+      return { executablePath: parsed.executablePath, args: parsed.args, env: Object.fromEntries(entries) };
+    }
   }
   throw new Error(`stophium args printed unexpected output: ${stdout.slice(0, 200)}`);
 }
