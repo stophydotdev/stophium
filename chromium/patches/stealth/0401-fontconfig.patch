@@ -1,0 +1,64 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index 139eb2db..0729e0ba 100644
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -321,6 +321,7 @@ if (!is_android && !is_mac) {
+         "//chrome/installer/util:with_no_strings",
+         "//content/public/app",
+         "//stophium:persona",
++        "//stophium/fonts:config",
+       ]
+ 
+       public_deps = [
+diff --git a/chrome/app/BUILD.gn b/chrome/app/BUILD.gn
+index a14799dd..3dbd4ded 100644
+--- a/chrome/app/BUILD.gn
++++ b/chrome/app/BUILD.gn
+@@ -187,6 +187,7 @@ static_library("test_support") {
+     "//printing/buildflags",
+     "//services/tracing/public/cpp",
+     "//stophium:persona",
++    "//stophium/fonts:config",
+     "//ui/base",
+     "//v8:v8_headers",
+   ]
+diff --git a/chrome/app/DEPS b/chrome/app/DEPS
+index 1975f26d..c3b68aad 100644
+--- a/chrome/app/DEPS
++++ b/chrome/app/DEPS
+@@ -35,6 +35,7 @@ include_rules = [
+   "+components/webui/about",
+   "+services/screen_ai/buildflags",
+   "+services/tracing/public/cpp/stack_sampling/tracing_sampler_profiler.h",
++  "+stophium/fonts",
+   "+stophium/persona",
+   "+components/upload_list",
+   "+components/version_info",
+diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
+index 3d510505..b1513d03 100644
+--- a/chrome/app/chrome_main_delegate.cc
++++ b/chrome/app/chrome_main_delegate.cc
+@@ -87,6 +87,7 @@
+ #include "pdf/buildflags.h"
+ #include "printing/buildflags/buildflags.h"
+ #include "services/tracing/public/cpp/stack_sampling/tracing_sampler_profiler.h"
++#include "stophium/fonts/config.h"
+ #include "stophium/persona/persona.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "ui/base/l10n/l10n_util.h"
+@@ -1264,6 +1265,15 @@ std::optional<int> ChromeMainDelegate::BasicStartupComplete() {
+       LOG(ERROR) << persona.error();
+       return CHROME_RESULT_CODE_UNSUPPORTED_PARAM;
+     }
++    // Before anything loads a font, and before threads that could race its
++    // setenv.
++    if (base::expected<void, std::string> fonts =
++            stophium::fonts::InitializeBrowserProcess(
++                *base::CommandLine::ForCurrentProcess());
++        !fonts.has_value()) {
++      LOG(ERROR) << fonts.error();
++      return CHROME_RESULT_CODE_UNSUPPORTED_PARAM;
++    }
+   }
+ #elif BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   const bool is_browser = false;

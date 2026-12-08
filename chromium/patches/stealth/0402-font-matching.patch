@@ -1,0 +1,104 @@
+diff --git a/components/services/font/BUILD.gn b/components/services/font/BUILD.gn
+index 91cf0272..fe19ef0f 100644
+--- a/components/services/font/BUILD.gn
++++ b/components/services/font/BUILD.gn
+@@ -19,6 +19,7 @@ source_set("lib") {
+     "//mojo/public/cpp/bindings",
+     "//mojo/public/cpp/system",
+     "//pdf:buildflags",
++    "//stophium/fonts",
+     "//third_party/fontconfig",
+     "//ui/gfx",
+   ]
+diff --git a/components/services/font/DEPS b/components/services/font/DEPS
+index 32ccacca..a2a89f31 100644
+--- a/components/services/font/DEPS
++++ b/components/services/font/DEPS
+@@ -2,6 +2,7 @@ include_rules = [
+   "+mojo/public",
+   "+pdf/buildflags.h",
+   "+skia",
++  "+stophium/fonts",
+   "+third_party/blink/public/platform/web_font_description.h",
+   "+third_party/pdfium/public/fpdf_sysfontinfo.h",
+   "+third_party/skia/include",
+diff --git a/components/services/font/font_service_app.cc b/components/services/font/font_service_app.cc
+index 230acc64..0dee4b4d 100644
+--- a/components/services/font/font_service_app.cc
++++ b/components/services/font/font_service_app.cc
+@@ -23,6 +23,7 @@
+ #include "mojo/public/cpp/system/platform_handle.h"
+ #include "pdf/buildflags.h"
+ #include "skia/ext/skia_utils_base.h"
++#include "stophium/fonts/fonts.h"
+ #include "ui/gfx/font_fallback_linux.h"
+ #include "ui/gfx/font_render_params.h"
+ 
+@@ -124,9 +125,13 @@ void FontServiceApp::MatchFamilyName(const std::string& family_name,
+     return;
+   }
+ 
++  // Skia accepts fontconfig's stand-ins for a family (Arial when asked for
++  // "Liberation Sans") and answers the generic names, which would show
++  // families a persona lacks.
+   const bool r =
+       fc->matchFamilyName(family_name.data(), font_style, &result_identity,
+-                          &result_family, &result_style);
++                          &result_family, &result_style) &&
++      stophium::fonts::IsVisibleMatch(family_name, result_family.c_str());
+ 
+   mojom::FontIdentityPtr identity = nullptr;
+   mojom::TypefaceStylePtr style(mojom::TypefaceStyle::New());
+diff --git a/components/services/font_data/BUILD.gn b/components/services/font_data/BUILD.gn
+index 824ec2ad..e087d60a 100644
+--- a/components/services/font_data/BUILD.gn
++++ b/components/services/font_data/BUILD.gn
+@@ -25,6 +25,7 @@ source_set("lib") {
+     "//components/services/font_data/public/mojom",
+     "//mojo/public/cpp/bindings",
+     "//mojo/public/cpp/system",
++    "//stophium/fonts",
+     "//ui/gfx",
+   ]
+ 
+diff --git a/components/services/font_data/DEPS b/components/services/font_data/DEPS
+index 3817ddb5..9107ed06 100644
+--- a/components/services/font_data/DEPS
++++ b/components/services/font_data/DEPS
+@@ -1,6 +1,7 @@
+ include_rules = [
+   "+mojo/public",
+   "+skia",
++  "+stophium/fonts",
+   "+third_party/skia/include",
+   "+ui/gfx",
+ ]
+diff --git a/components/services/font_data/font_data_service_impl.cc b/components/services/font_data/font_data_service_impl.cc
+index d60443b0..50416ea0 100644
+--- a/components/services/font_data/font_data_service_impl.cc
++++ b/components/services/font_data/font_data_service_impl.cc
+@@ -24,6 +24,7 @@
+ #include "base/task/thread_pool.h"
+ #include "base/trace_event/trace_event.h"
+ #include "skia/ext/font_utils.h"
++#include "stophium/fonts/fonts.h"
+ #include "third_party/skia/include/core/SkFontStyle.h"
+ #include "third_party/skia/include/core/SkStream.h"
+ #include "third_party/skia/include/core/SkString.h"
+@@ -309,6 +310,16 @@ FontDataServiceImpl::MatchResult FontDataServiceImpl::MatchFamily(
+ 
+   MatchResult result;
+   result.typeface = font_manager_->matchFamilyStyle(family_name.c_str(), style);
++  // Skia accepts fontconfig's stand-ins for a family (Arial when asked for
++  // "Liberation Sans") and answers the generic names, which would show
++  // families a persona lacks.
++  if (result.typeface) {
++    SkString matched;
++    result.typeface->getFamilyName(&matched);
++    if (!stophium::fonts::IsVisibleMatch(family_name, matched.c_str())) {
++      result.typeface = nullptr;
++    }
++  }
+   // SkFontMgr::matchFamilyStyle() returns the closest style of the family, so
+   // a null result means the family itself is unknown, whatever the style.
+   if (!result.typeface && cache_unmatched) {

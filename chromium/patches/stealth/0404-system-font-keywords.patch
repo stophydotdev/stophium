@@ -1,0 +1,81 @@
+diff --git a/third_party/blink/renderer/core/BUILD.gn b/third_party/blink/renderer/core/BUILD.gn
+index 44ee3118..c9d8cc46 100644
+--- a/third_party/blink/renderer/core/BUILD.gn
++++ b/third_party/blink/renderer/core/BUILD.gn
+@@ -428,6 +428,7 @@ component("core") {
+     "//services/service_manager/public/cpp",
+     "//skia",
+     "//skia:skcms",
++    "//stophium/fonts",
+     "//stophium/noise",
+     "//stophium:persona",
+     "//storage/common",
+diff --git a/third_party/blink/renderer/core/DEPS b/third_party/blink/renderer/core/DEPS
+index 602c07f1..46cfa5ed 100644
+--- a/third_party/blink/renderer/core/DEPS
++++ b/third_party/blink/renderer/core/DEPS
+@@ -103,6 +103,7 @@ include_rules = [
+     "+services/network/public/cpp/web_sandbox_flags.h",
+     "+services/service_manager/public",
+     "+skia/public/mojom",
++    "+stophium/fonts",
+     "+stophium/persona",
+     "+third_party/blink/public/common",
+     "+third_party/blink/public/mojom",
+diff --git a/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc b/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
+index 383ae4ec..cb04c753 100644
+--- a/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
++++ b/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
+@@ -25,6 +25,7 @@
+ 
+ #include "third_party/blink/renderer/core/layout/layout_theme_font_provider.h"
+ 
++#include "stophium/fonts/fonts.h"
+ #include "third_party/blink/renderer/core/css_value_keywords.h"
+ #include "third_party/blink/renderer/platform/fonts/font_cache.h"
+ #include "third_party/blink/renderer/platform/fonts/font_description.h"
+@@ -33,15 +34,44 @@
+ 
+ namespace blink {
+ 
++namespace {
++
++// The persona's OS defaults when they give `system_font_id` a font of its own,
++// as Windows does for these three (layout_theme_font_provider_win.cc).
++const stophium::fonts::OsDefaults* OsSystemFont(CSSValueID system_font_id) {
++  const stophium::fonts::OsDefaults* os = stophium::fonts::GetOsDefaults();
++  if (!os || os->menu.empty()) {
++    return nullptr;
++  }
++  switch (system_font_id) {
++    case CSSValueID::kSmallCaption:
++    case CSSValueID::kMenu:
++    case CSSValueID::kStatusBar:
++      return os;
++    default:
++      return nullptr;
++  }
++}
++
++}  // namespace
++
+ // static
+ const AtomicString& LayoutThemeFontProvider::SystemFontFamily(
+     CSSValueID system_font_id) {
++  if (const stophium::fonts::OsDefaults* os = OsSystemFont(system_font_id)) {
++    DEFINE_THREAD_SAFE_STATIC_LOCAL(const AtomicString, family,
++                                    (AtomicString::FromUtf8(os->menu)));
++    return family;
++  }
+   return DefaultGUIFont();
+ }
+ 
+ // static
+ float LayoutThemeFontProvider::SystemFontSize(CSSValueID system_font_id,
+                                               const Document* document) {
++  if (const stophium::fonts::OsDefaults* os = OsSystemFont(system_font_id)) {
++    return os->menu_size;
++  }
+   switch (system_font_id) {
+     case CSSValueID::kWebkitMiniControl:
+     case CSSValueID::kWebkitSmallControl:

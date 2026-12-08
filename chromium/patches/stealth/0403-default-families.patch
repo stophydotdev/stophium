@@ -1,0 +1,55 @@
+diff --git a/chrome/browser/ui/DEPS b/chrome/browser/ui/DEPS
+index ebe2c9e4..fc4f4b9c 100644
+--- a/chrome/browser/ui/DEPS
++++ b/chrome/browser/ui/DEPS
+@@ -37,6 +37,7 @@ include_rules = [
+   "+services/webnn/public/mojom/features.mojom.h",
+   "+services/webnn/webnn_switches.h",
+   "+services/preferences/tracked",
++  "+stophium/fonts",
+ ]
+ 
+ specific_include_rules = {
+diff --git a/chrome/browser/ui/prefs/BUILD.gn b/chrome/browser/ui/prefs/BUILD.gn
+index f9fea3b6..74d7e5f4 100644
+--- a/chrome/browser/ui/prefs/BUILD.gn
++++ b/chrome/browser/ui/prefs/BUILD.gn
+@@ -53,6 +53,7 @@ source_set("impl") {
+     "//components/proxy_config",
+     "//components/strings:components_locale_settings",
+     "//components/universal_optout",
++    "//stophium/fonts",
+   ]
+ 
+   if (is_chromeos) {
+diff --git a/chrome/browser/ui/prefs/prefs_tab_helper.cc b/chrome/browser/ui/prefs/prefs_tab_helper.cc
+index 2b807aed..267d93ca 100644
+--- a/chrome/browser/ui/prefs/prefs_tab_helper.cc
++++ b/chrome/browser/ui/prefs/prefs_tab_helper.cc
+@@ -8,6 +8,7 @@
+ #include <stdint.h>
+ 
+ #include <array>
++#include <optional>
+ #include <set>
+ #include <string>
+ #include <string_view>
+@@ -42,6 +43,7 @@
+ #include "content/public/browser/web_contents.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "media/media_buildflags.h"
++#include "stophium/fonts/fonts.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
+ #include "third_party/blink/public/common/web_preferences/web_preferences.h"
+@@ -473,6 +475,10 @@ void PrefsTabHelper::RegisterProfilePrefs(
+           << "This platform doesn't support default font lists. "
+           << pref.pref_name << "=" << value;
+ #endif  // PREFS_FONT_LIST
++      if (std::optional<std::string_view> family =
++              stophium::fonts::DefaultFamily(pref.pref_name)) {
++        value = *family;
++      }
+       registry->RegisterStringPref(pref.pref_name, value);
+       fonts_with_defaults.insert(pref.pref_name);
+     }
