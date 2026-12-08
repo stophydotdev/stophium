@@ -35,7 +35,7 @@ def launch_args(
     """
     command = _command(chrome, persona, seed, timezone, webrtc_ip)
     result = subprocess.run(  # noqa: S603 the configured stophium CLI, an argument list, no shell
-        command, check=False, capture_output=True, text=True
+        command, check=False, capture_output=True, encoding="utf-8"
     )
     return _parse_result(result.returncode, result.stdout, result.stderr)
 
