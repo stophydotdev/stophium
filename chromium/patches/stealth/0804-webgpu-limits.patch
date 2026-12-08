@@ -1,0 +1,72 @@
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
+index 0ab3a94c..948df61a 100644
+--- a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
++++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
+@@ -133,6 +133,7 @@ GPUAdapter::GPUAdapter(
+ 
+   GPUSupportedLimits::ComboLimits limits;
+   GetHandle().GetLimits(limits.GetLinked());
++  GPUSupportedLimits::ApplyPersona(&limits);
+   limits_ = MakeGarbageCollected<GPUSupportedLimits>(limits);
+ 
+   info_ = CreateAdapterInfoForAdapter();
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.cc b/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.cc
+index 1804a0ca..266f172e 100644
+--- a/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.cc
++++ b/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.cc
+@@ -5,8 +5,11 @@
+ #include "third_party/blink/renderer/modules/webgpu/gpu_supported_limits.h"
+ 
+ #include <algorithm>
++#include <string_view>
+ 
+ #include "base/numerics/checked_math.h"
++#include "base/numerics/safe_conversions.h"
++#include "stophium/persona/persona.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_union_undefined_unsignedlonglongenforcerange.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_gpu_extent_3d_dict.h"
+ #include "third_party/blink/renderer/core/dom/dom_exception.h"
+@@ -125,6 +128,28 @@ bool GPUSupportedLimits::Populate(
+   return true;
+ }
+ 
++// static
++void GPUSupportedLimits::ApplyPersona(ComboLimits* limits) {
++  const auto& listed = stophium::persona::Current().webgpu_limits;
++  if (!listed) {
++    return;
++  }
++  // WebGPU's alignment limits, where lower is better, are the min* ones.
++  for (const auto& [limit_name, persona_value] : *listed) {
++#define X(name)                                                 \
++  if (limit_name == #name) {                                    \
++    using T = decltype(ComboLimits::name);                      \
++    const T value = base::saturated_cast<T>(persona_value);     \
++    limits->name = std::string_view(#name).starts_with("min")   \
++                       ? std::max(limits->name, value)          \
++                       : std::min(limits->name, value);         \
++    continue;                                                   \
++  }
++    SUPPORTED_LIMITS(X)
++#undef X
++  }
++}
++
+ #define X(name)                                                              \
+   decltype(GPUSupportedLimits::ComboLimits::name) GPUSupportedLimits::name() \
+       const {                                                                \
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.h b/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.h
+index 998c0b0e..4bfe3216 100644
+--- a/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.h
++++ b/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.h
+@@ -51,6 +51,10 @@ class GPUSupportedLimits final : public ScriptWrappable {
+           in,
+       ScriptPromiseResolverBase*);
+ 
++  // Applies the persona's adapter limits, never better than `limits`: a
++  // persona can hide what the adapter supports but not claim what it lacks.
++  static void ApplyPersona(ComboLimits* limits);
++
+   GPUSupportedLimits(const GPUSupportedLimits&) = delete;
+   GPUSupportedLimits& operator=(const GPUSupportedLimits&) = delete;
+ 

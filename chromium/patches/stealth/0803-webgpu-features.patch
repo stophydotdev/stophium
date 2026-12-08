@@ -1,0 +1,28 @@
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_supported_features.cc b/third_party/blink/renderer/modules/webgpu/gpu_supported_features.cc
+index 77262464..b952f261 100644
+--- a/third_party/blink/renderer/modules/webgpu/gpu_supported_features.cc
++++ b/third_party/blink/renderer/modules/webgpu/gpu_supported_features.cc
+@@ -4,6 +4,10 @@
+ 
+ #include "third_party/blink/renderer/modules/webgpu/gpu_supported_features.h"
+ 
++#include <algorithm>
++
++#include "stophium/persona/persona.h"
++
+ namespace blink {
+ 
+ std::optional<V8GPUFeatureName::Enum> GPUSupportedFeatures::ToV8FeatureNameEnum(
+@@ -91,6 +95,12 @@ GPUSupportedFeatures::GPUSupportedFeatures(
+ }
+ 
+ void GPUSupportedFeatures::AddFeatureName(const V8GPUFeatureName feature_name) {
++  // The persona's list can only hide features, here for adapters and devices
++  // alike; requestDevice() rejects any feature an adapter does not list.
++  if (const auto& listed = stophium::persona::Current().webgpu_features;
++      listed && !std::ranges::contains(*listed, feature_name.AsCStr())) {
++    return;
++  }
+   // features_ and features_bitset_ must be kept synched.
+   features_.insert(feature_name.AsString());
+   features_bitset_.set(static_cast<size_t>(feature_name.AsEnum()));

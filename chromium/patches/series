@@ -21,6 +21,15 @@ stealth/0505-web-share.patch
 stealth/0506-barcode-detector.patch
 stealth/0507-linux-form-styles.patch
 stealth/0508-media-devices.patch
+stealth/0601-webrtc-candidates.patch
+stealth/0602-proxy-dns-timing.patch
 stealth/0701-cdp-mouse.patch
 stealth/0702-cdp-keyboard.patch
 stealth/0703-cdp-wheel.patch
+stealth/0801-webgl-parameters.patch
+stealth/0802-webgl-extensions.patch
+stealth/0803-webgpu-features.patch
+stealth/0804-webgpu-limits.patch
+stealth/0805-webgpu-fallback-adapter.patch
+stealth/0806-webgl-context-errors.patch
+stealth/0807-webgl-readpixels-noise.patch

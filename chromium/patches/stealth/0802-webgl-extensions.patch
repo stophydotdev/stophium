@@ -1,0 +1,27 @@
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+index 4fdb96db..44f3c905 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -27,6 +27,7 @@
+ 
+ #include <inttypes.h>
+ 
++#include <algorithm>
+ #include <memory>
+ #include <utility>
+ 
+@@ -3934,6 +3935,14 @@ bool WebGLRenderingContextBase::ExtensionSupportedAndAllowed(
+     return false;
+   if (disabled_extensions_.Contains(String(tracker->ExtensionName())))
+     return false;
++  // The persona's list can only hide extensions: one the GL lacks would fail
++  // when a page used it, so it stays unsupported.
++  const stophium::persona::Persona& persona = stophium::persona::Current();
++  const auto& listed =
++      IsWebGL2() ? persona.webgl2_extensions : persona.webgl_extensions;
++  if (listed && !std::ranges::contains(*listed, tracker->ExtensionName())) {
++    return false;
++  }
+   return true;
+ }
+ 

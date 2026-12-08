@@ -1,0 +1,148 @@
+diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+index 9eb36fe2..88491181 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+@@ -5058,6 +5058,7 @@ ScriptValue WebGL2RenderingContextBase::GetInt64Parameter(
+   GLint64 value = 0;
+   if (!isContextLost())
+     ContextGL()->GetInteger64v(pname, &value);
++  ApplyPersonaParameter(pname, base::span_from_ref(value));
+   return WebGLAny(script_state, value);
+ }
+ 
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+index 6c71941f..4fdb96db 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -4383,15 +4383,21 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+           "invalid parameter name, WEBGL_blend_func_extended not enabled");
+       return ScriptValue::CreateNull(script_state->GetIsolate());
+     case GL_MAX_COLOR_ATTACHMENTS_EXT:  // EXT_draw_buffers BEGIN
+-      if (ExtensionEnabled(kWebGLDrawBuffersName) || IsWebGL2())
+-        return WebGLAny(script_state, MaxColorAttachments());
++      if (ExtensionEnabled(kWebGLDrawBuffersName) || IsWebGL2()) {
++        GLint value = MaxColorAttachments();
++        ApplyPersonaParameter(pname, base::span_from_ref(value));
++        return WebGLAny(script_state, value);
++      }
+       SynthesizeGLError(
+           GL_INVALID_ENUM, "getParameter",
+           "invalid parameter name, WEBGL_draw_buffers not enabled");
+       return ScriptValue::CreateNull(script_state->GetIsolate());
+     case GL_MAX_DRAW_BUFFERS_EXT:
+-      if (ExtensionEnabled(kWebGLDrawBuffersName) || IsWebGL2())
+-        return WebGLAny(script_state, MaxDrawBuffers());
++      if (ExtensionEnabled(kWebGLDrawBuffersName) || IsWebGL2()) {
++        GLint value = MaxDrawBuffers();
++        ApplyPersonaParameter(pname, base::span_from_ref(value));
++        return WebGLAny(script_state, value);
++      }
+       SynthesizeGLError(
+           GL_INVALID_ENUM, "getParameter",
+           "invalid parameter name, WEBGL_draw_buffers not enabled");
+@@ -8047,6 +8053,7 @@ ScriptValue WebGLRenderingContextBase::GetFloatParameter(
+   if (!isContextLost()) {
+     ContextGL()->GetFloatv(pname, &value);
+   }
++  ApplyPersonaParameter(pname, base::span_from_ref(value));
+   return WebGLAny(script_state, value);
+ }
+ 
+@@ -8069,6 +8076,7 @@ ScriptValue WebGLRenderingContextBase::GetIntParameter(
+         break;
+     }
+   }
++  ApplyPersonaParameter(pname, base::span_from_ref(value));
+   return WebGLAny(script_state, value);
+ }
+ 
+@@ -8078,6 +8086,7 @@ ScriptValue WebGLRenderingContextBase::GetInt64Parameter(
+   GLint64 value = 0;
+   if (!isContextLost())
+     ContextGL()->GetInteger64v(pname, &value);
++  ApplyPersonaParameter(pname, base::span_from_ref(value));
+   return WebGLAny(script_state, value);
+ }
+ 
+@@ -8087,7 +8096,9 @@ ScriptValue WebGLRenderingContextBase::GetUnsignedIntParameter(
+   GLint value = 0;
+   if (!isContextLost())
+     ContextGL()->GetIntegerv(pname, &value);
+-  return WebGLAny(script_state, static_cast<unsigned>(value));
++  unsigned unsigned_value = static_cast<unsigned>(value);
++  ApplyPersonaParameter(pname, base::span_from_ref(unsigned_value));
++  return WebGLAny(script_state, unsigned_value);
+ }
+ 
+ ScriptValue WebGLRenderingContextBase::GetWebGLFloatArrayParameter(
+@@ -8110,6 +8121,7 @@ ScriptValue WebGLRenderingContextBase::GetWebGLFloatArrayParameter(
+     default:
+       NOTIMPLEMENTED();
+   }
++  ApplyPersonaParameter(pname, base::span(value).first(length));
+   return WebGLAny(script_state,
+                   DOMFloat32Array::Create(base::span(value).first(length)));
+ }
+@@ -8132,10 +8144,26 @@ ScriptValue WebGLRenderingContextBase::GetWebGLIntArrayParameter(
+     default:
+       NOTIMPLEMENTED();
+   }
++  ApplyPersonaParameter(pname, base::span(value).first(length));
+   return WebGLAny(script_state,
+                   DOMInt32Array::Create(base::span(value).first(length)));
+ }
+ 
++base::span<const double> WebGLRenderingContextBase::PersonaParameter(
++    GLenum pname) const {
++  const stophium::persona::Persona& persona = stophium::persona::Current();
++  const auto& parameters =
++      IsWebGL2() ? persona.webgl2_parameters : persona.webgl_parameters;
++  if (parameters) {
++    for (const auto& [name, values] : *parameters) {
++      if (name == pname) {
++        return values;
++      }
++    }
++  }
++  return {};
++}
++
+ WebGLTexture* WebGLRenderingContextBase::ValidateTexture2DBinding(
+     const char* function_name,
+     GLenum target,
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
+index 016013bb..22706c84 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
+@@ -32,9 +32,11 @@
+ 
+ #include "base/byte_size.h"
+ #include "base/check_op.h"
++#include "base/containers/span.h"
+ #include "base/memory/raw_ptr_exclusion.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/numerics/checked_math.h"
++#include "base/numerics/safe_conversions.h"
+ #include "base/trace_event/memory_dump_provider.h"
+ #include "device/vr/public/mojom/vr_service.mojom-blink-forward.h"
+ #include "third_party/blink/public/platform/platform.h"
+@@ -1155,6 +1157,19 @@ class MODULES_EXPORT WebGLRenderingContextBase
+   ScriptValue GetWebGLFloatArrayParameter(ScriptState*, GLenum);
+   ScriptValue GetWebGLIntArrayParameter(ScriptState*, GLenum);
+ 
++  // The persona's numbers for `pname` in this WebGL version, or none.
++  base::span<const double> PersonaParameter(GLenum pname) const;
++  // Replaces what the GL reported for `pname` with the persona's numbers.
++  template <typename T, size_t N>
++  void ApplyPersonaParameter(GLenum pname, base::span<T, N> values) const {
++    base::span<const double> persona = PersonaParameter(pname);
++    if (persona.size() == values.size()) {
++      for (size_t i = 0; i < values.size(); ++i) {
++        values[i] = base::saturated_cast<T>(persona[i]);
++      }
++    }
++  }
++
+   // Clear the backbuffer if it was composited since the last operation.
+   // clearMask is set to the bitfield of any clear that would happen anyway at
+   // this time and the function returns |CombinedClear| if that clear is now

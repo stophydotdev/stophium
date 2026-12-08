@@ -1,0 +1,20 @@
+diff --git a/net/url_request/url_request.cc b/net/url_request/url_request.cc
+index 3ae12b5b..9301446e 100644
+--- a/net/url_request/url_request.cc
++++ b/net/url_request/url_request.cc
+@@ -129,6 +129,15 @@ void ConvertRealLoadTimesToBlockingTimes(LoadTimingInfo* load_timing_info) {
+       connect_timing->connect_end = block_on_connect;
+   }
+ 
++  // A proxy looks the host up itself, so a proxied connection has no DNS
++  // times, and pages read the gap that leaves before connectStart as a proxy.
++  // Report the zero-length lookup a direct connection with a cached host shows.
++  if (connect_timing->domain_lookup_start.is_null() &&
++      !connect_timing->connect_start.is_null()) {
++    connect_timing->domain_lookup_start = connect_timing->connect_start;
++    connect_timing->domain_lookup_end = connect_timing->connect_start;
++  }
++
+   if (!connect_timing->ssl_start.is_null()) {
+     DCHECK(!connect_timing->ssl_end.is_null());
+     if (connect_timing->ssl_start < block_on_connect)
