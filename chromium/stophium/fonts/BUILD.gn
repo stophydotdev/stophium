@@ -1,0 +1,43 @@
+# The persona's fonts: which families pages see, and the OS defaults. Depends
+# on //base only, so Blink and //chrome/browser can use it.
+source_set("fonts") {
+  sources = [
+    "fonts.cc",
+    "fonts.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [ "//stophium:persona" ]
+}
+
+# The fontconfig config the browser process writes before any font loads.
+source_set("config") {
+  sources = [
+    "config.cc",
+    "config.h",
+    "families.cc",
+    "families.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    ":fonts",
+    "//stophium:persona",
+    "//third_party/fontconfig",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "config_unittest.cc",
+    "fonts_unittest.cc",
+  ]
+  deps = [
+    ":config",
+    ":fonts",
+    "//base",
+    "//base/test:test_support",
+    "//stophium:persona",
+    "//testing/gtest",
+    "//third_party/fontconfig",
+  ]
+}

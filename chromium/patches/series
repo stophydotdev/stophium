@@ -33,3 +33,7 @@ stealth/0804-webgpu-limits.patch
 stealth/0805-webgpu-fallback-adapter.patch
 stealth/0806-webgl-context-errors.patch
 stealth/0807-webgl-readpixels-noise.patch
+stealth/0401-fontconfig.patch
+stealth/0402-font-matching.patch
+stealth/0403-default-families.patch
+stealth/0404-system-font-keywords.patch
