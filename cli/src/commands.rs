@@ -170,7 +170,8 @@ pub(crate) fn sessions(store: &Store) -> Result<Output> {
     })
 }
 
-fn running(context: &Context) -> Result<(Record, Connection)> {
+/// The session's running browser, or `no_session`.
+pub(crate) fn running(context: &Context) -> Result<(Record, Connection)> {
     context.store.running(&context.session)?.ok_or_else(|| {
         Failure::new(
             Code::NoSession,
@@ -179,7 +180,8 @@ fn running(context: &Context) -> Result<(Record, Connection)> {
     })
 }
 
-fn current(context: &Context) -> Result<(Record, Connection, Tab)> {
+/// The session's browser and the tab this command works on.
+pub(crate) fn current(context: &Context) -> Result<(Record, Connection, Tab)> {
     let (record, mut connection) = running(context)?;
     let tabs = tab::list(&mut connection)?;
     let chosen = tab::pick(&tabs, context.tab.as_deref(), record.tab.as_deref())?;
@@ -187,7 +189,7 @@ fn current(context: &Context) -> Result<(Record, Connection, Tab)> {
 }
 
 /// Saves `id` as the session's tab and describes it as it is now.
-fn remember(
+pub(crate) fn remember(
     context: &Context,
     record: &mut Record,
     connection: &mut Connection,
