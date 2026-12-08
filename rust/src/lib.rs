@@ -19,6 +19,8 @@ mod cdp;
 mod chromium;
 mod error;
 mod identity;
+#[cfg(feature = "agent")]
+pub mod llm;
 mod page;
 
 pub use browser::Browser;

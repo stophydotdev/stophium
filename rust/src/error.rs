@@ -20,6 +20,9 @@ pub enum Error {
     Page(String),
     /// What the browser was waiting for did not happen in time.
     Timeout(String),
+    /// A model provider could not be reached, refused the request, or sent an answer that
+    /// could not be read. The text never includes request headers or API keys.
+    Model(String),
 }
 
 /// The result of every fallible stophium call.
@@ -33,6 +36,7 @@ impl fmt::Display for Error {
             Self::Protocol { method, message } => write!(f, "{method}: {message}"),
             Self::Page(message) => write!(f, "page: {message}"),
             Self::Timeout(what) => write!(f, "timed out: {what}"),
+            Self::Model(message) => write!(f, "model: {message}"),
         }
     }
 }

@@ -27,6 +27,7 @@ const CI_STEPS: &[&[&str]] = &[
         "nextest",
         "run",
         "--workspace",
+        "--all-features",
         "--locked",
         "--no-tests=pass",
     ],
