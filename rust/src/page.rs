@@ -22,10 +22,10 @@ const CONTENT: &str = "(() => { const d = document.doctype; \
 /// sees the DOM but not the page's JavaScript variables. stophium never enables the
 /// `Runtime` domain, because pages detect it.
 pub struct Page<'b> {
-    browser: &'b Browser,
+    pub(crate) browser: &'b Browser,
     target: String,
-    session: String,
-    frame: String,
+    pub(crate) session: String,
+    pub(crate) frame: String,
     world: Cell<Option<i64>>,
 }
 
@@ -179,7 +179,7 @@ impl<'b> Page<'b> {
 
     /// The isolated world for script in the current document. Navigation destroys it, and
     /// `evaluate` makes a new one when Chromium reports the old one gone.
-    fn world(&self) -> Result<i64> {
+    pub(crate) fn world(&self) -> Result<i64> {
         if let Some(world) = self.world.get() {
             return Ok(world);
         }
@@ -197,7 +197,7 @@ impl<'b> Page<'b> {
         Ok(world)
     }
 
-    fn call(&self, method: &str, params: Value) -> Result<Value> {
+    pub(crate) fn call(&self, method: &str, params: Value) -> Result<Value> {
         self.browser.call(method, params, Some(&self.session))
     }
 }
