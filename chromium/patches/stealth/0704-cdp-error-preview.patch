@@ -1,5 +1,5 @@
 diff --git a/v8/src/inspector/value-mirror.cc b/v8/src/inspector/value-mirror.cc
-index e4df20d..8118330 100644
+index e4df20d..fc22d76 100644
 --- a/v8/src/inspector/value-mirror.cc
 +++ b/v8/src/inspector/value-mirror.cc
 @@ -10,6 +10,8 @@
@@ -29,9 +29,9 @@ index e4df20d..8118330 100644
 -  if (!descriptor->IsObject()) return object->Get(context, name);
 +  v8::Local<v8::Object> holder = object;
 +  for (int depth = 0; !descriptor->IsObject(); ++depth) {
++    if (depth == kMaxErrorPrototypeDepth) return v8::MaybeLocal<v8::Value>();
 +    v8::Local<v8::Value> prototype = holder->GetPrototype();
-+    if (depth == kMaxErrorPrototypeDepth || !prototype->IsObject() ||
-+        prototype->IsProxy()) {
++    if (!prototype->IsObject() || prototype->IsProxy()) {
 +      return v8::MaybeLocal<v8::Value>();
 +    }
 +    holder = prototype.As<v8::Object>();
@@ -42,10 +42,23 @@ index e4df20d..8118330 100644
  
    v8::Local<v8::Object> descriptorObject = descriptor.As<v8::Object>();
    v8::Maybe<bool> hasGet =
-@@ -365,6 +382,41 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
-   return object->Get(context, name);
- }
+@@ -346,7 +363,7 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+     return v8::MaybeLocal<v8::Value>();
+   }
+   if (!hasGet.FromJust()) {
+-    return object->Get(context, name);
++    return holder->Get(context, name);
+   }
+   if (v8::debug::SideEffectCheckScope::IsActive(isolate)) {
+     return v8::MaybeLocal<v8::Value>();
+@@ -362,7 +379,42 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+     return v8::MaybeLocal<v8::Value>();
+   }
  
+-  return object->Get(context, name);
++  return holder->Get(context, name);
++}
++
 +// Formats the frames V8 captured when the error was created. Reading the
 +// "stack" property instead would run the page's Error.prepareStackTrace, which
 +// tells the page that a protocol client is listening.
@@ -79,11 +92,9 @@ index e4df20d..8118330 100644
 +    }
 +  }
 +  return builder.toString();
-+}
-+
+ }
+ 
  // Build a description from an exception using the following pattern:
- //   * The first line is "<name || constructor name>: <message property>". We
- //     use the constructor name if the "name" property is "Error". Most custom
 @@ -391,21 +443,7 @@ String16 descriptionForError(v8::Local<v8::Context> context,
      if (tryCatch.HasTerminated()) return String16();
    }
