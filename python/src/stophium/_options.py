@@ -17,6 +17,7 @@ class LaunchArgs:
     executable_path: str
     args: list[str]
     env: dict[str, str]
+    ignore_default_args: list[str]
 
 
 class LaunchOptions(TypedDict, total=False):
@@ -44,8 +45,16 @@ def parse(stdout: str) -> LaunchArgs:
     executable_path = fields.get("executablePath") if fields else None
     args = _strings(fields.get("args")) if fields else None
     env = _string_map(fields.get("env")) if fields else None
-    if isinstance(executable_path, str) and args is not None and env is not None:
-        return LaunchArgs(executable_path=executable_path, args=args, env=env)
+    ignored = _strings(fields.get("ignoreDefaultArgs")) if fields else None
+    if (
+        isinstance(executable_path, str)
+        and args is not None
+        and env is not None
+        and ignored is not None
+    ):
+        return LaunchArgs(
+            executable_path=executable_path, args=args, env=env, ignore_default_args=ignored
+        )
     message = f"stophium args printed unexpected output: {stdout[:200]}"
     raise ValueError(message)
 
@@ -76,7 +85,11 @@ def _string_map(value: object) -> dict[str, str] | None:
 def merge(
     stophium: LaunchArgs, options: LaunchOptions, environ: dict[str, str]
 ) -> PlaywrightLaunch:
-    """Add stophium's binary, switches and environment to the caller's Playwright options."""
+    """Add stophium's binary, switches and environment to the caller's Playwright options.
+
+    Playwright's default switches that pages can observe are left out, on top of any the
+    caller already ignores.
+    """
     merged: PlaywrightLaunch = {**options}
     merged["executable_path"] = stophium.executable_path
     merged["args"] = [*stophium.args, *options.get("args", [])]
@@ -84,4 +97,8 @@ def merge(
     env.update(options.get("env", {}))
     env.update(stophium.env)
     merged["env"] = env
+    ignored = options.get("ignore_default_args", [])
+    merged["ignore_default_args"] = (
+        True if ignored is True else [*stophium.ignore_default_args, *(ignored or [])]
+    )
     return merged

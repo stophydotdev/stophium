@@ -1,6 +1,7 @@
 import asyncio
 import os
 from pathlib import Path
+from typing import cast
 
 import pytest
 from playwright.async_api import async_playwright
@@ -55,3 +56,20 @@ def test_launch_async_starts_the_browser_with_the_identity() -> None:
                 await browser.close()
 
     asyncio.run(check_timezone())
+
+
+POPUP_PAGE = "data:text/html,<p style=height:9in><script>opened=open('about:blank')!==null</script>"
+SEEN = "({scrollbar: innerWidth - document.documentElement.clientWidth, opened})"
+
+
+@pytest.mark.skipif("STOPHIUM_CHROME" not in os.environ, reason="needs a browser binary")
+def test_pages_see_scrollbars_and_a_working_popup_blocker() -> None:
+    with sync_playwright() as playwright:
+        browser = launch(playwright, headless=True)
+        try:
+            page = browser.new_page()
+            _ = page.goto(POPUP_PAGE)
+            seen = cast("object", page.evaluate(SEEN))
+            assert seen == {"scrollbar": 15, "opened": False}
+        finally:
+            browser.close()

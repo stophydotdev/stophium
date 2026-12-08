@@ -23,3 +23,20 @@ test("launch starts the browser through Playwright with the identity", { skip: c
     await browser.close();
   }
 });
+
+test("pages see scrollbars and a working popup blocker", { skip: chrome === undefined }, async () => {
+  const browser = await launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.goto(
+      "data:text/html,<div style='height:3000px'></div><script>window.opened = window.open('about:blank') !== null</script>",
+    );
+    const seen: unknown = await page.evaluate(() => ({
+      scrollbar: innerWidth - document.documentElement.clientWidth,
+      opened: Reflect.get(window, "opened"),
+    }));
+    assert.deepEqual(seen, { scrollbar: 15, opened: false });
+  } finally {
+    await browser.close();
+  }
+});
