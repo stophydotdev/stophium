@@ -33,6 +33,10 @@ const CI_STEPS: &[&[&str]] = &[
     &["cargo", "deny", "check"],
     &["cargo-machete", "."],
     &["typos"],
+    &["cargo", "build", "--locked", "--package", "stophium"],
+    &["npm", "ci", "--prefix", "node", "--silent"],
+    &["npm", "run", "--prefix", "node", "check"],
+    &["npm", "test", "--prefix", "node"],
 ];
 
 fn main() -> ExitCode {

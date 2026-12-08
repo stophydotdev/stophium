@@ -17,8 +17,9 @@ Each top-level folder is lowercase, one word, and exists only once it holds code
 - `chromium/` the patches, our C++ in `stophium/`, and `build.sh`. Its README covers building and writing a patch.
 - `personas/` the persona schema and the page that captures a record on a real device.
 - `cli/` the `stophium` binary: fetch, launch, serve, detect.
+- `node/` the `stophium` npm package: `launch()` runs `stophium args`, then Playwright's own `chromium.launch()`.
 - `xtask/` the repository gates.
-- Coming with their own PRs: `python/`, `node/`.
+- Coming with its own PR: `python/`.
 
 Files imported from Stophy's fork that are over the size limit are listed in `SIZE_EXCEPTIONS` in `xtask/src/repo.rs`. Split one only once a build verifies it, then delete its line.
 
