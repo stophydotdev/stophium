@@ -1,6 +1,6 @@
 {
   "id": "test-win11-rtx3060",
-  "capturedFrom": "hand-made for stophium/gpu/check.py",
+  "capturedFrom": "hand-made for chromium/checks/gpu_check.py",
   "webgl": {
     "unmaskedVendor": "Google Inc. (NVIDIA)",
     "unmaskedRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)",

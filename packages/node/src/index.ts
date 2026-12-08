@@ -10,7 +10,7 @@ const run = promisify(execFile);
 export interface Identity {
   /** The stophium Chromium binary. Defaults to `STOPHIUM_CHROME`. */
   chrome?: string;
-  /** A persona record captured with personas/capture.html. */
+  /** A persona record captured with chromium/personas/capture.html. */
   persona?: string;
   /** Seed for canvas, audio and WebGL readback noise. Random when left out. */
   seed?: number;

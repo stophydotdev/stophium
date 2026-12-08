@@ -9,8 +9,8 @@ const MAX_CHANGED_LINES: usize = 1_500;
 const SKIPPED: &[&str] = &[
     "Cargo.lock",
     "LICENSE",
-    "node/package-lock.json",
-    "python/uv.lock",
+    "packages/node/package-lock.json",
+    "packages/python/uv.lock",
 ];
 
 pub(crate) fn check() -> Result<(), Problems> {

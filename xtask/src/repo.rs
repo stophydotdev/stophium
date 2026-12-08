@@ -10,21 +10,25 @@ use crate::Problems;
 const MAX_TOKENS: usize = 3_000;
 const AGENTS_MAX_TOKENS: usize = 1_000;
 const BYTES_PER_TOKEN: usize = 4;
-const SKIPPED: &[&str] = &["Cargo.lock", "node/package-lock.json", "python/uv.lock"];
+const SKIPPED: &[&str] = &[
+    "Cargo.lock",
+    "packages/node/package-lock.json",
+    "packages/python/uv.lock",
+];
 
 /// Files imported from Stophy's Chromium fork that are over the size limit.
 /// Split each one once a build can verify the change, then delete its line: a line for a file
 /// that is back under the limit, or gone, fails the check.
 const SIZE_EXCEPTIONS: &[&str] = &[
-    "chromium/stophium/fonts/check.py",
-    "chromium/stophium/fonts/config.cc",
-    "chromium/stophium/fonts/families.cc",
-    "chromium/stophium/gpu/check.py",
-    "chromium/stophium/gpu/probe.js",
-    "chromium/stophium/input/input_check.py",
-    "chromium/stophium/persona/parse.cc",
-    "chromium/stophium/persona/persona_unittest.cc",
-    "personas/capture.js",
+    "chromium/checks/fonts_check.py",
+    "chromium/src/fonts/config.cc",
+    "chromium/src/fonts/families.cc",
+    "chromium/checks/gpu_check.py",
+    "chromium/checks/gpu_probe.js",
+    "chromium/checks/input_check.py",
+    "chromium/src/persona/parse.cc",
+    "chromium/src/persona/persona_unittest.cc",
+    "chromium/personas/capture.js",
 ];
 
 pub(crate) fn check() -> Result<(), Problems> {

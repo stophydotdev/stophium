@@ -27,7 +27,7 @@ pub(crate) fn check(files: &[String]) -> Problems {
     for patch in &on_disk {
         match fs::read_to_string(format!("{PATCHES}{patch}")) {
             Ok(text) if creates_file(&text) => problems.push(format!(
-                "{PATCHES}{patch} creates a file. New files belong in chromium/stophium/, which build.sh copies into the tree."
+                "{PATCHES}{patch} creates a file. New files belong in chromium/src/, which build.sh copies into the tree as //stophium."
             )),
             Ok(_) => {}
             Err(error) => problems.push(format!("{PATCHES}{patch}: {error}")),

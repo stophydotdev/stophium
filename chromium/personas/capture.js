@@ -311,7 +311,7 @@ document.getElementById("fallback").hidden = true;
       document.execCommand("copy");
       area.remove();
     }
-    copied.textContent = "Copied. Save it as personas/" + field.value + ".json";
+    copied.textContent = "Copied. Save it as chromium/personas/" + field.value + ".json";
   });
   show();
 })();

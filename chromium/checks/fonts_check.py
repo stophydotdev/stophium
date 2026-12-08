@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Font surface checks for box.sh --then, run from ~/w/src:
 
-  python3 stophium/fonts/check.py
+  python3 chromium/checks/fonts_check.py
 
 Loads a page in headless out/dev/chrome without a record, then with a Windows,
 a macOS and a Linux record, and probes about 150 Windows, macOS and Linux
@@ -73,7 +73,7 @@ FAMILIES = WINDOWS + MACOS + LINUX + ["Stophium Missing Font", ".fallback"]
 RECORDS = {
     "windows": {
         "id": "test-fonts-windows",
-        "capturedFrom": "hand-made for stophium/fonts/check.py",
+        "capturedFrom": "hand-made for chromium/checks/fonts_check.py",
         "platform": {"os": "windows", "platformVersion": "15.0.0",
                      "architecture": "x86", "bitness": "64"},
         "fonts": [f for f in WINDOWS if f not in ("Segoe MDL2 Assets",)]
@@ -81,7 +81,7 @@ RECORDS = {
     },
     "macos": {
         "id": "test-fonts-macos",
-        "capturedFrom": "hand-made for stophium/fonts/check.py",
+        "capturedFrom": "hand-made for chromium/checks/fonts_check.py",
         "platform": {"os": "macos", "platformVersion": "14.5.0",
                      "architecture": "arm", "bitness": "64"},
         "fonts": MACOS + ["Arial", "Arial Black", "Arial Narrow", "Comic Sans MS",
@@ -293,7 +293,7 @@ def expected(fonts):
 
 
 def shown(name, fonts):
-    """The families that get fonts of their own (stophium/fonts/config.cc)."""
+    """The families that get fonts of their own (chromium/src/fonts/config.cc)."""
     if name == 'macos':
         return set(fonts)
     listed = {f.lower() for f in fonts}
@@ -346,7 +346,7 @@ def main():
         records = dict(RECORDS)
         records['linux'] = {
             "id": "test-fonts-linux",
-            "capturedFrom": "the record-less run of stophium/fonts/check.py",
+            "capturedFrom": "the record-less run of chromium/checks/fonts_check.py",
             "platform": {"os": "linux", "platformVersion": "",
                          "architecture": "x86", "bitness": "64"},
             "fonts": [f for f in stock['canvas'] if f != "Stophium Missing Font"],

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { launch, launchArgs } from "../src/index.ts";
 
-process.env["STOPHIUM_BIN"] ??= new URL("../../target/debug/stophium", import.meta.url).pathname;
+process.env["STOPHIUM_BIN"] ??= new URL("../../../target/debug/stophium", import.meta.url).pathname;
 const chrome = process.env["STOPHIUM_CHROME"];
 
 test("launchArgs turns an identity into stophium switches", async () => {
