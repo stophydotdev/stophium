@@ -14,3 +14,8 @@ path = "src/main.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+signal-hook = "0.3"
+rustix = { version = "1", features = ["process"] }
