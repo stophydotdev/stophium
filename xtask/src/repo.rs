@@ -10,7 +10,7 @@ use crate::Problems;
 const MAX_TOKENS: usize = 3_000;
 const AGENTS_MAX_TOKENS: usize = 1_000;
 const BYTES_PER_TOKEN: usize = 4;
-const SKIPPED: &[&str] = &["Cargo.lock", "node/package-lock.json"];
+const SKIPPED: &[&str] = &["Cargo.lock", "node/package-lock.json", "python/uv.lock"];
 
 /// Files imported from Stophy's Chromium fork that are over the size limit.
 /// Split each one once a build can verify the change, then delete its line: a line for a file

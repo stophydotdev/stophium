@@ -6,7 +6,12 @@ use std::process::Command;
 use crate::Problems;
 
 const MAX_CHANGED_LINES: usize = 1_500;
-const SKIPPED: &[&str] = &["Cargo.lock", "LICENSE", "node/package-lock.json"];
+const SKIPPED: &[&str] = &[
+    "Cargo.lock",
+    "LICENSE",
+    "node/package-lock.json",
+    "python/uv.lock",
+];
 
 pub(crate) fn check() -> Result<(), Problems> {
     let pull_request_base = std::env::var("GITHUB_BASE_REF")
