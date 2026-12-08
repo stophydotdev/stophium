@@ -1,10 +1,12 @@
+import asyncio
 import os
 from pathlib import Path
 
 import pytest
+from playwright.async_api import async_playwright
 from playwright.sync_api import sync_playwright
 
-from stophium import launch, launch_args
+from stophium import launch, launch_args, launch_async
 from stophium._options import parse
 
 os.environ.setdefault(
@@ -33,3 +35,23 @@ def test_launch_starts_the_browser_through_playwright_with_the_identity() -> Non
             assert page.evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone") == "Asia/Tokyo"
         finally:
             browser.close()
+
+
+def test_cli_failure_reports_its_stderr() -> None:
+    with pytest.raises(RuntimeError, match="unexpected argument"):
+        launch_args(chrome="--bogus")
+
+
+@pytest.mark.skipif("STOPHIUM_CHROME" not in os.environ, reason="needs a browser binary")
+def test_launch_async_starts_the_browser_with_the_identity() -> None:
+    async def check_timezone() -> None:
+        async with async_playwright() as playwright:
+            browser = await launch_async(playwright, timezone="Asia/Tokyo")
+            try:
+                page = await browser.new_page()
+                timezone = "Intl.DateTimeFormat().resolvedOptions().timeZone"
+                assert await page.evaluate(timezone) == "Asia/Tokyo"
+            finally:
+                await browser.close()
+
+    asyncio.run(check_timezone())
