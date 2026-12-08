@@ -11,3 +11,4 @@ max-fn-params-bools = 1
 disallowed-methods = [
   { path = "std::process::exit", reason = "Return ExitCode from main so drop handlers run." },
 ]
+doc-valid-idents = ["DevTools", "WebRTC", "WebGL", "WebGPU", ".."]
