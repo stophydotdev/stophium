@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' file:">
+<title>Persona capture</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #000; color: #fff; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  p { margin: 0 0 12px; color: #d4d4d4; }
+  ul { margin: 0 0 16px; padding-left: 20px; color: #d4d4d4; }
+  .rules { border: 1px solid #333; padding: 12px 16px; margin: 16px 0; }
+  .warn { border: 1px solid #b45309; color: #fcd34d; padding: 8px 12px; margin: 0 0 8px; }
+  label { display: block; margin: 16px 0 4px; font-weight: 600; }
+  input { box-sizing: border-box; width: 100%; background: #000; color: #fff; border: 1px solid #555; padding: 8px 10px; font: 14px ui-monospace, monospace; }
+  input:focus-visible, button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .hint { color: #a3a3a3; font-size: 13px; margin-top: 4px; min-height: 20px; }
+  .bad { color: #f87171; }
+  pre { background: #000; border: 1px solid #333; padding: 12px; margin: 16px 0 12px; overflow-x: auto; font: 13px/1.45 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; }
+  button { background: #fff; color: #000; border: 0; padding: 10px 20px; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+  button:disabled { background: #404040; color: #a3a3a3; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Persona capture</h1>
+  <p>Open this page on the real device you want to copy, then save the record below as <code>personas/&lt;id&gt;.json</code>.</p>
+  <div class="rules">
+    <ul>
+      <li>Use a normal window, not incognito: incognito reports a different storage quota.</li>
+      <li>Use Chrome on the device itself, not a virtual machine or a remote session.</li>
+      <li>Reset the page zoom to 100%: zoom changes <code>devicePixelRatio</code>.</li>
+      <li>Install nothing extra first: the record lists the fonts and voices this device has.</li>
+      <li>Nothing leaves this page: it makes no network requests. Capturing takes a few seconds.</li>
+    </ul>
+  </div>
+  <div id="warnings"></div>
+  <label for="id">id</label>
+  <input id="id" autocomplete="off" spellcheck="false">
+  <div class="hint" id="idHint">Suggested as os-gpu-vendor-gpu-model. Edit it if it reads wrong.</div>
+  <pre id="out">Capturing...</pre>
+  <button id="copy" type="button" disabled>Copy</button>
+  <span class="hint" id="copied" role="status"></span>
+</main>
+<p id="fallback" class="hint">No record below after a few seconds? Run <code>python3 -m http.server</code> in this folder and open http://localhost:8000/capture.html.</p>
+<script src="capture.js"></script>
+</body>
+</html>

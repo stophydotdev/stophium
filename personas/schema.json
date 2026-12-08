@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Stophium persona record, v2",
+  "description": "One device as Chrome showed it to pages, captured on that device with capture.html. Stophium's Chromium presents it when launched with --stophium-persona=<path>. Every field except id is optional; a field left out keeps that surface stock. Chrome checks rules this schema cannot express: availLeft + availWidth must not exceed width, availTop + availHeight must not exceed height, each voice's voiceURI equals its name, and only the first voice is the default. Minified and base64-encoded, a record must fit in 48 KiB.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id"],
+  "properties": {
+    "id": { "description": "Unique name for the record.", "type": "string", "minLength": 1 },
+    "capturedFrom": {
+      "description": "The device and browser version it was captured on, free text.",
+      "type": "string"
+    },
+    "navigator": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hardwareConcurrency": {
+          "description": "navigator.hardwareConcurrency, in pages and all workers.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "deviceMemory": {
+          "description": "navigator.deviceMemory, also sent as the Device-Memory and Sec-CH-Device-Memory headers. Chrome 158 on a desktop reports only these values.",
+          "enum": [2, 4, 8, 16, 32]
+        },
+        "maxTouchPoints": {
+          "description": "navigator.maxTouchPoints.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 256
+        }
+      }
+    },
+    "screen": {
+      "description": "window.screen in CSS pixels, captured on the primary display. Also drives the device-width, device-height and resolution media queries.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "integer", "minimum": 1, "maximum": 16384 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 16384 },
+        "availWidth": { "type": "integer", "minimum": 1, "maximum": 16384 },
+        "availHeight": { "type": "integer", "minimum": 1, "maximum": 16384 },
+        "availLeft": { "type": "integer", "minimum": 0, "maximum": 16383 },
+        "availTop": { "type": "integer", "minimum": 0, "maximum": 16383 },
+        "colorDepth": {
+          "description": "screen.colorDepth: 24, or 30 on HDR displays.",
+          "enum": [24, 30]
+        },
+        "pixelDepth": {
+          "description": "screen.pixelDepth. Chrome reports the same value as colorDepth.",
+          "enum": [24, 30]
+        },
+        "devicePixelRatio": {
+          "description": "window.devicePixelRatio at 100% page zoom. Chrome renders at this scale, as with --force-device-scale-factor.",
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 8
+        }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["colorDepth"], "properties": { "colorDepth": { "const": 24 } } },
+          "then": { "properties": { "pixelDepth": { "const": 24 } } }
+        },
+        {
+          "if": { "required": ["colorDepth"], "properties": { "colorDepth": { "const": 30 } } },
+          "then": { "properties": { "pixelDepth": { "const": 30 } } }
+        }
+      ]
+    },
+    "webgl": {
+      "description": "WebGL 1 as getParameter() and getSupportedExtensions() show it. The WEBGL_debug_renderer_info strings are the same in WebGL 1, WebGL 2 and OffscreenCanvas.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "unmaskedVendor": {
+          "description": "getParameter(UNMASKED_VENDOR_WEBGL).",
+          "type": "string",
+          "minLength": 1
+        },
+        "unmaskedRenderer": {
+          "description": "getParameter(UNMASKED_RENDERER_WEBGL).",
+          "type": "string",
+          "minLength": 1
+        },
+        "vendorId": {
+          "description": "PCI vendor ID reported in webglcontextcreationerror (e.g. 4318 for 0x10de).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "deviceId": {
+          "description": "PCI device ID reported in webglcontextcreationerror.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "driverVersion": {
+          "description": "GL_VERSION / driver string reported in webglcontextcreationerror.",
+          "type": "string"
+        },
+        "extensions": {
+          "description": "getSupportedExtensions(), in order.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "parameters": {
+          "description": "getParameter(pname) for numeric parameters, keyed by the GL enum in decimal. A single number is an array of one; typed arrays become arrays.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[1-9][0-9]{0,9}$" },
+          "additionalProperties": { "type": "array", "minItems": 1, "items": { "type": "number" } }
+        }
+      }
+    },
+    "webgpu": {
+      "description": "navigator.gpu.requestAdapter(): GPUAdapterInfo, features and limits. Chrome leaves device and description empty unless WebGPU developer features are on, so empty strings are valid.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "vendor": { "type": "string" },
+        "architecture": { "type": "string" },
+        "device": { "type": "string" },
+        "description": { "type": "string" },
+        "features": {
+          "description": "GPUAdapter.features, in iteration order.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "limits": {
+          "description": "GPUAdapter.limits, by name.",
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "quotaBytes": {
+          "description": "navigator.storage.estimate() quota minus usage. Chrome reports usage plus this value to estimate(), storage buckets and navigator.webkitTemporaryStorage.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "webgl2": {
+      "description": "WebGL 2, like webgl but from a webgl2 context.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extensions": {
+          "description": "getSupportedExtensions(), in order.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "parameters": {
+          "description": "getParameter(pname) for numeric parameters, keyed by the GL enum in decimal.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[1-9][0-9]{0,9}$" },
+          "additionalProperties": { "type": "array", "minItems": 1, "items": { "type": "number" } }
+        }
+      }
+    },
+    "platform": {
+      "description": "The OS the launch presents, everywhere it shows: the User-Agent header and navigator.userAgent in Chrome's reduced format, navigator.appVersion, navigator.platform, navigator.userAgentData, getHighEntropyValues() and every Sec-CH-UA-* header, in pages and workers. The OS also sets what Chrome only has on it: Web Share on Windows and macOS, the barcode detector and overlay scrollbars on macOS, and Linux's own form control styles on Linux. All four fields or none.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "platformVersion", "architecture", "bitness"],
+      "properties": {
+        "os": { "enum": ["windows", "macos", "linux"] },
+        "platformVersion": {
+          "description": "getHighEntropyValues(['platformVersion']): major.minor.patch on Windows and macOS, empty on Linux.",
+          "type": "string"
+        },
+        "architecture": {
+          "description": "getHighEntropyValues(['architecture']).",
+          "enum": ["x86", "arm"]
+        },
+        "bitness": { "description": "getHighEntropyValues(['bitness']).", "enum": ["64", "32"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "os": { "const": "linux" } } },
+          "then": { "properties": { "platformVersion": { "const": "" } } },
+          "else": {
+            "properties": { "platformVersion": { "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" } }
+          }
+        }
+      ]
+    },
+    "fonts": {
+      "description": "Font families a page can find installed, from a width probe of a wide list.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "voices": {
+      "description": "speechSynthesis.getVoices() after voiceschanged, in order. speak() with any of them runs start and end events.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "lang", "voiceURI", "localService", "default"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "lang": { "type": "string" },
+          "voiceURI": { "description": "Chrome reports the name here.", "type": "string" },
+          "localService": { "type": "boolean" },
+          "default": { "description": "Chrome marks only the first voice.", "type": "boolean" }
+        }
+      }
+    }
+  }
+}

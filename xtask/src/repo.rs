@@ -20,9 +20,11 @@ const SIZE_EXCEPTIONS: &[&str] = &[
     "chromium/stophium/fonts/config.cc",
     "chromium/stophium/fonts/families.cc",
     "chromium/stophium/gpu/check.py",
+    "chromium/stophium/gpu/probe.js",
     "chromium/stophium/input/input_check.py",
     "chromium/stophium/persona/parse.cc",
     "chromium/stophium/persona/persona_unittest.cc",
+    "personas/capture.js",
 ];
 
 pub(crate) fn check() -> Result<(), Problems> {

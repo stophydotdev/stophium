@@ -14,9 +14,13 @@ Every lint is `deny`; nothing warns. When a lint is wrong for one item, write `#
 
 Each top-level folder is lowercase, one word, and exists only once it holds code.
 
+- `chromium/` the patches, our C++ in `stophium/`, and `build.sh`. Its README covers building and writing a patch.
+- `personas/` the persona schema and the page that captures a record on a real device.
 - `cli/` the `stophium` binary: fetch, launch, serve, detect.
 - `xtask/` the repository gates.
-- Coming with their own PRs: `chromium/` (patches and our C++), `personas/`, `python/`, `node/`.
+- Coming with their own PRs: `python/`, `node/`.
+
+Files imported from Stophy's fork that are over the size limit are listed in `SIZE_EXCEPTIONS` in `xtask/src/repo.rs`. Split one only once a build verifies it, then delete its line.
 
 Tool configs are dotfiles at the root (`.clippy.toml`, `.rustfmt.toml`, `.typos.toml`) or in `.cargo/`.
 
