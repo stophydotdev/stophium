@@ -29,7 +29,7 @@ It works with anything that speaks the Chrome DevTools Protocol: Playwright, Pup
 - **Your code, unchanged.** Keep your Playwright or Puppeteer scripts. Swap the browser, not the API.
 - **Any language.** One `stophium` binary fetches, launches and serves the browser. Python and Node get thin packages; everything else connects over CDP.
 - **No keys, no caps.** No account, no license key, no session limit. Run as many browsers as your machine can hold.
-- **Open.** Every patch is public under Apache-2.0, one fingerprint surface per patch. Read exactly what changes, and why.
+- **Open.** Every patch is public under the MIT License, one fingerprint surface per patch. Read exactly what changes, and why.
 
 ## Try it
 
@@ -66,6 +66,6 @@ There is one maintainer, so small, focused changes are the ones that get merged.
 
 ## License
 
-The source code is licensed under [Apache-2.0](LICENSE). The license doesn't cover the stophium and Stophy names or logo: fork freely, under your own name. See [TRADEMARK.md](TRADEMARK.md).
+The source code is licensed under the [MIT License](LICENSE). The license doesn't cover the stophium and Stophy names or logo: fork freely, under your own name. See [TRADEMARK.md](TRADEMARK.md).
 
 Use stophium to collect public data, test, research and automate your own accounts, within each site's terms and the law where you run it.
