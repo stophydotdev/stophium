@@ -1,0 +1,39 @@
+diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
+index b2e8d013..679c6fce 100644
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -55,6 +55,7 @@
+ #include "ui/events/event_constants.h"
+ #include "ui/events/gesture_detection/gesture_provider_config_helper.h"
+ #include "ui/events/keycodes/dom/keycode_converter.h"
++#include "ui/gfx/geometry/point_conversions.h"
+ #include "ui/gfx/geometry/point_f.h"
+ #include "ui/gfx/range/range.h"
+ 
+@@ -506,7 +507,11 @@ CreateWebMouseEvent(const std::string& event_type,
+   mouse_event->button = event_button;
+   mouse_event->click_count = click_count.value_or(0);
+   mouse_event->pointer_type = GetPointerType(pointer_type.value_or(""));
+-  mouse_event->force = force.value_or(0);
++  // Left unset, force stays NaN like a real mouse's, so a pressed button reads
++  // as pressure 0.5.
++  if (force.has_value()) {
++    mouse_event->force = *force;
++  }
+   mouse_event->tangential_pressure = tangential_pressure.value_or(0);
+   mouse_event->tilt_x = tilt_x.value_or(0);
+   mouse_event->tilt_y = tilt_y.value_or(0);
+@@ -1416,6 +1421,13 @@ void InputHandler::HandleMouseEvent(
+     return;
+   }
+ 
++  // A real pointer sits on a whole device pixel.
++  const float device_scale = widget_host->GetView()->GetDeviceScaleFactor();
++  event->SetPositionInWidget(gfx::ScalePoint(
++      gfx::PointF(gfx::ToRoundedPoint(
++          gfx::ScalePoint(event->PositionInWidget(), device_scale))),
++      1 / device_scale));
++
+   auto findWidgetAndDispatchEvent = base::BindOnce(
+       [](base::WeakPtr<InputHandler> self,
+          base::WeakPtr<RenderWidgetHostImpl> widget_host,

@@ -15,7 +15,11 @@ const SKIPPED: &[&str] = &["Cargo.lock"];
 /// Files imported from Stophy's Chromium fork that are over the size limit.
 /// Split each one once a build can verify the change, then delete its line: a line for a file
 /// that is back under the limit, or gone, fails the check.
-const SIZE_EXCEPTIONS: &[&str] = &["chromium/stophium/persona/parse.cc"];
+const SIZE_EXCEPTIONS: &[&str] = &[
+    "chromium/stophium/input/input_check.py",
+    "chromium/stophium/persona/parse.cc",
+    "chromium/stophium/persona/persona_unittest.cc",
+];
 
 pub(crate) fn check() -> Result<(), Problems> {
     let files = files().map_err(|problem| vec![problem])?;

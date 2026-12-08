@@ -10,6 +10,9 @@ stealth/0108-storage-quota.patch
 stealth/0201-user-agent.patch
 stealth/0202-permission-prompts.patch
 stealth/0203-pointer-hover.patch
+stealth/0301-noise-seed.patch
+stealth/0302-canvas-readback.patch
+stealth/0303-webaudio-readback.patch
 stealth/0501-user-agent-platform.patch
 stealth/0502-navigator-platform.patch
 stealth/0503-speech-voices.patch
@@ -18,3 +21,6 @@ stealth/0505-web-share.patch
 stealth/0506-barcode-detector.patch
 stealth/0507-linux-form-styles.patch
 stealth/0508-media-devices.patch
+stealth/0701-cdp-mouse.patch
+stealth/0702-cdp-keyboard.patch
+stealth/0703-cdp-wheel.patch

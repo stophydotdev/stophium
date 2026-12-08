@@ -1,0 +1,35 @@
+diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
+index 679c6fce..1b149d3c 100644
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -51,10 +51,12 @@
+ #include "ui/base/clipboard/clipboard_constants.h"
+ #include "ui/base/dragdrop/mojom/drag_drop_types.mojom-shared.h"
+ #include "ui/events/base_event_utils.h"
++#include "ui/events/blink/blink_event_util.h"
+ #include "ui/events/blink/web_input_event_traits.h"
+ #include "ui/events/event_constants.h"
+ #include "ui/events/gesture_detection/gesture_provider_config_helper.h"
+ #include "ui/events/keycodes/dom/keycode_converter.h"
++#include "ui/events/keycodes/keyboard_code_conversion.h"
+ #include "ui/gfx/geometry/point_conversions.h"
+ #include "ui/gfx/geometry/point_f.h"
+ #include "ui/gfx/range/range.h"
+@@ -1263,6 +1265,17 @@ void InputHandler::DispatchKeyEvent(
+     event.dom_code = static_cast<int>(
+         ui::KeycodeConverter::CodeStringToDomCode(code.value()));
+   }
++  // A real keyboard always names the physical key and, through it, the key's
++  // location; fill whatever the client left out the way the OS path does.
++  if (!event.dom_code && windows_virtual_key_code.has_value()) {
++    event.dom_code = static_cast<int>(ui::UsLayoutKeyboardCodeToDomCode(
++        static_cast<ui::KeyboardCode>(*windows_virtual_key_code)));
++  }
++  if (!location.has_value() && !is_keypad.has_value()) {
++    event.SetModifiers(event.GetModifiers() |
++                       ui::DomCodeToWebInputEventModifiers(
++                           static_cast<ui::DomCode>(event.dom_code)));
++  }
+ 
+   if (key.has_value()) {
+     event.dom_key =

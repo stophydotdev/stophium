@@ -1,0 +1,165 @@
+diff --git a/third_party/blink/renderer/core/BUILD.gn b/third_party/blink/renderer/core/BUILD.gn
+index de4f4060..44ee3118 100644
+--- a/third_party/blink/renderer/core/BUILD.gn
++++ b/third_party/blink/renderer/core/BUILD.gn
+@@ -428,6 +428,7 @@ component("core") {
+     "//services/service_manager/public/cpp",
+     "//skia",
+     "//skia:skcms",
++    "//stophium/noise",
+     "//stophium:persona",
+     "//storage/common",
+     "//third_party/blink/public:buildflags",
+diff --git a/third_party/blink/renderer/core/html/canvas/DEPS b/third_party/blink/renderer/core/html/canvas/DEPS
+index 03ddeed1..217ae6dc 100644
+--- a/third_party/blink/renderer/core/html/canvas/DEPS
++++ b/third_party/blink/renderer/core/html/canvas/DEPS
+@@ -9,4 +9,6 @@ include_rules = [
+ "+cc/layers/texture_layer_client.h",
+ "+components/viz/common/resources/shared_image_format.h",
+ "+components/viz/common/resources/shared_image_format_utils.h",
++"+stophium/noise",
++"+ui/gfx/skia_span_util.h",
+ ]
+diff --git a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
+index 5561714d..e495dcd8 100644
+--- a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
++++ b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
+@@ -8,6 +8,7 @@
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "build/build_config.h"
++#include "stophium/noise/noise.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/public/platform/task_type.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+@@ -33,6 +34,8 @@
+ #include "third_party/skia/include/core/SkImage.h"
+ #include "third_party/skia/include/core/SkSurface.h"
+ #include "third_party/skia/include/encode/SkPngRustEncoder.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/skia_span_util.h"
+ 
+ namespace blink {
+ 
+@@ -136,6 +139,40 @@ void RecordScaledDurationHistogram(ImageEncodingMimeType mime_type,
+ 
+ }  // anonymous namespace
+ 
++scoped_refptr<StaticBitmapImage> NoisyReadback(StaticBitmapImage& image,
++                                               const gfx::Rect& rect) {
++  if (!stophium::noise::Enabled()) {
++    return nullptr;
++  }
++  const PaintImage paint_image = image.PaintImageForCurrentFrame();
++  const SkImageInfo image_info = paint_image.GetSkImageInfo();
++  // An exact copy in RGBA byte order, keeping depth, alpha type and color
++  // space. Noise only changes opaque pixels, whose premultiplied values are
++  // their unpremultiplied values.
++  SkColorType color_type = image_info.colorType();
++  if (color_type == kBGRA_8888_SkColorType) {
++    color_type = kRGBA_8888_SkColorType;
++  }
++  if (color_type != kRGBA_8888_SkColorType &&
++      color_type != kRGB_888x_SkColorType) {
++    return nullptr;
++  }
++  const SkImageInfo info = image_info.makeColorType(color_type)
++                               .makeWH(rect.width(), rect.height());
++  SkBitmap bitmap;
++  if (!bitmap.tryAllocPixels(info)) {
++    return nullptr;
++  }
++  bitmap.eraseColor(SkColors::kTransparent);
++  if (!paint_image.readPixels(info, bitmap.getPixels(), bitmap.rowBytes(),
++                              rect.x(), rect.y())) {
++    return nullptr;
++  }
++  stophium::noise::PerturbPixels(gfx::SkPixmapToWritableSpan(bitmap.pixmap()));
++  bitmap.setImmutable();
++  return UnacceleratedStaticBitmapImage::Create(bitmap.asImage());
++}
++
+ CanvasAsyncBlobCreator::CanvasAsyncBlobCreator(
+     scoped_refptr<StaticBitmapImage> image,
+     const ImageEncodeOptions* options,
+@@ -172,6 +209,11 @@ CanvasAsyncBlobCreator::CanvasAsyncBlobCreator(
+ 
+   mime_type_ = ImageEncoderUtils::ToEncodingMimeType(options->type());
+ 
++  if (scoped_refptr<StaticBitmapImage> noisy =
++          NoisyReadback(*image, gfx::Rect(image->Size()))) {
++    image = std::move(noisy);
++  }
++
+   // We use pixmap to access the image pixels. Make the image unaccelerated if
+   // necessary. May return nullptr if GPU context lost or readback buffer
+   // allocation failed.
+diff --git a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
+index 625c3204..66405212 100644
+--- a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
++++ b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
+@@ -22,11 +22,23 @@
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+ #include "third_party/blink/renderer/platform/wtf/vector.h"
+ 
++namespace gfx {
++class Rect;
++}
++
+ namespace blink {
+ 
+ class ExecutionContext;
+ class ImageDataBuffer;
+ 
++// `rect` of `image` as a page reads it back, with stophium::noise applied to the
++// 8-bit values before any conversion, so every readback format agrees. Null
++// without --stophium-seed or for an image that is not 8-bit, which pages read as
++// it is.
++CORE_EXPORT scoped_refptr<StaticBitmapImage> NoisyReadback(
++    StaticBitmapImage& image,
++    const gfx::Rect& rect);
++
+ class CORE_EXPORT CanvasAsyncBlobCreator
+     : public GarbageCollected<CanvasAsyncBlobCreator> {
+  public:
+diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
+index 5d9d963d..5e686511 100644
+--- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
++++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
+@@ -1438,6 +1438,10 @@ String HTMLCanvasElement::ToDataURLInternal(
+ 
+   scoped_refptr<StaticBitmapImage> image_bitmap = Snapshot(source_buffer);
+   if (image_bitmap) {
++    if (scoped_refptr<StaticBitmapImage> noisy = NoisyReadback(
++            *image_bitmap, gfx::Rect(image_bitmap->Size()))) {
++      image_bitmap = std::move(noisy);
++    }
+     std::unique_ptr<ImageDataBuffer> data_buffer =
+         ImageDataBuffer::Create(image_bitmap);
+     if (!data_buffer)
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+index eaa71b91..e7863543 100644
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+@@ -63,6 +63,7 @@
+ #include "third_party/blink/renderer/core/dom/events/event.h"
+ #include "third_party/blink/renderer/core/dom/node.h"
+ #include "third_party/blink/renderer/core/frame/web_feature.h"
++#include "third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h"
+ #include "third_party/blink/renderer/core/html/canvas/canvas_font_cache.h"
+ #include "third_party/blink/renderer/core/html/canvas/canvas_performance_monitor.h"
+ #include "third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h"
+@@ -925,6 +926,12 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+       return image_data;
+     }
+ 
++    if (scoped_refptr<StaticBitmapImage> noisy =
++            NoisyReadback(*snapshot, image_data_rect)) {
++      snapshot = std::move(noisy);
++      sx = 0;
++      sy = 0;
++    }
+     SkPixmap image_data_pixmap = image_data->GetSkPixmap();
+     const bool read_pixels_successful =
+         snapshot->PaintImageForCurrentFrame().readPixels(

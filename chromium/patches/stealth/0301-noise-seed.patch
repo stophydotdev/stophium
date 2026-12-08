@@ -1,0 +1,51 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index e0276eb8..f72741b0 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1444,6 +1444,7 @@ source_set("core") {
+     "//services/device/public/cpp/geolocation",
+     "//services/device/public/cpp/geolocation:buildflags",
+     "//services/metrics",
++    "//stophium/noise",
+     "//stophium:persona",
+     "//ui/base:ozone_buildflags",
+     "//ui/display/util",
+diff --git a/chrome/browser/DEPS b/chrome/browser/DEPS
+index fa431afd..9fe16b6c 100644
+--- a/chrome/browser/DEPS
++++ b/chrome/browser/DEPS
+@@ -502,6 +502,7 @@ include_rules = [
+   "+services/viz/privileged",
+   "+skia/ext",
+   "+skia/rusty_jpeg_feature.h",
++  "+stophium/noise",
+   "+stophium/persona",
+   "+third_party/boringssl/src/include",
+   "+third_party/content_analysis_sdk",
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 96ccffd8..241da36d 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -444,6 +444,7 @@
+ #include "services/network/public/mojom/url_loader_factory.mojom.h"
+ #include "services/network/public/mojom/web_transport.mojom.h"
+ #include "services/network/public/mojom/websocket.mojom.h"
++#include "stophium/noise/noise.h"
+ #include "stophium/persona/persona.h"
+ #include "storage/browser/file_system/in_memory_file_system_backend.h"
+ #include "third_party/blink/public/common/chrome_debug_urls.h"
+@@ -3192,11 +3193,11 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+     }
+ #endif
+ 
+-    static const char* const kStophiumPersonaSwitches[] = {
++    static const char* const kStophiumSwitches[] = {
++        stophium::noise::kSwitch,
+         stophium::persona::kRecordSwitch,
+     };
+-    command_line->CopySwitchesFrom(browser_command_line,
+-                                   kStophiumPersonaSwitches);
++    command_line->CopySwitchesFrom(browser_command_line, kStophiumSwitches);
+ 
+     MaybeCopyDisableWebRtcEncryptionSwitch(command_line, browser_command_line,
+                                            chrome::GetChannel());
