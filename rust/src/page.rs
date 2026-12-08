@@ -26,7 +26,8 @@ pub struct Page<'b> {
     target: String,
     pub(crate) session: String,
     pub(crate) frame: String,
-    world: Cell<Option<i64>>,
+    pub(crate) world: Cell<Option<i64>>,
+    pub(crate) mouse: Cell<(f64, f64)>,
 }
 
 impl<'b> Page<'b> {
@@ -52,6 +53,7 @@ impl<'b> Page<'b> {
             session,
             frame,
             world: Cell::new(None),
+            mouse: Cell::new((0.0, 0.0)),
         })
     }
 

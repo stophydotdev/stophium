@@ -14,15 +14,23 @@
 //! # Ok::<(), stophium::Error>(())
 //! ```
 
+mod actions;
 mod browser;
 mod cdp;
 mod chromium;
+mod element;
 mod error;
 mod identity;
+mod input;
+mod locator;
 mod page;
+mod reads;
+#[cfg(test)]
+mod testing;
 
 pub use browser::Browser;
 pub use chromium::{Chromium, Options};
 pub use error::{Error, Result};
 pub use identity::Identity;
+pub use locator::Locator;
 pub use page::Page;

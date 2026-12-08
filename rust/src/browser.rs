@@ -85,21 +85,8 @@ impl Browser {
 mod tests {
     use serde_json::json;
 
-    use super::Browser;
-    use crate::{Error, Identity, Options};
-
-    fn launch() -> Browser {
-        let chrome = std::env::var_os("STOPHIUM_CHROME")
-            .expect("set STOPHIUM_CHROME to a stophium or Chromium binary to run browser tests");
-        let options = Options {
-            identity: Identity {
-                chrome: chrome.into(),
-                ..Identity::default()
-            },
-            ..Options::default()
-        };
-        Browser::launch(&options).unwrap()
-    }
+    use crate::Error;
+    use crate::testing::launch;
 
     #[test]
     fn a_page_loads_and_reads_back() {
