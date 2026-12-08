@@ -1,0 +1,32 @@
+{
+  "name": "stophium",
+  "version": "0.1.0",
+  "description": "The open-source stealth browser for scrapers and AI agents.",
+  "license": "MIT",
+  "repository": "github:stophydotdev/stophium",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepack": "tsc",
+    "check": "tsc --noEmit",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "peerDependencies": {
+    "playwright-core": ">=1.50"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "playwright-core": "1.65.2",
+    "typescript": "7.0.2"
+  }
+}
