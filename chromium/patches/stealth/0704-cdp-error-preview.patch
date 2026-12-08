@@ -1,5 +1,5 @@
 diff --git a/v8/src/inspector/value-mirror.cc b/v8/src/inspector/value-mirror.cc
-index e4df20d9..95b42b09 100644
+index e4df20d..8118330 100644
 --- a/v8/src/inspector/value-mirror.cc
 +++ b/v8/src/inspector/value-mirror.cc
 @@ -10,6 +10,8 @@
@@ -11,22 +11,38 @@ index e4df20d9..95b42b09 100644
  #include "include/v8-function.h"
  #include "include/v8-microtask-queue.h"
  #include "include/v8-primitive-object.h"
-@@ -337,7 +339,13 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+@@ -326,6 +328,10 @@ bool isBuiltinGetter(v8::Local<v8::Function> function) {
+   return function->ScriptId() == v8::UnboundScript::kNoScriptId;
+ }
+ 
++// Prototype chains have no length limit, so the walk that keeps page getters
++// from running stops after this many links.
++constexpr int kMaxErrorPrototypeDepth = 32;
++
+ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+                                            v8::Local<v8::Object> object,
+                                            v8::Local<v8::String> name) {
+@@ -337,7 +343,18 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
    if (!object->GetOwnPropertyDescriptor(context, name).ToLocal(&descriptor)) {
      return v8::MaybeLocal<v8::Value>();
    }
 -  if (!descriptor->IsObject()) return object->Get(context, name);
-+  if (!descriptor->IsObject()) {
-+    v8::Local<v8::Value> prototype = object->GetPrototype();
-+    if (!prototype->IsObject() || prototype->IsProxy()) {
++  v8::Local<v8::Object> holder = object;
++  for (int depth = 0; !descriptor->IsObject(); ++depth) {
++    v8::Local<v8::Value> prototype = holder->GetPrototype();
++    if (depth == kMaxErrorPrototypeDepth || !prototype->IsObject() ||
++        prototype->IsProxy()) {
 +      return v8::MaybeLocal<v8::Value>();
 +    }
-+    return getErrorProperty(context, prototype.As<v8::Object>(), name);
++    holder = prototype.As<v8::Object>();
++    if (!holder->GetOwnPropertyDescriptor(context, name).ToLocal(&descriptor)) {
++      return v8::MaybeLocal<v8::Value>();
++    }
 +  }
  
    v8::Local<v8::Object> descriptorObject = descriptor.As<v8::Object>();
    v8::Maybe<bool> hasGet =
-@@ -365,6 +373,41 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+@@ -365,6 +382,41 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
    return object->Get(context, name);
  }
  
@@ -68,7 +84,7 @@ index e4df20d9..95b42b09 100644
  // Build a description from an exception using the following pattern:
  //   * The first line is "<name || constructor name>: <message property>". We
  //     use the constructor name if the "name" property is "Error". Most custom
-@@ -391,21 +434,7 @@ String16 descriptionForError(v8::Local<v8::Context> context,
+@@ -391,21 +443,7 @@ String16 descriptionForError(v8::Local<v8::Context> context,
      if (tryCatch.HasTerminated()) return String16();
    }
  
@@ -91,7 +107,7 @@ index e4df20d9..95b42b09 100644
  
    std::optional<String16> message;
    {
-@@ -1777,8 +1806,9 @@ bool ValueMirror::getProperties(v8::Local<v8::Context> context,
+@@ -1777,8 +1815,9 @@ bool ValueMirror::getProperties(v8::Local<v8::Context> context,
              setterMirror = ValueMirror::create(context, descriptor.set);
            }
            isAccessorProperty = getterMirror || setterMirror;
