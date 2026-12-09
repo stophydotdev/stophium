@@ -5,7 +5,6 @@
 
 mod kept;
 
-use std::iter;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -144,18 +143,8 @@ impl<H: Handler> Thread<H> {
             connection,
             handler,
         };
-        let attached = |event: &Event| event.method == ATTACHED;
-        let reported = || {
-            thread
-                .connection
-                .wait_for(attached, Duration::ZERO, "tabs")
-                .ok()
-        };
-        let open: Vec<Tab> = iter::from_fn(reported)
-            .filter_map(|event| Tab::of(&event))
-            .collect();
-        for tab in &open {
-            thread.handler.attach(&mut thread.connection, tab, true);
+        while let Ok(event) = thread.connection.wait_for(attached, Duration::ZERO, "tabs") {
+            thread.handle(&event, true);
         }
         thread.handler.ready(&mut thread.connection);
         Ok(thread)
@@ -166,7 +155,7 @@ impl<H: Handler> Thread<H> {
     fn watch(&mut self, stop: &AtomicBool) {
         while !stop.load(Ordering::SeqCst) {
             match self.connection.wait_for(|_| true, POLL, "events") {
-                Ok(event) => self.handle(&event),
+                Ok(event) => self.handle(&event, false),
                 Err(failure) if failure.code == Code::Timeout => (),
                 Err(_) => return,
             }
@@ -174,9 +163,10 @@ impl<H: Handler> Thread<H> {
         self.release();
     }
 
-    fn handle(&mut self, event: &Event) {
-        match Tab::of(event).filter(|_| event.method == ATTACHED) {
-            Some(tab) => self.handler.attach(&mut self.connection, &tab, false),
+    /// Hands the event to the handler; `open` for a tab open when the watch started.
+    fn handle(&mut self, event: &Event, open: bool) {
+        match Tab::of(event).filter(|_| attached(event)) {
+            Some(tab) => self.handler.attach(&mut self.connection, &tab, open),
             None => self.handler.event(&mut self.connection, event),
         }
     }
@@ -188,27 +178,26 @@ impl<H: Handler> Thread<H> {
         let drained = Instant::now() + H::DRAIN;
         let wait = || POLL.min(drained.saturating_duration_since(Instant::now()));
         while let Ok(event) = self.connection.wait_for(|_| true, wait(), "events") {
-            self.handle(&event);
-        }
-        if !H::HOLD {
-            return;
+            self.handle(&event, false);
         }
         let off = json!({"autoAttach": false, "waitForDebuggerOnStart": false, "flatten": true});
-        if self
-            .connection
-            .call("Target.setAutoAttach", off, None)
-            .is_err()
+        let released = H::HOLD
+            && self
+                .connection
+                .call("Target.setAutoAttach", off, None)
+                .is_ok();
+        while released && let Ok(event) = self.connection.wait_for(attached, Duration::ZERO, "tabs")
         {
-            return;
-        }
-        let attached = |event: &Event| event.method == ATTACHED;
-        while let Ok(event) = self.connection.wait_for(attached, Duration::ZERO, "tabs") {
             let held = field(&event.params, "/targetInfo/targetId", ATTACHED);
             held.and_then(|id| attach(&mut self.connection, &id))
                 .and_then(|session| self.connection.call(RUN, json!({}), Some(&session)))
                 .ok();
         }
     }
+}
+
+fn attached(event: &Event) -> bool {
+    event.method == ATTACHED
 }
 
 /// A new session on the tab `id`, outside auto-attach.
