@@ -233,7 +233,7 @@ def pixels_report(chrome):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--chrome", default="out/dev/chrome")
-    parser.add_argument("--record", help="persona record JSON (default: the test record)")
+    parser.add_argument("--record", help="device record JSON (default: the test record)")
     parser.add_argument("--stock-only", action="store_true")
     args = parser.parse_args()
     record = json.load(open(args.record)) if args.record else TEST_RECORD
