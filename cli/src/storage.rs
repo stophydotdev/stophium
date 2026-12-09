@@ -140,7 +140,7 @@ pub(crate) fn at_origin<T>(
 ) -> Result<T> {
     let pattern = json!({"patterns": [{"urlPattern": format!("{origin}/*")}]});
     connection.call("Fetch.enable", pattern, None)?;
-    let outcome = tab::create(connection, &format!("{origin}/"), within).and_then(|blank| {
+    let outcome = tab::create(connection, &format!("{origin}/"), within, false).and_then(|blank| {
         let outcome = serve_empty_page(connection, &blank.id);
         let outcome = outcome.and_then(|session| work(connection, &session));
         connection.call("Target.closeTarget", json!({"targetId": blank.id}), None)?;

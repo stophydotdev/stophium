@@ -97,12 +97,20 @@ pub(crate) fn watch_lifecycle(connection: &mut Connection, tab: &Attached) -> Re
     Ok(())
 }
 
-/// Opens a tab in the browser context `within`, or in the default one for `None`.
-pub(crate) fn create(connection: &mut Connection, url: &str, within: Option<&str>) -> Result<Tab> {
-    let params = match within {
-        Some(context) => json!({"url": url, "browserContextId": context}),
-        None => json!({"url": url}),
-    };
+/// Opens a tab in the browser context `within`, or in the default one for `None`, in a
+/// window of its own when `window`. Chromium reads `newWindow: false` as a tab in a window the
+/// context has, which a new context lacks, so it goes only when true.
+pub(crate) fn create(
+    connection: &mut Connection,
+    url: &str,
+    within: Option<&str>,
+    window: bool,
+) -> Result<Tab> {
+    let mut params = json!({"url": url});
+    if let Some(fields) = params.as_object_mut() {
+        fields.extend(within.map(|context| ("browserContextId".to_owned(), context.into())));
+        fields.extend(window.then(|| ("newWindow".to_owned(), true.into())));
+    }
     let created = connection.call("Target.createTarget", params, None)?;
     let id = field(&created, "/targetId", "Target.createTarget")?;
     let tab = list(connection, None)?.into_iter().find(|tab| tab.id == id);

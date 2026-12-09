@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::carried::Pointer;
 use crate::commands::{Context, Output};
-use crate::failure::{Code, Failure, Ran, Result};
+use crate::failure::{Failure, Ran, Result};
 use crate::frame::{Frame, Scope};
 use crate::input::{Button, Hand};
 use crate::target::{self, Target};
@@ -37,6 +37,11 @@ pub(crate) enum ActCommand {
     Type { target: String, text: String },
     /// Press a key in the focused element, such as Enter, Tab or Control+a.
     Press { key: String },
+    /// Press a key down and hold it, for later commands too, until `keyup`: a held modifier
+    /// goes with the clicks and keys that follow, as Shift does.
+    Keydown { key: String },
+    /// Let go of a key that `keydown` holds.
+    Keyup { key: String },
     /// Move the mouse onto an element.
     Hover { target: String },
     /// Focus an element.
@@ -174,13 +179,15 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
             text,
             name,
         } => {
-            let action = chosen(action, text)?;
+            let action = find::chosen(action, text)?;
             let wanted = Wanted {
                 by,
                 value: &value,
                 name: name.as_deref(),
             };
-            with_hand(context, |frame, hand| found(frame, hand, &wanted, &action))
+            with_hand(context, |frame, hand| {
+                find::act(frame, hand, &wanted, &action)
+            })
         }
         ActCommand::Press { key }
         | ActCommand::Keyboard {
@@ -188,6 +195,14 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
         } => freehand(context, |frame, hand| {
             hand.press(frame, &key)?;
             Ok(format!("pressed {key}"))
+        }),
+        ActCommand::Keydown { key } => freehand(context, |frame, hand| {
+            hand.key_down(frame, &key)?;
+            Ok(format!("holding {key}"))
+        }),
+        ActCommand::Keyup { key } => freehand(context, |frame, hand| {
+            hand.key_up(frame, &key)?;
+            Ok(format!("let go of {key}"))
         }),
         ActCommand::Keyboard {
             action: KeyboardAction::Type { text },
@@ -228,17 +243,26 @@ fn with_hand(
 ) -> Result<Output> {
     let mut scope = Scope::open(context)?;
     let tab = scope.tab.id.clone();
-    let last = scope.record.carried.mouse.as_ref();
+    let last = scope.record.carried.mouse.take();
     let last = last.filter(|pointer| pointer.tab == tab);
-    let last = last.map(|pointer| (pointer.at, pointer.held));
-    let mut hand = Hand::new(&mut scope.frame, last, scope.record.pace)?;
+    let mut hand = Hand::new(
+        &mut scope.frame,
+        last.as_ref().map(|pointer| (pointer.at, pointer.held)),
+        scope.record.pace,
+    )?;
+    hand.keys = last.map_or_default(|pointer| pointer.keys);
     let intercept = json!({"enabled": true});
     scope
         .frame
         .top_call("Page.setInterceptFileChooserDialog", intercept)?;
     let outcome = act(&mut scope.frame, &mut hand);
-    let (at, held) = (hand.mouse, hand.held);
-    scope.record.carried.mouse = Some(Pointer { tab, at, held });
+    let (at, held, keys) = (hand.mouse, hand.held, hand.keys);
+    scope.record.carried.mouse = Some(Pointer {
+        tab,
+        at,
+        held,
+        keys,
+    });
     match (outcome, scope.save(context)) {
         (outcome, Ok(())) => outcome,
         (Ok(_), Err(failure)) => Err(Failure {
@@ -287,44 +311,4 @@ fn done(action: &Action, name: &str, details: impl IntoIterator<Item = Detail>) 
         }
     }
     Output { text, json }
-}
-
-fn chosen(action: FindAction, text: Option<String>) -> Result<Action> {
-    let text = || {
-        text.ok_or_else(|| {
-            let message = "fill, type and select take the text or option after the action";
-            Failure::new(Code::Usage, message)
-        })
-    };
-    Ok(match action {
-        FindAction::Click => Action::Click,
-        FindAction::Dblclick => Action::Dblclick,
-        FindAction::Hover => Action::Hover,
-        FindAction::Focus => Action::Focus,
-        FindAction::Check => Action::Check,
-        FindAction::Uncheck => Action::Uncheck,
-        FindAction::Fill => Action::Fill(text()?),
-        FindAction::Type => Action::Type(text()?),
-        FindAction::Select => Action::Select(vec![text()?]),
-    })
-}
-
-/// Acts on what `find` matched, and names it by a ref the agent can use next.
-fn found(
-    frame: &mut Frame,
-    hand: &mut Hand,
-    wanted: &Wanted<'_>,
-    action: &Action,
-) -> Result<Output> {
-    let (element, reference, matches) = find::find(frame, wanted)?;
-    let detail = perform(frame, hand, &element, action)?;
-    let named = [
-        ("ref", reference.to_string().into()),
-        ("matches", matches.into()),
-    ];
-    let mut output = done(action, &element.name, detail.into_iter().chain(named));
-    if matches > 1 {
-        output.text = format!("{} (first of {matches} matches)", output.text);
-    }
-    Ok(output)
 }

@@ -23,12 +23,12 @@
     "argv": ["{action}"],
     "description": "Act on the page with real mouse and keyboard input.",
     "args": {
-      "action": { "type": "string", "enum": ["click", "dblclick", "fill", "type", "press", "hover", "focus", "select", "check", "uncheck", "scroll", "scrollintoview", "drag", "upload"] },
-      "ref": { "type": "string", "description": "The element: a ref from the latest snapshot, or a CSS selector. Every action but press and scroll needs it.", "argv": 1, "not": ["press", "scroll"] },
-      "text": { "type": "string", "description": "fill: the field's new text. type: the text to type at the cursor.", "argv": 2, "not": ["press", "scroll"] },
-      "key": { "type": "string", "description": "press: a key such as Enter, Tab or Control+a.", "argv": 1, "for": ["press"] },
-      "values": { "type": "array", "items": { "type": "string" }, "description": "select: option values or labels. upload: file paths.", "argv": 3, "not": ["press", "scroll"] },
-      "to": { "type": "string", "description": "drag: the element to drop on.", "argv": 4, "not": ["press", "scroll"] },
+      "action": { "type": "string", "enum": ["click", "dblclick", "fill", "type", "press", "keydown", "keyup", "hover", "focus", "select", "check", "uncheck", "scroll", "scrollintoview", "drag", "upload"] },
+      "ref": { "type": "string", "description": "The element: a ref from the latest snapshot, or a CSS selector. Every action but press, keydown, keyup and scroll needs it.", "argv": 1, "not": ["press", "keydown", "keyup", "scroll"] },
+      "text": { "type": "string", "description": "fill: the field's new text. type: the text to type at the cursor.", "argv": 2, "not": ["press", "keydown", "keyup", "scroll"] },
+      "key": { "type": "string", "description": "press: a key such as Enter, Tab or Control+a. keydown: a key to hold down across calls until keyup.", "argv": 1, "for": ["press", "keydown", "keyup"] },
+      "values": { "type": "array", "items": { "type": "string" }, "description": "select: option values or labels. upload: file paths.", "argv": 3, "not": ["press", "keydown", "keyup", "scroll"] },
+      "to": { "type": "string", "description": "drag: the element to drop on.", "argv": 4, "not": ["press", "keydown", "keyup", "scroll"] },
       "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "description": "scroll: which way.", "argv": 1, "for": ["scroll"] },
       "pixels": { "type": "number", "description": "scroll: how far. Default 300.", "argv": 2, "for": ["scroll"] },
       "until_end": { "type": "boolean", "description": "scroll: keep scrolling down until the page stops getting taller, to load a whole infinite feed. Give no direction.", "argv": "--until-end", "for": ["scroll"] },
@@ -47,11 +47,12 @@
   {
     "name": "get",
     "argv": ["{what}"],
-    "description": "Read the tab's url or title, an element's text, html, value or attribute, or whether an element is visible, enabled or checked.",
+    "description": "Read the tab's url or title, an element's text, html, value, attribute, box or computed styles, how many elements a selector matches, or whether an element is visible, enabled or checked.",
     "args": {
-      "what": { "type": "string", "enum": ["url", "title", "text", "html", "value", "attr", "visible", "enabled", "checked"], "words": {"url": "get url", "title": "get title", "text": "get text", "html": "get html", "value": "get value", "attr": "get attr", "visible": "is visible", "enabled": "is enabled", "checked": "is checked"} },
+      "what": { "type": "string", "enum": ["url", "title", "text", "html", "value", "attr", "count", "box", "styles", "visible", "enabled", "checked"], "words": {"url": "get url", "title": "get title", "text": "get text", "html": "get html", "value": "get value", "attr": "get attr", "count": "get count", "box": "get box", "styles": "get styles", "visible": "is visible", "enabled": "is enabled", "checked": "is checked"} },
       "ref": { "type": "string", "description": "The element: a ref or a CSS selector. Not for url and title.", "argv": 1 },
-      "name": { "type": "string", "description": "attr: the attribute's name.", "argv": 2 }
+      "name": { "type": "string", "description": "attr: the attribute's name.", "argv": 2, "for": ["attr"] },
+      "properties": { "type": "array", "items": { "type": "string" }, "description": "styles: the CSS properties to read; every one when left out.", "argv": 3, "for": ["styles"] }
     },
     "required": ["what"]
   },
@@ -91,17 +92,18 @@
       "text": { "type": "string", "description": "Until the page shows this text.", "argv": "--text" },
       "url": { "type": "string", "description": "Until the address matches this pattern: * stands for any run without /, ** for any run.", "argv": "--url" },
       "load": { "type": "string", "enum": ["domcontentloaded", "load", "networkidle"], "argv": "--load" },
+      "fn": { "type": "string", "description": "Until this JavaScript is truthy. Only a session the user started with --allow eval may.", "argv": "--fn" },
       "timeout": { "type": "integer", "description": "Give up after this many milliseconds. Default 30000.", "argv": "--timeout" },
       "capture": { "argv": "--capture" }
     }
   },
   {
     "name": "tabs",
-    "argv": ["tab", "{action}"],
-    "description": "List, open, select or close tabs. new returns the new tab's id; select makes `tab` the one other tools default to; close closes `tab`.",
+    "argv": ["{action}"],
+    "description": "List, open, select or close tabs. new returns the new tab's id, and window does the same with the tab in a window of its own; select makes `tab` the one other tools default to; close closes `tab`.",
     "args": {
-      "action": { "type": "string", "enum": ["list", "new", "select", "close"] },
-      "url": { "type": "string", "description": "new: the address to open.", "argv": 1, "for": ["new"] },
+      "action": { "type": "string", "enum": ["list", "new", "window", "select", "close"], "words": {"list": "tab list", "new": "tab new", "window": "window new", "select": "tab select", "close": "tab close"} },
+      "url": { "type": "string", "description": "new and window: the address to open.", "argv": 1, "for": ["new", "window"] },
       "tab": { "argv": 1, "for": ["select"] }
     },
     "required": ["action"]

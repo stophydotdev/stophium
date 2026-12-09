@@ -46,6 +46,11 @@ pub(crate) enum SessionCommand {
         #[command(subcommand)]
         action: Option<TabAction>,
     },
+    /// Open a window; `tab list` lists its tab with the others.
+    Window {
+        #[command(subcommand)]
+        action: WindowAction,
+    },
     /// Save a PNG of the tab.
     Screenshot {
         #[arg(default_value = "screenshot.png")]
@@ -125,6 +130,12 @@ pub(crate) enum TabAction {
     Close,
 }
 
+#[derive(Subcommand)]
+pub(crate) enum WindowAction {
+    /// Open a window, optionally at an address, and use its tab from now on.
+    New { url: Option<String> },
+}
+
 /// Runs one session command.
 pub(crate) fn session_command(
     command: SessionCommand,
@@ -160,10 +171,13 @@ pub(crate) fn session_command(
         SessionCommand::Get { what } => commands::get(context, matches!(what, Get::Title)),
         SessionCommand::Tab { action } => match action {
             None | Some(TabAction::List) => commands::tabs(context),
-            Some(TabAction::New { url }) => commands::new_tab(context, url.as_deref()),
+            Some(TabAction::New { url }) => commands::new_tab(context, url.as_deref(), false),
             Some(TabAction::Select { tab }) => commands::select_tab(context, &tab),
             Some(TabAction::Close) => commands::close_tab(context),
         },
+        SessionCommand::Window {
+            action: WindowAction::New { url },
+        } => commands::new_tab(context, url.as_deref(), true),
         SessionCommand::Screenshot { path, full, marks } if marks => {
             capture::marked(context, &path, full)
         }

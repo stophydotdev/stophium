@@ -21,12 +21,15 @@ pub(crate) struct Carried {
     pub(crate) dialog: Option<Answer>,
 }
 
-/// The mouse on one tab: where it is, in the tab's viewport, and the button it holds down.
+/// The mouse and keyboard on one tab: where the mouse is, in the tab's viewport, the button
+/// it holds down, and the keys held down.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Pointer {
     pub(crate) tab: String,
     pub(crate) at: Point,
     pub(crate) held: Option<Button>,
+    #[serde(default)]
+    pub(crate) keys: Vec<String>,
 }
 
 /// An answer to a dialog: accept, with text for a `prompt`, or dismiss.

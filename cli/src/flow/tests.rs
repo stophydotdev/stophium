@@ -1,8 +1,9 @@
 use std::thread;
 use std::time::Duration;
 
+use crate::allow::Capability;
 use crate::commands::{Context, open};
-use crate::failure::Code;
+use crate::failure::{Code, Ran};
 use crate::testing::run;
 use crate::testing::{self, Session, options};
 
@@ -29,6 +30,21 @@ fn waits_end_when_their_condition_holds() {
     assert_eq!(late.unwrap_err().code, Code::Timeout);
     let both = run(&session.context, &["wait", "100", "--text", "x"]).unwrap_err();
     assert_eq!(both.code, Code::Usage);
+    let script = run(&session.context, &["wait", "--fn", "true"]).unwrap_err();
+    assert_eq!(script.code, Code::Denied, "a script needs --allow eval");
+}
+
+#[test]
+fn a_script_wait_ends_once_the_script_is_truthy() {
+    let page = "<script>setTimeout(() => window.ready = 'yes', 300)</script>";
+    let session = Session::allowing(&[Capability::Eval], &testing::data_url(page));
+    let wait = |words: &[&str]| run(&session.context, &[&["wait", "--fn"], words].concat());
+    let ready = wait(&["window.ready"]).unwrap();
+    assert_eq!(ready.text, "`window.ready` returned yes");
+    let never = wait(&["Number.NaN", "--timeout", "300"]).unwrap_err();
+    assert_eq!((never.code, never.ran), (Code::Timeout, Ran::No));
+    let thrown = wait(&["missing.value"]).unwrap_err();
+    assert_eq!((thrown.code, thrown.ran), (Code::Usage, Ran::Yes));
 }
 
 /// A page on 127.0.0.1 with an iframe in its own process and one from another site, which

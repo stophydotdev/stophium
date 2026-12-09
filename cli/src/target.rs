@@ -81,16 +81,7 @@ pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
         "DOM.querySelector",
         json!({"nodeId": root, "selector": selector}),
     );
-    let found = found.map_err(|failure| {
-        if failure.message.contains("while querying") {
-            Failure::new(
-                Code::Usage,
-                format!("`{selector}` is not a valid CSS selector"),
-            )
-        } else {
-            failure
-        }
-    })?;
+    let found = found.map_err(|failure| invalid(selector, failure))?;
     let node_id = found
         .get("nodeId")
         .and_then(Value::as_i64)
@@ -108,6 +99,17 @@ pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
         node,
         name: selector.clone(),
     })
+}
+
+/// A failed `DOM.querySelector` or `DOM.querySelectorAll`: a usage failure when `selector` is
+/// not valid CSS.
+pub(crate) fn invalid(selector: &str, failure: Failure) -> Failure {
+    if failure.message.contains("while querying") {
+        let message = format!("`{selector}` is not a valid CSS selector");
+        Failure::new(Code::Usage, message)
+    } else {
+        failure
+    }
 }
 
 /// Turns Chromium's errors about a node into what they mean for the element: it left the

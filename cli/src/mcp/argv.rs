@@ -129,6 +129,9 @@ mod tests {
             ["network_responses", {"match": "*/items", "body": true},
                 "network responses --body --match=*/items"],
             ["screenshot", {"full": true}, "screenshot --full"],
+            ["tabs", {"action": "window", "url": "https://a"}, "window new -- https://a"],
+            ["get", {"what": "styles", "ref": "#a", "properties": ["color"], "name": "x"},
+                "get styles -- #a color"],
         ]);
         for case in cases.as_array().unwrap() {
             let tool = tools::find(case[0].as_str().unwrap()).unwrap();

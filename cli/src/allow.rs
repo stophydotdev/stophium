@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::act::ActCommand;
 use crate::capture::CaptureCommand;
 use crate::commands::{Context, Output};
+use crate::dispatch::WindowAction;
 use crate::failure::{Code, Failure, Result};
+use crate::flow::FlowCommand;
 use crate::input::Pace;
 use crate::limit::Limits;
 use crate::{SessionCommand, TabAction, dialog, network};
@@ -115,9 +117,18 @@ fn needed(command: &SessionCommand) -> Vec<Capability> {
             .into_iter()
             .flatten()
             .collect();
+    } else if let SessionCommand::Flow(FlowCommand::Wait(wait)) = command {
+        return wait
+            .script()
+            .then_some(Capability::Eval)
+            .into_iter()
+            .collect();
     } else if let SessionCommand::Open { url, .. }
     | SessionCommand::Tab {
         action: Some(TabAction::New { url: Some(url) }),
+    }
+    | SessionCommand::Window {
+        action: WindowAction::New { url: Some(url) },
     } = command
     {
         let url = url.trim_start().to_ascii_lowercase();

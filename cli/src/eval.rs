@@ -33,7 +33,20 @@ pub(crate) fn run(context: &Context, eval: Eval) -> Result<Output> {
         Some(path) => fs::read_to_string(&path).map_err(|error| Failure::io(&path, error))?,
         None => eval.script.unwrap_or_default(),
     };
-    let frame = &mut scope.frame;
+    let result = evaluate(&mut scope.frame, &script);
+    scope.save(context)?;
+    let value = value(&result?);
+    Ok(Output {
+        text: value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned),
+        json: json!({ "value": value }),
+    })
+}
+
+/// Runs `script` in the main world of the frame and returns its `Runtime.RemoteObject`, after a
+/// promise settles. A script that throws fails with what it threw; it ran.
+pub(crate) fn evaluate(frame: &mut Frame, script: &str) -> Result<Value> {
     let mut params = json!({"expression": script, "awaitPromise": true, "returnByValue": true});
     if let Some(fields) = params.as_object_mut().filter(|_| frame.place.inner) {
         fields.insert("contextId".to_owned(), main_world(frame)?);
@@ -43,7 +56,6 @@ pub(crate) fn run(context: &Context, eval: Eval) -> Result<Output> {
         ran: Ran::Maybe,
         ..failure
     })?;
-    scope.save(context)?;
     if let Some(thrown) = thrown(&reply) {
         let threw = Failure::new(Code::Usage, format!("the script threw: {thrown}"));
         return Err(Failure {
@@ -51,18 +63,15 @@ pub(crate) fn run(context: &Context, eval: Eval) -> Result<Output> {
             ..threw
         });
     }
-    let result = reply.get("result");
-    let value = result.and_then(|result| {
-        let plain = result.get("value");
-        plain.or_else(|| result.get("unserializableValue"))
-    });
-    let value = value.cloned().unwrap_or_default();
-    Ok(Output {
-        text: value
-            .as_str()
-            .map_or_else(|| value.to_string(), str::to_owned),
-        json: json!({ "value": value }),
-    })
+    Ok(reply.get("result").cloned().unwrap_or_default())
+}
+
+/// The value of a `Runtime.RemoteObject`: as JSON, or as JavaScript writes one that JSON
+/// cannot hold, such as `NaN`.
+pub(crate) fn value(result: &Value) -> Value {
+    let plain = result.get("value");
+    let value = plain.or_else(|| result.get("unserializableValue"));
+    value.cloned().unwrap_or_default()
 }
 
 /// The main world of a frame that shares its session with the frame above it, where

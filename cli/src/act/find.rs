@@ -6,8 +6,12 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use super::perform::{Action, perform};
+use super::{FindAction, done};
+use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
+use crate::input::Hand;
 use crate::reference::Ref;
 use crate::snapshot::{AxNode, full_tree};
 use crate::target::{self, Element, Target};
@@ -183,6 +187,47 @@ fn is_next(name: &str) -> bool {
         .trim_matches(|character: char| character.is_whitespace() || FORWARD.contains(&character))
         .to_lowercase();
     NAMES.contains(&words.as_str()) || (words.is_empty() && !name.trim().is_empty())
+}
+
+/// The action `find` does, with the text it takes for fill, type and select.
+pub(super) fn chosen(action: FindAction, text: Option<String>) -> Result<Action> {
+    let text = || {
+        text.ok_or_else(|| {
+            let message = "fill, type and select take the text or option after the action";
+            Failure::new(Code::Usage, message)
+        })
+    };
+    Ok(match action {
+        FindAction::Click => Action::Click,
+        FindAction::Dblclick => Action::Dblclick,
+        FindAction::Hover => Action::Hover,
+        FindAction::Focus => Action::Focus,
+        FindAction::Check => Action::Check,
+        FindAction::Uncheck => Action::Uncheck,
+        FindAction::Fill => Action::Fill(text()?),
+        FindAction::Type => Action::Type(text()?),
+        FindAction::Select => Action::Select(vec![text()?]),
+    })
+}
+
+/// Acts on what `find` matched, and names it by a ref the agent can use next.
+pub(super) fn act(
+    frame: &mut Frame,
+    hand: &mut Hand,
+    wanted: &Wanted<'_>,
+    action: &Action,
+) -> Result<Output> {
+    let (element, reference, matches) = find(frame, wanted)?;
+    let detail = perform(frame, hand, &element, action)?;
+    let named = [
+        ("ref", reference.to_string().into()),
+        ("matches", matches.into()),
+    ];
+    let mut output = done(action, &element.name, detail.into_iter().chain(named));
+    if matches > 1 {
+        output.text = format!("{} (first of {matches} matches)", output.text);
+    }
+    Ok(output)
 }
 
 #[cfg(test)]

@@ -57,12 +57,13 @@ fn new(context: &Context, name: &str, proxy: Option<&str>) -> Result<Output> {
     };
     let created = connection.call("Target.createBrowserContext", params, None)?;
     let id = crate::cdp::field(&created, "/browserContextId", "Target.createBrowserContext")?;
-    let blank = tab::create(&mut connection, "about:blank", Some(&id)).inspect_err(|_| {
-        let dispose = json!({"browserContextId": id});
-        connection
-            .call("Target.disposeBrowserContext", dispose, None)
-            .ok();
-    })?;
+    let blank =
+        tab::create(&mut connection, "about:blank", Some(&id), false).inspect_err(|_| {
+            let dispose = json!({"browserContextId": id});
+            connection
+                .call("Target.disposeBrowserContext", dispose, None)
+                .ok();
+        })?;
     let output = Output {
         text: format!("{name}  {}  {}", tab::short(&id), blank.short_id()),
         json: json!({"context": name, "id": id, "tab": blank.short_id()}),

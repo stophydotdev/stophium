@@ -258,13 +258,26 @@ mod tests {
         let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
         assert!(height >= 3000, "full page is {height}px tall");
 
-        let added = new_tab(context, Some(one)).unwrap().json;
+        let added = new_tab(context, Some(one), false).unwrap().json;
         let listed = tabs(context).unwrap().json;
         let listed = listed.as_array().unwrap();
         let selected = listed.iter().find(|tab| tab["selected"] == true).unwrap();
         assert_eq!((listed.len(), &selected["tab"]), (2, &added["tab"]));
         close_tab(context).unwrap();
         assert_eq!(get(context, true).unwrap().text, "two");
+        let (_, mut connection, before) = super::current(context).unwrap();
+        let window = new_tab(context, Some(one), true).unwrap().json;
+        let (_, _, opened) = super::current(context).unwrap();
+        let windows = [before, opened].map(|tab| {
+            let target = serde_json::json!({"targetId": tab.id});
+            connection
+                .call("Browser.getWindowForTarget", target, None)
+                .unwrap()["windowId"]
+                .clone()
+        });
+        assert_ne!(windows[0], windows[1], "a window of its own");
+        assert_eq!(window["title"], "one");
+        close_tab(context).unwrap();
 
         let profile = context.store.load("test").unwrap().unwrap().profile;
         assert_eq!(close(context).unwrap().json["closed"], true);

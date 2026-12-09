@@ -255,3 +255,25 @@ fn find_acts_on_what_a_person_would_name() {
     let none = find(&["role", "button", "click", "--name", "cancel"]).unwrap_err();
     assert_eq!(none.code, Code::NotFound);
 }
+
+#[test]
+fn held_keys_stay_down_between_commands_and_go_with_later_clicks() {
+    let session = Session::open(&format!(
+        "{LOG}<button id=b onclick=\"this.textContent = event.shiftKey\">b</button>"
+    ));
+    let cli = |words: &[&str]| run(&session.context, words).unwrap().text;
+    assert_eq!(cli(&["keydown", "Shift"]), "holding Shift");
+    cli(&["click", "#b"]);
+    assert_eq!(cli(&["get", "text", "#b"]), "true");
+    let ups = || events(&session, "keyup").len();
+    assert_eq!(
+        (events(&session, "keydown")[0]["key"].clone(), ups()),
+        (json!("Shift"), 0)
+    );
+    cli(&["keyup", "Shift"]);
+    cli(&["click", "#b"]);
+    assert_eq!(
+        (cli(&["get", "text", "#b"]), ups()),
+        ("false".to_owned(), 1)
+    );
+}

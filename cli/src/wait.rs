@@ -7,7 +7,6 @@ use clap::{ArgGroup, ValueEnum};
 use serde_json::{Value, json};
 
 use crate::commands::{Context, Output, current};
-use crate::element;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::{Frame, Scope};
 use crate::page;
@@ -15,12 +14,14 @@ use crate::poll;
 use crate::snapshot;
 use crate::tab;
 use crate::target::{self, Target};
+use crate::{element, eval};
 
 const POLL: Duration = Duration::from_millis(150);
 
-/// What to wait for: exactly one of a time, an element, text, an address or a load state.
+/// What to wait for: exactly one of a time, an element, text, an address, a load state or a
+/// script.
 #[derive(clap::Args)]
-#[command(group(ArgGroup::new("condition").required(true).args(["ms", "target", "text", "url", "load"])))]
+#[command(group(ArgGroup::new("condition").required(true).args(["ms", "target", "text", "url", "load", "function"])))]
 pub(crate) struct Wait {
     /// Milliseconds to wait.
     ms: Option<u64>,
@@ -37,9 +38,20 @@ pub(crate) struct Wait {
     /// Until the tab's page reaches this load state.
     #[arg(long)]
     load: Option<Load>,
+    /// Until this JavaScript expression is truthy, checked in the page's main world, where
+    /// the page can see it. Needs a session started with `--allow eval`.
+    #[arg(long = "fn", value_name = "JS")]
+    function: Option<String>,
     /// Give up after this many milliseconds.
     #[arg(long, default_value_t = 30_000)]
     timeout: u64,
+}
+
+impl Wait {
+    /// Whether it runs a script in the page.
+    pub(crate) fn script(&self) -> bool {
+        self.function.is_some()
+    }
 }
 
 /// A page's load states, in the order they come.
@@ -75,7 +87,8 @@ pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     })
 }
 
-/// Waits until the element `--ref` names is visible, or else until the page shows `--text`.
+/// Waits until the element `--ref` names is visible, `--fn` is truthy, or else until the page
+/// shows `--text`.
 fn on_page(context: &Context, wait: Wait, deadline: Instant) -> Result<String> {
     let mut scope = Scope::open(context)?;
     let frame = &mut scope.frame;
@@ -83,6 +96,15 @@ fn on_page(context: &Context, wait: Wait, deadline: Instant) -> Result<String> {
         let target = Target::parse(&target)?;
         let what = format!("{target} to be visible");
         until(deadline, &what, || visible(frame, &target))?
+    } else if let Some(script) = wait.function {
+        until(deadline, &format!("`{script}` to be truthy"), || {
+            let result = eval::evaluate(frame, &script)?;
+            let value = eval::value(&result);
+            let value = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            Ok(truthy(&result).then(|| format!("`{script}` returned {value}")))
+        })?
     } else {
         let text = wait.text.unwrap_or_default();
         let wanted = squash(&text);
@@ -115,6 +137,16 @@ fn until<T>(
     let limit = deadline.saturating_duration_since(Instant::now());
     poll::until(limit, POLL, || check().transpose())
         .unwrap_or_else(|| Err(Failure::new(Code::Timeout, format!("waited for {what}"))))
+}
+
+/// Whether a `Runtime.RemoteObject` holds a value JavaScript takes as true.
+fn truthy(result: &Value) -> bool {
+    let falsy = [json!(false), json!(0), json!(""), Value::Null];
+    if let Some(value) = result.get("value") {
+        return !falsy.contains(value);
+    }
+    let unserializable = result.get("unserializableValue").and_then(Value::as_str);
+    !matches!(unserializable, None | Some("NaN" | "-0" | "0n"))
 }
 
 fn squash(text: &str) -> String {
@@ -193,7 +225,31 @@ fn star(starts: &[bool], text: &[char], any: bool) -> Vec<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::glob;
+    use serde_json::json;
+
+    use super::{glob, truthy};
+
+    #[test]
+    fn script_values_are_truthy_as_in_javascript() {
+        let falsy = [
+            json!({"value": 0}),
+            json!({"value": ""}),
+            json!({"value": null}),
+            json!({"type": "undefined"}),
+            json!({"unserializableValue": "NaN"}),
+            json!({"unserializableValue": "-0"}),
+            json!({"value": false}),
+        ];
+        assert!(!falsy.iter().any(truthy));
+        let truthy_ones = [
+            json!({"value": "0"}),
+            json!({"value": []}),
+            json!({"value": 1}),
+            json!({"unserializableValue": "Infinity"}),
+            json!({"unserializableValue": "1n"}),
+        ];
+        assert!(truthy_ones.iter().all(truthy));
+    }
 
     #[test]
     fn url_patterns_match_like_playwright_globs_or_across_slashes() {

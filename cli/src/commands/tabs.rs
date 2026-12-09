@@ -22,9 +22,11 @@ pub(crate) fn tabs(context: &Context) -> Result<Output> {
     Ok(Output::new(text.join("\n"), json.into()))
 }
 
-pub(crate) fn new_tab(context: &Context, url: Option<&str>) -> Result<Output> {
+/// Opens a tab, in a window of its own when `window`, and uses it from now on.
+pub(crate) fn new_tab(context: &Context, url: Option<&str>, window: bool) -> Result<Output> {
     let (mut record, mut connection) = running(context)?;
-    let created = tab::create(&mut connection, "about:blank", record.context_id.as_deref())?;
+    let within = record.context_id.as_deref();
+    let created = tab::create(&mut connection, "about:blank", within, window)?;
     let attached = tab::attach(&mut connection, &created)?;
     tab::focus(&mut connection, &attached)?;
     if let Some(url) = url {

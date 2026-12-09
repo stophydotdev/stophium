@@ -1,6 +1,7 @@
 //! Real input: trusted mouse and keyboard events, paced like a person's. [`pace`] holds the
-//! numbers to tune; [`keys`] holds the keyboard's half of the hand.
+//! numbers to tune; [`keyboard`] holds the keyboard's half of the hand, and [`keys`] the keys.
 
+mod keyboard;
 mod keys;
 mod pace;
 
@@ -64,6 +65,9 @@ pub(crate) struct Hand {
     pub(crate) mouse: Point,
     /// The button held down, which stays held between commands until `mouse up`.
     pub(crate) held: Option<Button>,
+    /// The keys held down, by name, which stay held between commands until `keyup`. Held
+    /// modifiers go with every mouse and key event, as Shift does with a click.
+    pub(crate) keys: Vec<String>,
     /// Device pixels per CSS pixel. A real pointer only ever lands on whole device pixels.
     scale: f64,
     rng: Rng,
@@ -93,6 +97,7 @@ impl Hand {
         Ok(Self {
             mouse,
             held,
+            keys: Vec::new(),
             scale,
             rng,
         })
@@ -161,6 +166,7 @@ impl Hand {
     fn send(&self, frame: &mut Frame, mut event: Value, buttons: u8) -> Result<()> {
         if let Some(fields) = event.as_object_mut() {
             fields.insert("buttons".to_owned(), buttons.into());
+            fields.insert("modifiers".to_owned(), self.modifiers().into());
             let force = self
                 .held
                 .map(|_| ("force".to_owned(), PRESSED_FORCE.into()));
@@ -178,8 +184,8 @@ impl Hand {
         while turned < across.abs().max(down.abs()) {
             let (x, y) = (self.mouse.x, self.mouse.y);
             let (step_x, step_y) = (notch(across, turned), notch(down, turned));
-            let wheel =
-                json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": step_x, "deltaY": step_y});
+            let wheel = json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": step_x,
+                "deltaY": step_y, "modifiers": self.modifiers()});
             frame.top_call("Input.dispatchMouseEvent", wheel)?;
             turned += 1.0;
             thread::sleep(self.rng.pause(30.0, 90.0));
