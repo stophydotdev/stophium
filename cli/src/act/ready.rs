@@ -76,7 +76,7 @@ pub(super) fn attempt(
     element: &Element,
     purpose: Use,
 ) -> Result<std::result::Result<Option<Point>, Failure>> {
-    let (state, viewport, ratio) = element::placed(frame, element)?;
+    let (state, seen, ratio) = element::placed(frame, element)?;
     if frame.in_tab_session() {
         hand.know_scale(ratio);
     }
@@ -98,8 +98,9 @@ pub(super) fn attempt(
     if matches!(purpose, Use::Type | Use::Choose) {
         return Ok(Ok(None));
     }
-    let (mut now, mut viewport) = into_view(frame, hand, element, Some((state.rect, viewport)))?;
-    if now != state.rect {
+    let first = Some((state.rect, seen));
+    let (mut now, mut viewport, rested) = into_view(frame, hand, element, first)?;
+    if now != rested {
         let before = now;
         thread::sleep(STILL);
         (now, viewport) = placed(frame, element, None)?;

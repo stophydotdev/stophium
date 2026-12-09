@@ -29,19 +29,20 @@ const GROWING_POLL: Duration = Duration::from_millis(100);
 /// `DOM.scrollIntoViewIfNeeded` then does what the wheel cannot, such as scrolling sideways,
 /// or reaching a box in another process's frame or in a scrolling element the mouse is not over.
 /// `first` is the box and viewport read just before, if there were. Returns them as they are
-/// after.
+/// after, and the box the element was last seen resting at: the one in `first`, or where a
+/// turn of the wheel left it.
 pub(super) fn into_view(
     frame: &mut Frame,
     hand: &mut Hand,
     element: &Element,
     first: Option<(Option<Rect>, Rect)>,
-) -> Result<(Option<Rect>, Rect)> {
+) -> Result<(Option<Rect>, Rect, Option<Rect>)> {
     let turns = if frame.place.hops.is_empty() {
         TURNS
     } else {
         0
     };
-    let mut known = first;
+    let (mut known, mut rested) = (first, first.and_then(|(rect, _)| rect));
     for _ in 0..turns {
         let (rect, viewport) = match known.take() {
             Some(known) => known,
@@ -54,15 +55,18 @@ pub(super) fn into_view(
             break;
         };
         hand.wheel(frame, 0.0, distance)?;
-        if !moved(frame, element, rect)? {
+        let (turned, at) = moved(frame, element, rect)?;
+        if !turned {
             break;
         }
+        rested = at;
     }
     let scroll = (
         "DOM.scrollIntoViewIfNeeded",
         json!({"backendNodeId": element.node}),
     );
-    placed(frame, element, Some(scroll))
+    let (now, viewport) = placed(frame, element, Some(scroll))?;
+    Ok((now, viewport, rested))
 }
 
 /// The element's box and its viewport, asked together, after `first` when there is one.
@@ -95,8 +99,9 @@ fn distance(viewport: Rect, rect: Rect, aim: f64) -> Option<f64> {
     (!in_view && !fills && !rect.is_empty()).then(|| f64::midpoint(top, bottom) - middle)
 }
 
-/// Waits for the element to come to rest after a turn of the wheel, and says whether it moved.
-fn moved(frame: &mut Frame, element: &Element, before: Rect) -> Result<bool> {
+/// Waits for the element to come to rest after a turn of the wheel; says whether it moved, and
+/// where it rests.
+fn moved(frame: &mut Frame, element: &Element, before: Rect) -> Result<(bool, Option<Rect>)> {
     let started = Instant::now();
     let mut last = Ok(Some(before));
     poll::until(SETTLE, RESTING_POLL, || {
@@ -108,7 +113,8 @@ fn moved(frame: &mut Frame, element: &Element, before: Rect) -> Result<bool> {
         last = now;
         resting.then_some(())
     });
-    Ok(last? != Some(before))
+    let last = last?;
+    Ok((last != Some(before), last))
 }
 
 /// How `scroll --until-end` is bounded.
