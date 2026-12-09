@@ -5,6 +5,8 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use percent_encoding::percent_decode_str;
+
 use crate::totp::Totp;
 
 pub(crate) const USERNAME: &str = "ada@example.test";
@@ -93,27 +95,13 @@ fn header<'h>(head: &'h str, name: &str) -> Option<&'h str> {
 
 /// A field of a `application/x-www-form-urlencoded` body, decoded.
 fn field(body: &str, name: &str) -> String {
-    let raw = body
-        .split('&')
-        .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
-        .unwrap_or_default()
-        .replace('+', " ");
-    let mut bytes = Vec::new();
-    let mut rest = raw.as_bytes();
-    while let Some((&byte, tail)) = rest.split_first() {
-        let hex = tail.get(..2).and_then(|hex| std::str::from_utf8(hex).ok());
-        match hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
-            Some(decoded) if byte == b'%' => {
-                bytes.push(decoded);
-                rest = tail.get(2..).unwrap_or_default();
-            }
-            _ => {
-                bytes.push(byte);
-                rest = tail;
-            }
-        }
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
+    let mut pairs = body.split('&').filter_map(|pair| pair.split_once('='));
+    let raw = pairs
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value.replace('+', " "));
+    percent_decode_str(&raw.unwrap_or_default())
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 fn page(html: &str) -> String {

@@ -13,9 +13,8 @@ use adblock::request::Request;
 /// version wrote it.
 #[must_use]
 pub fn open(path: &Path) -> Option<Engine> {
-    let bytes = fs::read(path).ok()?;
     let mut engine = Engine::default();
-    engine.deserialize(&bytes).ok()?;
+    engine.deserialize(&fs::read(path).ok()?).ok()?;
     Some(engine)
 }
 
@@ -35,11 +34,9 @@ pub fn blocks(engine: &Engine, url: &str, source: &str, kind: &str) -> bool {
 #[expect(unsafe_code, reason = "the browser calls in through the C ABI")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn stophium_block_open(path: *const c_char) -> *const Engine {
-    let path = unsafe { CStr::from_ptr(path) };
-    path.to_str()
-        .ok()
-        .and_then(|path| open(Path::new(path)))
-        .map_or(std::ptr::null(), |engine| Box::leak(Box::new(engine)))
+    let path = unsafe { CStr::from_ptr(path) }.to_str().ok();
+    let engine = path.and_then(|path| open(Path::new(path)));
+    engine.map_or(std::ptr::null(), |engine| Box::leak(Box::new(engine)))
 }
 
 /// Whether `engine` blocks the request. False for text that is not UTF-8.
@@ -56,16 +53,9 @@ pub unsafe extern "C" fn stophium_block_matches(
     source: *const c_char,
     kind: *const c_char,
 ) -> bool {
-    let (engine, url, source, kind) = unsafe {
-        (
-            &*engine,
-            CStr::from_ptr(url),
-            CStr::from_ptr(source),
-            CStr::from_ptr(kind),
-        )
-    };
-    match (url.to_str(), source.to_str(), kind.to_str()) {
-        (Ok(url), Ok(source), Ok(kind)) => blocks(engine, url, source, kind),
+    let text = |text| unsafe { CStr::from_ptr(text) }.to_str();
+    match (text(url), text(source), text(kind)) {
+        (Ok(url), Ok(source), Ok(kind)) => blocks(unsafe { &*engine }, url, source, kind),
         _ => false,
     }
 }
@@ -73,28 +63,19 @@ pub unsafe extern "C" fn stophium_block_matches(
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::PathBuf;
 
     use adblock::Engine;
     use adblock::lists::{FilterSet, ParseOptions};
 
     use super::{blocks, open};
 
-    fn file(name: &str, bytes: &[u8]) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("stophium-block-{}-{name}", std::process::id()));
-        fs::write(&path, bytes).expect("write the file");
-        path
-    }
-
     #[test]
-    fn an_engine_file_blocks_by_rule_and_by_resource_type() {
+    fn an_engine_file_blocks_by_rule_and_by_resource_type_and_nothing_else_opens() {
+        let path = std::env::temp_dir().join(format!("stophium-block-{}", std::process::id()));
         let mut set = FilterSet::new(false);
-        set.add_filter_list(
-            "||ads.example^\n*$image,third-party".to_owned(),
-            ParseOptions::default(),
-        );
-        let path = file("engine", &Engine::new_with_filter_set(set).serialize());
+        let rules = "||ads.example^\n*$image,third-party".to_owned();
+        set.add_filter_list(rules, ParseOptions::default());
+        fs::write(&path, Engine::new_with_filter_set(set).serialize()).expect("write the engine");
         let engine = open(&path).expect("the engine opens");
         let page = "https://news.example/story";
         assert!(blocks(&engine, "https://ads.example/a.js", page, "script"));
@@ -106,12 +87,8 @@ mod tests {
             page,
             "image"
         ));
-        fs::remove_file(path).ok();
-    }
 
-    #[test]
-    fn a_file_that_is_not_an_engine_does_not_open() {
-        let path = file("garbage", b"not an engine");
+        fs::write(&path, b"not an engine").expect("write the file");
         assert!(open(&path).is_none());
         fs::remove_file(&path).ok();
         assert!(open(&path).is_none());
