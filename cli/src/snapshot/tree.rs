@@ -4,13 +4,13 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::ax::{
-    AxNode, FullTree, NAME_CHARS, TEXT_CHARS, URL_CHARS, clip, line, said, squash, text_line,
-};
+use super::Document;
+use super::ax::{AxNode, NAME_CHARS, TEXT_CHARS, URL_CHARS, clip, line, said, squash, text_line};
 use super::lines::{Line, Page};
-use crate::reference::{Letters, Ref};
+use crate::reference::Ref;
 
-/// Roles an agent acts on. Each gets a ref; an `Iframe`'s ref is what `stophium frame` takes.
+/// Roles an agent acts on. Each gets a ref; an `Iframe`'s ref is what `stophium frame` takes,
+/// and its document's lines follow it.
 const CONTROLS: &[&str] = &[
     "Iframe",
     "button",
@@ -82,20 +82,11 @@ const NATIVE_INPUTS: &[&str] = &["Date", "DateTime", "InputTime"];
 /// A native `<select>` lists this many options and counts the rest.
 const OPTIONS_SHOWN: usize = 10;
 
-/// Reads a `getFullAXTree` reply into a snapshot of every line, with refs for `document`.
-pub(super) fn read(full: &FullTree, document: Letters) -> Page {
-    let mut reader = Reader {
-        nodes: full
-            .nodes
-            .iter()
-            .map(|node| (node.node_id.as_str(), node))
-            .collect(),
-        document,
-        lines: Vec::new(),
-        text: String::new(),
-        text_depth: 0,
-    };
-    let root = full.nodes.first();
+/// Reads a document into a snapshot of every line, with the documents of its iframes nested
+/// under their `Iframe` lines.
+pub(super) fn read(document: &Document) -> Page {
+    let mut reader = Reader::new(document);
+    let root = document.tree.nodes.first();
     if let Some(root) = root {
         reader.visit(root, Scope::default());
     }
@@ -114,7 +105,7 @@ pub(super) fn read(full: &FullTree, document: Letters) -> Page {
 /// Walks the tree in page order and keeps the lines worth reading.
 struct Reader<'t> {
     nodes: HashMap<&'t str, &'t AxNode>,
-    document: Letters,
+    document: &'t Document,
     lines: Vec<Line>,
     text: String,
     text_depth: usize,
@@ -132,6 +123,21 @@ struct Scope<'s> {
 }
 
 impl<'t> Reader<'t> {
+    fn new(document: &'t Document) -> Self {
+        Self {
+            nodes: document
+                .tree
+                .nodes
+                .iter()
+                .map(|node| (node.node_id.as_str(), node))
+                .collect(),
+            document,
+            lines: Vec::new(),
+            text: String::new(),
+            text_depth: 0,
+        }
+    }
+
     fn visit(&mut self, node: &'t AxNode, scope: Scope<'_>) {
         let role = node.role();
         match role {
@@ -231,7 +237,7 @@ impl<'t> Reader<'t> {
         let acts = CONTROLS.contains(&role) || focusable_with_content;
         node.backend_dom_node_id.filter(|_| acts).map(|id| Ref {
             node: id,
-            document: self.document,
+            document: self.document.tag,
         })
     }
 
@@ -260,11 +266,31 @@ impl<'t> Reader<'t> {
             inside: &inside,
             ..scope
         };
-        if field {
+        let document = self.document;
+        let frame = node
+            .backend_dom_node_id
+            .and_then(|owner| document.frames.get(&owner));
+        if let Some(frame) = frame {
+            self.frame(frame, children.depth);
+        } else if field {
             self.select_options(node, children.depth);
         } else {
             self.visit_children(node, children);
         }
+    }
+
+    /// The lines of an iframe's document, `depth` deep under its `Iframe` line.
+    fn frame(&mut self, document: &'t Document, depth: usize) {
+        let mut inner = Reader::new(document);
+        if let Some(root) = document.tree.nodes.first() {
+            let scope = Scope {
+                depth,
+                ..Scope::default()
+            };
+            inner.visit(root, scope);
+        }
+        inner.flush();
+        self.lines.append(&mut inner.lines);
     }
 
     /// The options of a native `<select>`. They sit in a popup that is not on the page, so

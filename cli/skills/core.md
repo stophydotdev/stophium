@@ -41,6 +41,7 @@ Keep secrets out of output. Fill a password only into the field the user meant, 
 ## Reading
 
 - `snapshot` prints the page as text. `-i` keeps only elements with refs.
+- Iframes show in the snapshot, three levels deep, indented under their `Iframe` line. Their refs carry five letters, such as `@e7kqvab`, and work like any other: no `frame` needed. `frame <ref>` reads and selects inside one iframe from then on; `frame main` goes back.
 - `get text|html|value <ref>`, `get attr <ref> <name>`, `get url`, `get title`.
 - `is visible|enabled|checked <ref>` prints true or false.
 - `content --markdown` prints the page as Markdown.

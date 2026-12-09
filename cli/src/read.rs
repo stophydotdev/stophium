@@ -13,7 +13,8 @@ use crate::target::{self, Target, lost};
 /// Commands that read what is on the page.
 #[derive(Subcommand)]
 pub(crate) enum ReadCommand {
-    /// Print the page as text, with a ref such as @e12kqv on every element you can act on.
+    /// Print the page as text, iframes included, with a ref such as @e12kqv on every element
+    /// you can act on.
     Snapshot {
         /// Only elements with a ref, one per line.
         #[arg(short, long)]

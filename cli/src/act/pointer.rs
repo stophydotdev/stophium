@@ -13,7 +13,7 @@ use crate::input::{Button, Hand, Point};
 use crate::target::{self, Element, Target};
 
 /// Presses the mouse on `source`, carries it to `target` and lets go there. Both have to be
-/// in view; the button is released even when the move fails.
+/// in view, and may be in different frames; the button is released even when the move fails.
 pub(super) fn drag(
     frame: &mut Frame,
     hand: &mut Hand,
@@ -21,10 +21,11 @@ pub(super) fn drag(
     target: &Target,
 ) -> Result<Output> {
     let from = target::find(frame, source)?;
-    let onto = target::find(frame, target)?;
     let start = point(frame, hand, &from, Use::Press)?;
+    let start = frame.in_tab(start)?;
+    let onto = target::find(frame, target)?;
     let end = in_view(frame, &onto)?;
-    let (start, end) = (frame.in_tab(start)?, frame.in_tab(end)?);
+    let end = frame.in_tab(end)?;
     hand.move_to(frame, start)?;
     hand.down(frame, Button::Left, 1)?;
     let nudge = Point {

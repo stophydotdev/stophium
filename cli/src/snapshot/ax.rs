@@ -16,6 +16,17 @@ pub(super) struct FullTree {
     pub(super) nodes: Vec<AxNode>,
 }
 
+impl FullTree {
+    /// The backend node ids of the `<iframe>`s the page shows.
+    pub(super) fn iframes(&self) -> Vec<u64> {
+        self.nodes
+            .iter()
+            .filter(|node| !node.ignored && node.role() == "Iframe")
+            .filter_map(|node| node.backend_dom_node_id)
+            .collect()
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AxNode {

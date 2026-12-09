@@ -1,6 +1,9 @@
-//! The frame that page commands read and act in, reached through one DevTools session: the
-//! tab's main frame, or the frame `stophium frame` chose.
+//! The frame that page commands read and act in, reached through DevTools sessions: the tab's
+//! main frame, the frame `stophium frame` chose, or the frame a ref belongs to.
 
+mod place;
+#[cfg(test)]
+mod tests;
 mod world;
 
 use serde_json::{Value, json};
@@ -8,29 +11,21 @@ use serde_json::{Value, json};
 use crate::cdp::Connection;
 use crate::commands::{Context, current};
 use crate::failure::{Code, Failure, Result};
-use crate::input::Point;
-use crate::reference::{Letters, letters};
+use crate::reference::Tag;
 use crate::session::Record;
 use crate::tab::{self, Tab, field};
+use place::Place;
 
-/// A DevTools session on the frame a command works in. A frame in another process, such as
-/// a cross-site iframe, has a session of its own; one in the tab's process shares the tab's.
+/// A DevTools connection standing in one frame of a tab. A frame in another process, such as
+/// a cross-site iframe, has a session of its own; one in its parent's process shares the
+/// parent's.
 pub(crate) struct Frame {
     pub(crate) connection: Connection,
-    pub(crate) session: String,
-    pub(crate) id: String,
-    /// A frame inside the session's main frame, whose document is not the session's own.
-    inner: bool,
-    /// For a frame in another process: the tab's session and the `<iframe>` element in it.
-    top: Option<Top>,
+    /// The frame commands work in now.
+    pub(crate) place: Place,
+    /// The tab's main frame.
+    tab: Place,
     world: Option<i64>,
-}
-
-/// The tab's own DevTools session, and the backend node id of the `<iframe>` that holds a
-/// frame running in another process.
-struct Top {
-    session: String,
-    owner: u64,
 }
 
 /// The part of the page in view: how far it is scrolled, and its size, in CSS pixels.
@@ -54,12 +49,11 @@ impl Scope {
     pub(crate) fn open(context: &Context) -> Result<Self> {
         let (record, mut connection, tab) = current(context)?;
         let attached = tab::attach(&mut connection, &tab)?;
+        let main = Place::main(attached.session, attached.frame);
         let mut frame = Frame {
             connection,
-            session: attached.session,
-            id: attached.frame,
-            inner: false,
-            top: None,
+            place: main.clone(),
+            tab: main,
             world: None,
         };
         if let Some(chosen) = record.carried.frames.get(&tab.id) {
@@ -76,51 +70,23 @@ impl Scope {
 }
 
 impl Frame {
-    /// Moves to the frame with `id`: through its own session when it runs in another process,
-    /// else through this one.
-    pub(crate) fn enter(&mut self, id: &str) -> Result<()> {
-        let targets = self.connection.call("Target.getTargets", json!({}), None)?;
-        let own_process = targets
-            .get("targetInfos")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .any(|target| {
-                target.get("targetId").and_then(Value::as_str) == Some(id)
-                    && target.get("type").and_then(Value::as_str) == Some("iframe")
-            });
-        self.world = None;
-        if own_process {
-            let owner = self.owner_of(id)?;
-            let session = self.connection.attach(id)?;
-            let tab = std::mem::replace(&mut self.session, session);
-            self.top = Some(Top {
-                session: tab,
-                owner,
-            });
-            id.clone_into(&mut self.id);
-            self.inner = false;
-            return Ok(());
+    /// Moves to `place`, a frame this connection reached before.
+    pub(crate) fn go(&mut self, place: Place) {
+        if place != self.place {
+            self.place = place;
+            self.world = None;
         }
-        id.clone_into(&mut self.id);
-        self.inner = true;
-        self.info().map(|_| ())
-    }
-
-    /// The `<iframe>` element holding the frame `id`, by its backend node id.
-    fn owner_of(&mut self, id: &str) -> Result<u64> {
-        let owner = self.call("DOM.getFrameOwner", json!({"frameId": id}))?;
-        owner
-            .get("backendNodeId")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| Failure::new(Code::Protocol, "DOM.getFrameOwner returned no node"))
     }
 
     /// The frame's entry in `Page.getFrameTree`: its id, URL and `loaderId`.
     pub(crate) fn info(&mut self) -> Result<Value> {
         let tree = self.call("Page.getFrameTree", json!({}))?;
-        tree.get("frameTree")
-            .and_then(|root| find_frame(root, &self.id))
+        let mut frames = Vec::new();
+        place::flatten(tree.get("frameTree"), &mut frames);
+        let id = Some(self.place.id.as_str());
+        frames
+            .into_iter()
+            .find(|frame| frame.get("id").and_then(Value::as_str) == id)
             .cloned()
             .ok_or_else(|| {
                 Failure::new(
@@ -131,47 +97,15 @@ impl Frame {
     }
 
     pub(crate) fn call(&mut self, method: &str, params: Value) -> Result<Value> {
-        self.connection.call(method, params, Some(&self.session))
+        self.connection
+            .call(method, params, Some(&self.place.session))
     }
 
     /// Calls the tab's own session: input goes there, so the page's layers decide what the
     /// pointer reaches, as for a person.
     pub(crate) fn top_call(&mut self, method: &str, params: Value) -> Result<Value> {
-        let session = self
-            .top
-            .as_ref()
-            .map_or(&self.session, |top| &top.session)
-            .clone();
-        self.connection.call(method, params, Some(&session))
-    }
-
-    /// The `<iframe>` element in the tab's document that holds this frame, when the frame
-    /// runs in another process.
-    pub(crate) fn owner(&self) -> Option<u64> {
-        self.top.as_ref().map(|top| top.owner)
-    }
-
-    /// `point`, given in this frame's viewport, in the tab's viewport.
-    pub(crate) fn in_tab(&mut self, point: Point) -> Result<Point> {
-        let Some(owner) = self.owner() else {
-            return Ok(point);
-        };
-        let model = self.top_call("DOM.getBoxModel", json!({"backendNodeId": owner}))?;
-        let corner = |index: usize| {
-            model
-                .pointer(&format!("/model/content/{index}"))
-                .and_then(Value::as_f64)
-        };
-        let (Some(left), Some(top)) = (corner(0), corner(1)) else {
-            return Err(Failure::new(
-                Code::Hidden,
-                "the frame's <iframe> has no box on the page",
-            ));
-        };
-        Ok(Point {
-            x: point.x + left,
-            y: point.y + top,
-        })
+        self.connection
+            .call(method, params, Some(&self.tab.session))
     }
 
     /// The id of the frame's current document. Every navigation to a new document changes it.
@@ -179,25 +113,57 @@ impl Frame {
         field(&self.info()?, "/loaderId", "Page.getFrameTree")
     }
 
-    /// The part of the frame in view, in CSS pixels.
+    /// The tag refs to the frame's current document carry.
+    pub(crate) fn tag(&mut self) -> Result<Tag> {
+        Ok(Tag::of(&self.loader()?, self.in_main()))
+    }
+
+    /// Whether the frame is the tab's main frame.
+    pub(crate) fn in_main(&self) -> bool {
+        self.place.id == self.tab.id
+    }
+
+    /// The part of the frame's process's root frame in view, in CSS pixels. Boxes of elements
+    /// in the frame are given in it.
     pub(crate) fn viewport(&mut self) -> Result<Viewport> {
-        viewport(&self.call("Page.getLayoutMetrics", json!({}))?)
+        let session = self.place.session.clone();
+        self.viewport_in(&session)
     }
 
     /// The part of the tab's page in view, in CSS pixels.
     pub(crate) fn top_viewport(&mut self) -> Result<Viewport> {
-        viewport(&self.top_call("Page.getLayoutMetrics", json!({}))?)
+        let session = self.tab.session.clone();
+        self.viewport_in(&session)
+    }
+
+    /// The viewport of the root frame of the process `session` reaches.
+    pub(crate) fn viewport_in(&mut self, session: &str) -> Result<Viewport> {
+        let metrics = self
+            .connection
+            .call("Page.getLayoutMetrics", json!({}), Some(session))?;
+        let size = |name| {
+            metrics
+                .pointer(&format!("/cssLayoutViewport/{name}"))?
+                .as_f64()
+        };
+        let missing = || Failure::new(Code::Protocol, "Page.getLayoutMetrics returned no viewport");
+        Ok(Viewport {
+            left: size("pageX").ok_or_else(missing)?,
+            top: size("pageY").ok_or_else(missing)?,
+            width: size("clientWidth").ok_or_else(missing)?,
+            height: size("clientHeight").ok_or_else(missing)?,
+        })
     }
 
     /// The DOM node id of the frame's document, for `DOM.querySelector` and the like.
     pub(crate) fn document(&mut self) -> Result<i64> {
         let document = self.call("DOM.getDocument", json!({"depth": 0}))?;
         let root = document.pointer("/root/nodeId").and_then(Value::as_i64);
-        if !self.inner {
+        if !self.place.inner {
             return root
                 .ok_or_else(|| Failure::new(Code::Protocol, "DOM.getDocument returned no root"));
         }
-        let owner = self.call("DOM.getFrameOwner", json!({"frameId": self.id}))?;
+        let owner = self.call("DOM.getFrameOwner", json!({"frameId": self.place.id}))?;
         let owner = json!({"backendNodeId": owner.get("backendNodeId")});
         let described = self.call("DOM.describeNode", owner)?;
         let content = described
@@ -213,37 +179,4 @@ impl Frame {
             .filter(|id| *id != 0)
             .ok_or_else(|| Failure::new(Code::Protocol, "the frame has no document"))
     }
-
-    /// The letters refs to the frame's current document carry.
-    pub(crate) fn letters(&mut self) -> Result<Letters> {
-        Ok(letters(&self.loader()?))
-    }
-}
-
-/// The layout viewport in a `Page.getLayoutMetrics` reply.
-fn viewport(metrics: &Value) -> Result<Viewport> {
-    let size = |name| {
-        metrics
-            .pointer(&format!("/cssLayoutViewport/{name}"))?
-            .as_f64()
-    };
-    let missing = || Failure::new(Code::Protocol, "Page.getLayoutMetrics returned no viewport");
-    Ok(Viewport {
-        left: size("pageX").ok_or_else(missing)?,
-        top: size("pageY").ok_or_else(missing)?,
-        width: size("clientWidth").ok_or_else(missing)?,
-        height: size("clientHeight").ok_or_else(missing)?,
-    })
-}
-
-/// The frame with `id` in a `Page.getFrameTree` node or below it.
-fn find_frame<'t>(node: &'t Value, id: &str) -> Option<&'t Value> {
-    let frame = node.get("frame")?;
-    if frame.get("id").and_then(Value::as_str) == Some(id) {
-        return Some(frame);
-    }
-    node.get("childFrames")?
-        .as_array()?
-        .iter()
-        .find_map(|child| find_frame(child, id))
 }

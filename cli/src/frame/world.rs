@@ -51,7 +51,7 @@ impl Frame {
     /// command is gone once the frame shows another document; then the element is resolved
     /// again in a new world.
     pub(crate) fn object(&mut self, node: u64) -> Result<String> {
-        let kept = self.world.is_none() && self.connection.world(&self.id).is_some();
+        let kept = self.world.is_none() && self.kept_world().is_some();
         match self.resolve(node) {
             Err(_) if kept => {
                 self.world = Some(self.new_world()?);
@@ -62,7 +62,7 @@ impl Frame {
     }
 
     fn resolve(&mut self, node: u64) -> Result<String> {
-        let world = match self.world.or_else(|| self.connection.world(&self.id)) {
+        let world = match self.world.or_else(|| self.kept_world()) {
             Some(world) => world,
             None => self.new_world()?,
         };
@@ -75,7 +75,7 @@ impl Frame {
     fn new_world(&mut self) -> Result<i64> {
         let created = self.call(
             "Page.createIsolatedWorld",
-            json!({"frameId": self.id, "worldName": ""}),
+            json!({"frameId": self.place.id, "worldName": ""}),
         )?;
         let world = created
             .get("executionContextId")
@@ -86,7 +86,13 @@ impl Frame {
                     "Page.createIsolatedWorld returned no context",
                 )
             })?;
-        self.connection.keep_world(&self.id, world);
+        let place = &self.place;
+        self.connection.keep_world(&place.target, &place.id, world);
         Ok(world)
+    }
+
+    /// The world a kept connection made in this frame, through the same process, before.
+    fn kept_world(&self) -> Option<i64> {
+        self.connection.world(&self.place.target, &self.place.id)
     }
 }

@@ -22,7 +22,7 @@ const SETTLE: Duration = Duration::from_millis(1_500);
 /// such as scrolling sideways, or reaching a box in another process's frame or in a
 /// scrolling element the mouse is not over, is left to `DOM.scrollIntoViewIfNeeded` after it.
 pub(super) fn into_view(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<()> {
-    if frame.owner().is_some() {
+    if !frame.place.hops.is_empty() {
         return Ok(());
     }
     for _ in 0..TURNS {

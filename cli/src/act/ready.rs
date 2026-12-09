@@ -164,46 +164,46 @@ fn visible_point(viewport: Viewport, rect: Rect, aim: Aim) -> Option<Point> {
 }
 
 /// `None` when a pointer at `point` reaches the element, else what it reaches instead. For a
-/// frame in another process, the tab's own layers are checked too: the pointer has to reach
-/// the `<iframe>` before it reaches anything inside it.
+/// frame in another process, the layers of each process on the way to the tab are checked
+/// too: the pointer has to reach each `<iframe>` before it reaches anything inside it.
 fn hit(
     frame: &mut Frame,
     element: &Element,
     point: Point,
     viewport: Viewport,
 ) -> Result<Option<Failure>> {
-    let Some(hit) = node_at(frame, point, viewport, false) else {
+    let session = frame.place.session.clone();
+    let Some(hit) = node_at(frame, &session, point, viewport) else {
         return Ok(Some(nothing(point)));
     };
     if hit != element.node && !holds(frame, element, hit)? {
-        return covered(frame, element, hit, false).map(Some);
+        return covered(frame, &session, element, hit).map(Some);
     }
-    let Some(owner) = frame.owner() else {
-        return Ok(None);
-    };
-    let at = frame.in_tab(point)?;
-    let top = frame.top_viewport()?;
-    match node_at(frame, at, top, true) {
-        Some(outer) if outer == owner => Ok(None),
-        Some(outer) => covered(frame, element, outer, true).map(Some),
-        None => Ok(Some(nothing(at))),
+    let mut at = point;
+    for hop in frame.place.hops.clone().iter().rev() {
+        at = frame.through(hop, at)?;
+        let outer = frame.viewport_in(&hop.session)?;
+        match node_at(frame, &hop.session, at, outer) {
+            Some(node) if node == hop.owner => {}
+            Some(node) => return covered(frame, &hop.session, element, node).map(Some),
+            None => return Ok(Some(nothing(at))),
+        }
     }
+    Ok(None)
 }
 
-/// The node a pointer at `point` reaches, in the frame or, with `top`, in the tab.
+/// The node a pointer at `point` reaches in the process `session` reaches.
 /// `DOM.getNodeForLocation` takes page coordinates, so the scroll offset is added.
-fn node_at(frame: &mut Frame, point: Point, viewport: Viewport, top: bool) -> Option<u64> {
+fn node_at(frame: &mut Frame, session: &str, point: Point, viewport: Viewport) -> Option<u64> {
     let params = json!({
         "x": pixel(point.x + viewport.left),
         "y": pixel(point.y + viewport.top),
         "includeUserAgentShadowDOM": false,
         "ignorePointerEventsNone": false,
     });
-    let found = if top {
-        frame.top_call("DOM.getNodeForLocation", params)
-    } else {
-        frame.call("DOM.getNodeForLocation", params)
-    };
+    let found = frame
+        .connection
+        .call("DOM.getNodeForLocation", params, Some(session));
     found
         .ok()
         .and_then(|found| found.get("backendNodeId").and_then(Value::as_u64))
@@ -226,12 +226,12 @@ fn nothing(point: Point) -> Failure {
     )
 }
 
-fn covered(frame: &mut Frame, element: &Element, hit: u64, top: bool) -> Result<Failure> {
-    let described = if top {
-        frame.top_call("DOM.describeNode", json!({"backendNodeId": hit}))?
-    } else {
-        frame.call("DOM.describeNode", json!({"backendNodeId": hit}))?
-    };
+fn covered(frame: &mut Frame, session: &str, element: &Element, hit: u64) -> Result<Failure> {
+    let described = frame.connection.call(
+        "DOM.describeNode",
+        json!({"backendNodeId": hit}),
+        Some(session),
+    )?;
     Ok(Failure::new(
         Code::Covered,
         format!("{} is covered by {}", element.name, start_tag(&described)),
