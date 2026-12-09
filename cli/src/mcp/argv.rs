@@ -154,6 +154,7 @@ pub(super) fn argv(name: &str, args: &Args<'_>) -> Result<Argv> {
             let action = args.choice("action", &["accept", "dismiss"])?;
             Argv::new(&["dialog", &action]).value(args.text("text")?)
         }
+        "next_page" => Argv::new(&["next-page"]),
         "close" => Argv::new(&["close"]),
         _ => return Err(Failure::new(Code::Usage, format!("no tool `{name}`"))),
     })
@@ -167,6 +168,7 @@ fn act(args: &Args<'_>) -> Result<Argv> {
     Ok(match action.as_str() {
         "press" => words.value(args.text("key")?),
         "scroll" => words
+            .flag("until-end", args.flag("until_end"))
             .value(args.text("direction")?)
             .value(args.text("pixels")?),
         _ => words

@@ -39,10 +39,16 @@
         "values": { "type": "array", "items": { "type": "string" }, "description": "select: option values or labels. upload: file paths." },
         "to": { "type": "string", "description": "drag: the element to drop on." },
         "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "description": "scroll: which way." },
-        "pixels": { "type": "number", "description": "scroll: how far. Default 300." }
+        "pixels": { "type": "number", "description": "scroll: how far. Default 300." },
+        "until_end": { "type": "boolean", "description": "scroll: keep scrolling down until the page stops getting taller, to load a whole infinite feed. Give no direction." }
       },
       "required": ["action"]
     }
+  },
+  {
+    "name": "next_page",
+    "description": "Click the page's next control, a rel=next link or a link or button such as Next or Load more, and wait for the page to settle. Fails with not_found when the page has none: take a snapshot and click the control by its ref.",
+    "inputSchema": { "type": "object", "properties": {}, "required": [] }
   },
   {
     "name": "get",
