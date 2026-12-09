@@ -50,7 +50,7 @@ impl FromStr for Limits {
                 "time" => (TIMES, "ms, s or m"),
                 _ => (SIZES, "kb, mb or gb"),
             };
-            let value = amount(&value.trim().to_ascii_lowercase(), &units);
+            let value = amount(&value.trim().to_ascii_lowercase(), &units).filter(|n| *n > 0);
             let value = value
                 .ok_or_else(|| format!("`{pair}`: give a whole number above 0 and one of {names}"));
             match key.trim() {
@@ -64,12 +64,11 @@ impl FromStr for Limits {
     }
 }
 
-/// A whole number above 0 followed by one of `units`, times that unit's size.
-fn amount(value: &str, units: &[(&str, u64)]) -> Option<u64> {
+/// A whole number followed by one of `units`, times that unit's size.
+pub(crate) fn amount(value: &str, units: &[(&str, u64)]) -> Option<u64> {
     let (number, suffix) = value.split_at(value.find(|c: char| !c.is_ascii_digit())?);
     let (_, scale) = units.iter().find(|(name, _)| *name == suffix)?;
-    let total = number.parse::<u64>().ok()?.checked_mul(*scale)?;
-    (total > 0).then_some(total)
+    number.parse::<u64>().ok()?.checked_mul(*scale)
 }
 
 /// `amount` as `--limit` writes it: in the largest of `units` that divides it. A size no unit
@@ -78,11 +77,9 @@ fn written(amount: u64, units: &[(&str, u64)]) -> String {
     let unit = units.iter().find(|(name, scale)| {
         amount.is_multiple_of(*scale) && !(*name == "kb" && amount >= 1 << 20)
     });
-    match unit {
-        Some((name, scale)) => format!("{}{name}", amount / scale),
-        None => format!(
-            "{:.1}mb",
-            f64::from(u32::try_from(amount >> 10).unwrap_or(u32::MAX)) / 1024.0
-        ),
-    }
+    let Some((name, scale)) = unit else {
+        let kb = f64::from(u32::try_from(amount >> 10).unwrap_or(u32::MAX));
+        return format!("{:.1}mb", kb / 1024.0);
+    };
+    format!("{}{name}", amount / scale)
 }
