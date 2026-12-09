@@ -37,6 +37,18 @@ impl Aim {
     pub(crate) const MIDDLE: Self = Self { x: 0.0, y: 0.0 };
 }
 
+/// How fast a session's hand moves. Either way every event is trusted and comes in a
+/// person's order: a move before each press, one key event per character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Pace {
+    /// Curved moves and typing at a person's speed, for pages that time their visitors.
+    #[default]
+    Human,
+    /// The same events with pauses of a few milliseconds, for pages that do not.
+    Fast,
+}
+
 /// A mouse button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -81,8 +93,12 @@ pub(crate) struct Hand {
 impl Hand {
     /// A hand whose mouse is where the last command left it, holding what it held, or
     /// somewhere in the frame when no command moved it on this tab.
-    pub(crate) fn new(frame: &mut Frame, last: Option<(Point, Option<Button>)>) -> Result<Self> {
-        let mut rng = Rng::new();
+    pub(crate) fn new(
+        frame: &mut Frame,
+        last: Option<(Point, Option<Button>)>,
+        pace: Pace,
+    ) -> Result<Self> {
+        let mut rng = Rng::new(pace);
         let scale = pixel_ratio(frame)?;
         let (mouse, held) = if let Some(last) = last {
             last

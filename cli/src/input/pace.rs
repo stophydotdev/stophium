@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::Point;
+use super::{Pace, Point};
 
 /// Pixels of travel per step of a mouse path; a path has 8 to 40 steps.
 const PIXELS_PER_STEP: f64 = 14.0;
@@ -32,29 +32,45 @@ pub(super) const NOTCH: f64 = 100.0;
 /// The most notches one turn of the wheel takes.
 pub(super) const MAX_NOTCHES: f64 = 50.0;
 
+/// The share of a person's pauses `--pace fast` keeps: every event still happens in a
+/// person's order, only closer together.
+const FAST_SHARE: f64 = 0.02;
+/// The steps of a mouse path at `--pace fast`.
+const FAST_STEPS: u32 = 3;
+
 /// Random numbers for timing and paths. Not for anything secret.
-pub(super) struct Rng(u64);
+pub(super) struct Rng {
+    state: u64,
+    pace: Pace,
+}
 
 impl Rng {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(pace: Pace) -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| u64::from(since.subsec_nanos()));
-        Self((crate::identity::random_seed() ^ nanos) | 1)
+        Self {
+            state: (crate::identity::random_seed() ^ nanos) | 1,
+            pace,
+        }
     }
 
     /// A number in `low..high`.
     pub(super) fn between(&mut self, low: f64, high: f64) -> f64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        let bits = u32::try_from(self.0 >> 32).unwrap_or(0);
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 7;
+        self.state ^= self.state << 17;
+        let bits = u32::try_from(self.state >> 32).unwrap_or(0);
         low + (high - low) * f64::from(bits) / f64::from(u32::MAX)
     }
 
-    /// A pause of `low..high` milliseconds.
+    /// A pause of `low..high` milliseconds at a person's pace, shortened at `--pace fast`.
     pub(super) fn pause(&mut self, low: f64, high: f64) -> Duration {
-        Duration::from_secs_f64(self.between(low, high) / 1000.0)
+        let share = match self.pace {
+            Pace::Human => 1.0,
+            Pace::Fast => FAST_SHARE,
+        };
+        Duration::from_secs_f64(self.between(low, high) * share / 1000.0)
     }
 
     /// A share from -1 to 1, mostly near 0: where along one axis a press lands, from the
@@ -74,9 +90,12 @@ pub(super) fn path(from: Point, to: Point, rng: &mut Rng) -> Vec<(Point, Duratio
     if distance < 2.0 {
         return vec![(to, rng.pause(8.0, 20.0))];
     }
-    let steps = (MIN_STEPS..MAX_STEPS)
-        .find(|steps| f64::from(*steps) * PIXELS_PER_STEP >= distance)
-        .unwrap_or(MAX_STEPS);
+    let steps = match rng.pace {
+        Pace::Human => (MIN_STEPS..MAX_STEPS)
+            .find(|steps| f64::from(*steps) * PIXELS_PER_STEP >= distance)
+            .unwrap_or(MAX_STEPS),
+        Pace::Fast => FAST_STEPS,
+    };
     let total = (BASE_MOVE_MS + distance * MS_PER_PIXEL).min(MAX_MOVE_MS) * rng.between(0.85, 1.2);
     let bow = |random: &mut Rng| (distance * random.between(BOW.0, BOW.1)).min(MAX_BOW);
     let side = if rng.between(0.0, 1.0) < 0.5 {
@@ -128,11 +147,11 @@ fn cubic([p0, p1, p2, p3]: [Point; 4], t: f64) -> Point {
 
 #[cfg(test)]
 mod tests {
-    use super::{Point, Rng, path};
+    use super::{Pace, Point, Rng, path};
 
     #[test]
     fn a_path_bows_and_ends_on_the_target() {
-        let mut rng = Rng::new();
+        let mut rng = Rng::new(Pace::Human);
         let (from, to) = (Point { x: 0.0, y: 0.0 }, Point { x: 400.0, y: 0.0 });
         let points = path(from, to, &mut rng);
         assert!((8..=40).contains(&points.len()), "{}", points.len());
@@ -147,5 +166,16 @@ mod tests {
         let total: f64 = points.iter().map(|(_, pause)| pause.as_secs_f64()).sum();
         assert!((0.1..1.0).contains(&total), "{total}s");
         assert_eq!(path(to, to, &mut rng).len(), 1);
+    }
+
+    #[test]
+    fn a_fast_path_takes_a_few_short_steps_to_the_target() {
+        let mut rng = Rng::new(Pace::Fast);
+        let (from, to) = (Point { x: 0.0, y: 0.0 }, Point { x: 400.0, y: 0.0 });
+        let points = path(from, to, &mut rng);
+        assert_eq!(points.len(), 3);
+        assert_eq!(points.last().map(|(point, _)| *point), Some(to));
+        let total: f64 = points.iter().map(|(_, pause)| pause.as_secs_f64()).sum();
+        assert!(total < 0.02, "{total}s");
     }
 }
