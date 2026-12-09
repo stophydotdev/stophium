@@ -3,11 +3,17 @@
 mod cdp;
 mod commands;
 mod failure;
+mod frame;
 mod identity;
 mod launch;
 mod page;
+mod read;
+mod reference;
 mod session;
+mod snapshot;
 mod tab;
+#[cfg(test)]
+mod testing;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -95,6 +101,8 @@ enum SessionCommand {
     Close,
     /// List running sessions.
     Sessions,
+    #[command(flatten)]
+    Read(read::ReadCommand),
 }
 
 #[derive(Subcommand)]
@@ -230,6 +238,7 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
         SessionCommand::Screenshot { path, full } => commands::screenshot(context, &path, full),
         SessionCommand::Close => commands::close(context),
         SessionCommand::Sessions => commands::sessions(&context.store),
+        SessionCommand::Read(command) => read::run(context, command),
     }
 }
 
