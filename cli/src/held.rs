@@ -127,13 +127,13 @@ mod tests {
         let session = Session::open(concat!(
             "<p id=out>none</p>",
             "<button id=ask onclick=\"out.textContent = confirm('now?')\">ask</button>",
-            "<button id=later onclick=\"setTimeout(() => out.textContent = confirm('later?'), 300)\">",
+            "<button id=later onclick=\"setTimeout(() => out.textContent = confirm('later?'), 2000)\">",
             "later</button>",
         ));
         let (_held, context) = held(&session);
         run(&context, &["dialog", "accept"]).unwrap();
         run(&context, &["click", "#later"]).unwrap();
-        thread::sleep(Duration::from_millis(800));
+        thread::sleep(Duration::from_millis(3500));
         let between = run(&context, &["get", "text", "#out"]).unwrap();
         assert_eq!(
             between.json["value"], "false",

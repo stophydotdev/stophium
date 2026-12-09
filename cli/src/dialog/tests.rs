@@ -47,9 +47,9 @@ fn a_confirm_in_a_new_tab_is_dismissed_unless_planned() {
 fn a_dialog_between_commands_is_dismissed_by_the_next_command() {
     let session = Session::open(
         "<title>before</title><button>go</button>\
-         <script>setTimeout(() => { alert('late'); document.title = 'after' }, 500)</script>",
+         <script>setTimeout(() => { alert('late'); document.title = 'after' }, 2000)</script>",
     );
-    thread::sleep(Duration::from_millis(1500));
+    thread::sleep(Duration::from_millis(3500));
     let next = run(&session, &["snapshot"]).unwrap();
     assert!(next.text.contains("button \"go\""), "{}", next.text);
     assert!(next.text.contains("dismissed it unread"), "{}", next.text);
