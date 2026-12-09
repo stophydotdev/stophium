@@ -18,6 +18,8 @@ pub(crate) enum Code {
     Io,
     NoKey,
     WrongKey,
+    NoAuth,
+    Login,
 }
 
 impl Code {
@@ -34,6 +36,8 @@ impl Code {
             Self::Io => "stophium.io",
             Self::NoKey => "stophium.no_key",
             Self::WrongKey => "stophium.wrong_key",
+            Self::NoAuth => "stophium.no_auth",
+            Self::Login => "stophium.login",
         }
     }
 
@@ -52,9 +56,15 @@ impl Code {
             Self::NoSession => "Start one with `stophium open <url>`.",
             Self::NoTab => "Pick a tab from `stophium tab list`.",
             Self::Io => "Check the path and its permissions.",
-            Self::NoKey => "Set STOPHIUM_KEY to 64 hex characters, such as `openssl rand -hex 32`.",
+            Self::NoKey => {
+                "Unlock the OS keychain, or set STOPHIUM_KEY to 64 hex characters (`openssl rand -hex 32`)."
+            }
             Self::WrongKey => {
                 "The file was sealed with another key. Set STOPHIUM_KEY to that key, or save the file again."
+            }
+            Self::NoAuth => "List saved logins with `stophium auth list`.",
+            Self::Login => {
+                "Look at the page with `stophium screenshot`. Name the fields with --username-selector, --password-selector or --submit-selector."
             }
         }
     }

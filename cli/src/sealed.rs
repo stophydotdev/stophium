@@ -13,6 +13,7 @@ use chacha20poly1305::{KeyInit as _, XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 
 use crate::failure::{Code, Failure, Result};
+use crate::keychain;
 
 /// Holds the key as 64 hex characters, for machines without an OS keychain.
 const KEY_VAR: &str = "STOPHIUM_KEY";
@@ -46,10 +47,43 @@ impl Key {
         }
         Some(Self(key))
     }
+
+    fn generate() -> std::result::Result<Self, String> {
+        let mut key = [0; 32];
+        getrandom::fill(&mut key).map_err(|error| format!("random key: {error}"))?;
+        Ok(Self(key))
+    }
+
+    fn to_hex(&self) -> String {
+        self.0
+            .iter()
+            .flat_map(|byte| [byte >> 4, byte & 0x0f])
+            .filter_map(|digit| char::from_digit(u32::from(digit), 16))
+            .collect()
+    }
 }
 
-/// The key named by `STOPHIUM_KEY`, or `None` when it is not set.
+/// The key: `STOPHIUM_KEY` when set, else stophium's key in the OS keychain, made there on
+/// first use. `None` when neither is available.
 pub(crate) fn key() -> Result<Option<Key>> {
+    Ok(match env_key()? {
+        Some(key) => Some(key),
+        None => keychain_key().ok(),
+    })
+}
+
+/// Like [`key`], but `no_key` when neither is available.
+pub(crate) fn required_key() -> Result<Key> {
+    if let Some(key) = env_key()? {
+        return Ok(key);
+    }
+    keychain_key().map_err(|why| {
+        let message = format!("{KEY_VAR} is not set and no OS keychain answered: {why}");
+        Failure::new(Code::NoKey, message)
+    })
+}
+
+fn env_key() -> Result<Option<Key>> {
     let Some(hex) = std::env::var_os(KEY_VAR).filter(|hex| !hex.is_empty()) else {
         return Ok(None);
     };
@@ -57,6 +91,22 @@ pub(crate) fn key() -> Result<Option<Key>> {
         .and_then(Key::from_hex)
         .map(Some)
         .ok_or_else(|| Failure::new(Code::NoKey, format!("{KEY_VAR} is not 64 hex characters")))
+}
+
+/// Reads the key back after storing a new one, so two commands racing to make it agree.
+fn keychain_key() -> std::result::Result<Key, String> {
+    let stored = || -> std::result::Result<Option<Key>, String> {
+        let hex = keychain::get()?;
+        hex.map(|hex| {
+            Key::from_hex(&hex).ok_or("the stored key is not 64 hex characters".to_owned())
+        })
+        .transpose()
+    };
+    if let Some(key) = stored()? {
+        return Ok(key);
+    }
+    keychain::set(&Key::generate()?.to_hex())?;
+    stored()?.ok_or_else(|| "the keychain did not keep the key".to_owned())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -154,6 +204,7 @@ mod tests {
         let key = Key::from_hex(HEX).unwrap();
         assert_eq!(key.0[1], 1);
         assert_eq!(key.0[31], 0x1f);
+        assert_eq!(key.to_hex(), HEX);
         assert!(Key::from_hex(&HEX.to_uppercase()).is_some());
         assert!(Key::from_hex(HEX.get(2..).unwrap()).is_none());
         assert!(Key::from_hex(&format!("{HEX}00")).is_none());
