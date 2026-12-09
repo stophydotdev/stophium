@@ -144,8 +144,8 @@ pub(crate) fn lost(element: &Element, failure: Failure) -> Failure {
     };
     Failure {
         code,
-        ran: failure.ran,
         message: format!("{} {reason}", element.name),
+        ..failure
     }
 }
 

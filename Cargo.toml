@@ -70,6 +70,7 @@ extend-exclude = ["Cargo.lock"]
 extend-ignore-re = ["(?m)^index [0-9a-f]+\\.\\.[0-9a-f]+"]
 
 [workspace.metadata.typos.default.extend-words]
+abck = "abck"
 cros = "cros"
 heros = "heros"
 lod = "lod"

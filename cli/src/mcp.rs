@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::allow::{self, Allow};
 use crate::batch::{self, Line, Ran};
+use crate::challenge;
 use crate::commands::Context;
 use crate::failure::{Code, Failure, Result};
 use crate::held::Held;
@@ -150,6 +151,7 @@ impl Server {
                 url: args.required("url")?,
                 launch: self.launch.clone(),
                 allow: self.allow.clone(),
+                challenge: challenge::Wait::default(),
             };
             let output = allow::run(open, &self.context(args.text("tab")?))?;
             return Ok(vec![text(&output.json)]);

@@ -58,7 +58,7 @@ fn open(path: &str) -> (Session, u16) {
     let session = Session::open("");
     let port = testing::serve(pages);
     let url = format!("http://127.0.0.1:{port}{path}");
-    commands::open(&session.context, &url, &options()).unwrap();
+    commands::open(&session.context, &url, &options(), Duration::ZERO).unwrap();
     (session, port)
 }
 

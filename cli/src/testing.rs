@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -43,7 +44,7 @@ impl Session {
     }
 
     pub(crate) fn goto(&self, html: &str) {
-        commands::open(&self.context, &data_url(html), &options()).unwrap();
+        commands::open(&self.context, &data_url(html), &options(), Duration::ZERO).unwrap();
     }
 
     pub(crate) fn scope(&self) -> Scope {
@@ -97,7 +98,8 @@ pub(crate) fn options() -> Options {
     }
 }
 
-/// What [`serve`] answers: the HTML for a request path, given the server's port.
+/// What [`serve`] answers: the HTML for a request path, given the server's port. A page that
+/// starts with `HTTP/` is sent as it is, head and all.
 pub(crate) type Pages = fn(&str, u16) -> String;
 
 /// Serves `pages` on a free port of 127.0.0.1 for the rest of the test run. Pages reach it
@@ -119,7 +121,11 @@ fn answer(stream: &TcpStream, port: u16, pages: Pages) {
     BufReader::new(stream).read_line(&mut request).ok();
     let page = pages(request.split(' ').nth(1).unwrap_or("/"), port);
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close";
-    let reply = format!("{head}\r\nContent-Length: {}\r\n\r\n{page}", page.len());
+    let reply = if page.starts_with("HTTP/") {
+        page
+    } else {
+        format!("{head}\r\nContent-Length: {}\r\n\r\n{page}", page.len())
+    };
     let mut writer = stream;
     writer.write_all(reply.as_bytes()).ok();
 }

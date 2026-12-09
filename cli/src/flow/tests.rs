@@ -1,4 +1,5 @@
 use std::thread;
+use std::time::Duration;
 
 use clap::Parser;
 
@@ -72,7 +73,7 @@ fn pages(path: &str, port: u16) -> String {
 fn frames_are_read_and_clicked_in_process_and_out() {
     let session = Session::open("");
     let url = format!("http://127.0.0.1:{}/", testing::serve(pages));
-    commands::open(&session.context, &url, &options()).unwrap();
+    commands::open(&session.context, &url, &options(), Duration::ZERO).unwrap();
     let frames = snapshot(&session);
     let far = frames
         .lines()
@@ -97,7 +98,7 @@ fn frames_are_read_and_clicked_in_process_and_out() {
     );
     flow(&session, &["frame", "#near"]).unwrap();
     session.eval("setTimeout(() => frameElement.remove()); 0");
-    thread::sleep(std::time::Duration::from_millis(300));
+    thread::sleep(Duration::from_millis(300));
     assert!(
         flow(&session, &["frame", "main"]).is_ok(),
         "main works after the frame is gone"
@@ -155,7 +156,7 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
     );
 
     let next = testing::data_url("<title>next</title>");
-    let left = commands::open(&session.context, &next, &options()).unwrap();
+    let left = commands::open(&session.context, &next, &options(), Duration::ZERO).unwrap();
     assert_eq!(left.json["title"], "next");
     assert_eq!(left.json["dialogs"][0]["type"], "beforeunload");
 }

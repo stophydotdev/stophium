@@ -6,6 +6,7 @@ mod batch;
 mod capture;
 mod carried;
 mod cdp;
+mod challenge;
 mod commands;
 mod dialog;
 mod element;
@@ -108,13 +109,17 @@ enum SessionCommand {
         launch: Launch,
         #[command(flatten)]
         allow: allow::Allow,
+        #[command(flatten)]
+        challenge: challenge::Wait,
     },
     /// Go back one page.
-    Back,
+    Back(challenge::Wait),
     /// Go forward one page.
-    Forward,
+    Forward(challenge::Wait),
     /// Load the page again.
-    Reload,
+    Reload(challenge::Wait),
+    /// Print the bot challenge the tab shows, as vendor (kind), or `none`.
+    Challenge,
     /// Print the tab's address or title.
     Get {
         #[command(subcommand)]
@@ -292,17 +297,27 @@ fn print(outcome: &Result<Output, Failure>, json: bool) -> ExitCode {
 
 fn session_command(command: SessionCommand, context: &Context) -> Result<Output, Failure> {
     match command {
-        SessionCommand::Open { url, launch, allow } => {
+        SessionCommand::Open {
+            url,
+            launch,
+            allow,
+            challenge,
+        } => {
             let options = launch::Options {
                 allowed: allow.allow,
                 pace: allow.pace,
                 ..launch.options()
             };
-            commands::open(context, &url, &options)
+            commands::open(context, &url, &options, challenge.wait)
         }
-        SessionCommand::Back => commands::travel(context, Move::Back),
-        SessionCommand::Forward => commands::travel(context, Move::Forward),
-        SessionCommand::Reload => commands::travel(context, Move::Reload),
+        SessionCommand::Back(challenge) => commands::travel(context, Move::Back, challenge.wait),
+        SessionCommand::Forward(challenge) => {
+            commands::travel(context, Move::Forward, challenge.wait)
+        }
+        SessionCommand::Reload(challenge) => {
+            commands::travel(context, Move::Reload, challenge.wait)
+        }
+        SessionCommand::Challenge => challenge::check(context),
         SessionCommand::Get {
             what: Get::Element(what),
         } => read::get(context, &what),
