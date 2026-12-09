@@ -23,6 +23,7 @@ pub(crate) enum Code {
     Covered,
     NotEditable,
     Denied,
+    NotRecording,
 }
 
 impl Code {
@@ -44,6 +45,7 @@ impl Code {
             Self::Covered => "stophium.covered",
             Self::NotEditable => "stophium.not_editable",
             Self::Denied => "stophium.denied",
+            Self::NotRecording => "stophium.not_recording",
         }
     }
 
@@ -76,6 +78,9 @@ impl Code {
             }
             Self::Denied => {
                 "Do not retry. Only the user can start a session with the `--allow` this needs."
+            }
+            Self::NotRecording => {
+                "Start one with `stophium record start` or `stophium trace start`."
             }
         }
     }

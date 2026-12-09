@@ -21,6 +21,7 @@ mod marks;
 mod mcp;
 mod page;
 mod read;
+mod recording;
 mod reference;
 mod session;
 mod skills;
@@ -95,6 +96,8 @@ enum Commands {
         action: skills::Skills,
     },
     #[command(flatten)]
+    Recorder(recording::Recorder),
+    #[command(flatten)]
     Session(SessionCommand),
 }
 
@@ -149,6 +152,8 @@ enum SessionCommand {
     Flow(flow::FlowCommand),
     #[command(flatten)]
     Capture(capture::CaptureCommand),
+    #[command(flatten)]
+    Recording(recording::RecordingCommand),
 }
 
 #[derive(Subcommand)]
@@ -231,6 +236,9 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Commands::Serve(launch) => serve_browser(&launch.options()),
         Commands::Args(identity) => print_args(&identity),
+        Commands::Recorder(job) => {
+            stop_on_signals().and_then(|stop| recording::recorder(&job, &stop))
+        }
         Commands::Mcp { launch, allow } => return mcp::main(launch, allow, cli.session),
         Commands::Batch { file } => {
             let context = Store::from_env().map(|store| Context {
@@ -323,6 +331,7 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
         SessionCommand::Act(command) => act::run(context, command),
         SessionCommand::Flow(command) => flow::run(context, command),
         SessionCommand::Capture(command) => capture::run(context, command),
+        SessionCommand::Recording(command) => recording::run(context, command),
     }
 }
 
@@ -337,7 +346,8 @@ fn print_args(identity: &Identity) -> Result<(), String> {
     writeln!(io::stdout().lock(), "{json}").map_err(|error| format!("stdout: {error}"))
 }
 
-fn serve_browser(options: &launch::Options) -> Result<(), String> {
+/// A flag that is set once the process is told to stop.
+fn stop_on_signals() -> Result<Arc<AtomicBool>, String> {
     let stop = Arc::new(AtomicBool::new(false));
     for signal in signal_hook::consts::TERM_SIGNALS
         .iter()
@@ -346,6 +356,11 @@ fn serve_browser(options: &launch::Options) -> Result<(), String> {
         signal_hook::flag::register(*signal, Arc::clone(&stop))
             .map_err(|error| format!("signal handler: {error}"))?;
     }
+    Ok(stop)
+}
+
+fn serve_browser(options: &launch::Options) -> Result<(), String> {
+    let stop = stop_on_signals()?;
     let mut browser = launch::launch(options, &stop)?;
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{}", browser.ws_url)

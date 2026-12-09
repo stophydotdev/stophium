@@ -241,8 +241,8 @@ impl Link {
         })
     }
 
-    /// One read from the socket. `None` when it waited `left` without a message, or got a
-    /// control frame.
+    /// One read from the socket. `None` when it waited `left` without a message, a signal
+    /// interrupted the wait, or it got a control frame.
     fn read(&mut self, left: Duration) -> Result<Option<Incoming>> {
         self.socket
             .get_mut()
@@ -258,7 +258,10 @@ impl Link {
                 Ok(None)
             }
             Err(tungstenite::Error::Io(error))
-                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+                if matches!(
+                    error.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) =>
             {
                 Ok(None)
             }
