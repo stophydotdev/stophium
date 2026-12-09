@@ -27,16 +27,15 @@ pub(super) const CHOOSER_KEPT_CLOSED: &str =
 /// asked for before this answer, so the click waits for this, not for a set time.
 const SETTLED: &str = "function () {}";
 
-/// Whether the element has the focus, looking through shadow roots; for an editable region,
-/// whether the focus is inside it.
+/// Whether the element has the focus, looking through shadow roots, or for an editable region
+/// whether the focus is inside it; and whether the browser presents itself as a Mac's, where
+/// shortcuts take Meta for Control.
 const FOCUSED: &str = "function () {
   let active = document.activeElement;
   while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-  return active === this || (this.isContentEditable && this.contains(active));
+  const focused = active === this || (this.isContentEditable && this.contains(active));
+  return [focused, navigator.platform.startsWith('Mac')];
 }";
-
-/// Whether the browser presents itself as a Mac's, where shortcuts take Meta for Control.
-const ON_MAC: &str = "function () { return navigator.platform.startsWith('Mac'); }";
 
 /// Something to do to one element.
 #[derive(Debug, Clone, PartialEq)]
@@ -110,16 +109,12 @@ pub(super) fn perform(
         }
         Action::Fill(text) | Action::Type(text) => {
             ready(frame, hand, element, Use::Type)?;
-            click_into(frame, hand, element)?;
-            let fill = matches!(action, Action::Fill(_));
-            if fill {
-                let mac = frame.call_on(element.node, ON_MAC, &[])? == Value::Bool(true);
-                hand.select_all(frame, mac)?;
+            let mac = click_into(frame, hand, element)?;
+            if matches!(action, Action::Fill(_)) {
+                hand.replace(frame, mac, text)?;
+            } else {
+                hand.type_text(frame, text)?;
             }
-            if fill && text.is_empty() {
-                hand.press(frame, "Delete")?;
-            }
-            hand.type_text(frame, text)?;
         }
         Action::Select(values) => return select(frame, hand, element, values),
         Action::Upload(paths) => return upload(frame, element, paths),
@@ -152,9 +147,10 @@ fn press(frame: &mut Frame, hand: &mut Hand, element: &Element, count: u8) -> Re
 /// Puts the text cursor in the element as a person does, with a click, unless it has the
 /// focus already. An element no pointer reaches right now, such as a field drawn off screen
 /// under a custom control, is focused directly instead. Fails when the page moves the focus
-/// elsewhere as the element takes it, so text never goes into another field.
-fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<()> {
-    if !focused(frame, element)? {
+/// elsewhere as the element takes it, so text never goes into another field. Says whether the
+/// browser presents itself as a Mac's.
+fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<bool> {
+    if !focused(frame, element)?.0 {
         if let Some(at) = attempt(frame, hand, element, Use::Press)?.ok().flatten() {
             let to = frame.in_tab(at)?;
             hand.move_to(frame, to)?;
@@ -166,9 +162,12 @@ fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<(
     keeps_focus(frame, element)
 }
 
-pub(super) fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<()> {
-    if focused(frame, element)? {
-        return Ok(());
+/// Fails unless the element has the focus; says whether the browser presents itself as a
+/// Mac's.
+pub(super) fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<bool> {
+    let (focused, mac) = focused(frame, element)?;
+    if focused {
+        return Ok(mac);
     }
     let message = format!(
         "{} lost the focus to another element as it took it",
@@ -177,9 +176,12 @@ pub(super) fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<()> {
     Err(Failure::new(Code::Covered, message))
 }
 
-fn focused(frame: &mut Frame, element: &Element) -> Result<bool> {
+/// Whether the element has the focus, and whether the browser presents itself as a Mac's.
+fn focused(frame: &mut Frame, element: &Element) -> Result<(bool, bool)> {
     let focused = frame.call_on(element.node, FOCUSED, &[]);
-    Ok(focused.map_err(|failure| lost(element, failure))? == Value::Bool(true))
+    let focused = focused.map_err(|failure| lost(element, failure))?;
+    let yes = |index: usize| focused.get(index) == Some(&Value::Bool(true));
+    Ok((yes(0), yes(1)))
 }
 
 pub(super) fn focus(frame: &mut Frame, element: &Element) -> Result<()> {

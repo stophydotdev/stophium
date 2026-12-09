@@ -16,33 +16,45 @@ impl Hand {
     /// symbols. `\n` presses Enter; characters a US keyboard lacks are inserted as an input
     /// method would, with one `input` event and no key events.
     pub(crate) fn type_text(&mut self, frame: &mut Frame, text: &str) -> Result<()> {
+        let mut calls = Vec::new();
+        self.typing(&mut calls, text)?;
+        frame.top_calls(calls)
+    }
+
+    /// Replaces the text in the focused field: selects it all with the platform's shortcut,
+    /// Meta+a on a Mac, where Control+a moves to the start of the line, and Control+a
+    /// elsewhere; then types `text`, or presses Delete for none. The keys go out together.
+    pub(crate) fn replace(&mut self, frame: &mut Frame, mac: bool, text: &str) -> Result<()> {
+        let (modifiers, mut key) = combo(if mac { "Meta+a" } else { "Control+a" })?;
+        key.commands = &["selectAll"];
+        let mut calls = Vec::new();
+        self.chord(&mut calls, &modifiers, &key);
+        if text.is_empty() {
+            let (none, delete) = combo("Delete")?;
+            self.chord(&mut calls, &none, &delete);
+        }
+        self.typing(&mut calls, text)?;
+        frame.top_calls(calls)
+    }
+
+    /// Adds the events that type `text` to `calls`.
+    fn typing(&self, calls: &mut Vec<Call>, text: &str) -> Result<()> {
         let shift: Vec<Key> = Key::named("Shift").into_iter().collect();
         let enter = combo("Enter")?;
-        let mut calls = Vec::new();
         for character in text.chars() {
             match Key::typing(character) {
-                Some((key, true)) => self.chord(&mut calls, &shift, &key),
-                Some((key, false)) => self.chord(&mut calls, &[], &key),
-                None if character == '\n' => self.chord(&mut calls, &enter.0, &enter.1),
+                Some((key, true)) => self.chord(calls, &shift, &key),
+                Some((key, false)) => self.chord(calls, &[], &key),
+                None if character == '\n' => self.chord(calls, &enter.0, &enter.1),
                 None => calls.push(("Input.insertText", json!({"text": character.to_string()}))),
             }
         }
-        frame.top_calls(calls)
+        Ok(())
     }
 
     /// Presses a key with the modifiers written before it, such as `Enter` or `Control+a`.
     pub(crate) fn press(&mut self, frame: &mut Frame, keys: &str) -> Result<()> {
         let (modifiers, key) = combo(keys)?;
-        let mut calls = Vec::new();
-        self.chord(&mut calls, &modifiers, &key);
-        frame.top_calls(calls)
-    }
-
-    /// Selects everything in the focused field with the platform's shortcut: Meta+a on a
-    /// Mac, where Control+a moves to the start of the line, and Control+a elsewhere.
-    pub(crate) fn select_all(&mut self, frame: &mut Frame, mac: bool) -> Result<()> {
-        let (modifiers, mut key) = combo(if mac { "Meta+a" } else { "Control+a" })?;
-        key.commands = &["selectAll"];
         let mut calls = Vec::new();
         self.chord(&mut calls, &modifiers, &key);
         frame.top_calls(calls)
