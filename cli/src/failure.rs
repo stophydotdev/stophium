@@ -1,0 +1,147 @@
+//! Every error the CLI reports: a stable code, whether the action ran, and what to do next.
+
+use std::fmt;
+
+use serde_json::{Value, json};
+
+/// What kind of thing went wrong. Agents branch on these, so names never change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Code {
+    Usage,
+    Launch,
+    Connection,
+    Protocol,
+    Navigation,
+    Timeout,
+    NoSession,
+    NoTab,
+    Io,
+}
+
+impl Code {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Usage => "stophium.usage",
+            Self::Launch => "stophium.launch",
+            Self::Connection => "stophium.connection",
+            Self::Protocol => "stophium.protocol",
+            Self::Navigation => "stophium.navigation",
+            Self::Timeout => "stophium.timeout",
+            Self::NoSession => "stophium.no_session",
+            Self::NoTab => "stophium.no_tab",
+            Self::Io => "stophium.io",
+        }
+    }
+
+    fn next(self) -> &'static str {
+        match self {
+            Self::Usage => "Fix the command; `stophium <command> --help` lists its options.",
+            Self::Launch => "Check that STOPHIUM_CHROME or --chrome names the browser binary.",
+            Self::Connection => {
+                "The session's browser is gone. `stophium open <url>` starts a new one."
+            }
+            Self::Protocol => "Check the tab with `stophium tab list`, then retry once.",
+            Self::Navigation => "Check the address, the network and the proxy.",
+            Self::Timeout => {
+                "It may still finish. Check `stophium get url` before you repeat the action."
+            }
+            Self::NoSession => "Start one with `stophium open <url>`.",
+            Self::NoTab => "Pick a tab from `stophium tab list`.",
+            Self::Io => "Check the path and its permissions.",
+        }
+    }
+}
+
+/// Whether the browser may have acted before the failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ran {
+    /// Nothing reached the page: retrying is safe.
+    No,
+    /// The action was sent: look at the page before repeating it.
+    Maybe,
+}
+
+/// A failed command.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    pub(crate) code: Code,
+    pub(crate) ran: Ran,
+    pub(crate) message: String,
+}
+
+/// The result of every fallible CLI step.
+pub(crate) type Result<T> = std::result::Result<T, Failure>;
+
+impl Failure {
+    /// A failure before anything reached the browser.
+    pub(crate) fn new(code: Code, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            ran: Ran::No,
+            message: message.into(),
+        }
+    }
+
+    /// A failure after the action was sent.
+    pub(crate) fn maybe_ran(code: Code, message: impl Into<String>) -> Self {
+        Self {
+            ran: Ran::Maybe,
+            ..Self::new(code, message)
+        }
+    }
+
+    pub(crate) fn json(&self) -> Value {
+        json!({"error": {
+            "code": self.code.name(),
+            "ran": match self.ran { Ran::No => "no", Ran::Maybe => "maybe" },
+            "message": self.message,
+            "next": self.code.next(),
+        }})
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ran = match self.ran {
+            Ran::No => "no action ran",
+            Ran::Maybe => "the action may have run",
+        };
+        write!(
+            f,
+            "{}: {} ({ran})\nnext: {}",
+            self.code.name(),
+            self.message,
+            self.code.next()
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Code, Failure};
+
+    #[test]
+    fn a_failure_says_its_code_whether_it_ran_and_what_next() {
+        let failure = Failure::maybe_ran(Code::Timeout, "load https://example.com");
+        assert_eq!(
+            failure.to_string(),
+            "stophium.timeout: load https://example.com (the action may have run)\n\
+             next: It may still finish. Check `stophium get url` before you repeat the action."
+        );
+        assert_eq!(
+            failure.json()["error"],
+            json!({
+                "code": "stophium.timeout",
+                "ran": "maybe",
+                "message": "load https://example.com",
+                "next": "It may still finish. Check `stophium get url` before you repeat the action.",
+            })
+        );
+        assert_eq!(
+            Failure::new(Code::NoSession, "x").json()["error"]["ran"],
+            "no"
+        );
+    }
+}

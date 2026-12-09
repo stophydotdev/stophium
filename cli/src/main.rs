@@ -1,7 +1,13 @@
 //! The `stophium` command line.
 
+mod cdp;
+mod commands;
+mod failure;
 mod identity;
 mod launch;
+mod page;
+mod session;
+mod tab;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -15,7 +21,10 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
+use crate::commands::{Context, Move, Output};
+use crate::failure::Failure;
 use crate::identity::Identity;
+use crate::session::Store;
 
 /// The open-source stealth browser for scrapers and AI agents.
 #[derive(Parser)]
@@ -23,18 +32,91 @@ use crate::identity::Identity;
 struct Cli {
     #[command(subcommand)]
     command: Commands,
+    /// The session to use. Each session is its own browser.
+    #[arg(
+        long,
+        global = true,
+        env = "STOPHIUM_SESSION",
+        default_value = "default"
+    )]
+    session: String,
+    /// The tab to use, by any unique start of its id. Defaults to the tab used last.
+    #[arg(long, global = true)]
+    tab: Option<String>,
+    /// Print JSON instead of text.
+    #[arg(long, global = true)]
+    json: bool,
 }
 
 #[derive(Subcommand)]
 enum Commands {
     /// Start the browser and print its DevTools address for Playwright, Puppeteer or any CDP client.
-    Serve(Serve),
+    Serve(Launch),
     /// Print the binary, switches and environment for Playwright's own `launch()`, as JSON.
     Args(Identity),
+    #[command(flatten)]
+    Session(SessionCommand),
+}
+
+/// Commands that drive a named session's browser.
+#[derive(Subcommand)]
+enum SessionCommand {
+    /// Open a page in the session's tab, starting the session's browser if needed.
+    Open {
+        url: String,
+        #[command(flatten)]
+        launch: Launch,
+    },
+    /// Go back one page.
+    Back,
+    /// Go forward one page.
+    Forward,
+    /// Load the page again.
+    Reload,
+    /// Print the tab's address or title.
+    Get {
+        #[command(subcommand)]
+        what: Get,
+    },
+    /// List, open, select or close tabs. Lists them with no subcommand.
+    Tab {
+        #[command(subcommand)]
+        action: Option<TabAction>,
+    },
+    /// Save a PNG of the tab.
+    Screenshot {
+        #[arg(default_value = "screenshot.png")]
+        path: PathBuf,
+        /// The whole page, not just the visible part.
+        #[arg(long)]
+        full: bool,
+    },
+    /// Stop the session's browser.
+    Close,
+    /// List running sessions.
+    Sessions,
+}
+
+#[derive(Subcommand)]
+enum Get {
+    Url,
+    Title,
+}
+
+#[derive(Subcommand)]
+enum TabAction {
+    /// List the tabs; `*` marks the one commands use.
+    List,
+    /// Open a tab, optionally at an address, and use it from now on.
+    New { url: Option<String> },
+    /// Use the tab named by `--tab` from now on.
+    Select { tab: String },
+    /// Close the tab named by `--tab`, or the current one.
+    Close,
 }
 
 #[derive(clap::Args)]
-struct Serve {
+struct Launch {
     #[command(flatten)]
     identity: Identity,
     /// Show a window instead of running headless.
@@ -46,6 +128,17 @@ struct Serve {
     /// Keep the profile in this folder. A fresh profile is made and removed otherwise.
     #[arg(long)]
     user_data_dir: Option<PathBuf>,
+}
+
+impl Launch {
+    fn options(self) -> launch::Options {
+        launch::Options {
+            identity: self.identity,
+            headed: self.headed,
+            proxy: self.proxy,
+            user_data_dir: self.user_data_dir,
+        }
+    }
 }
 
 /// Switches Playwright adds by default that change what a page can observe, so stophium
@@ -75,14 +168,12 @@ struct LaunchArgs {
 }
 
 fn main() -> ExitCode {
-    let result = match Cli::parse().command {
-        Commands::Serve(serve) => serve_browser(&launch::Options {
-            identity: serve.identity,
-            headed: serve.headed,
-            proxy: serve.proxy,
-            user_data_dir: serve.user_data_dir,
-        }),
+    let cli = Cli::parse();
+    let json = cli.json;
+    let result = match cli.command {
+        Commands::Serve(launch) => serve_browser(&launch.options()),
         Commands::Args(identity) => print_args(&identity),
+        Commands::Session(command) => return run_session(command, cli.session, cli.tab, json),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -90,6 +181,55 @@ fn main() -> ExitCode {
             writeln!(io::stderr().lock(), "stophium: {message}").ok();
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Runs a session command and prints its result, or its failure: to stdout as JSON with
+/// `--json`, else to stderr as text.
+fn run_session(
+    command: SessionCommand,
+    session: String,
+    tab: Option<String>,
+    json: bool,
+) -> ExitCode {
+    let outcome = Store::from_env().and_then(|store| {
+        let context = Context {
+            store,
+            session,
+            tab,
+        };
+        session_command(command, &context)
+    });
+    let mut stdout = io::stdout().lock();
+    let printed = match &outcome {
+        Ok(output) if json => writeln!(stdout, "{}", output.json),
+        Ok(output) => writeln!(stdout, "{}", output.text),
+        Err(failure) if json => writeln!(stdout, "{}", failure.json()),
+        Err(failure) => writeln!(io::stderr().lock(), "{failure}"),
+    };
+    if printed.is_ok() && outcome.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn session_command(command: SessionCommand, context: &Context) -> Result<Output, Failure> {
+    match command {
+        SessionCommand::Open { url, launch } => commands::open(context, &url, &launch.options()),
+        SessionCommand::Back => commands::travel(context, Move::Back),
+        SessionCommand::Forward => commands::travel(context, Move::Forward),
+        SessionCommand::Reload => commands::travel(context, Move::Reload),
+        SessionCommand::Get { what } => commands::get(context, matches!(what, Get::Title)),
+        SessionCommand::Tab { action } => match action {
+            None | Some(TabAction::List) => commands::tabs(context),
+            Some(TabAction::New { url }) => commands::new_tab(context, url.as_deref()),
+            Some(TabAction::Select { tab }) => commands::select_tab(context, &tab),
+            Some(TabAction::Close) => commands::close_tab(context),
+        },
+        SessionCommand::Screenshot { path, full } => commands::screenshot(context, &path, full),
+        SessionCommand::Close => commands::close(context),
+        SessionCommand::Sessions => commands::sessions(&context.store),
     }
 }
 
