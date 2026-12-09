@@ -14,6 +14,7 @@ use crate::capture::CaptureCommand;
 use crate::commands::{Context, Output};
 use crate::dialog;
 use crate::failure::{Code, Failure, Result};
+use crate::input::Pace;
 use crate::{SessionCommand, TabAction};
 
 /// Something a session may do only when `--allow` named it as the session started.
@@ -38,9 +39,13 @@ impl fmt::Display for Capability {
     }
 }
 
-/// The `--allow` flag of `open` and `mcp`.
+/// The flags of `open` and `mcp` that hold for as long as the session runs.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub(crate) struct Allow {
+    /// How fast clicks and typing go: `human` for pages that time their visitors, `fast`
+    /// for the rest.
+    #[arg(long, env = "STOPHIUM_PACE", value_enum, default_value_t)]
+    pub(crate) pace: Pace,
     /// Let the session do more than read and act on the page, for as long as it runs.
     #[arg(long, value_delimiter = ',', value_name = "CAPABILITY,...")]
     pub(crate) allow: Vec<Capability>,

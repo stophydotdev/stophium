@@ -14,6 +14,7 @@ use crate::allow::Capability;
 use crate::carried::Carried;
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
+use crate::input::Pace;
 use crate::launch::{self, Detached, Options};
 
 /// What a later command needs to reach a session's browser and clean up after it.
@@ -31,6 +32,9 @@ pub(crate) struct Record {
     /// What `--allow` let this session do beyond reading and acting on the page.
     #[serde(default)]
     pub(crate) allowed: Vec<Capability>,
+    /// How fast `--pace` made this session's clicks and typing.
+    #[serde(default)]
+    pub(crate) pace: Pace,
 }
 
 /// The folder that holds one file per session.
@@ -127,6 +131,7 @@ impl Store {
             tab: None,
             carried: Carried::default(),
             allowed: options.allowed.clone(),
+            pace: options.pace,
         };
         let connection = Connection::open(&record.ws_url)?;
         self.save(name, &record)?;
@@ -187,7 +192,7 @@ fn io_failure(path: &Path, error: impl std::fmt::Display) -> Failure {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Record, Store};
+    use super::{Pace, Record, Store};
     use crate::carried::Carried;
     use crate::failure::Code;
 
@@ -210,6 +215,7 @@ mod tests {
             tab: Some("ABC".to_owned()),
             carried: Carried::default(),
             allowed: Vec::new(),
+            pace: Pace::Human,
         };
         assert_eq!(store.load("shop").unwrap(), None);
         store.save("shop", &record).unwrap();
@@ -234,6 +240,7 @@ mod tests {
             tab: None,
             carried: Carried::default(),
             allowed: Vec::new(),
+            pace: Pace::Human,
         };
         store.save("old", &record).unwrap();
         assert!(store.running("old").unwrap().is_none());

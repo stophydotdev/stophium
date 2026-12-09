@@ -194,6 +194,7 @@ impl Launch {
             proxy: self.proxy,
             user_data_dir: self.user_data_dir,
             allowed: Vec::new(),
+            pace: input::Pace::Human,
         }
     }
 }
@@ -294,6 +295,7 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
         SessionCommand::Open { url, launch, allow } => {
             let options = launch::Options {
                 allowed: allow.allow,
+                pace: allow.pace,
                 ..launch.options()
             };
             commands::open(context, &url, &options)
