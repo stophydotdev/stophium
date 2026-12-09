@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cache;
 use crate::failure::{Code, Failure, Result};
+use crate::home;
 use crate::http;
 use crate::identity::Identity;
 use crate::proxy::Upstream;
@@ -56,7 +56,7 @@ impl Lookup {
     pub(crate) fn geojs() -> Self {
         Self {
             endpoint: GEOJS.to_owned(),
-            cache: cache::root().ok().map(|root| root.join("exits")),
+            cache: home::cache().ok().map(|root| root.join("exits")),
         }
     }
 

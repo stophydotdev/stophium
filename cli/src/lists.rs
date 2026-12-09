@@ -11,7 +11,7 @@ use ureq::{Agent, Proxy};
 
 use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
-use crate::{cache, http};
+use crate::{home, http};
 
 /// A list is a few megabytes; a slow link still gets a full minute.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
@@ -56,7 +56,7 @@ pub(crate) enum Action {
 }
 
 pub(crate) fn run(action: Option<Action>) -> Result<Output> {
-    let root = cache::root()?;
+    let root = home::cache()?;
     match action {
         None | Some(Action::List) => Ok(ages(&root)),
         Some(Action::Update) => update(&root, &agent()),

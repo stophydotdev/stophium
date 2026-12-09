@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use adblock::lists::{ParseOptions, parse_filter};
 
-use crate::cache;
 use crate::engines::{self, Sources};
 use crate::failure::{Code, Failure, Result};
+use crate::home;
 use crate::lists::{self, List, io_failure};
 
 /// The `adblock` crate version the engine files are written with. A test checks it against
@@ -123,13 +123,13 @@ pub(crate) fn switch(engine: &Path) -> String {
 /// The compiled engine file for `flags` in the cache, or `None` when they block nothing. This is
 /// the file the browser loads, without rule text.
 pub(crate) fn engine(flags: &Flags) -> Result<Option<PathBuf>> {
-    engine_at(&cache::root()?, flags, false)
+    engine_at(&home::cache()?, flags, false)
 }
 
 /// The same engine with each rule's text kept, so `stophium block check` can name the rule that
 /// matched. It is a separate, larger file that the browser never loads.
 pub(crate) fn engine_with_rule_text(flags: &Flags) -> Result<Option<PathBuf>> {
-    engine_at(&cache::root()?, flags, true)
+    engine_at(&home::cache()?, flags, true)
 }
 
 /// The engine file under `root`, whose lists are downloaded first when they are not cached yet.

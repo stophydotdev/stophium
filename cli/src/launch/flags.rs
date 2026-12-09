@@ -54,7 +54,7 @@ impl Launch {
     pub(crate) fn options(self) -> Result<Options, Failure> {
         let shared_cache = match self.cache {
             Cache::Own => None,
-            Cache::Shared => Some(crate::session::home()?.join("http-cache")),
+            Cache::Shared => Some(crate::home::cache()?.join("http-cache")),
         };
         let proxy = self.proxy.as_deref().map(Upstream::parse).transpose();
         let proxy = proxy.map_err(|error| Failure::new(Code::Usage, error))?;

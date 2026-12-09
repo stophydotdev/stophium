@@ -50,17 +50,6 @@ pub(crate) struct Record {
     pub(crate) context_id: Option<String>,
 }
 
-/// Where stophium keeps its files: `STOPHIUM_HOME`, else `XDG_CACHE_HOME/stophium`, else
-/// `~/.cache/stophium`.
-pub(crate) fn home() -> Result<PathBuf> {
-    let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-    var("STOPHIUM_HOME")
-        .map(PathBuf::from)
-        .or_else(|| var("XDG_CACHE_HOME").map(|cache| PathBuf::from(cache).join("stophium")))
-        .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".cache/stophium")))
-        .ok_or_else(|| Failure::new(Code::Io, "set HOME or STOPHIUM_HOME"))
-}
-
 /// The folder that holds one file per session.
 #[derive(Clone)]
 pub(crate) struct Store {
@@ -68,9 +57,9 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// The `sessions` folder in [`home`].
+    /// The `sessions` folder in [`crate::home::cache`].
     pub(crate) fn from_env() -> Result<Self> {
-        Ok(Self::at(home()?.join("sessions")))
+        Ok(Self::at(crate::home::cache()?.join("sessions")))
     }
 
     pub(crate) fn at(dir: PathBuf) -> Self {

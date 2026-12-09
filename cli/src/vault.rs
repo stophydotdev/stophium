@@ -34,17 +34,9 @@ pub(crate) struct Vault {
 }
 
 impl Vault {
-    /// `STOPHIUM_HOME/auth`, else `XDG_DATA_HOME/stophium/auth`, else
-    /// `~/.local/share/stophium/auth`. Logins are data, not cache, so they live apart from
-    /// sessions.
+    /// The `auth` folder in [`crate::home::data`].
     pub(crate) fn from_env() -> Result<Self> {
-        let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-        let root = var("STOPHIUM_HOME")
-            .map(PathBuf::from)
-            .or_else(|| var("XDG_DATA_HOME").map(|data| PathBuf::from(data).join("stophium")))
-            .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".local/share/stophium")))
-            .ok_or_else(|| Failure::new(Code::Io, "set HOME or STOPHIUM_HOME"))?;
-        Ok(Self::at(root.join("auth")))
+        Ok(Self::at(crate::home::data()?.join("auth")))
     }
 
     pub(crate) fn at(dir: PathBuf) -> Self {

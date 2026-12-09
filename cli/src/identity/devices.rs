@@ -57,7 +57,7 @@ struct Platform {
 
 /// One device captured on `os`, chosen by `seed` from the records in `STOPHIUM_HOME/devices`.
 pub(super) fn pick(os: Os, seed: u64) -> Result<PathBuf, String> {
-    let dir = crate::session::home()
+    let dir = crate::home::cache()
         .map_err(|failure| failure.to_string())?
         .join("devices");
     pick_in(&dir, os, seed)

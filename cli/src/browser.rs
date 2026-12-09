@@ -2,7 +2,6 @@
 //! `stophium install` put in the cache.
 
 use std::env;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// The stophium Chromium build this CLI needs: the Chromium tag in `chromium/VERSION`, so a
@@ -37,12 +36,8 @@ pub(crate) fn chrome(given: Option<&Path>) -> Result<PathBuf, String> {
 
 /// Where `stophium install` puts this CLI's browser.
 pub(crate) fn install_dir() -> Result<PathBuf, String> {
-    let home = stophium_home(
-        env::var_os("STOPHIUM_HOME"),
-        env::var_os("XDG_CACHE_HOME"),
-        env::home_dir(),
-    )
-    .ok_or("no home folder to install into: set STOPHIUM_HOME")?;
+    let home = crate::home::cache()
+        .map_err(|failure| format!("no home folder to install into: {}", failure.message))?;
     Ok(home.join("browser").join(VERSION))
 }
 
@@ -50,23 +45,6 @@ pub(crate) fn install_dir() -> Result<PathBuf, String> {
 pub(crate) fn platform() -> Result<&'static str, String> {
     let (os, arch) = (env::consts::OS, env::consts::ARCH);
     platform_of(os, arch).ok_or_else(|| format!("no stophium browser is built for {os} {arch}"))
-}
-
-/// `STOPHIUM_HOME`, else `stophium` in `XDG_CACHE_HOME`, else `~/.cache/stophium`. The XDG
-/// spec says to ignore a relative `XDG_CACHE_HOME`.
-fn stophium_home(
-    stophium_home: Option<OsString>,
-    xdg_cache_home: Option<OsString>,
-    home: Option<PathBuf>,
-) -> Option<PathBuf> {
-    let set = |value: Option<OsString>| value.filter(|value| !value.is_empty()).map(PathBuf::from);
-    set(stophium_home)
-        .or_else(|| {
-            set(xdg_cache_home)
-                .filter(|cache| cache.is_absolute())
-                .map(|cache| cache.join("stophium"))
-        })
-        .or_else(|| home.map(|home| home.join(".cache").join("stophium")))
 }
 
 fn platform_of(os: &str, arch: &str) -> Option<&'static str> {
@@ -81,29 +59,9 @@ fn platform_of(os: &str, arch: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
-    use super::{chrome, platform_of, stophium_home};
-
-    #[test]
-    fn stophium_home_wins_then_xdg_cache_then_home() {
-        let home = || Some(PathBuf::from("/home/u"));
-        let os = |value: &str| Some(OsString::from(value));
-        assert_eq!(
-            stophium_home(os("/opt/stophium"), os("/xdg"), home()),
-            Some(PathBuf::from("/opt/stophium"))
-        );
-        assert_eq!(
-            stophium_home(None, os("/xdg"), home()),
-            Some(PathBuf::from("/xdg/stophium"))
-        );
-        assert_eq!(
-            stophium_home(os(""), os("relative"), home()),
-            Some(PathBuf::from("/home/u/.cache/stophium"))
-        );
-        assert_eq!(stophium_home(None, None, None), None);
-    }
+    use super::{chrome, platform_of};
 
     #[test]
     fn release_platforms_match_rust_targets() {
