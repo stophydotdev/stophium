@@ -150,14 +150,16 @@ fn press(frame: &mut Frame, hand: &mut Hand, element: &Element, count: u8) -> Re
 /// elsewhere as the element takes it, so text never goes into another field. Says whether the
 /// browser presents itself as a Mac's.
 fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<bool> {
-    if !focused(frame, element)?.0 {
-        if let Some(at) = attempt(frame, hand, element, Use::Press)?.ok().flatten() {
-            let to = frame.in_tab(at)?;
-            hand.move_to(frame, to)?;
-            hand.clicks(frame, 1)?;
-        } else {
-            focus(frame, element)?;
-        }
+    let (focused, mac) = focused(frame, element)?;
+    if focused {
+        return Ok(mac);
+    }
+    if let Some(at) = attempt(frame, hand, element, Use::Press)?.ok().flatten() {
+        let to = frame.in_tab(at)?;
+        hand.move_to(frame, to)?;
+        hand.clicks(frame, 1)?;
+    } else {
+        focus(frame, element)?;
     }
     keeps_focus(frame, element)
 }
