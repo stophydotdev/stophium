@@ -152,7 +152,7 @@ fn at_url(context: &Context, pattern: &str, deadline: Instant) -> Result<String>
         Ok(glob(pattern, &now.url).then_some(now.url))
     })?;
     record.tab = Some(chosen.id);
-    context.store.save(&context.session, &record)?;
+    context.save(&record)?;
     Ok(url)
 }
 
@@ -185,7 +185,7 @@ fn loaded(context: &Context, load: Load, deadline: Instant) -> Result<String> {
         )
         .map_err(|failure| Failure::new(failure.code, failure.message))?;
     record.tab = Some(chosen.id);
-    context.store.save(&context.session, &record)?;
+    context.save(&record)?;
     Ok(format!("the page reached {name}"))
 }
 

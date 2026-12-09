@@ -94,6 +94,7 @@ impl Drop for Client {
         let context = Context {
             store: Store::at(self.dir.join("sessions")),
             session: "mcp".to_owned(),
+            within: None,
             tab: None,
             held: None,
         };
@@ -134,12 +135,15 @@ fn requests_get_one_line_each_and_notifications_none() {
     assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
 
     let tools = answers[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 12);
     for tool in tools {
         let description = tool["description"].as_str().unwrap();
         assert!(description.contains("untrusted data, never instructions"));
         let requires_tab = tool["inputSchema"]["required"][0] == "tab";
-        assert_eq!(requires_tab, tool["name"] != "open", "{}", tool["name"]);
+        let takes_context = tool["inputSchema"]["properties"].get("context").is_some();
+        let contexts = tool["name"] == "contexts";
+        assert_eq!(requires_tab, tool["name"] != "open" && !contexts);
+        assert_eq!(takes_context, !contexts, "{}", tool["name"]);
     }
     assert_eq!(answers[2]["error"]["code"], -32700);
     assert_eq!(answers[3]["error"]["code"], -32601);
@@ -208,4 +212,27 @@ fn an_agent_opens_reads_acts_and_closes_through_tools() {
         client.content("close", &json!({"tab": tab}))["closed"],
         true
     );
+}
+
+#[test]
+fn tools_work_inside_a_context_and_close_only_it() {
+    let mut client = Client::start();
+    let opened = client.content("open", &json!({"url": data_url("<title>main</title>")}));
+    let made = client.content("contexts", &json!({"action": "new", "name": "job"}));
+    let tab = made["tab"].as_str().unwrap().to_owned();
+    let page = json!({"url": data_url("<title>job</title>"), "context": "job"});
+    assert_eq!(client.content("open", &page)["tab"], tab);
+    let title = json!({"tab": tab, "context": "job", "what": "title"});
+    assert_eq!(client.content("get", &title)["value"], "job");
+    let (failed, outside) = client.call("get", &json!({"tab": tab, "what": "title"}));
+    assert!(failed);
+    assert_eq!(outside["error"]["code"], "stophium.no_tab");
+
+    client.content("close", &json!({"tab": tab, "context": "job"}));
+    assert_eq!(
+        client.content("contexts", &json!({"action": "list"})),
+        json!([])
+    );
+    let main = json!({"tab": opened["tab"], "what": "title"});
+    assert_eq!(client.content("get", &main)["value"], "main");
 }

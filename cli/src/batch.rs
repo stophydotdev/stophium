@@ -22,6 +22,9 @@ pub(crate) struct Line {
     /// The tab for this command instead of the batch's.
     #[arg(long, global = true)]
     pub(crate) tab: Option<String>,
+    /// The browser context for this command instead of the batch's.
+    #[arg(long, global = true)]
+    pub(crate) context: Option<String>,
     #[command(subcommand)]
     pub(crate) command: SessionCommand,
 }
@@ -80,8 +83,9 @@ pub(crate) fn parse(commands: &[Vec<String>]) -> Result<Vec<Line>> {
         .collect()
 }
 
-/// Runs `lines` in order on the context's session, each on its own `--tab` or the context's,
-/// keeping one connection and one dialog guard for all of them: the context's, or else its own.
+/// Runs `lines` in order on the context's session, each in its own `--context` and `--tab` or
+/// else the context's, keeping one connection and one dialog guard for all of them: the
+/// context's, or else its own.
 pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
     let mut ran = Ran {
         outputs: Vec::new(),
@@ -92,6 +96,7 @@ pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
         let context = Context {
             store: context.store.clone(),
             session: context.session.clone(),
+            within: line.context.or_else(|| context.within.clone()),
             tab: line.tab.or_else(|| context.tab.clone()),
             held: Some(Rc::clone(&held)),
         };

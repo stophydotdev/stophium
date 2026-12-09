@@ -24,6 +24,8 @@ pub(crate) struct Tab {
     pub(crate) title: String,
     #[serde(rename = "type")]
     kind: String,
+    #[serde(rename = "browserContextId", default)]
+    pub(crate) context: Option<String>,
 }
 
 impl Tab {
@@ -51,6 +53,13 @@ pub(crate) fn list(connection: &mut Connection) -> Result<Vec<Tab>> {
         .into_iter()
         .filter(|tab| tab.kind == "page")
         .collect())
+}
+
+/// The open tabs in the browser context `id`, or in every context for `None`.
+pub(crate) fn list_in(connection: &mut Connection, id: Option<&str>) -> Result<Vec<Tab>> {
+    let mut tabs = list(connection)?;
+    tabs.retain(|tab| id.is_none() || tab.context.as_deref() == id);
+    Ok(tabs)
 }
 
 /// The tab named by `wanted`, a prefix of its id; else the last tab used; else the first.
@@ -98,8 +107,13 @@ pub(crate) fn watch_lifecycle(connection: &mut Connection, tab: &Attached) -> Re
     Ok(())
 }
 
-pub(crate) fn create(connection: &mut Connection, url: &str) -> Result<Tab> {
-    let created = connection.call("Target.createTarget", json!({"url": url}), None)?;
+/// Opens a tab in the browser context `within`, or in the default one for `None`.
+pub(crate) fn create(connection: &mut Connection, url: &str, within: Option<&str>) -> Result<Tab> {
+    let params = match within {
+        Some(context) => json!({"url": url, "browserContextId": context}),
+        None => json!({"url": url}),
+    };
+    let created = connection.call("Target.createTarget", params, None)?;
     let id = field(&created, "/targetId", "Target.createTarget")?;
     list(connection)?
         .into_iter()
@@ -151,6 +165,7 @@ mod tests {
             url: "about:blank".to_owned(),
             title: String::new(),
             kind: "page".to_owned(),
+            context: None,
         }
     }
 

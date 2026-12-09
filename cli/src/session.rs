@@ -3,9 +3,10 @@
 //! There is no daemon. The browser itself keeps running; each command reads the session's
 //! file, connects to the browser's DevTools address, does its job and exits.
 
+mod file;
+
 use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -16,6 +17,7 @@ use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
 use crate::input::Pace;
 use crate::launch::{self, Detached, Options};
+pub(crate) use file::{file_name, names, read, remove, write};
 
 /// What a later command needs to reach a session's browser and clean up after it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -35,6 +37,10 @@ pub(crate) struct Record {
     /// How fast `--pace` made this session's clicks and typing.
     #[serde(default)]
     pub(crate) pace: Pace,
+    /// The browser context whose tabs its commands use: the default one for a session, its
+    /// own for a `stophium context`. `None`, where Chromium did not name it, uses every tab.
+    #[serde(default)]
+    pub(crate) context_id: Option<String>,
 }
 
 /// The folder that holds one file per session.
@@ -62,41 +68,21 @@ impl Store {
 
     /// The session's record, or `None` when it has none.
     pub(crate) fn load(&self, name: &str) -> Result<Option<Record>> {
-        let path = self.path(name)?;
-        match fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text)
-                .map(Some)
-                .map_err(|error| io_failure(&path, error)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(io_failure(&path, error)),
-        }
+        read(&self.path(name)?)
     }
 
-    /// Writes the record through a temporary file, so a reader never sees half of it.
     pub(crate) fn save(&self, name: &str, record: &Record) -> Result<()> {
-        let path = self.path(name)?;
-        fs::create_dir_all(&self.dir).map_err(|error| io_failure(&self.dir, error))?;
-        let text = serde_json::to_string(record).map_err(|error| io_failure(&path, error))?;
-        let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
-        fs::write(&partial, text).map_err(|error| io_failure(&partial, error))?;
-        fs::rename(&partial, &path).map_err(|error| io_failure(&path, error))
+        write(&self.path(name)?, record)
     }
 
     /// The names of every session with a record, sorted.
     pub(crate) fn names(&self) -> Result<Vec<String>> {
-        let entries = match fs::read_dir(&self.dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(io_failure(&self.dir, error)),
-        };
-        let mut names: Vec<String> = entries
-            .filter_map(|entry| {
-                let name = entry.ok()?.file_name().into_string().ok()?;
-                name.strip_suffix(".json").map(str::to_owned)
-            })
-            .collect();
-        names.sort();
-        Ok(names)
+        names(&self.dir)
+    }
+
+    /// The folder of the session's context records.
+    pub(crate) fn contexts(&self, name: &str) -> Result<PathBuf> {
+        Ok(self.path(name)?.with_extension("contexts"))
     }
 
     /// The running browser for `name`, after clearing a record whose browser is gone.
@@ -123,6 +109,12 @@ impl Store {
             owns_profile,
             ws_url,
         } = launch::launch_detached(options).map_err(|error| Failure::new(Code::Launch, error))?;
+        let mut connection = Connection::open(&ws_url)?;
+        let contexts = connection.call("Target.getBrowserContexts", json!({}), None);
+        let default = contexts.ok().and_then(|reply| {
+            let id = reply.get("defaultBrowserContextId")?.as_str()?;
+            Some(id.to_owned())
+        });
         let record = Record {
             pid,
             ws_url,
@@ -132,8 +124,8 @@ impl Store {
             carried: Carried::default(),
             allowed: options.allowed.clone(),
             pace: options.pace,
+            context_id: default,
         };
-        let connection = Connection::open(&record.ws_url)?;
         self.save(name, &record)?;
         Ok((record, connection, true))
     }
@@ -159,33 +151,13 @@ impl Store {
         if record.owns_profile {
             launch::remove_profile(&record.profile);
         }
-        let path = self.path(name)?;
-        match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(io_failure(&path, error)),
-        }
+        fs::remove_dir_all(self.contexts(name)?).ok();
+        remove(&self.path(name)?)
     }
 
     fn path(&self, name: &str) -> Result<PathBuf> {
-        let valid = !name.is_empty()
-            && name.len() <= 64
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        if valid {
-            Ok(self.dir.join(format!("{name}.json")))
-        } else {
-            Err(Failure::new(
-                Code::Usage,
-                format!("session name `{name}`: use 1 to 64 letters, digits, `-` or `_`"),
-            ))
-        }
+        Ok(self.dir.join(file_name(name, "session")?))
     }
-}
-
-fn io_failure(path: &Path, error: impl std::fmt::Display) -> Failure {
-    Failure::new(Code::Io, format!("{}: {error}", path.display()))
 }
 
 #[cfg(test)]
@@ -216,6 +188,7 @@ mod tests {
             carried: Carried::default(),
             allowed: Vec::new(),
             pace: Pace::Human,
+            context_id: None,
         };
         assert_eq!(store.load("shop").unwrap(), None);
         store.save("shop", &record).unwrap();
@@ -241,6 +214,7 @@ mod tests {
             carried: Carried::default(),
             allowed: Vec::new(),
             pace: Pace::Human,
+            context_id: None,
         };
         store.save("old", &record).unwrap();
         assert!(store.running("old").unwrap().is_none());

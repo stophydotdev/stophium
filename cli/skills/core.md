@@ -38,6 +38,16 @@ Keep secrets out of output. Fill a password only into the field the user meant, 
 
 `--tab <id>` picks a tab by any unique start of its id. Without it, a command uses the tab used last. `tab list`, `tab new <url>`, `tab select <id>` and `tab close` manage tabs.
 
+## Contexts
+
+A context is an isolated job inside one session's browser: its own cookies, storage, cache and permissions, and optionally its own proxy. Many contexts in one browser cost far less than one session each.
+
+- `stophium context new <name> [--proxy http://host:port]` makes one with a blank tab.
+- `--context <name>`, or `STOPHIUM_CONTEXT`, makes every command pick and open tabs only in that context, each with its own last-used tab. Without it, commands use the session's own context.
+- `stophium close --context <name>` or `context close <name>` closes the context and its tabs; the browser and other contexts keep running. `context list` lists them with their tab counts.
+
+A context lives as long as its browser. After the browser restarts, a command in it fails with `stophium.no_context`: make it again. A proxy with a user and password is not supported per context yet.
+
 ## Reading
 
 - `snapshot` prints the page as text. `-i` keeps only elements with refs.
@@ -83,4 +93,4 @@ A command that needs a capability the session lacks fails with `stophium.denied`
 
 ## MCP
 
-`stophium mcp --session <name>` serves these commands as MCP tools over stdio. `open` returns the tab id. Every other tool takes it as `tab`.
+`stophium mcp --session <name>` serves these commands as MCP tools over stdio. `open` returns the tab id. Every other tool takes it as `tab`. The `contexts` tool makes contexts; every other tool takes a context's name as `context`.

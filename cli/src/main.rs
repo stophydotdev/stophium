@@ -7,6 +7,7 @@ mod capture;
 mod carried;
 mod cdp;
 mod commands;
+mod contexts;
 mod dialog;
 mod element;
 mod failure;
@@ -62,6 +63,9 @@ struct Cli {
         default_value = "default"
     )]
     session: String,
+    /// The browser context to work in, made by `context new`. Defaults to the session's own.
+    #[arg(long, global = true, env = "STOPHIUM_CONTEXT")]
+    context: Option<String>,
     /// The tab to use, by any unique start of its id. Defaults to the tab used last.
     #[arg(long, global = true)]
     tab: Option<String>,
@@ -137,8 +141,13 @@ enum SessionCommand {
         #[arg(long)]
         marks: bool,
     },
-    /// Stop the session's browser.
+    /// Stop the session's browser; with `--context`, close only that context.
     Close,
+    /// Make, close or list isolated browser contexts in the session's browser.
+    Context {
+        #[command(subcommand)]
+        action: contexts::ContextAction,
+    },
     /// List running sessions.
     Sessions,
     #[command(flatten)]
@@ -233,16 +242,20 @@ fn main() -> ExitCode {
         Commands::Args(identity) => print_args(&identity),
         Commands::Mcp { launch, allow } => return mcp::main(launch, allow, cli.session),
         Commands::Batch { file } => {
-            let context = Store::from_env().map(|store| Context {
-                store,
-                session: cli.session,
-                tab: cli.tab,
-                held: None,
-            });
-            return batch::main(file.as_deref(), context, json);
+            return batch::main(
+                file.as_deref(),
+                context(cli.session, cli.context, cli.tab),
+                json,
+            );
         }
         Commands::Skills { action } => return print(&skills::run(&action), json),
-        Commands::Session(command) => return run_session(command, cli.session, cli.tab, json),
+        Commands::Session(command) => {
+            let context = context(cli.session, cli.context, cli.tab);
+            return print(
+                &context.and_then(|context| allow::run(command, &context)),
+                json,
+            );
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -253,24 +266,18 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs a session command and prints its result, or its failure: to stdout as JSON with
-/// `--json`, else to stderr as text.
-fn run_session(
-    command: SessionCommand,
+fn context(
     session: String,
+    within: Option<String>,
     tab: Option<String>,
-    json: bool,
-) -> ExitCode {
-    let outcome = Store::from_env().and_then(|store| {
-        let context = Context {
-            store,
-            session,
-            tab,
-            held: None,
-        };
-        allow::run(command, &context)
-    });
-    print(&outcome, json)
+) -> Result<Context, Failure> {
+    Ok(Context {
+        store: Store::from_env()?,
+        session,
+        within,
+        tab,
+        held: None,
+    })
 }
 
 /// Prints a command's result, or its failure: to stdout as JSON with `--json`, else to stderr
@@ -317,7 +324,11 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
             capture::marked(context, &path, full)
         }
         SessionCommand::Screenshot { path, full, .. } => commands::screenshot(context, &path, full),
-        SessionCommand::Close => commands::close(context),
+        SessionCommand::Close => match &context.within {
+            Some(name) => contexts::close(context, name),
+            None => commands::close(context),
+        },
+        SessionCommand::Context { action } => contexts::run(context, action),
         SessionCommand::Sessions => commands::sessions(&context.store),
         SessionCommand::Read(command) => read::run(context, command),
         SessionCommand::Act(command) => act::run(context, command),
