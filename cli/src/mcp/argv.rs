@@ -108,56 +108,37 @@ fn field<'v>(value: &'v Value, key: &str) -> &'v Value {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::argv;
     use crate::failure::Code;
     use crate::mcp::tools;
 
-    fn built(name: &str, args: &Value) -> Vec<String> {
-        argv(&tools::find(name).unwrap(), args, None).unwrap()
-    }
-
     #[test]
     fn values_follow_a_double_dash_so_they_cannot_pass_for_flags() {
-        let fill = json!({"action": "fill", "ref": "@e1abc", "text": "--session=other"});
-        assert_eq!(
-            built("act", &fill),
-            ["fill", "--", "@e1abc", "--session=other"]
-        );
-        let wait = json!({"text": "--url=x", "timeout": 500});
-        assert_eq!(
-            built("wait", &wait),
-            ["wait", "--text=--url=x", "--timeout=500"]
-        );
-        let checked = json!({"what": "checked", "ref": "#a"});
-        assert_eq!(built("get", &checked), ["is", "checked", "--", "#a"]);
+        let cases = json!([
+            ["act", {"action": "fill", "ref": "@e1", "text": "--session=x"}, "fill -- @e1 --session=x"],
+            ["wait", {"text": "--url=x", "timeout": 500}, "wait --text=--url=x --timeout=500"],
+            ["get", {"what": "checked", "ref": "#a"}, "is checked -- #a"],
+            ["act", {"action": "click", "ref": "@e1", "capture": ["*/api/*", "--x"]},
+                "click --capture=*/api/* --capture=--x -- @e1"],
+            ["act", {"action": "press", "key": "Enter", "ref": "@e1"}, "press -- Enter"],
+            ["act", {"action": "scroll", "direction": "down", "pixels": 500, "to": "x"},
+                "scroll -- down 500"],
+            ["tabs", {"action": "select", "tab": "AB12", "url": "x"}, "tab select -- AB12"],
+            ["network_responses", {"match": "*/items", "body": true},
+                "network responses --body --match=*/items"],
+            ["screenshot", {"full": true}, "screenshot --full"],
+        ]);
+        for case in cases.as_array().unwrap() {
+            let tool = tools::find(case[0].as_str().unwrap()).unwrap();
+            assert_eq!(argv(&tool, &case[1], None).unwrap().join(" "), case[2]);
+        }
         let open = json!({"action": "open", "ref": "https://example.com"});
         let act = tools::find("act").unwrap();
         assert_eq!(argv(&act, &open, None).unwrap_err().code, Code::Usage);
-        let click = json!({"action": "click", "ref": "@e1abc", "capture": ["*/api/*", "--x"]});
-        let captured = [
-            "click",
-            "--capture=*/api/*",
-            "--capture=--x",
-            "--",
-            "@e1abc",
-        ];
-        assert_eq!(built("act", &click), captured);
-        let press = json!({"action": "press", "key": "Enter", "ref": "@e1abc"});
-        assert_eq!(built("act", &press), ["press", "--", "Enter"]);
-        let scroll = json!({"action": "scroll", "direction": "down", "pixels": 500, "to": "x"});
-        assert_eq!(built("act", &scroll), ["scroll", "--", "down", "500"]);
-        let select = json!({"action": "select", "tab": "AB12", "url": "x"});
-        assert_eq!(built("tabs", &select), ["tab", "select", "--", "AB12"]);
-        let responses = json!({"match": "*/items", "body": true});
-        let read = ["network", "responses", "--body", "--match=*/items"];
-        assert_eq!(built("network_responses", &responses), read);
-        let shot = argv(
-            &tools::find("screenshot").unwrap(),
-            &json!({"full": true}),
-            Some("x".into()),
-        );
-        assert_eq!(shot.unwrap(), ["screenshot", "--full", "--", "x"]);
+        let shot = tools::find("screenshot").unwrap();
+        let shot = argv(&shot, &json!({"full": true}), Some("a b".to_owned())).unwrap();
+        assert_eq!(shot, ["screenshot", "--full", "--", "a b"]);
     }
 }

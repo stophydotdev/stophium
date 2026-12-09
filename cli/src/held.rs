@@ -60,7 +60,7 @@ impl Held {
     }
 
     #[cfg(test)]
-    fn opened(&self) -> usize {
+    pub(crate) fn opened(&self) -> usize {
         self.opened.get()
     }
 }
@@ -77,9 +77,9 @@ mod tests {
     use super::Held;
     use crate::allow;
     use crate::batch::{self, Line};
-    use crate::commands::{self, Context, Output};
-    use crate::failure::{Code, Failure, Ran, Result};
-    use crate::testing::{Session, data_url, options};
+    use crate::commands::{Context, Output};
+    use crate::failure::{Code, Ran, Result};
+    use crate::testing::{self, Session};
 
     fn argv(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
@@ -100,36 +100,6 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_keeps_one_connection_for_all_its_commands() {
-        let session = Session::open(
-            "<p id=out>waiting</p><button onclick=\"out.textContent = 'clicked'\">go</button>",
-        );
-        let (held, context) = held(&session);
-        let commands = [
-            argv(&["get", "text", "#out"]),
-            argv(&["click", "button"]),
-            argv(&["get", "text", "#out"]),
-            argv(&["snapshot", "-i"]),
-        ];
-        let ran = batch::run(&context, batch::parse(&commands).unwrap());
-        assert!(ran.failure.is_none(), "{:?}", ran.failure);
-        assert_eq!(ran.outputs[0].text, "waiting");
-        assert_eq!(ran.outputs[2].text, "clicked");
-        let again = batch::run(&context, batch::parse(&commands[2..3]).unwrap());
-        assert_eq!(again.outputs[0].text, "clicked");
-        commands::open(
-            &context,
-            &data_url("<p id=out>next page</p>"),
-            &options(),
-            Duration::ZERO,
-        )
-        .unwrap();
-        let next = batch::run(&context, batch::parse(&commands[2..3]).unwrap());
-        assert_eq!(next.outputs[0].text, "next page", "{:?}", next.failure);
-        assert_eq!(held.opened(), 1);
-    }
-
-    #[test]
     fn a_kept_guard_answers_dialogs_during_and_between_commands() {
         let session = Session::open(concat!(
             "<p id=out>none</p>",
@@ -141,18 +111,17 @@ mod tests {
         run(&context, &["dialog", "accept"]).unwrap();
         run(&context, &["click", "#later"]).unwrap();
         thread::sleep(Duration::from_millis(3500));
-        let between = run(&context, &["get", "text", "#out"]).unwrap();
-        assert_eq!(
-            between.json["value"], "false",
-            "the plan is for commands only"
-        );
-        assert_eq!(between.json["dialogs"][0]["message"], "later?");
+        let between = run(&context, &["get", "text", "#out"]).unwrap().json;
+        assert_eq!(between["value"], "false", "the plan is for commands only");
+        assert_eq!(between["dialogs"][0]["message"], "later?");
 
-        let asked = run(&context, &["click", "#ask"]).unwrap();
-        assert_eq!(asked.json["dialogs"][0]["message"], "now?");
-        assert_eq!(asked.json["dialogs"][0]["accepted"], true);
-        let read = run(&context, &["get", "text", "#out"]).unwrap();
-        assert_eq!(read.text, "true");
+        let asked = run(&context, &["click", "#ask"]).unwrap().json;
+        assert_eq!(asked["dialogs"][0]["message"], "now?");
+        assert_eq!(asked["dialogs"][0]["accepted"], true);
+        assert_eq!(
+            run(&context, &["get", "text", "#out"]).unwrap().text,
+            "true"
+        );
         let record = context.store.load("test").unwrap().unwrap();
         assert_eq!(record.carried.dialog, None, "a planned answer is used once");
     }
@@ -163,7 +132,11 @@ mod tests {
         let (held, context) = held(&session);
         let tabs = run(&context, &["tab", "list"]).unwrap().json;
         let first = tabs[0]["tab"].as_str().unwrap().to_owned();
-        run(&context, &["tab", "new", &data_url("<p id=out>second</p>")]).unwrap();
+        run(
+            &context,
+            &["tab", "new", "data:text/html,<p id=out>second</p>"],
+        )
+        .unwrap();
         let on_first = |words: &[&str]| argv(&[words, &["--tab", &first]].concat());
         let commands = [
             on_first(&["get", "text", "#out"]),
@@ -183,20 +156,13 @@ mod tests {
         kill_process_group(Pid::from_raw(pid).unwrap(), Signal::KILL).unwrap();
         let read = || {
             thread::sleep(Duration::from_millis(10));
-            run(&context, &["get", "text", "#out"]).unwrap_err()
+            run(&context, &["get", "text", "#out"]).unwrap_err().code
         };
-        let dying = |failure: &Failure| failure.code == Code::Connection;
         let gone = iter::repeat_with(read)
             .take(100)
-            .find(|failure| !dying(failure));
-        assert_eq!(gone.map(|failure| failure.code), Some(Code::NoSession));
-        commands::open(
-            &context,
-            &data_url("<p id=out>again</p>"),
-            &options(),
-            Duration::ZERO,
-        )
-        .unwrap();
+            .find(|code| *code != Code::Connection);
+        assert_eq!(gone, Some(Code::NoSession));
+        testing::open(&context, "<p id=out>again</p>");
         assert_eq!(
             run(&context, &["get", "text", "#out"]).unwrap().text,
             "again"

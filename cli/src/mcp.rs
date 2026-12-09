@@ -67,11 +67,7 @@ pub(crate) fn main(
 }
 
 /// Answers each request on `input` with one line on `output`, in order.
-pub(crate) fn serve(
-    server: &Server,
-    input: impl BufRead,
-    mut output: impl Write,
-) -> io::Result<()> {
+fn serve(server: &Server, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     for line in input.lines() {
         if let Some(response) = server.respond(&line?) {
             writeln!(output, "{response}")?;

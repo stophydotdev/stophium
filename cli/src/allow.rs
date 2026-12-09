@@ -150,56 +150,50 @@ mod tests {
     use std::path::Path;
 
     use super::{Capability, inside, needed, run};
+    use crate::SessionCommand;
     use crate::batch::Line;
     use crate::failure::{Code, Ran};
     use crate::testing::Session;
 
-    fn line(words: &[&str]) -> Line {
-        Line::parse(
-            &words
-                .iter()
-                .map(|word| (*word).to_owned())
-                .collect::<Vec<_>>(),
-        )
-        .unwrap()
+    fn command(words: &str) -> SessionCommand {
+        let argv: Vec<String> = words.split(' ').map(str::to_owned).collect();
+        Line::parse(&argv).unwrap().command
     }
 
     #[test]
     fn paths_need_files_only_when_they_resolve_outside_the_working_directory() {
-        for path in ["shot.png", "not/made/yet.png", "src/../shot.png"] {
-            assert!(inside(Path::new(path)), "{path}");
-        }
-        for path in ["../shot.png", "not/../../shot.png", "/shot.png"] {
-            assert!(!inside(Path::new(path)), "{path}");
-        }
-        let needs = |words: &[&str]| needed(&line(words).command);
-        assert_eq!(needs(&["record", "start"]), None);
-        assert_eq!(needs(&["record", "start", "out/flow.mp4"]), None);
-        assert_eq!(needs(&["record", "stop"]), None);
-        assert_eq!(needs(&["trace", "start"]), None);
-        let files = Some(Capability::Files);
-        assert_eq!(needs(&["record", "start", "../flow.webm"]), files);
-        assert_eq!(needs(&["trace", "stop", "/tmp/trace.json"]), files);
-        assert_eq!(
-            needs(&["tab", "new", " View-Source:file:///etc/hosts"]),
+        let inner = ["shot.png", "not/made/yet.png", "src/../shot.png"];
+        assert!(inner.iter().all(|path| inside(Path::new(path))));
+        let outer = ["../shot.png", "not/../../shot.png", "/shot.png"];
+        assert!(!outer.iter().any(|path| inside(Path::new(path))));
+        let free = "record start,record start out/a.mp4,record stop,trace start";
+        assert!(
+            free.split(',')
+                .all(|words| needed(&command(words)).is_none())
+        );
+        let files = "record start ../a.webm,trace stop /tmp/t.json,tab new view-source:FILE:///a";
+        let files = files.split(',').map(|words| needed(&command(words)));
+        assert!(
             files
+                .into_iter()
+                .all(|needs| needs == Some(Capability::Files))
         );
     }
 
     #[test]
     fn file_pages_need_files_and_the_check_comes_before_launch() {
         let session = Session::new();
-        let open = |extra: &[&str]| {
-            let words = [&["open", "--chrome=/bin/false", "FILE:///etc/hosts"], extra].concat();
-            run(line(&words).command, &session.context).unwrap_err()
+        let open = |allow| {
+            let words = format!("open --chrome=/bin/false{allow} FILE:///etc/hosts");
+            run(command(&words), &session.context).unwrap_err()
         };
-        let denied = open(&[]);
+        let denied = open("");
         assert_eq!((denied.code, denied.ran), (Code::Denied, Ran::No));
         assert!(
             denied.message.ends_with("without `--allow files`"),
             "{}",
             denied.message
         );
-        assert_eq!(open(&["--allow", "eval,files"]).code, Code::Launch);
+        assert_eq!(open(" --allow eval,files").code, Code::Launch);
     }
 }

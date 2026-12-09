@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::commands::{self, Context};
+use crate::commands::{self, Context, Output};
 use crate::frame::Scope;
 use crate::identity::{Identity, random_seed};
 use crate::launch::Options;
@@ -38,7 +38,7 @@ impl Session {
     }
 
     pub(crate) fn goto(&self, html: &str) {
-        commands::open(&self.context, &data_url(html), &options(), Duration::ZERO).unwrap();
+        open(&self.context, html);
     }
 
     /// A context for one more command on this session, as the command line makes for each.
@@ -68,6 +68,11 @@ impl Drop for Session {
         commands::close(&self.context).ok();
         std::fs::remove_dir_all(&self.dir).ok();
     }
+}
+
+/// Opens `html`, served as a `data:` URL, as `open` does in `context`.
+pub(crate) fn open(context: &Context, html: &str) -> Output {
+    commands::open(context, &data_url(html), &options(), Duration::ZERO).unwrap()
 }
 
 pub(crate) fn data_url(html: &str) -> String {

@@ -151,9 +151,12 @@ fn read(file: Option<&Path>) -> Result<Vec<Vec<String>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, run};
+    use std::rc::Rc;
+
+    use super::{Context, parse, run};
     use crate::failure::Code;
-    use crate::testing::Session;
+    use crate::held::Held;
+    use crate::testing::{self, Session};
 
     fn commands(lines: &[&[&str]]) -> Vec<Vec<String>> {
         let line = |argv: &&[&str]| argv.iter().map(|word| (*word).to_owned()).collect();
@@ -161,8 +164,10 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_runs_in_order_and_stops_at_the_first_failure() {
-        let session = Session::open("<button onclick=\"this.textContent = 'done'\">go</button>");
+    fn a_batch_runs_in_order_on_one_connection_and_stops_at_the_first_failure() {
+        let session = Session::open(
+            "<p id=out>waiting</p><button onclick=\"out.textContent = 'clicked'\">go</button>",
+        );
         let unknown = parse(&commands(&[&["click", "button"], &["tap", "button"]]));
         let unknown = unknown.err().unwrap();
         assert_eq!(unknown.code, Code::Usage);
@@ -172,19 +177,38 @@ mod tests {
             unknown.message
         );
 
-        let lines = parse(&commands(&[
+        let held = Rc::new(Held::default());
+        let context = Context {
+            held: Some(Rc::clone(&held)),
+            ..session.command()
+        };
+        let read = commands(&[&["get", "text", "#out"]]);
+        let lines = commands(&[
+            &["get", "text", "#out"],
             &["click", "button"],
-            &["get", "text", "button"],
+            &["snapshot", "-i"],
+            &["get", "text", "#out"],
             &["click", "#missing"],
             &["get", "url"],
-        ]))
-        .unwrap();
-        let ran = run(&session.context, lines);
-        assert_eq!(ran.outputs.len(), 2);
-        assert_eq!(ran.outputs[1].text, "done");
+        ]);
+        let ran = run(&context, parse(&lines).unwrap());
+        let texts: Vec<_> = ran
+            .outputs
+            .iter()
+            .map(|output| output.text.as_str())
+            .collect();
+        assert_eq!((texts[0], texts[3], texts.len()), ("waiting", "clicked", 4));
         assert_eq!(ran.failure.as_ref().unwrap().code, Code::NotFound);
         let json = ran.json();
-        assert_eq!(json.as_array().unwrap().len(), 3);
-        assert_eq!(json[2]["error"]["code"], "stophium.not_found");
+        assert_eq!(json.as_array().unwrap().len(), 5);
+        assert_eq!(json[4]["error"]["code"], "stophium.not_found");
+        assert_eq!(
+            run(&context, parse(&read).unwrap()).outputs[0].text,
+            "clicked"
+        );
+        testing::open(&context, "<p id=out>next page</p>");
+        let next = run(&context, parse(&read).unwrap());
+        assert_eq!(next.outputs[0].text, "next page", "{:?}", next.failure);
+        assert_eq!(held.opened(), 1);
     }
 }

@@ -2,7 +2,6 @@
 
 mod act;
 mod allow;
-mod args;
 mod auth;
 mod batch;
 mod block;
@@ -71,6 +70,7 @@ mod vault;
 mod wait;
 mod watch;
 
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -79,6 +79,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+use serde::Serialize;
 
 use crate::commands::{Context, Output};
 use crate::dispatch::{SessionCommand, TabAction, session_command};
@@ -184,7 +185,7 @@ fn main() -> ExitCode {
     };
     let result = match command {
         Commands::Serve(launch) => serve_browser(launch),
-        Commands::Args { identity, block } => args::print(&identity, &block),
+        Commands::Args { identity, block } => print_args(&identity, &block),
         Commands::Lists { action } => return print(&lists::run(action), json),
         Commands::Block(command) => return print(&block_check::run(command), json),
         Commands::Install(install) => install.run(),
@@ -251,6 +252,52 @@ fn serve_browser(launch: Launch) -> Result<(), String> {
     let gone = || (!browser.running() || stop.load(Ordering::SeqCst)).then_some(());
     poll::until(Duration::MAX, Duration::from_millis(100), gone);
     Ok(())
+}
+
+/// Switches Playwright adds by default that change what a page can observe, so stophium
+/// asks Playwright to leave them out. Each must match Playwright's switch exactly.
+const PLAYWRIGHT_TELLS: &[&str] = &[
+    "--enable-automation",
+    "--disable-extensions",
+    "--disable-component-extensions-with-background-pages",
+    "--disable-component-update",
+    "--disable-default-apps",
+    "--disable-popup-blocking",
+    "--disable-back-forward-cache",
+    "--disable-ipc-flooding-protection",
+    "--force-color-profile=srgb",
+    "--hide-scrollbars",
+];
+
+/// What Playwright's `chromium.launch()` takes: `executablePath`, `args`, `env` and
+/// `ignoreDefaultArgs`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchArgs {
+    executable_path: PathBuf,
+    args: Vec<String>,
+    env: BTreeMap<&'static str, String>,
+    ignore_default_args: &'static [&'static str],
+}
+
+/// Prints what Playwright's `chromium.launch()` needs for this identity, as JSON.
+fn print_args(identity: &Identity, block: &block::Flags) -> Result<(), String> {
+    let device = identity.device()?;
+    let chrome = identity.chrome()?;
+    let engine = block::engine(block).map_err(|failure| failure.to_string())?;
+    if engine.is_some() {
+        launch::can_block(&chrome)?;
+    }
+    let mut args = identity.switches(device.as_deref());
+    args.extend(engine.as_deref().map(block::switch));
+    let launch = LaunchArgs {
+        executable_path: chrome,
+        args,
+        env: identity.env().into_iter().collect(),
+        ignore_default_args: PLAYWRIGHT_TELLS,
+    };
+    let json = serde_json::to_string(&launch).map_err(|error| format!("json: {error}"))?;
+    writeln!(io::stdout().lock(), "{json}").map_err(|error| format!("stdout: {error}"))
 }
 
 #[cfg(test)]
