@@ -16,6 +16,7 @@ use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
 use crate::input::Pace;
 use crate::launch::{self, Detached, Options};
+use crate::limit::Limits;
 
 /// What a later command needs to reach a session's browser and clean up after it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -35,6 +36,9 @@ pub(crate) struct Record {
     /// How fast `--pace` made this session's clicks and typing.
     #[serde(default)]
     pub(crate) pace: Pace,
+    /// What `--limit` lets each command spend.
+    #[serde(default)]
+    pub(crate) limits: Limits,
 }
 
 /// The folder that holds one file per session.
@@ -132,6 +136,7 @@ impl Store {
             carried: Carried::default(),
             allowed: options.allowed.clone(),
             pace: options.pace,
+            limits: options.limits,
         };
         let connection = Connection::open(&record.ws_url)?;
         self.save(name, &record)?;
@@ -192,7 +197,7 @@ fn io_failure(path: &Path, error: impl std::fmt::Display) -> Failure {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Pace, Record, Store};
+    use super::{Limits, Pace, Record, Store};
     use crate::carried::Carried;
     use crate::failure::Code;
 
@@ -216,6 +221,7 @@ mod tests {
             carried: Carried::default(),
             allowed: Vec::new(),
             pace: Pace::Human,
+            limits: Limits::default(),
         };
         assert_eq!(store.load("shop").unwrap(), None);
         store.save("shop", &record).unwrap();
@@ -241,6 +247,7 @@ mod tests {
             carried: Carried::default(),
             allowed: Vec::new(),
             pace: Pace::Human,
+            limits: Limits::default(),
         };
         store.save("old", &record).unwrap();
         assert!(store.running("old").unwrap().is_none());

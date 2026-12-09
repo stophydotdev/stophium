@@ -16,6 +16,7 @@ mod held;
 mod identity;
 mod input;
 mod launch;
+mod limit;
 mod markdown;
 mod marks;
 mod mcp;
@@ -195,6 +196,7 @@ impl Launch {
             user_data_dir: self.user_data_dir,
             allowed: Vec::new(),
             pace: input::Pace::Human,
+            limits: limit::Limits::default(),
         }
     }
 }
@@ -238,6 +240,7 @@ fn main() -> ExitCode {
                 session: cli.session,
                 tab: cli.tab,
                 held: None,
+                budget: std::rc::Rc::default(),
             });
             return batch::main(file.as_deref(), context, json);
         }
@@ -267,6 +270,7 @@ fn run_session(
             session,
             tab,
             held: None,
+            budget: std::rc::Rc::default(),
         };
         allow::run(command, &context)
     });
@@ -296,6 +300,7 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
             let options = launch::Options {
                 allowed: allow.allow,
                 pace: allow.pace,
+                limits: allow.limit.unwrap_or_default(),
                 ..launch.options()
             };
             commands::open(context, &url, &options)
