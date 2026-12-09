@@ -16,6 +16,8 @@ pub(crate) enum Code {
     NoSession,
     NoTab,
     Io,
+    NoKey,
+    WrongKey,
 }
 
 impl Code {
@@ -30,6 +32,8 @@ impl Code {
             Self::NoSession => "stophium.no_session",
             Self::NoTab => "stophium.no_tab",
             Self::Io => "stophium.io",
+            Self::NoKey => "stophium.no_key",
+            Self::WrongKey => "stophium.wrong_key",
         }
     }
 
@@ -48,6 +52,10 @@ impl Code {
             Self::NoSession => "Start one with `stophium open <url>`.",
             Self::NoTab => "Pick a tab from `stophium tab list`.",
             Self::Io => "Check the path and its permissions.",
+            Self::NoKey => "Set STOPHIUM_KEY to 64 hex characters, such as `openssl rand -hex 32`.",
+            Self::WrongKey => {
+                "The file was sealed with another key. Set STOPHIUM_KEY to that key, or save the file again."
+            }
         }
     }
 }
