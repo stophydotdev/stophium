@@ -1,30 +1,28 @@
 //! Capturing the page: `pdf`, `content` and screenshots with numbered marks.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use clap::Subcommand;
 use serde_json::{Value, json};
 
 use crate::commands::{Context, Output};
-use crate::element;
-use crate::failure::{Code, Failure, Result};
+use crate::element::{self, Rect};
+use crate::failure::{Failure, Result};
 use crate::frame::{Frame, Scope, Viewport};
 use crate::input::Point;
 use crate::markdown::markdown;
-use crate::marks::{self, Mark};
+use crate::marks;
 use crate::page;
-use crate::snapshot::{self, Labelled, Options};
-use crate::tab::{self, field};
+use crate::snapshot::{self, Labelled};
+use crate::tab;
 use crate::target::Element;
 
 /// Commands that capture the page.
 #[derive(Subcommand)]
 pub(crate) enum CaptureCommand {
     /// Save the page as a PDF.
-    Pdf { path: std::path::PathBuf },
+    Pdf { path: PathBuf },
     /// Print the page's HTML, or Markdown with --markdown.
     Content {
         #[arg(long)]
@@ -32,182 +30,122 @@ pub(crate) enum CaptureCommand {
     },
 }
 
+/// The PDF comes from the tab's own session; the HTML is the frame's as it is now, read
+/// through the DOM domain without page script.
 pub(crate) fn run(context: &Context, command: CaptureCommand) -> Result<Output> {
-    match command {
-        CaptureCommand::Pdf { path } => pdf(context, &path),
-        CaptureCommand::Content { markdown } => content(context, markdown),
-    }
-}
-
-fn pdf(context: &Context, path: &Path) -> Result<Output> {
     let mut scope = Scope::open(context)?;
-    let attached = tab::attach(&mut scope.frame.connection, &scope.tab)?;
-    let printed = scope.frame.connection.call(
-        "Page.printToPDF",
-        json!({"printBackground": true}),
-        Some(&attached.session),
-    )?;
-    let bytes = STANDARD
-        .decode(field(&printed, "/data", "Page.printToPDF")?)
-        .map_err(|error| Failure::new(Code::Protocol, format!("pdf: {error}")))?;
-    write(path, &bytes)?;
-    scope.save(context)?;
-    Ok(Output {
-        text: format!("{} ({} bytes)", path.display(), bytes.len()),
-        json: json!({"path": path, "bytes": bytes.len()}),
-    })
-}
-
-/// The frame's HTML as it is now, read through the DOM domain without page script.
-fn content(context: &Context, as_markdown: bool) -> Result<Output> {
-    let mut scope = Scope::open(context)?;
-    let document = scope.frame.document()?;
-    let outer = scope
-        .frame
-        .call("DOM.getOuterHTML", json!({"nodeId": document}))?;
-    let html = outer
-        .get("outerHTML")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let text = if as_markdown {
-        markdown(html).trim_end().to_owned()
-    } else {
-        html.to_owned()
+    let frame = &mut scope.frame;
+    let output = match command {
+        CaptureCommand::Pdf { path } => {
+            let printed = frame.top_call("Page.printToPDF", json!({"printBackground": true}))?;
+            let bytes = page::decode(&printed, "Page.printToPDF", "pdf")?;
+            fs::write(&path, &bytes).map_err(|error| Failure::io(&path, error))?;
+            Output {
+                text: format!("{} ({} bytes)", path.display(), bytes.len()),
+                json: json!({"path": path, "bytes": bytes.len()}),
+            }
+        }
+        CaptureCommand::Content {
+            markdown: as_markdown,
+        } => {
+            let document = frame.document()?;
+            let outer = frame.call("DOM.getOuterHTML", json!({"nodeId": document}))?;
+            let html = outer.get("outerHTML").and_then(Value::as_str);
+            let html = html.unwrap_or_default();
+            let (text, format) = if as_markdown {
+                (markdown(html).trim_end().to_owned(), "markdown")
+            } else {
+                (html.to_owned(), "html")
+            };
+            Output {
+                json: json!({"content": text, "format": format}),
+                text,
+            }
+        }
     };
     scope.save(context)?;
-    Ok(Output {
-        json: json!({"content": text, "format": if as_markdown { "markdown" } else { "html" }}),
-        text,
-    })
+    Ok(output)
 }
 
 /// A screenshot with a numbered box on every element a snapshot gives a ref, drawn into the
 /// image after capture so nothing is added to the page. Prints which number is which ref.
 pub(crate) fn marked(context: &Context, path: &Path, full: bool) -> Result<Output> {
     let mut scope = Scope::open(context)?;
-    let everything = Options {
-        interactive: true,
-        max_chars: usize::MAX,
-    };
-    let refs = snapshot::take(&mut scope.frame, everything)?.refs;
-    let view = scope.frame.top_viewport()?;
-    let shift = if full {
-        Point {
-            x: view.left,
-            y: view.top,
-        }
-    } else {
-        Point { x: 0.0, y: 0.0 }
-    };
-    let mut placed = Vec::new();
-    let mut reached = None;
-    for labelled in &refs {
-        let document = labelled.reference.document;
-        if reached != Some(document) {
-            reached = scope.frame.reach(document)?.then_some(document);
-        }
-        if reached != Some(document) {
-            continue;
-        }
-        let mark = place(&mut scope.frame, labelled, placed.len() + 1, shift)?;
-        if let Some(mark) = mark.filter(|mark| full || in_view(mark, view)) {
-            placed.push((mark, labelled));
-        }
-    }
-    let attached = tab::attach(&mut scope.frame.connection, &scope.tab)?;
-    let png = page::screenshot(&mut scope.frame.connection, &attached, full)?;
+    let frame = &mut scope.frame;
+    let attached = tab::attach(&mut frame.connection, &scope.tab)?;
+    let view = frame.viewport_in(&attached.session)?;
+    let placed = place(frame, view, full)?;
+    let png = page::screenshot(&mut frame.connection, &attached, full)?;
     let width = if full {
-        content_width(&mut scope.frame)?
+        page::content_size(&mut frame.connection, &attached)?.0
     } else {
         view.width
     };
-    let scale = png_width(&png).map_or(1.0, |pixels| pixels / width);
-    let marks: Vec<Mark> = placed.iter().map(|(mark, _)| *mark).collect();
-    let drawn = marks::draw(&png, &marks, scale)?;
-    write(path, &drawn)?;
+    let pixels = png.get(16..20).and_then(|bytes| bytes.try_into().ok());
+    let scale = pixels.map_or(1.0, |pixels| f64::from(u32::from_be_bytes(pixels)) / width);
+    let boxes: Vec<_> = placed
+        .iter()
+        .map(|(number, rect, _)| (*number, *rect))
+        .collect();
+    let drawn = marks::draw(&png, &boxes, scale)?;
+    fs::write(path, &drawn).map_err(|error| Failure::io(path, error))?;
     scope.save(context)?;
-    let lines: Vec<String> = placed
-        .iter()
-        .map(|(mark, labelled)| {
-            format!(
-                "{} {} {} {:?}",
-                mark.number, labelled.reference, labelled.role, labelled.name
-            )
-        })
-        .collect();
-    let listed: Vec<Value> = placed
-        .iter()
-        .map(|(mark, labelled)| {
-            let mut entry = labelled.json();
-            if let Some(fields) = entry.as_object_mut() {
-                fields.insert("number".to_owned(), mark.number.into());
-            }
-            entry
-        })
-        .collect();
+    let mut lines = vec![format!("{} ({} bytes)", path.display(), drawn.len())];
+    let mut listed = Vec::new();
+    for (
+        number,
+        _,
+        Labelled {
+            reference,
+            role,
+            name,
+        },
+    ) in placed
+    {
+        lines.push(format!("{number} {reference} {role} {name:?}"));
+        let reference = reference.to_string();
+        listed.push(json!({"ref": reference, "role": role, "name": name, "number": number}));
+    }
     Ok(Output {
-        text: format!(
-            "{} ({} bytes)\n{}",
-            path.display(),
-            drawn.len(),
-            lines.join("\n")
-        ),
+        text: lines.join("\n"),
         json: json!({"path": path, "bytes": drawn.len(), "marks": listed}),
     })
 }
 
-/// The ref's box in the tab's viewport, moved by `shift`, as mark `number`; `None` when it
-/// has no box.
-fn place(
-    frame: &mut Frame,
-    labelled: &Labelled,
-    number: usize,
-    shift: Point,
-) -> Result<Option<Mark>> {
-    let element = Element {
-        node: labelled.reference.node,
-        name: labelled.reference.to_string(),
+/// Each element a snapshot gives a ref whose box shows in the screenshot, numbered from 1,
+/// with its box in the screenshot's CSS pixels.
+fn place(frame: &mut Frame, view: Viewport, full: bool) -> Result<Vec<(usize, Rect, Labelled)>> {
+    let (left, top) = if full {
+        (view.left, view.top)
+    } else {
+        (0.0, 0.0)
     };
-    let Some(rect) = element::border(frame, &element)?.filter(|rect| !rect.is_empty()) else {
-        return Ok(None);
-    };
-    let corner = frame.in_tab(Point {
-        x: rect.x,
-        y: rect.y,
-    })?;
-    Ok(Some(Mark {
-        number,
-        x: corner.x + shift.x,
-        y: corner.y + shift.y,
-        width: rect.width,
-        height: rect.height,
-    }))
-}
-
-fn in_view(mark: &Mark, view: Viewport) -> bool {
-    mark.x < view.width
-        && mark.y < view.height
-        && mark.x + mark.width > 0.0
-        && mark.y + mark.height > 0.0
-}
-
-/// The width of the whole page, which a full screenshot captures.
-fn content_width(frame: &mut Frame) -> Result<f64> {
-    let metrics = frame.top_call("Page.getLayoutMetrics", json!({}))?;
-    metrics
-        .pointer("/cssContentSize/width")
-        .and_then(Value::as_f64)
-        .ok_or_else(|| Failure::new(Code::Protocol, "Page.getLayoutMetrics returned no size"))
-}
-
-/// The width a PNG header gives, in pixels.
-fn png_width(png: &[u8]) -> Option<f64> {
-    let bytes: [u8; 4] = png.get(16..20)?.try_into().ok()?;
-    Some(f64::from(u32::from_be_bytes(bytes)))
-}
-
-fn write(path: &Path, bytes: &[u8]) -> Result<()> {
-    fs::write(path, bytes).map_err(|error| Failure::io(path, error))
+    let mut placed = Vec::new();
+    let mut reached = None;
+    for labelled in snapshot::take(frame, true, usize::MAX)?.refs {
+        let (node, document) = (labelled.reference.node, labelled.reference.document);
+        if reached != Some(document) {
+            reached = frame.reach(document)?.then_some(document);
+        }
+        let name = labelled.reference.to_string();
+        let found = match reached {
+            Some(_) => element::border(frame, &Element { node, name })?,
+            None => None,
+        };
+        let Some(rect) = found.filter(|rect| !rect.is_empty()) else {
+            continue;
+        };
+        let corner = frame.in_tab(Point {
+            x: rect.x,
+            y: rect.y,
+        })?;
+        let (x, y) = (corner.x + left, corner.y + top);
+        let inside = x < view.width && y < view.height;
+        if full || (inside && x + rect.width > 0.0 && y + rect.height > 0.0) {
+            placed.push((placed.len() + 1, Rect { x, y, ..rect }, labelled));
+        }
+    }
+    Ok(placed)
 }
 
 #[cfg(test)]
@@ -228,15 +166,11 @@ mod tests {
         let pdf = dir.join("page.pdf");
         run(&session.context, CaptureCommand::Pdf { path: pdf.clone() }).unwrap();
         assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF"));
-
-        let html = run(
-            &session.context,
-            CaptureCommand::Content { markdown: false },
-        )
-        .unwrap();
-        assert!(html.text.contains("<h1>Shop</h1>"), "{}", html.text);
-        let markdown = run(&session.context, CaptureCommand::Content { markdown: true }).unwrap();
-        assert_eq!(markdown.text, "# Shop\n\nHello **you**\n\n[Go](/a) Buy");
+        let content = |markdown| run(&session.context, CaptureCommand::Content { markdown });
+        let html = content(false).unwrap().text;
+        assert!(html.contains("<h1>Shop</h1>"), "{html}");
+        let markdown = content(true).unwrap().text;
+        assert_eq!(markdown, "# Shop\n\nHello **you**\n\n[Go](/a) Buy");
 
         let png = dir.join("marked.png");
         let shot = marked(&session.context, &png, false).unwrap();

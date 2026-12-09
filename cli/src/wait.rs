@@ -1,5 +1,6 @@
 //! `wait`: for a time, an element, text, an address or a load state, one per call.
 
+use std::iter;
 use std::time::{Duration, Instant};
 
 use clap::{ArgGroup, ValueEnum};
@@ -9,7 +10,9 @@ use crate::commands::{Context, Output, current};
 use crate::element;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::{Frame, Scope};
+use crate::page;
 use crate::poll;
+use crate::snapshot;
 use crate::tab;
 use crate::target::{self, Target};
 
@@ -58,27 +61,48 @@ pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
         context.budget.sleep(Duration::from_millis(ms))?;
         (format!("waited {ms}ms"), json!({"ms": ms}))
     } else if let Some(load) = wait.load {
-        (
-            loaded(context, load, deadline)?,
-            json!({"load": format!("{load:?}").to_lowercase()}),
-        )
+        let detail = json!({"load": format!("{load:?}").to_lowercase()});
+        (loaded(context, load, deadline)?, detail)
     } else if let Some(pattern) = wait.url {
         let url = at_url(context, &pattern, deadline)?;
         (format!("at {url}"), json!({"url": url}))
     } else {
-        let mut scope = Scope::open(context)?;
-        let found = match (wait.target, wait.text) {
-            (Some(target), _) => visible(&mut scope.frame, &Target::parse(&target)?, deadline)?,
-            (None, Some(text)) => shown(&mut scope.frame, &text, deadline)?,
-            (None, None) => return Err(Failure::new(Code::Usage, "give one thing to wait for")),
-        };
-        scope.save(context)?;
-        (found, Value::Null)
+        (on_page(context, wait, deadline)?, Value::Null)
     };
     Ok(Output {
         json: json!({"waited": what, "detail": detail}),
         text: what,
     })
+}
+
+/// Waits until the element `--ref` names is visible, or else until the page shows `--text`.
+fn on_page(context: &Context, wait: Wait, deadline: Instant) -> Result<String> {
+    let mut scope = Scope::open(context)?;
+    let frame = &mut scope.frame;
+    let found = if let Some(target) = wait.target {
+        let target = Target::parse(&target)?;
+        let what = format!("{target} to be visible");
+        until(deadline, &what, || visible(frame, &target))?
+    } else {
+        let text = wait.text.unwrap_or_default();
+        let wanted = squash(&text);
+        until(deadline, &format!("the text {text:?}"), || {
+            let shows = squash(&snapshot::words(frame)?).contains(&wanted);
+            Ok(shows.then(|| format!("the page shows {text:?}")))
+        })?
+    };
+    scope.save(context)?;
+    Ok(found)
+}
+
+/// What to print once `target` is visible; `None` while it is hidden or not on the page yet.
+fn visible(frame: &mut Frame, target: &Target) -> Result<Option<String>> {
+    let element = match target::find(frame, target) {
+        Err(failure) if matches!(failure.code, Code::NotFound | Code::Protocol) => return Ok(None),
+        found => found?,
+    };
+    let shows = element::state(frame, &element)?.visible();
+    Ok(shows.then(|| format!("{} is visible", element.name)))
 }
 
 /// Tries `check` until it gives a value or `deadline` passes. Waiting acts on nothing, so a
@@ -93,45 +117,6 @@ fn until<T>(
         .unwrap_or_else(|| Err(Failure::new(Code::Timeout, format!("waited for {what}"))))
 }
 
-fn visible(frame: &mut Frame, target: &Target, deadline: Instant) -> Result<String> {
-    until(deadline, &format!("{target} to be visible"), || {
-        let element = match target::find(frame, target) {
-            Ok(element) => element,
-            Err(failure) if matches!(failure.code, Code::NotFound | Code::Protocol) => {
-                return Ok(None);
-            }
-            Err(failure) => return Err(failure),
-        };
-        let shows = element::state(frame, &element)?.visible();
-        Ok(shows.then(|| format!("{} is visible", element.name)))
-    })
-}
-
-/// Waits until the text of the page, as the accessibility tree reads it, contains `text`.
-fn shown(frame: &mut Frame, text: &str, deadline: Instant) -> Result<String> {
-    let wanted = squash(text);
-    until(deadline, &format!("the text {text:?}"), || {
-        let tree = frame.call(
-            "Accessibility.getFullAXTree",
-            json!({"frameId": frame.place.id}),
-        )?;
-        let words: String = tree
-            .get("nodes")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|node| {
-                node.pointer("/role/value").and_then(Value::as_str) == Some("StaticText")
-            })
-            .filter_map(|node| node.pointer("/name/value").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join(" ");
-        Ok(squash(&words)
-            .contains(&wanted)
-            .then(|| format!("the page shows {text:?}")))
-    })
-}
-
 fn squash(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -142,10 +127,8 @@ fn at_url(context: &Context, pattern: &str, deadline: Instant) -> Result<String>
     let (mut record, mut connection, chosen) = current(context)?;
     let url = until(deadline, &format!("an address like {pattern}"), || {
         let tabs = tab::list(&mut connection)?;
-        let now = tabs
-            .into_iter()
-            .find(|tab| tab.id == chosen.id)
-            .ok_or_else(|| Failure::new(Code::NoTab, "the tab closed while waiting"))?;
+        let now = tabs.into_iter().find(|tab| tab.id == chosen.id);
+        let now = now.ok_or_else(|| Failure::new(Code::NoTab, "the tab closed while waiting"))?;
         Ok(glob(pattern, &now.url).then_some(now.url))
     })?;
     record.tab = Some(chosen.id);
@@ -168,32 +151,13 @@ fn loaded(context: &Context, load: Load, deadline: Instant) -> Result<String> {
         Load::Networkidle => "networkIdle",
     };
     let left = deadline.saturating_duration_since(Instant::now());
+    let what = format!("the page to reach {name}");
     connection
-        .wait_for(
-            |event| {
-                event.method == "Page.lifecycleEvent"
-                    && event.session.as_deref() == Some(&attached.session)
-                    && event.params.get("frameId").and_then(Value::as_str) == Some(&attached.frame)
-                    && event.params.get("name").and_then(Value::as_str) == Some(name)
-                    && event.params.get("loaderId").and_then(Value::as_str) == Some(&loader)
-            },
-            left,
-            &format!("the page to reach {name}"),
-        )
+        .wait_for(page::lifecycle(&attached, name, &loader), left, &what)
         .map_err(|failure| Failure::new(failure.code, failure.message))?;
     record.tab = Some(chosen.id);
     context.save(&record)?;
     Ok(format!("the page reached {name}"))
-}
-
-/// One piece of an address pattern.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Piece {
-    Char(char),
-    /// `*`: any run of characters without `/`.
-    Star,
-    /// `**`: any run of characters.
-    Stars,
 }
 
 /// Whether `text` matches `pattern`, where `**` stands for any run of characters and `*` for
@@ -201,55 +165,31 @@ enum Piece {
 /// proportion to the pattern's length times the text's, whatever the pattern.
 pub(crate) fn glob(pattern: &str, text: &str) -> bool {
     let text: Vec<char> = text.chars().collect();
-    let start: Vec<bool> = std::iter::once(true)
-        .chain(std::iter::repeat_n(false, text.len()))
-        .collect();
-    let ends = pieces(pattern).into_iter().fold(start, |matched, piece| {
-        let before = std::iter::once(None).chain(text.iter().map(Some));
-        match piece {
-            Piece::Stars => matched
-                .iter()
-                .scan(false, |seen, here| {
-                    *seen |= *here;
-                    Some(*seen)
-                })
-                .collect(),
-            Piece::Star => matched
-                .iter()
-                .zip(before)
-                .scan(false, |last, (here, character)| {
-                    *last =
-                        *here || (*last && character.is_some_and(|character| *character != '/'));
-                    Some(*last)
-                })
-                .collect(),
-            Piece::Char(wanted) => std::iter::once(false)
-                .chain(
-                    matched
-                        .iter()
-                        .zip(&text)
-                        .map(|(here, character)| *here && *character == wanted),
-                )
-                .collect(),
-        }
-    });
+    let mut ends: Vec<bool> = iter::once(true).chain(text.iter().map(|_| false)).collect();
+    let mut pattern = pattern.chars().peekable();
+    while let Some(wanted) = pattern.next() {
+        ends = if wanted == '*' {
+            star(&ends, &text, pattern.next_if_eq(&'*').is_some())
+        } else {
+            let step = ends.iter().zip(&text);
+            let step = step.map(|(here, character)| *here && *character == wanted);
+            iter::once(false).chain(step).collect()
+        };
+    }
     ends.last() == Some(&true)
 }
 
-fn pieces(pattern: &str) -> Vec<Piece> {
-    let mut pieces = Vec::new();
-    for character in pattern.chars() {
-        let piece = match (character, pieces.last()) {
-            ('*', Some(Piece::Star)) => {
-                pieces.pop();
-                Piece::Stars
-            }
-            ('*', _) => Piece::Star,
-            (character, _) => Piece::Char(character),
-        };
-        pieces.push(piece);
-    }
-    pieces
+/// Where in `text` a `*`, or a `**` when `any`, can end, given where it can start.
+fn star(starts: &[bool], text: &[char], any: bool) -> Vec<bool> {
+    let before = iter::once(&'/').chain(text);
+    let reach = starts
+        .iter()
+        .zip(before)
+        .scan(false, |on, (start, character)| {
+            *on = *start || (*on && (any || *character != '/'));
+            Some(*on)
+        });
+    reach.collect()
 }
 
 #[cfg(test)]
@@ -262,10 +202,11 @@ mod tests {
         assert!(glob("https://example.com/*", "https://example.com/login"));
         assert!(!glob("https://example.com/*", "https://example.com/a/b"));
         assert!(glob("**/item/*?x=1", "http://h/item/42?x=1"));
-        assert!(glob("http://h/", "http://h/"));
-        assert!(!glob("http://h/", "http://h/x"));
+        assert!(glob("http://h/", "http://h/") && !glob("http://h/", "http://h/x"));
         assert!(glob("**", ""));
-        let pattern = format!("{}b", "**a".repeat(20));
-        assert!(!glob(&pattern, &format!("/{}", "a".repeat(40))));
+        assert!(!glob(
+            &format!("{}b", "**a".repeat(20)),
+            &format!("/{}", "a".repeat(40))
+        ));
     }
 }
