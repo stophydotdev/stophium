@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::cdp::Connection;
 use crate::commands::{Context, Output, current};
 use crate::failure::{Code, Failure, Ran, Result};
+use crate::limit;
 use crate::page;
 use crate::tab::{self, Attached};
 
@@ -76,11 +77,12 @@ fn markers() -> Vec<Marker> {
     serde_json::from_str(include_str!("challenge/markers.json")).unwrap_or_default()
 }
 
-/// What a page shows that can give a challenge away.
+/// What a page shows that can give a challenge away: read from the document, or from the
+/// response it came in.
 #[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 struct Page {
     /// The headers of the response the document came in, when the command saw it come.
-    #[serde(skip)]
     headers: Value,
     /// The status the document came with, or 0 when unknown.
     status: u64,
@@ -222,15 +224,8 @@ pub(crate) fn check(context: &Context) -> Result<Output> {
 fn may_show(connection: &mut Connection, tab: &Attached, response: &Value) -> Result<bool> {
     let info = connection.call("Target.getTargetInfo", json!({}), Some(&tab.session))?;
     let title = info.pointer("/targetInfo/title").and_then(Value::as_str);
-    let outside = Page {
-        headers: response.get("headers").cloned().unwrap_or_default(),
-        status: response
-            .get("status")
-            .and_then(Value::as_u64)
-            .unwrap_or_default(),
-        title: title.unwrap_or_default().to_owned(),
-        ..Page::default()
-    };
+    let mut outside = Page::deserialize(response).unwrap_or_default();
+    title.unwrap_or_default().clone_into(&mut outside.title);
     Ok(outside.marker().is_some())
 }
 
@@ -248,15 +243,9 @@ fn read(connection: &mut Connection, tab: &Attached, headers: Option<&Value>) ->
     let reply = connection.call("Runtime.callFunctionOn", call, session)?;
     let page = reply.pointer("/result/value");
     let page = page.filter(|_| reply.get("exceptionDetails").is_none());
-    let unread = || {
-        Failure::new(
-            Code::Protocol,
-            "the challenge check could not read the page",
-        )
-    };
-    let mut page = page
-        .and_then(|page| Page::deserialize(page).ok())
-        .ok_or_else(unread)?;
+    let page = page.and_then(|page| Page::deserialize(page).ok());
+    let unread = "the challenge check could not read the page";
+    let mut page = page.ok_or_else(|| Failure::new(Code::Protocol, unread))?;
     page.headers = headers.cloned().unwrap_or_default();
     Ok(page)
 }
@@ -288,11 +277,7 @@ fn report(marker: &Marker, waited: Option<(bool, u128)>) -> Value {
 
 /// Reads a duration in whole milliseconds or seconds, such as `500ms` or `15s`.
 fn duration(text: &str) -> std::result::Result<Duration, String> {
-    let unit = text.trim_start_matches(|character: char| character.is_ascii_digit());
-    let number = text.strip_suffix(unit).unwrap_or_default();
-    match (number.parse(), unit) {
-        (Ok(ms), "ms") => Ok(Duration::from_millis(ms)),
-        (Ok(seconds), "s") => Ok(Duration::from_secs(seconds)),
-        _ => Err(format!("`{text}` is not a duration such as 15s or 500ms")),
-    }
+    let ms = limit::amount(text, &[("s", 1_000), ("ms", 1)]);
+    ms.map(Duration::from_millis)
+        .ok_or_else(|| format!("`{text}` is not a duration such as 15s or 500ms"))
 }
