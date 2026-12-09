@@ -10,8 +10,12 @@ const run = promisify(execFile);
 export interface Identity {
   /** The stophium Chromium binary. Defaults to `STOPHIUM_CHROME`. */
   chrome?: string;
-  /** A persona record captured with chromium/personas/capture.html. */
-  persona?: string;
+  /** The OS to look like, taken from a real device captured on it. The host's own OS shows when left out. */
+  os?: "windows" | "macos" | "linux";
+  /** The browser to look like. Defaults to `chrome`; the others need a later stophium build. */
+  browser?: "chrome" | "edge" | "brave" | "helium";
+  /** One captured device record to look like. Overrides `os`. */
+  device?: string;
   /** Seed for canvas, audio and WebGL readback noise. Random when left out. */
   seed?: number;
   /** IANA time zone, such as `America/New_York`. Match it to your proxy's exit. */
@@ -36,7 +40,9 @@ export type LaunchOptions = Identity & Omit<PlaywrightLaunchOptions, "executable
 export async function launchArgs(identity: Identity = {}): Promise<LaunchArgs> {
   const flags: string[] = ["args"];
   if (identity.chrome !== undefined) flags.push("--chrome", identity.chrome);
-  if (identity.persona !== undefined) flags.push("--persona", identity.persona);
+  if (identity.os !== undefined) flags.push("--os", identity.os);
+  if (identity.browser !== undefined) flags.push("--browser", identity.browser);
+  if (identity.device !== undefined) flags.push("--device", identity.device);
   if (identity.seed !== undefined) flags.push("--seed", String(identity.seed));
   if (identity.timezone !== undefined) flags.push("--timezone", identity.timezone);
   if (identity.webrtcIp !== undefined) flags.push("--webrtc-ip", identity.webrtcIp);
@@ -47,7 +53,7 @@ export async function launchArgs(identity: Identity = {}): Promise<LaunchArgs> {
 /** Starts stophium through Playwright and returns a normal Playwright `Browser`. */
 export async function launch(options: LaunchOptions = {}): Promise<Browser> {
   const stophium = await launchArgs(options);
-  const { chrome, persona, seed, timezone, webrtcIp, ...playwright } = options;
+  const { chrome, os, browser, device, seed, timezone, webrtcIp, ...playwright } = options;
   return chromium.launch({
     ...playwright,
     executablePath: stophium.executablePath,

@@ -25,7 +25,7 @@ It works with anything that speaks the Chrome DevTools Protocol: Playwright, Pup
 ## What you get
 
 - **Nothing to detect.** Every change lives in Chromium's C++. There are no injected scripts and no telltale flags for a page to find.
-- **Real identities.** Each persona is captured from a real device, so the GPU, fonts, screen and timezone agree with each other. Run on a Linux server and look like a Windows laptop.
+- **Real identities.** Pick an OS and stophium looks like a real device captured on it, so the GPU, fonts, screen and timezone agree with each other. Run on a Linux server and look like a Windows laptop.
 - **Your code, unchanged.** Keep your Playwright or Puppeteer scripts. Swap the browser, not the API.
 - **Any language.** One `stophium` binary fetches, launches and serves the browser. Python and Node get thin packages; everything else connects over CDP.
 - **No keys, no caps.** No account, no license key, no session limit. Run as many browsers as your machine can hold.
@@ -45,7 +45,7 @@ from playwright.sync_api import sync_playwright
 import stophium
 
 with sync_playwright() as p:
-    browser = p.chromium.connect_over_cdp(stophium.serve(persona="windows-laptop"))
+    browser = p.chromium.connect_over_cdp(stophium.serve(os="windows"))
     page = browser.new_page()
     page.goto("https://example.com")
 ```

@@ -25,7 +25,7 @@ inline constexpr char kSwitch[] = "stophium-persona";
 // the same way.
 inline constexpr char kRecordSwitch[] = "stophium-persona-record";
 
-// A device identity from a record (chromium/personas/
+// A device identity from a record (chromium/devices/
 // schema.json). A field the record leaves out stays nullopt, and the surface
 // that shows it stays stock.
 struct Persona {
