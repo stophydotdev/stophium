@@ -1,28 +1,14 @@
-//! Each tool call as the argv of its session command: the command's words, then flags written
-//! `--name=value`, then `--` and the values, so nothing a tool is given can pass for a flag.
+//! Each tool call as the argv of its session command, read from the tool's entry in
+//! `tools.json`: its `argv` words, each `{name}` standing for the choice given as `name`, or for
+//! that choice's `words`; then each argument whose `argv` is a flag, written `--flag=value`;
+//! then `--` and each argument whose `argv` is a position, in that order, so nothing a tool is
+//! given can pass for a flag. An argument with `for` or `not` goes only with, or only without,
+//! one of those choices.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+use super::tools::field;
 use crate::failure::{Code, Failure, Result};
-
-const ACTIONS: &[&str] = &[
-    "click",
-    "dblclick",
-    "fill",
-    "type",
-    "press",
-    "hover",
-    "focus",
-    "select",
-    "check",
-    "uncheck",
-    "scroll",
-    "scrollintoview",
-    "drag",
-    "upload",
-];
-const READS: &[&str] = &["url", "title", "text", "html", "value", "attr"];
-const STATES: &[&str] = &["visible", "enabled", "checked"];
 
 /// A tool call's `arguments`.
 pub(super) struct Args<'a>(pub(super) &'a Value);
@@ -48,18 +34,20 @@ impl Args<'_> {
         self.0.get(key) == Some(&Value::Bool(true))
     }
 
+    /// Each item of an array argument, or the one text of another.
+    fn values(&self, key: &str, many: bool) -> Result<Vec<String>> {
+        if many {
+            self.texts(key)
+        } else {
+            Ok(self.text(key)?.into_iter().collect())
+        }
+    }
+
     pub(super) fn texts(&self, key: &str) -> Result<Vec<String>> {
         let Some(items) = self.0.get(key).filter(|items| !items.is_null()) else {
             return Ok(Vec::new());
         };
         serde_json::from_value(items.clone()).map_err(|_| wrong(key, "an array of strings"))
-    }
-
-    fn choice(&self, key: &str, choices: &[&str]) -> Result<String> {
-        let chosen = self.text(key)?;
-        chosen
-            .filter(|chosen| choices.contains(&chosen.as_str()))
-            .ok_or_else(|| wrong(key, &format!("one of {}", choices.join(", "))))
     }
 }
 
@@ -74,28 +62,22 @@ pub(super) struct Argv {
 }
 
 impl Argv {
-    fn new(words: &[&str]) -> Self {
+    fn new(words: Vec<String>) -> Self {
         Self {
-            words: words.iter().map(|word| (*word).to_owned()).collect(),
+            words,
             values: Vec::new(),
         }
     }
 
-    fn flag(mut self, name: &str, on: bool) -> Self {
+    fn flag(mut self, flag: &str, on: bool) -> Self {
         if on {
-            self.words.push(format!("--{name}"));
+            self.words.push(flag.to_owned());
         }
         self
     }
 
-    fn option(mut self, name: &str, value: Option<String>) -> Self {
-        self.words
-            .extend(value.map(|value| format!("--{name}={value}")));
-        self
-    }
-
-    fn options(mut self, name: &str, values: Vec<String>) -> Self {
-        let flags = values.into_iter().map(|value| format!("--{name}={value}"));
+    fn options(mut self, flag: &str, values: Vec<String>) -> Self {
+        let flags = values.into_iter().map(|value| format!("{flag}={value}"));
         self.words.extend(flags);
         self
     }
@@ -119,95 +101,68 @@ impl Argv {
     }
 }
 
-/// The argv for the tool `name`, one of those that run a single command on a tab, with the
-/// `capture` patterns it was given.
-pub(super) fn argv(name: &str, args: &Args<'_>) -> Result<Argv> {
-    Ok(command(name, args)?.options("capture", args.texts("capture")?))
-}
-
-fn command(name: &str, args: &Args<'_>) -> Result<Argv> {
-    Ok(match name {
-        "snapshot" => Argv::new(&["snapshot"])
-            .flag("interactive", args.flag("interactive"))
-            .option("max-chars", args.text("max_chars")?),
-        "act" => act(args)?,
-        "get" => {
-            let what = args.choice("what", &[READS, STATES].concat())?;
-            let command = if STATES.contains(&what.as_str()) {
-                "is"
-            } else {
-                "get"
-            };
-            let read = Argv::new(&[command, &what]).value(args.text("ref")?);
-            read.value(args.text("name")?)
-        }
-        "content" => Argv::new(&["content"]).flag("markdown", args.flag("markdown")),
-        "screenshot" => Argv::new(&["screenshot"])
-            .flag("full", args.flag("full"))
-            .flag("marks", args.flag("marks")),
-        "wait" => Argv::new(&["wait"])
-            .option("ref", args.text("ref")?)
-            .option("text", args.text("text")?)
-            .option("url", args.text("url")?)
-            .option("load", args.text("load")?)
-            .option("timeout", args.text("timeout")?)
-            .value(args.text("ms")?),
-        "tabs" => {
-            let action = args.choice("action", &["list", "new", "select", "close"])?;
-            let tab = Argv::new(&["tab", &action]);
-            match action.as_str() {
-                "new" => tab.value(args.text("url")?),
-                "select" => tab.value(args.text("tab")?),
-                _ => tab,
+/// The argv for `tool`, an entry of the tool table.
+pub(super) fn argv(tool: &Value, args: &Args<'_>) -> Result<Argv> {
+    let empty = Map::new();
+    let declared = field(tool, "args").as_object().unwrap_or(&empty);
+    let mut words = Vec::new();
+    let mut chosen = None;
+    for word in strings(field(tool, "argv")) {
+        let Some(name) = word
+            .strip_prefix('{')
+            .and_then(|word| word.strip_suffix('}'))
+        else {
+            words.push(word.to_owned());
+            continue;
+        };
+        let (choice, spelled) = choose(args, name, declared.get(name).unwrap_or(&Value::Null))?;
+        words.extend(spelled.split(' ').map(str::to_owned));
+        chosen = Some(choice);
+    }
+    let mut built = Argv::new(words);
+    let mut positions = Vec::new();
+    for (name, arg) in declared
+        .iter()
+        .filter(|(_, arg)| goes(arg, chosen.as_deref()))
+    {
+        let kind = field(arg, "type").as_str();
+        let many = kind == Some("array");
+        match field(arg, "argv") {
+            Value::String(flag) if kind == Some("boolean") => {
+                built = built.flag(flag, args.flag(name));
             }
+            Value::String(flag) => built = built.options(flag, args.values(name, many)?),
+            Value::Number(at) => positions.push((at.as_u64(), args.values(name, many)?)),
+            Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => {}
         }
-        "dialog" => {
-            let action = args.choice("action", &["accept", "dismiss"])?;
-            Argv::new(&["dialog", &action]).value(args.text("text")?)
-        }
-        "next_page" => Argv::new(&["next-page"]),
-        "record_start" => Argv::new(&["record", "start"]).value(args.text("path")?),
-        "record_stop" => Argv::new(&["record", "stop"]),
-        "trace_start" => {
-            Argv::new(&["trace", "start"]).option("categories", args.text("categories")?)
-        }
-        "trace_stop" => Argv::new(&["trace", "stop"]).value(args.text("path")?),
-        "contexts" => {
-            let action = args.choice("action", &["new", "close", "list"])?;
-            let context = Argv::new(&["context", &action]).option("proxy", args.text("proxy")?);
-            context.value(args.text("name")?)
-        }
-        "challenge" => Argv::new(&["challenge"]),
-        "close" => Argv::new(&["close"]),
-        "network_requests" => Argv::new(&["network", "requests"])
-            .option("match", args.text("match")?)
-            .flag("clear", args.flag("clear")),
-        "network_responses" => Argv::new(&["network", "responses"])
-            .option("match", args.text("match")?)
-            .flag("body", args.flag("body")),
-        "console" => Argv::new(&["console"]),
-        "errors" => Argv::new(&["errors"]),
-        _ => return Err(Failure::new(Code::Usage, format!("no tool `{name}`"))),
-    })
+    }
+    positions.sort_by_key(|(at, _)| *at);
+    Ok(positions
+        .into_iter()
+        .fold(built, |built, (_, values)| built.values(values)))
 }
 
-/// Each action takes what it needs, in the order its command reads them; clap refuses any
-/// argument an action does not take.
-fn act(args: &Args<'_>) -> Result<Argv> {
-    let action = args.choice("action", ACTIONS)?;
-    let words = Argv::new(&[&action]);
-    Ok(match action.as_str() {
-        "press" => words.value(args.text("key")?),
-        "scroll" => words
-            .flag("until-end", args.flag("until_end"))
-            .value(args.text("direction")?)
-            .value(args.text("pixels")?),
-        _ => words
-            .value(args.text("ref")?)
-            .value(args.text("text")?)
-            .values(args.texts("values")?)
-            .value(args.text("to")?),
-    })
+/// The chosen value of the choice argument `name`, and the command words it stands for.
+fn choose(args: &Args<'_>, name: &str, arg: &Value) -> Result<(String, String)> {
+    let choices = strings(field(arg, "enum"));
+    let chosen = args.text(name)?;
+    let chosen = chosen
+        .filter(|chosen| choices.contains(&chosen.as_str()))
+        .ok_or_else(|| wrong(name, &format!("one of {}", choices.join(", "))))?;
+    let spelled = field(field(arg, "words"), &chosen).as_str();
+    let spelled = spelled.unwrap_or(&chosen).to_owned();
+    Ok((chosen, spelled))
+}
+
+/// Whether the argument goes with the tool's choice.
+fn goes(arg: &Value, chosen: Option<&str>) -> bool {
+    let listed = |key| strings(field(arg, key)).contains(&chosen.unwrap_or_default());
+    (field(arg, "for").is_null() || listed("for")) && !listed("not")
+}
+
+fn strings(list: &Value) -> Vec<&str> {
+    let items = list.as_array().into_iter().flatten();
+    items.filter_map(Value::as_str).collect()
 }
 
 #[cfg(test)]
@@ -216,9 +171,11 @@ mod tests {
 
     use super::{Args, argv};
     use crate::failure::Code;
+    use crate::mcp::tools;
 
     fn built(name: &str, args: &serde_json::Value) -> Vec<String> {
-        argv(name, &Args(args)).unwrap().into_vec()
+        let tool = tools::find(name).unwrap();
+        argv(&tool, &Args(args)).unwrap().into_vec()
     }
 
     #[test]
@@ -238,7 +195,8 @@ mod tests {
             ["is", "checked", "--", "#a"]
         );
         let open = json!({"action": "open", "ref": "https://example.com"});
-        assert_eq!(argv("act", &Args(&open)).err().unwrap().code, Code::Usage);
+        let act = tools::find("act").unwrap();
+        assert_eq!(argv(&act, &Args(&open)).err().unwrap().code, Code::Usage);
         let click = json!({"action": "click", "ref": "@e1abc", "capture": ["*/api/*", "--x"]});
         assert_eq!(
             built("act", &click),
@@ -250,10 +208,16 @@ mod tests {
                 "@e1abc"
             ]
         );
+        let press = json!({"action": "press", "key": "Enter", "ref": "@e1abc"});
+        assert_eq!(built("act", &press), ["press", "--", "Enter"]);
+        let scroll = json!({"action": "scroll", "direction": "down", "pixels": 500, "to": "x"});
+        assert_eq!(built("act", &scroll), ["scroll", "--", "down", "500"]);
+        let select = json!({"action": "select", "tab": "AB12", "url": "x"});
+        assert_eq!(built("tabs", &select), ["tab", "select", "--", "AB12"]);
         let responses = json!({"match": "*/items", "body": true});
         assert_eq!(
             built("network_responses", &responses),
-            ["network", "responses", "--match=*/items", "--body"]
+            ["network", "responses", "--body", "--match=*/items"]
         );
     }
 }
