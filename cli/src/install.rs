@@ -111,9 +111,8 @@ fn put_in_place(staging: &Path, dir: &Path) -> Result<(), String> {
 mod tests {
     use std::fs;
     use std::io::{Read, Write};
-    use std::net::{TcpListener, TcpStream};
+    use std::net::TcpStream;
     use std::path::PathBuf;
-    use std::thread;
 
     use flate2::Compression;
     use flate2::write::GzEncoder;
@@ -126,14 +125,7 @@ mod tests {
 
     /// Serves `files` from `/chromium-<VERSION>/` over plain HTTP, like a release mirror.
     fn serve(files: Vec<(String, Vec<u8>)>) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        thread::spawn(move || {
-            listener
-                .incoming()
-                .flatten()
-                .for_each(|stream| respond(stream, &files));
-        });
+        let address = crate::testing::listen(move |stream| respond(stream, &files));
         format!("http://{address}")
     }
 

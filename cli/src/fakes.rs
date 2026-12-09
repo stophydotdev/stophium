@@ -140,16 +140,7 @@ pub(crate) fn fake_lookup(cache: Option<PathBuf>) -> Lookup {
 }
 
 fn listen(log: Log, handle: impl Fn(TcpStream, &Log) + Send + Sync + 'static) -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let handle = Arc::new(handle);
-    thread::spawn(move || {
-        for client in listener.incoming().flatten() {
-            let (handle, log) = (Arc::clone(&handle), Arc::clone(&log));
-            thread::spawn(move || handle(client, &log));
-        }
-    });
-    address
+    crate::testing::listen(move |client| handle(client, &log))
 }
 
 fn answer(mut client: TcpStream, requests: &Log) {

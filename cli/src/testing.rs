@@ -2,8 +2,9 @@
 //! server for pages that need real addresses.
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -104,19 +105,27 @@ pub(crate) type Pages = fn(&str, u16) -> String;
 
 /// Serves `pages` on a free port of 127.0.0.1 for the rest of the test run. Pages reach it
 /// as `localhost` too, another site, whose iframes Chromium runs in a process of their own.
-/// Each connection gets a thread, as Chromium opens some it never sends a request on.
 pub(crate) fn serve(pages: Pages) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            thread::spawn(move || answer(&stream, port, pages));
-        }
-    });
-    port
+    listen(move |stream| answer(&stream, pages)).port()
 }
 
-fn answer(stream: &TcpStream, port: u16, pages: Pages) {
+/// Answers each connection to a free port of 127.0.0.1 on a thread of its own, for the rest
+/// of the test run, as Chromium opens some connections it never sends a request on.
+pub(crate) fn listen(answer: impl Fn(TcpStream) + Send + Sync + 'static) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let answer = Arc::new(answer);
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let answer = Arc::clone(&answer);
+            thread::spawn(move || answer(stream));
+        }
+    });
+    address
+}
+
+fn answer(stream: &TcpStream, pages: Pages) {
+    let port = stream.local_addr().unwrap().port();
     let mut request = String::new();
     BufReader::new(stream).read_line(&mut request).ok();
     let page = pages(request.split(' ').nth(1).unwrap_or("/"), port);

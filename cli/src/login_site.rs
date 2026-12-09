@@ -2,8 +2,7 @@
 //! then a one-time code, then a page only a signed-in visitor sees.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
-use std::thread;
+use std::net::TcpStream;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::totp::Totp;
@@ -30,14 +29,7 @@ const CODE_PAGE: &str = r#"<title>one-time code</title>
 
 /// Starts the site and returns its address, such as `http://127.0.0.1:43123`.
 pub(crate) fn start() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            serve(&stream);
-        }
-    });
-    address
+    format!("http://{}", crate::testing::listen(|stream| serve(&stream)))
 }
 
 fn serve(stream: &TcpStream) {

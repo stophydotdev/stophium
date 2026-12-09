@@ -10,7 +10,7 @@ use crate::allow;
 use crate::batch::Line;
 use crate::commands::{Context, Output};
 use crate::failure::{Code, Ran, Result};
-use crate::testing::{Session, data_url};
+use crate::testing::{Session, data_url, listen};
 
 const MB: u64 = 1 << 20;
 const HEAD: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text";
@@ -147,17 +147,10 @@ const STREAMED: u64 = 64 * MB;
 /// A page with a frame that streams [`STREAMED`] bytes at about 6 MB a second, and how many bytes
 /// the server has written so far.
 fn streaming() -> (u16, Arc<AtomicU64>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
     let sent = Arc::new(AtomicU64::new(0));
     let counted = Arc::clone(&sent);
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let counted = Arc::clone(&counted);
-            thread::spawn(move || answer(stream, &counted));
-        }
-    });
-    (port, sent)
+    let address = listen(move |stream| answer(stream, &counted));
+    (address.port(), sent)
 }
 
 fn answer(mut stream: TcpStream, sent: &AtomicU64) {
