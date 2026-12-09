@@ -98,7 +98,7 @@ pub(crate) fn screenshot(
     full: bool,
 ) -> Result<Vec<u8>> {
     let session = Some(tab.session.as_str());
-    let mut params = json!({"format": "png"});
+    let mut params = json!({"format": "png", "optimizeForSpeed": true});
     if full {
         let metrics = connection.call("Page.getLayoutMetrics", json!({}), session)?;
         let size = |name| metrics.pointer(&format!("/cssContentSize/{name}")).cloned();
@@ -110,6 +110,7 @@ pub(crate) fn screenshot(
         };
         params = json!({
             "format": "png",
+            "optimizeForSpeed": true,
             "captureBeyondViewport": true,
             "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 1},
         });
