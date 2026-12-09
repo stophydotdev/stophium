@@ -16,6 +16,9 @@ pub(crate) enum Code {
     NoSession,
     NoTab,
     Io,
+    StaleRef,
+    NotFound,
+    Hidden,
 }
 
 impl Code {
@@ -30,6 +33,9 @@ impl Code {
             Self::NoSession => "stophium.no_session",
             Self::NoTab => "stophium.no_tab",
             Self::Io => "stophium.io",
+            Self::StaleRef => "stophium.stale_ref",
+            Self::NotFound => "stophium.not_found",
+            Self::Hidden => "stophium.hidden",
         }
     }
 
@@ -48,6 +54,11 @@ impl Code {
             Self::NoSession => "Start one with `stophium open <url>`.",
             Self::NoTab => "Pick a tab from `stophium tab list`.",
             Self::Io => "Check the path and its permissions.",
+            Self::StaleRef => "Take a new `stophium snapshot` and use its refs.",
+            Self::NotFound => "Check the selector against a new `stophium snapshot`.",
+            Self::Hidden => {
+                "Scroll to it or open what holds it, then check with `stophium is visible <ref>`."
+            }
         }
     }
 }

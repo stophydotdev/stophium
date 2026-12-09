@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use serde_json::{Value, json};
+
 use crate::commands::{self, Context};
 use crate::frame::Scope;
 use crate::identity::{Identity, random_seed};
@@ -30,8 +32,32 @@ impl Session {
         session
     }
 
+    pub(crate) fn goto(&self, html: &str) {
+        commands::open(&self.context, &data_url(html), &options()).unwrap();
+    }
+
     pub(crate) fn scope(&self) -> Scope {
         Scope::open(&self.context).unwrap()
+    }
+
+    /// The value of `expression`, run in an isolated world of the tab's main frame.
+    pub(crate) fn eval(&self, expression: &str) -> Value {
+        let mut frame = self.scope().frame;
+        let world = frame
+            .call(
+                "Page.createIsolatedWorld",
+                json!({"frameId": frame.id, "worldName": "test"}),
+            )
+            .unwrap()["executionContextId"]
+            .clone();
+        let reply = frame
+            .call(
+                "Runtime.evaluate",
+                json!({"expression": expression, "contextId": world, "returnByValue": true, "awaitPromise": true}),
+            )
+            .unwrap();
+        assert!(reply.get("exceptionDetails").is_none(), "{reply}");
+        reply["result"]["value"].clone()
     }
 }
 
