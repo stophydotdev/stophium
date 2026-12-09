@@ -147,6 +147,8 @@ fn past_its_byte_limit_a_tab_gets_no_more_from_the_network() {
     );
 }
 
+/// The cap is far above what an ordinary renderer holds, which is a few hundred MB resident
+/// with Chromium's shared files, so the later commands' watches find only the page that grows.
 #[test]
 fn a_renderer_past_the_memory_limit_is_killed() {
     let session = Session::new();
@@ -155,11 +157,7 @@ fn a_renderer_past_the_memory_limit_is_killed() {
         "kept.push(new Uint8Array(32 << 20).fill(1));",
         "out.textContent = kept.length; setTimeout(grow, 10) })()</script>",
     ));
-    run(
-        &session,
-        &["open", "--limit", "memory=250mb", "about:blank"],
-    )
-    .unwrap();
+    run(&session, &["open", "--limit", "memory=1gb", "about:blank"]).unwrap();
     let started = Instant::now();
     let killed = run(&session, &["open", &page])
         .and_then(|_| run(&session, &["wait", "30000"]))
@@ -171,7 +169,7 @@ fn a_renderer_past_the_memory_limit_is_killed() {
         killed.message
     );
     assert!(
-        killed.message.contains("`--limit memory=250mb`"),
+        killed.message.contains("`--limit memory=1gb`"),
         "{}",
         killed.message
     );

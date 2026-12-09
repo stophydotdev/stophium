@@ -1,9 +1,9 @@
 //! What one command spent against its session's limits.
 //!
-//! `--limit memory` runs a thread beside the command that reads the memory of each renderer of
-//! the session's browser and kills one that holds more than the cap. Pages see no switch and no
-//! DevTools call. `--js-flags=--max-old-space-size` would bound only the JavaScript heap, and
-//! pages read that bound back as `performance.memory.jsHeapSizeLimit`.
+//! `--limit memory` runs a thread while the command does, that reads the resident memory of
+//! each renderer of the session's browser and kills one that holds more than the cap. Pages see
+//! no switch and no DevTools call. `--js-flags=--max-old-space-size` would bound only the
+//! JavaScript heap, and pages read that bound back as `performance.memory.jsHeapSizeLimit`.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -28,9 +28,6 @@ const TICK: Duration = Duration::from_millis(50);
 /// How often the memory watch reads the renderers' memory. A page that allocates 1 GB a second
 /// passes the cap by at most a tenth of that before it is stopped.
 const MEMORY_POLL: Duration = Duration::from_millis(100);
-/// How long the memory watch waits for a renderer it killed to let go of its memory, so the
-/// next command's watch does not find it still holding that and kill it again.
-const KILL_WAIT: Duration = Duration::from_secs(5);
 /// How a renderer's command line names it. The zygote forks renderers and rewrites their
 /// command line into one string, so the switch is not an argument of its own.
 const RENDERER: &[u8] = b"--type=renderer";
@@ -173,41 +170,32 @@ fn watch(group: i32, cap: u64, stopped: &Receiver<()>, killed: &OnceLock<(i32, u
         let kill =
             |pid| Pid::from_raw(pid).is_some_and(|id| kill_process(id, Signal::KILL).is_ok());
         let over = renderers(group).filter(|(_, held)| *held > cap);
-        for (pid, held) in over.filter(|(pid, _)| kill(*pid)) {
-            killed.set((pid, held)).ok();
-            poll::until(KILL_WAIT, TICK, || memory(pid).is_none().then_some(()));
+        for gone in over.filter(|(pid, _)| kill(*pid)) {
+            killed.set(gone).ok();
         }
     }
 }
 
 /// Each renderer in the browser's process group, where Chromium starts every helper process,
-/// and the memory it holds.
+/// and the memory it holds: resident, plus what the kernel swapped out of it.
 fn renderers(group: i32) -> impl Iterator<Item = (i32, u64)> {
     let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
     let pids = entries.filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok());
     let group = group.to_string();
     let renderer = move |pid: &i32| {
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        let mut fields = stat
-            .rsplit_once(')')
-            .map(|(_, fields)| fields.split_whitespace());
-        fields.as_mut().and_then(|fields| fields.nth(2)) == Some(group.as_str())
+        let fields = stat.rsplit_once(')').map(|(_, fields)| fields);
+        fields.and_then(|fields| fields.split_whitespace().nth(2)) == Some(group.as_str())
             && fs::read(format!("/proc/{pid}/cmdline"))
                 .is_ok_and(|cmdline| cmdline.windows(RENDERER.len()).any(|part| part == RENDERER))
     };
-    pids.filter(renderer)
-        .filter_map(|pid| Some((pid, memory(pid)?)))
-}
-
-/// The memory a process holds, resident plus what the kernel swapped out of it; `None` once
-/// it has exited and let go of it.
-fn memory(pid: i32) -> Option<u64> {
-    let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    let kb = |field: &str| {
-        let line = status.lines().find_map(|line| line.strip_prefix(field))?;
-        line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()
-    };
-    kb("VmRSS:")?
-        .checked_add(kb("VmSwap:").unwrap_or(0))?
-        .checked_mul(1024)
+    pids.filter(renderer).filter_map(|pid| {
+        let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        let kb = |field: &str| {
+            let line = status.lines().find_map(|line| line.strip_prefix(field))?;
+            line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()
+        };
+        let held = kb("VmRSS:")?.checked_add(kb("VmSwap:").unwrap_or(0))?;
+        Some((pid, held.checked_mul(1024)?))
+    })
 }
