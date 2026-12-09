@@ -63,7 +63,9 @@ impl Code {
             Self::NoTab => "Pick a tab from `stophium tab list`.",
             Self::Io => "Check the path and its permissions.",
             Self::StaleRef => "Take a new `stophium snapshot` and use its refs.",
-            Self::NotFound => "Check the selector against a new `stophium snapshot`.",
+            Self::NotFound => {
+                "Take a new `stophium snapshot`, then check the selector against it or act on the element's ref."
+            }
             Self::Hidden => {
                 "Scroll to it or open what holds it, then check with `stophium is visible <ref>`."
             }

@@ -1,8 +1,10 @@
 //! Commands that act on the page with real mouse and keyboard input. Elements are named by a
 //! ref from `stophium snapshot`, or by a CSS selector.
 
+mod feed;
 mod fields;
 mod find;
+mod next;
 mod perform;
 mod pointer;
 mod ready;
@@ -57,10 +59,19 @@ pub(crate) enum ActCommand {
     /// Scroll with the mouse wheel where the mouse is, by the nearest whole number of
     /// 100-pixel notches.
     Scroll {
-        direction: Direction,
+        #[arg(required_unless_present = "until_end")]
+        direction: Option<Direction>,
         #[arg(default_value_t = 300.0)]
         pixels: f64,
+        /// Scroll down, round after round, until the page stops getting taller.
+        #[arg(long, conflicts_with_all = ["direction", "pixels"])]
+        until_end: bool,
+        #[command(flatten)]
+        rounds: feed::Rounds,
     },
+    /// Click the page's next control, a `rel=next` link or a link or button such as Next ›
+    /// or Load more, and wait for the page to settle.
+    NextPage,
     /// Scroll an element into view.
     Scrollintoview { target: String },
     /// Drag one element onto another with the mouse.
@@ -180,7 +191,13 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
         }
         ActCommand::Keyboard { action } => return freehand(context, Free::Keys(action)),
         ActCommand::Mouse { action } => return freehand(context, Free::Mouse(action)),
-        ActCommand::Scroll { direction, pixels } => {
+        ActCommand::NextPage => return with_hand(context, next::next_page),
+        ActCommand::Scroll {
+            direction: Some(direction),
+            pixels,
+            until_end: false,
+            ..
+        } => {
             let (dx, dy) = match direction {
                 Direction::Up => (0.0, -pixels),
                 Direction::Down => (0.0, pixels),
@@ -188,6 +205,9 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
                 Direction::Right => (pixels, 0.0),
             };
             return freehand(context, Free::Mouse(MouseAction::Wheel { dy, dx }));
+        }
+        ActCommand::Scroll { rounds, .. } => {
+            return with_hand(context, |frame, hand| feed::until_end(frame, hand, &rounds));
         }
     };
     let target = Target::parse(&target)?;

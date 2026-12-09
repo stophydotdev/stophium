@@ -56,6 +56,8 @@ A CSS selector works wherever a ref does.
 - `select <ref> <value>...` picks options by value or label.
 - `press <key>` presses a key in the focused element, such as `Enter` or `Control+a`.
 - `scroll down 500`, `drag <ref> <ref>`, `upload <ref> <path>...`.
+- `scroll --until-end [--max 50] [--idle 1.5s]` scrolls an infinite feed until the page stops growing, and prints the rounds and whether it reached the end.
+- `next-page` clicks the `rel=next` link or the Next, Load more or Show more control and waits for the page to settle; on `not_found`, snapshot and click the control by ref.
 - `find role button click --name Save` acts on what a person would name. Its output carries the element's ref.
 
 ## Waiting

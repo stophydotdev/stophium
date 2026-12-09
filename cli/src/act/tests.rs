@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::find::By;
-use super::{ActCommand, Direction, FindAction, run};
+use super::{ActCommand, FindAction, run};
+use crate::batch::Line;
 use crate::failure::Code;
 use crate::testing::Session;
 
@@ -65,11 +66,8 @@ fn clicks_are_trusted_and_the_mouse_travels_a_curve() {
         before > 1_000.0,
         "the click scrolled the button into view: {before}"
     );
-    let up = ActCommand::Scroll {
-        direction: Direction::Up,
-        pixels: 600.0,
-    };
-    act(&session, up);
+    let up = Line::parse(&["scroll", "up", "600"].map(str::to_owned)).unwrap();
+    crate::session_command(up.command, &session.context).unwrap();
     let scrolled = (0..40).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(50));
         session.eval("scrollY").as_f64() < Some(before - 500.0)
