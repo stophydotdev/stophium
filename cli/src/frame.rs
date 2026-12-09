@@ -4,12 +4,12 @@
 mod place;
 #[cfg(test)]
 mod tests;
+mod world;
 
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::carried::World;
 use crate::cdp::{Call, Connection, field, text};
 use crate::commands::{Context, current};
 use crate::element::Rect;
@@ -187,94 +187,6 @@ impl Frame {
         }
         let root = root.and_then(|root| root.as_i64()).filter(|id| *id != 0);
         root.ok_or_else(|| Failure::new(Code::Protocol, "the frame has no document"))
-    }
-
-    /// Calls `function` with the element as `this` in the frame's isolated world, and returns
-    /// the JSON value it gives back. `arguments` are `Runtime.CallArgument`s: `{"value": ...}`,
-    /// or `{"objectId": ...}` from [`Frame::object`]. Objects live as long as the DevTools
-    /// session and the document. An element resolved earlier in the command is resolved again
-    /// when the call on it fails, as after its document went away.
-    pub(crate) fn call_on(
-        &mut self,
-        node: u64,
-        function: &str,
-        arguments: &[Value],
-    ) -> Result<Value> {
-        let kept = self.objects.contains_key(&node);
-        let reply = match self.run_on(node, function, arguments) {
-            Err(failure) if kept && failure.code == Code::Protocol => {
-                self.objects.clear();
-                self.run_on(node, function, arguments)
-            }
-            reply => reply,
-        }?;
-        if let Some(thrown) = thrown(&reply) {
-            return Err(Failure::maybe_ran(Code::Protocol, thrown));
-        }
-        Ok(reply.pointer("/result/value").cloned().unwrap_or_default())
-    }
-
-    fn run_on(&mut self, node: u64, function: &str, arguments: &[Value]) -> Result<Value> {
-        let object = self.object(node)?;
-        self.call(
-            "Runtime.callFunctionOn",
-            json!({"objectId": object, "functionDeclaration": function, "arguments": arguments, "returnByValue": true, "awaitPromise": true}),
-        )
-    }
-
-    /// The element as an object in the frame's isolated world, which the page's own scripts
-    /// cannot see. Chromium makes a new world for every `Page.createIsolatedWorld`, even under
-    /// a name it was given before, and each lives as long as its document, so a world made in
-    /// the frame's current document by an earlier command, or on a kept connection, is used
-    /// again; once the frame shows another document, the element is resolved in a new world.
-    pub(crate) fn object(&mut self, node: u64) -> Result<String> {
-        if let Some(object) = self.objects.get(&node) {
-            return Ok(object.clone());
-        }
-        if let Some(world) = self.world {
-            return self.resolve(node, world);
-        }
-        let loader = match self.document.take() {
-            Some(loader) => loader,
-            None => self.loader()?,
-        };
-        let (target, frame) = (self.place.target.clone(), self.place.id.clone());
-        if let Some(world) = self.connection.world(&target, &frame, &loader)
-            && let Ok(object) = self.resolve(node, world)
-        {
-            return Ok(object);
-        }
-        let created = self.call(
-            "Page.createIsolatedWorld",
-            json!({"frameId": frame, "worldName": ""}),
-        )?;
-        let id = created.get("executionContextId").and_then(Value::as_i64);
-        let id = id.ok_or_else(|| {
-            Failure::new(
-                Code::Protocol,
-                "Page.createIsolatedWorld returned no context",
-            )
-        })?;
-        let world = World {
-            target,
-            frame,
-            loader,
-            id,
-        };
-        self.connection.keep_world(world);
-        self.resolve(node, id)
-    }
-
-    fn resolve(&mut self, node: u64, world: i64) -> Result<String> {
-        if self.world != Some(world) {
-            self.objects.clear();
-        }
-        self.world = Some(world);
-        let params = json!({"backendNodeId": node, "executionContextId": world});
-        let reply = self.call("DOM.resolveNode", params)?;
-        let object = field(&reply, "/object/objectId", "DOM.resolveNode")?;
-        self.objects.insert(node, object.clone());
-        Ok(object)
     }
 }
 

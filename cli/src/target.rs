@@ -2,8 +2,6 @@
 
 use std::fmt;
 
-use serde_json::{Value, json};
-
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::reference::Ref;
@@ -76,25 +74,9 @@ pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
             return Ok(element);
         }
     };
-    let root = frame.document()?;
-    let found = frame.call(
-        "DOM.querySelector",
-        json!({"nodeId": root, "selector": selector}),
-    );
-    let found = found.map_err(|failure| invalid(selector, failure))?;
-    let node_id = found
-        .get("nodeId")
-        .and_then(Value::as_i64)
-        .filter(|id| *id != 0);
-    let node_id = node_id
+    let node = frame.query(selector)?;
+    let node = node
         .ok_or_else(|| Failure::new(Code::NotFound, format!("no element matches `{selector}`")))?;
-    let described = frame.call("DOM.describeNode", json!({"nodeId": node_id}))?;
-    let node = described
-        .pointer("/node/backendNodeId")
-        .and_then(Value::as_u64);
-    let node = node.ok_or_else(|| {
-        Failure::new(Code::Protocol, "DOM.describeNode returned no backendNodeId")
-    })?;
     Ok(Element {
         node,
         name: selector.clone(),
