@@ -129,7 +129,7 @@ fn at_url(context: &Context, pattern: &str, deadline: Instant) -> Result<String>
         let tabs = tab::list(&mut connection)?;
         let now = tabs.into_iter().find(|tab| tab.id == chosen.id);
         let now = now.ok_or_else(|| Failure::new(Code::NoTab, "the tab closed while waiting"))?;
-        Ok(glob(pattern, &now.url).then_some(now.url))
+        Ok(glob(pattern, &now.url, false).then_some(now.url))
     })?;
     record.tab = Some(chosen.id);
     context.save(&record)?;
@@ -161,15 +161,16 @@ fn loaded(context: &Context, load: Load, deadline: Instant) -> Result<String> {
 }
 
 /// Whether `text` matches `pattern`, where `**` stands for any run of characters and `*` for
-/// any run without `/`. A pattern without either must match exactly. Takes time in
-/// proportion to the pattern's length times the text's, whatever the pattern.
-pub(crate) fn glob(pattern: &str, text: &str) -> bool {
+/// any run without `/`, or for any run at all when `across`. A pattern without either must
+/// match exactly. Takes time in proportion to the pattern's length times the text's, whatever
+/// the pattern.
+pub(crate) fn glob(pattern: &str, text: &str, across: bool) -> bool {
     let text: Vec<char> = text.chars().collect();
     let mut ends: Vec<bool> = iter::once(true).chain(text.iter().map(|_| false)).collect();
     let mut pattern = pattern.chars().peekable();
     while let Some(wanted) = pattern.next() {
         ends = if wanted == '*' {
-            star(&ends, &text, pattern.next_if_eq(&'*').is_some())
+            star(&ends, &text, pattern.next_if_eq(&'*').is_some() || across)
         } else {
             let step = ends.iter().zip(&text);
             let step = step.map(|(here, character)| *here && *character == wanted);
@@ -197,16 +198,33 @@ mod tests {
     use super::glob;
 
     #[test]
-    fn url_patterns_match_like_playwright_globs() {
-        assert!(glob("**/dashboard", "https://example.com/app/dashboard"));
-        assert!(glob("https://example.com/*", "https://example.com/login"));
-        assert!(!glob("https://example.com/*", "https://example.com/a/b"));
-        assert!(glob("**/item/*?x=1", "http://h/item/42?x=1"));
-        assert!(glob("http://h/", "http://h/") && !glob("http://h/", "http://h/x"));
-        assert!(glob("**", ""));
+    fn url_patterns_match_like_playwright_globs_or_across_slashes() {
+        assert!(glob(
+            "**/dashboard",
+            "https://example.com/app/dashboard",
+            false
+        ));
+        assert!(glob(
+            "https://example.com/*",
+            "https://example.com/login",
+            false
+        ));
+        assert!(!glob(
+            "https://example.com/*",
+            "https://example.com/a/b",
+            false
+        ));
+        assert!(glob("**/item/*?x=1", "http://h/item/42?x=1", false));
+        assert!(glob("http://h/", "http://h/", false) && !glob("http://h/", "http://h/x", false));
+        assert!(glob("**", "", false));
         assert!(!glob(
             &format!("{}b", "**a".repeat(20)),
-            &format!("/{}", "a".repeat(40))
+            &format!("/{}", "a".repeat(40)),
+            false
         ));
+        assert!(glob("*/api/*", "http://127.0.0.1:8000/api/items", true));
+        let paged = "https://shop.example/v2/api/items?page=2";
+        assert!(glob("**/api/**", paged, true));
+        assert!(!glob("*/api/*", "https://shop.example/apis/items", true));
     }
 }

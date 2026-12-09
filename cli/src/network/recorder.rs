@@ -9,11 +9,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use super::{CONSOLE, NETWORK, REQUEST, append, matches};
+use super::{CONSOLE, NETWORK, REQUEST, append};
 use crate::cdp::{Connection, Event, text};
-use crate::poll;
 use crate::tab;
 use crate::watch::{self, Handler, Tab, Watch};
+use crate::{poll, wait};
 
 /// How long a command with `--capture` waits at most, after its own work, for the requests
 /// it matched to finish.
@@ -149,7 +149,10 @@ impl Recording {
     fn sent(&mut self, id: &str, session: String, params: &Value) {
         let redirected = self.pending.remove(id).is_some_and(|old| old.matched);
         let url = text(params, "/request/url").unwrap_or_default();
-        let matched = lock(&self.shared).patterns.iter().any(|p| matches(p, url));
+        let matched = lock(&self.shared)
+            .patterns
+            .iter()
+            .any(|p| wait::glob(p, url, true));
         self.count(usize::from(matched), usize::from(redirected));
         let (sent, response) = (params.clone(), Value::Null);
         let pending = Pending {

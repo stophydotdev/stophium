@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::recorder::cut;
-use super::{append, matches, read};
+use super::{append, read};
 use crate::allow;
 use crate::batch::Line;
 use crate::cdp::Connection;
@@ -46,7 +46,7 @@ fn urls(listed: &Value) -> Vec<&str> {
 }
 
 #[test]
-fn files_keep_whole_entries_bodies_are_cut_and_patterns_match_any_run() {
+fn files_keep_whole_entries_and_bodies_are_cut() {
     let seed = crate::identity::random_seed();
     let dir = std::env::temp_dir().join(format!("stophium-files-{seed:016x}"));
     let path = dir.join("console.jsonl");
@@ -67,13 +67,6 @@ fn files_keep_whole_entries_bodies_are_cut_and_patterns_match_any_run() {
     let long = format!("a{}", "é".repeat(5 << 19));
     let (kept, truncated) = cut(&long);
     assert!(truncated && kept.len() == (5 << 20) - 1, "{}", kept.len());
-
-    assert!(matches("*/api/*", "http://127.0.0.1:8000/api/items"));
-    assert!(matches(
-        "**/api/**",
-        "https://shop.example/v2/api/items?page=2"
-    ));
-    assert!(!matches("*/api/*", "https://shop.example/apis/items"));
 }
 
 #[test]

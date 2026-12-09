@@ -96,7 +96,11 @@ pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
         ReportCommand::Network(NetworkCommand::Requests { pattern, .. }) => (pattern, false),
         ReportCommand::Network(NetworkCommand::Responses { pattern, body }) => (pattern, body),
     };
-    let wanted = |url: &str| pattern.as_deref().is_none_or(|glob| matches(glob, url));
+    let wanted = |url: &str| {
+        pattern
+            .as_deref()
+            .is_none_or(|glob| wait::glob(glob, url, true))
+    };
     let entries = read(&folder.join(NETWORK), |entry| wanted(field(entry, "url")))?;
     let (mut lines, mut json) = (Vec::new(), Vec::new());
     for mut entry in entries {
@@ -165,11 +169,6 @@ pub(crate) fn recorded(
         kept.with(recorder::settle);
     }
     outcome
-}
-
-/// Whether `url` matches `pattern`, where `*` stands for any run of characters, `/` included.
-fn matches(pattern: &str, url: &str) -> bool {
-    wait::glob(&pattern.replace('*', "**"), url)
 }
 
 /// The text of `key` in `entry`, or nothing.
