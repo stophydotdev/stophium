@@ -98,13 +98,20 @@ fn calls_pages(command: &SessionCommand) -> bool {
                 action: None | Some(cookies::Action::Get),
             }
             | SessionCommand::Flow(FlowCommand::Dialog { .. })
+            | SessionCommand::Set { .. }
             | SessionCommand::Report(_)
     )
 }
 
 /// Fails with `denied` unless the running session, or else the `open` that starts it, allows
 /// `capability`. Other commands on a session that is not running fail later with `no_session`.
+/// A record that grants it settles the check without connecting: a command on a browser that
+/// is gone fails later all the same.
 fn check(command: &SessionCommand, context: &Context, capability: Capability) -> Result<()> {
+    let recorded = context.record().ok().flatten();
+    if recorded.is_some_and(|record| record.allowed.contains(&capability)) {
+        return Ok(());
+    }
     let granted = if let Some((record, _)) = context.browser()? {
         record.allowed
     } else if let SessionCommand::Open { allow, .. } = command {
