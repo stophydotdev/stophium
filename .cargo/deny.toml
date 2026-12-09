@@ -13,13 +13,24 @@ yanked = "deny"
 
 [licenses]
 version = 2
-allow = ["Apache-2.0", "MIT", "BSD-3-Clause", "ISC", "Unicode-3.0"]
+allow = [
+  "Apache-2.0",
+  "MIT",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "CDLA-Permissive-2.0",
+  "MPL-2.0",
+]
 private = { ignore = true }
 unused-allowed-license = "allow"
 
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
+skip-tree = [
+  { crate = "thiserror@1", reason = "adblock 0.13.6, the newest, still uses thiserror 1 and through it syn 2" },
+]
 
 [sources]
 unknown-registry = "deny"

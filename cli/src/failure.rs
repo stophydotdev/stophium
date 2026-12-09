@@ -16,6 +16,7 @@ pub(crate) enum Code {
     NoSession,
     NoTab,
     Io,
+    Lists,
 }
 
 impl Code {
@@ -30,6 +31,7 @@ impl Code {
             Self::NoSession => "stophium.no_session",
             Self::NoTab => "stophium.no_tab",
             Self::Io => "stophium.io",
+            Self::Lists => "stophium.lists",
         }
     }
 
@@ -48,6 +50,7 @@ impl Code {
             Self::NoSession => "Start one with `stophium open <url>`.",
             Self::NoTab => "Pick a tab from `stophium tab list`.",
             Self::Io => "Check the path and its permissions.",
+            Self::Lists => "Check the network and HTTPS_PROXY, then run `stophium lists update`.",
         }
     }
 }
