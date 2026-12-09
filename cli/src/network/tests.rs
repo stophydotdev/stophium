@@ -65,7 +65,8 @@ fn files_keep_whole_entries_bodies_are_cut_and_patterns_match_any_run() {
 
     assert_eq!(cut("short"), ("short", false));
     let long = format!("a{}", "é".repeat(5 << 19));
-    assert_eq!(cut(&long).0.len(), (5 << 20) - 1);
+    let (kept, truncated) = cut(&long);
+    assert!(truncated && kept.len() == (5 << 20) - 1, "{}", kept.len());
 
     assert!(matches("*/api/*", "http://127.0.0.1:8000/api/items"));
     assert!(matches(
