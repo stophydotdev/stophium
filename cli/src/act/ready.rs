@@ -10,7 +10,7 @@ use super::scroll::into_view;
 use crate::element::{self, Rect};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::{Frame, Viewport};
-use crate::input::{Aim, Hand, Point};
+use crate::input::{Hand, Point};
 use crate::poll;
 use crate::target::Element;
 
@@ -20,6 +20,8 @@ const TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 800 } else { 5_0
 const RETRY: Duration = Duration::from_millis(100);
 /// An element holds still when its box is the same this long apart, about three frames.
 const STILL: Duration = Duration::from_millis(50);
+/// The aim at an element's middle.
+const MIDDLE: Point = Point { x: 0.0, y: 0.0 };
 /// Whether the element is `inner` or holds it, across shadow roots. A field's own `<label>`
 /// counts too, unless `inner` is a control of its own inside that label.
 const HOLDS: &str = "function (inner) {
@@ -100,7 +102,7 @@ pub(super) fn attempt(
     };
     let viewport = frame.viewport()?;
     let aimed = visible_point(viewport, rect, hand.aim());
-    let (Some(aimed), Some(middle)) = (aimed, visible_point(viewport, rect, Aim::MIDDLE)) else {
+    let (Some(aimed), Some(middle)) = (aimed, visible_point(viewport, rect, MIDDLE)) else {
         return blocked(Code::Hidden, "is outside the viewport");
     };
     if hit(frame, element, aimed, viewport)?.is_none() {
@@ -116,10 +118,10 @@ pub(super) fn confirm(frame: &mut Frame, element: &Element, point: Point) -> Res
     hit(frame, element, point, viewport)?.map_or(Ok(()), Err)
 }
 
-/// The point `aim` picks in the part of `rect` inside the viewport, or `None` when no part
+/// The point `aim`, from [`Hand::aim`], picks in the part of `rect` inside the viewport, or `None` when no part
 /// is. It stays within the middle 80% of that part and at most 32 pixels from its middle, as
 /// people press near a control's label even on a wide one.
-fn visible_point(viewport: Viewport, rect: Rect, aim: Aim) -> Option<Point> {
+fn visible_point(viewport: Viewport, rect: Rect, aim: Point) -> Option<Point> {
     let (left, right) = (rect.x.max(0.0), (rect.x + rect.width).min(viewport.width));
     let (top, bottom) = (rect.y.max(0.0), (rect.y + rect.height).min(viewport.height));
     let reach = |low: f64, high: f64| ((high - low) * 0.4).min(32.0);

@@ -24,18 +24,6 @@ pub(crate) struct Point {
     pub(crate) y: f64,
 }
 
-/// Where a pointer lands in an element, as a share of the way from its middle to each edge,
-/// from -1 to 1. People aim for the middle and land around it, never twice on the same pixel.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Aim {
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-}
-
-impl Aim {
-    pub(crate) const MIDDLE: Self = Self { x: 0.0, y: 0.0 };
-}
-
 /// How fast a session's hand moves. Either way every event is trusted and comes in a
 /// person's order: a move before each press, one key event per character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum, Serialize, Deserialize)]
@@ -124,9 +112,11 @@ impl Hand {
         Ok(())
     }
 
-    /// Where in an element the next press lands.
-    pub(crate) fn aim(&mut self) -> Aim {
-        Aim {
+    /// Where in an element the next press lands, as a share of the way from its middle to
+    /// each edge, from -1 to 1. People aim for the middle and land around it, never twice on
+    /// the same pixel.
+    pub(crate) fn aim(&mut self) -> Point {
+        Point {
             x: self.rng.scatter(),
             y: self.rng.scatter(),
         }
