@@ -19,6 +19,9 @@ pub(crate) enum Code {
     StaleRef,
     NotFound,
     Hidden,
+    Disabled,
+    Covered,
+    NotEditable,
 }
 
 impl Code {
@@ -36,6 +39,9 @@ impl Code {
             Self::StaleRef => "stophium.stale_ref",
             Self::NotFound => "stophium.not_found",
             Self::Hidden => "stophium.hidden",
+            Self::Disabled => "stophium.disabled",
+            Self::Covered => "stophium.covered",
+            Self::NotEditable => "stophium.not_editable",
         }
     }
 
@@ -58,6 +64,13 @@ impl Code {
             Self::NotFound => "Check the selector against a new `stophium snapshot`.",
             Self::Hidden => {
                 "Scroll to it or open what holds it, then check with `stophium is visible <ref>`."
+            }
+            Self::Disabled => "Do what enables it first, such as filling the fields it needs.",
+            Self::Covered => {
+                "Close what covers it, such as a dialog or a cookie banner, then retry."
+            }
+            Self::NotEditable => {
+                "Pick an element that takes this action; `stophium snapshot` shows each one's role."
             }
         }
     }

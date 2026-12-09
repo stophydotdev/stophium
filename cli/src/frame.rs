@@ -17,6 +17,15 @@ pub(crate) struct Frame {
     world: Option<i64>,
 }
 
+/// The part of the page in view: how far it is scrolled, and its size, in CSS pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Viewport {
+    pub(crate) left: f64,
+    pub(crate) top: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+}
+
 /// What a page command works on: the session's record, its tab and the frame in that tab.
 pub(crate) struct Scope {
     pub(crate) record: Record,
@@ -59,6 +68,11 @@ impl Frame {
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| Failure::new(Code::NoTab, "the frame is no longer on the page"))
+    }
+
+    /// The part of the frame in view, in CSS pixels.
+    pub(crate) fn viewport(&mut self) -> Result<Viewport> {
+        viewport(&self.call("Page.getLayoutMetrics", json!({}))?)
     }
 
     /// The DOM node id of the frame's document, for `DOM.querySelector` and the like.
@@ -143,6 +157,22 @@ impl Frame {
         self.world = Some(world);
         Ok(world)
     }
+}
+
+/// The layout viewport in a `Page.getLayoutMetrics` reply.
+fn viewport(metrics: &Value) -> Result<Viewport> {
+    let size = |name| {
+        metrics
+            .pointer(&format!("/cssLayoutViewport/{name}"))?
+            .as_f64()
+    };
+    let missing = || Failure::new(Code::Protocol, "Page.getLayoutMetrics returned no viewport");
+    Ok(Viewport {
+        left: size("pageX").ok_or_else(missing)?,
+        top: size("pageY").ok_or_else(missing)?,
+        width: size("clientWidth").ok_or_else(missing)?,
+        height: size("clientHeight").ok_or_else(missing)?,
+    })
 }
 
 /// The frame with `id` in a `Page.getFrameTree` node or below it.
