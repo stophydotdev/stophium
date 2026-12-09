@@ -28,6 +28,7 @@ impl Session {
             context: Context {
                 store: Store::at(dir.join("sessions")),
                 session: "test".to_owned(),
+                within: None,
                 tab: None,
                 held: None,
             },

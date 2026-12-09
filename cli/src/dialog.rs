@@ -84,7 +84,7 @@ pub(crate) fn guarded(
     context: &Context,
     command: impl FnOnce() -> Result<Output>,
 ) -> Result<Output> {
-    let before = context.store.load(&context.session).ok().flatten();
+    let before = context.record().ok().flatten();
     let (outcome, answered) = if let Some(held) = &context.held {
         let mut answered = before.map_or_default(|before| held.guard.begin(before));
         let outcome = command();
@@ -99,11 +99,11 @@ pub(crate) fn guarded(
     let used = answered
         .iter()
         .find_map(|dialog| dialog.seen.as_ref()?.planned.as_ref());
-    if let (Some(used), Ok(Some(mut record))) = (used, context.store.load(&context.session))
+    if let (Some(used), Ok(Some(mut record))) = (used, context.record())
         && record.carried.dialog.as_ref() == Some(used)
     {
         record.carried.dialog = None;
-        context.store.save(&context.session, &record)?;
+        context.save(&record)?;
     }
     outcome.map(|output| mention(output, &answered))
 }
@@ -168,6 +168,6 @@ pub(crate) fn plan(context: &Context, answer: Answer) -> Result<Output> {
     };
     let json = json!({"accept": answer.accept, "text": answer.text});
     record.carried.dialog = Some(answer);
-    context.store.save(&context.session, &record)?;
+    context.save(&record)?;
     Ok(Output { text, json })
 }

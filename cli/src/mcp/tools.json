@@ -122,8 +122,21 @@
   },
   {
     "name": "close",
-    "description": "Stop the session's browser, with every tab in it.",
+    "description": "Stop the session's browser, with every tab in it. With `context`, close only that context and its tabs.",
     "inputSchema": { "type": "object", "properties": {}, "required": [] }
+  },
+  {
+    "name": "contexts",
+    "description": "Make, close or list isolated browser contexts in the session's browser, each with its own cookies, storage, cache, permissions and proxy. new opens one blank tab in the context and returns its id; pass the context's name as `context` to the other tools to work in it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["new", "close", "list"] },
+        "name": { "type": "string", "description": "new and close: the context's name." },
+        "proxy": { "type": "string", "description": "new: a proxy server for this context only, such as http://host:port." }
+      },
+      "required": ["action"]
+    }
   },
   {
     "name": "batch",

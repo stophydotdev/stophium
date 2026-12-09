@@ -160,6 +160,7 @@ fn a_held_connection_acts_in_both_iframes_and_reuses_their_worlds() {
     let context = Context {
         store: session.context.store.clone(),
         session: session.context.session.clone(),
+        within: None,
         tab: None,
         held: Some(Rc::new(Held::default())),
     };

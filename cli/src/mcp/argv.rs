@@ -154,6 +154,11 @@ pub(super) fn argv(name: &str, args: &Args<'_>) -> Result<Argv> {
             let action = args.choice("action", &["accept", "dismiss"])?;
             Argv::new(&["dialog", &action]).value(args.text("text")?)
         }
+        "contexts" => {
+            let action = args.choice("action", &["new", "close", "list"])?;
+            let context = Argv::new(&["context", &action]).option("proxy", args.text("proxy")?);
+            context.value(args.text("name")?)
+        }
         "close" => Argv::new(&["close"]),
         _ => return Err(Failure::new(Code::Usage, format!("no tool `{name}`"))),
     })
