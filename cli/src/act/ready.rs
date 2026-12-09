@@ -1,18 +1,18 @@
-//! Waiting until an element can take an action: visible, enabled, holding still, and the first
-//! thing under the pointer where the action lands.
+//! Waiting until an element can take an action: visible, enabled, in view, holding still, and
+//! the first thing under the pointer where the action lands.
 
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::scroll;
+use super::scroll::into_view;
 use crate::element::{self, Rect};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::{Frame, Viewport};
-use crate::input::{Aim, Hand, Point};
+use crate::input::{Hand, Point};
 use crate::poll;
-use crate::target::{Element, lost};
+use crate::target::Element;
 
 /// How long an action waits for its element before it fails with what blocked it. Tests
 /// wait less, as they only check what the failure says.
@@ -20,7 +20,8 @@ const TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 800 } else { 5_0
 const RETRY: Duration = Duration::from_millis(100);
 /// An element holds still when its box is the same this long apart, about three frames.
 const STILL: Duration = Duration::from_millis(50);
-
+/// The aim at an element's middle.
+const MIDDLE: Point = Point { x: 0.0, y: 0.0 };
 /// Whether the element is `inner` or holds it, across shadow roots. A field's own `<label>`
 /// counts too, unless `inner` is a control of its own inside that label.
 const HOLDS: &str = "function (inner) {
@@ -34,7 +35,7 @@ const HOLDS: &str = "function (inner) {
 
 /// How an action uses its element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Use {
+pub(super) enum Use {
     /// The pointer rests on it.
     Hover,
     /// The pointer presses it, so it must be enabled too.
@@ -47,7 +48,7 @@ pub(crate) enum Use {
 
 /// Waits until the element can be used this way. For [`Use::Hover`] and [`Use::Press`], scrolls
 /// it into view with the wheel and returns where the pointer should go.
-pub(crate) fn ready(
+pub(super) fn ready(
     frame: &mut Frame,
     hand: &mut Hand,
     element: &Element,
@@ -60,25 +61,15 @@ pub(crate) fn ready(
                 blocked = Some(why);
                 None
             }
-            Ok(Ok(point)) => Some(Ok(point)),
-            Err(failure) => Some(Err(failure)),
+            outcome => Some(outcome.and_then(|ready| ready)),
         }
     });
     ready.or_else(|| blocked.map(Err)).unwrap_or(Ok(None))
 }
 
-/// Where the pointer can press the element now, without waiting; `None` when something
-/// stops it.
-pub(crate) fn reachable(
-    frame: &mut Frame,
-    hand: &mut Hand,
-    element: &Element,
-) -> Result<Option<Point>> {
-    Ok(attempt(frame, hand, element, Use::Press)?.ok().flatten())
-}
-
-/// One check: the point when the element is ready, else the failure that names what blocks it.
-fn attempt(
+/// One check, without waiting: the point when the element is ready, else the failure that
+/// names what blocks it.
+pub(super) fn attempt(
     frame: &mut Frame,
     hand: &mut Hand,
     element: &Element,
@@ -86,57 +77,33 @@ fn attempt(
 ) -> Result<std::result::Result<Option<Point>, Failure>> {
     let state = element::state(frame, element)?;
     let name = &element.name;
+    let blocked = |code, why: &str| Ok(Err(Failure::new(code, format!("{name} {why}"))));
     if !state.visible() {
-        return Ok(Err(Failure::new(
-            Code::Hidden,
-            format!("{name} is not visible"),
-        )));
+        return blocked(Code::Hidden, "is not visible");
     }
     if purpose != Use::Hover && state.disabled() {
-        return Ok(Err(Failure::new(
-            Code::Disabled,
-            format!("{name} is disabled"),
-        )));
+        return blocked(Code::Disabled, "is disabled");
     }
     if purpose == Use::Type && !state.editable() {
-        return Err(Failure::new(
-            Code::NotEditable,
-            format!("{name} is a {}, not a text field", state.role),
-        ));
+        let message = format!("{name} is a {}, not a text field", state.role);
+        return Err(Failure::new(Code::NotEditable, message));
     }
     if purpose == Use::Type && state.readonly() {
-        return Ok(Err(Failure::new(
-            Code::Disabled,
-            format!("{name} is read-only"),
-        )));
+        return blocked(Code::Disabled, "is read-only");
     }
     if matches!(purpose, Use::Type | Use::Choose) {
         return Ok(Ok(None));
     }
-    scroll::into_view(frame, hand, element)?;
-    frame
-        .call(
-            "DOM.scrollIntoViewIfNeeded",
-            json!({"backendNodeId": element.node}),
-        )
-        .map_err(|failure| lost(element, failure))?;
+    into_view(frame, hand, element)?;
     let before = element::border(frame, element)?;
     thread::sleep(STILL);
     let Some(rect) = element::border(frame, element)?.filter(|rect| Some(*rect) == before) else {
-        return Ok(Err(Failure::new(
-            Code::Timeout,
-            format!("{name} is still moving"),
-        )));
+        return blocked(Code::Timeout, "is still moving");
     };
     let viewport = frame.viewport()?;
-    let (Some(aimed), Some(middle)) = (
-        visible_point(viewport, rect, hand.aim()),
-        visible_point(viewport, rect, Aim::MIDDLE),
-    ) else {
-        return Ok(Err(Failure::new(
-            Code::Hidden,
-            format!("{name} is outside the viewport"),
-        )));
+    let aimed = visible_point(viewport, rect, hand.aim());
+    let (Some(aimed), Some(middle)) = (aimed, visible_point(viewport, rect, MIDDLE)) else {
+        return blocked(Code::Hidden, "is outside the viewport");
     };
     if hit(frame, element, aimed, viewport)?.is_none() {
         return Ok(Ok(Some(aimed)));
@@ -146,15 +113,15 @@ fn attempt(
 
 /// Checks again, just before the press, that a pointer at `point` still reaches the element:
 /// moving the mouse there can open a menu or a tooltip over it.
-pub(crate) fn confirm(frame: &mut Frame, element: &Element, point: Point) -> Result<()> {
+pub(super) fn confirm(frame: &mut Frame, element: &Element, point: Point) -> Result<()> {
     let viewport = frame.viewport()?;
     hit(frame, element, point, viewport)?.map_or(Ok(()), Err)
 }
 
-/// The point `aim` picks in the part of `rect` inside the viewport, or `None` when no part
+/// The point `aim`, from [`Hand::aim`], picks in the part of `rect` inside the viewport, or `None` when no part
 /// is. It stays within the middle 80% of that part and at most 32 pixels from its middle, as
 /// people press near a control's label even on a wide one.
-fn visible_point(viewport: Viewport, rect: Rect, aim: Aim) -> Option<Point> {
+fn visible_point(viewport: Viewport, rect: Rect, aim: Point) -> Option<Point> {
     let (left, right) = (rect.x.max(0.0), (rect.x + rect.width).min(viewport.width));
     let (top, bottom) = (rect.y.max(0.0), (rect.y + rect.height).min(viewport.height));
     let reach = |low: f64, high: f64| ((high - low) * 0.4).min(32.0);
@@ -209,38 +176,44 @@ fn node_at(frame: &mut Frame, session: &str, point: Point, viewport: Viewport) -
     let found = frame
         .connection
         .call("DOM.getNodeForLocation", params, Some(session));
-    found
-        .ok()
-        .and_then(|found| found.get("backendNodeId").and_then(Value::as_u64))
+    found.ok()?.get("backendNodeId")?.as_u64()
 }
 
 fn holds(frame: &mut Frame, element: &Element, hit: u64) -> Result<bool> {
-    let inner = frame.object(hit)?;
-    let holds = frame.call_on(element.node, HOLDS, &[json!({"objectId": inner})])?;
-    Ok(holds == Value::Bool(true))
+    let inner = json!({"objectId": frame.object(hit)?});
+    Ok(frame.call_on(element.node, HOLDS, &[inner])? == Value::Bool(true))
 }
 
 fn nothing(point: Point) -> Failure {
+    let (x, y) = (pixel(point.x), pixel(point.y));
     Failure::new(
         Code::Covered,
-        format!(
-            "nothing takes pointer events at {},{}",
-            pixel(point.x),
-            pixel(point.y)
-        ),
+        format!("nothing takes pointer events at {x},{y}"),
     )
 }
 
+/// Names what covers the element by its start tag with its id and class, such as
+/// `<div id="cover" class="modal">`.
 fn covered(frame: &mut Frame, session: &str, element: &Element, hit: u64) -> Result<Failure> {
-    let described = frame.connection.call(
-        "DOM.describeNode",
-        json!({"backendNodeId": hit}),
-        Some(session),
-    )?;
-    Ok(Failure::new(
-        Code::Covered,
-        format!("{} is covered by {}", element.name, start_tag(&described)),
-    ))
+    let params = json!({"backendNodeId": hit});
+    let described = frame
+        .connection
+        .call("DOM.describeNode", params, Some(session))?;
+    let tag = described.pointer("/node/localName").and_then(Value::as_str);
+    let attributes: Vec<&str> = described
+        .pointer("/node/attributes")
+        .and_then(Value::as_array)
+        .map_or_default(|attributes| attributes.iter().filter_map(Value::as_str).collect());
+    let shown: String = attributes
+        .chunks(2)
+        .filter_map(|pair| match pair {
+            [name @ ("id" | "class"), value] => Some(format!(" {name}={value:?}")),
+            _ => None,
+        })
+        .collect();
+    let tag = tag.unwrap_or("node");
+    let message = format!("{} is covered by <{tag}{shown}>", element.name);
+    Ok(Failure::new(Code::Covered, message))
 }
 
 /// `DOM.getNodeForLocation` takes whole pixels.
@@ -251,25 +224,4 @@ fn covered(frame: &mut Frame, session: &str, element: &Element, hit: u64) -> Res
 )]
 fn pixel(value: f64) -> i64 {
     value.round() as i64
-}
-
-/// A `DOM.describeNode` reply as a start tag with its id and class, such as
-/// `<div id="cover" class="modal">`.
-fn start_tag(described: &Value) -> String {
-    let tag = described
-        .pointer("/node/localName")
-        .and_then(Value::as_str)
-        .unwrap_or("node");
-    let pairs: Vec<&str> = described
-        .pointer("/node/attributes")
-        .and_then(Value::as_array)
-        .map_or_default(|attributes| attributes.iter().filter_map(Value::as_str).collect());
-    let shown: String = pairs
-        .chunks(2)
-        .filter_map(|pair| match pair {
-            [name @ ("id" | "class"), value] => Some(format!(" {name}={value:?}")),
-            _ => None,
-        })
-        .collect();
-    format!("<{tag}{shown}>")
 }

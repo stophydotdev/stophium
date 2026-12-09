@@ -1,23 +1,29 @@
-//! What each action does to its element, once the element is ready for it.
+//! What each action does to its element, once the element is ready for it, and what the mouse
+//! does on its own: dragging, and moving, pressing and turning the wheel by hand.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use std::time::Duration;
-
-use super::ready::{Use, confirm, reachable, ready};
-use super::{fields, scroll};
+use super::MouseAction;
+use super::fields::{select, upload};
+use super::ready::{Use, attempt, confirm, ready};
+use super::scroll::into_view;
 use crate::cdp::Event;
+use crate::commands::Output;
 use crate::element;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
-use crate::input::Hand;
-use crate::target::{Element, lost};
+use crate::input::{Button, Hand, Point};
+use crate::target::{self, Element, Target, lost};
 
 /// What a click that asked for a file picker prints.
-pub(crate) const CHOOSER_KEPT_CLOSED: &str =
+pub(super) const CHOOSER_KEPT_CLOSED: &str =
     "the page asked for a file picker, which stays closed: use `stophium upload <ref> <paths>`";
+
+/// How long after a click a file picker request can still arrive.
+const CHOOSER_WAIT: Duration = Duration::from_millis(50);
 
 /// Whether the element has the focus, looking through shadow roots; for an editable region,
 /// whether the focus is inside it.
@@ -32,7 +38,7 @@ const ON_MAC: &str = "function () { return navigator.platform.startsWith('Mac');
 
 /// Something to do to one element.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Action {
+pub(super) enum Action {
     Click,
     Dblclick,
     Hover,
@@ -48,7 +54,7 @@ pub(crate) enum Action {
 
 impl Action {
     /// What the command prints it did, such as `clicked`.
-    pub(crate) fn done(&self) -> &'static str {
+    pub(super) fn done(&self) -> &'static str {
         match self {
             Self::Click => "clicked",
             Self::Dblclick => "double-clicked",
@@ -65,14 +71,17 @@ impl Action {
     }
 }
 
+/// A fact worth printing about what an action did, such as `changed`, as its JSON field.
+pub(super) type Detail = (&'static str, Value);
+
 /// Does `action` to `element` with real input where a person would use the mouse or
-/// keyboard. Returns details worth printing, or null.
-pub(crate) fn perform(
+/// keyboard.
+pub(super) fn perform(
     frame: &mut Frame,
     hand: &mut Hand,
     element: &Element,
     action: &Action,
-) -> Result<Value> {
+) -> Result<Option<Detail>> {
     match action {
         Action::Click | Action::Dblclick => {
             press(
@@ -81,9 +90,11 @@ pub(crate) fn perform(
                 element,
                 if *action == Action::Click { 1 } else { 2 },
             )?;
-            if chooser_opened(frame) {
-                return Ok(json!({"file_chooser": CHOOSER_KEPT_CLOSED}));
-            }
+            let chooser = |event: &Event| event.method == "Page.fileChooserOpened";
+            let opened = frame.connection.wait_for(chooser, CHOOSER_WAIT, "");
+            return Ok(opened
+                .is_ok()
+                .then(|| ("file_chooser", CHOOSER_KEPT_CLOSED.into())));
         }
         Action::Hover => {
             let at = point(frame, hand, element, Use::Hover)?;
@@ -94,64 +105,35 @@ pub(crate) fn perform(
         Action::Check | Action::Uncheck => {
             return check(frame, hand, element, *action == Action::Check);
         }
-        Action::Fill(text) => {
+        Action::Fill(text) | Action::Type(text) => {
             ready(frame, hand, element, Use::Type)?;
             click_into(frame, hand, element)?;
-            let mac = frame.call_on(element.node, ON_MAC, &[])? == Value::Bool(true);
-            hand.select_all(frame, mac)?;
-            if text.is_empty() {
-                hand.press(frame, "Delete")?;
-            } else {
-                hand.type_text(frame, text)?;
+            let fill = matches!(action, Action::Fill(_));
+            if fill {
+                let mac = frame.call_on(element.node, ON_MAC, &[])? == Value::Bool(true);
+                hand.select_all(frame, mac)?;
             }
-        }
-        Action::Type(text) => {
-            ready(frame, hand, element, Use::Type)?;
-            click_into(frame, hand, element)?;
+            if fill && text.is_empty() {
+                hand.press(frame, "Delete")?;
+            }
             hand.type_text(frame, text)?;
         }
-        Action::Select(values) => return fields::select(frame, hand, element, values),
-        Action::Upload(paths) => return fields::upload(frame, element, paths),
-        Action::ScrollIntoView => {
-            scroll::into_view(frame, hand, element)?;
-            frame
-                .call(
-                    "DOM.scrollIntoViewIfNeeded",
-                    json!({"backendNodeId": element.node}),
-                )
-                .map_err(|failure| lost(element, failure))?;
-        }
+        Action::Select(values) => return select(frame, hand, element, values),
+        Action::Upload(paths) => return upload(frame, element, paths),
+        Action::ScrollIntoView => into_view(frame, hand, element)?,
     }
-    Ok(Value::Null)
+    Ok(None)
 }
 
 /// Where the pointer goes to use the element, once it is ready.
-pub(crate) fn point(
+pub(super) fn point(
     frame: &mut Frame,
     hand: &mut Hand,
     element: &Element,
     purpose: Use,
-) -> Result<crate::input::Point> {
+) -> Result<Point> {
     ready(frame, hand, element, purpose)?
         .ok_or_else(|| Failure::new(Code::Protocol, "no point to act at"))
-}
-
-/// Puts the text cursor in the element as a person does, with a click, unless it has the
-/// focus already. An element no pointer reaches right now, such as a field drawn off screen
-/// under a custom control, is focused directly instead. Fails when the page moves the focus
-/// elsewhere as the element takes it.
-fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<()> {
-    if !focused(frame, element)? {
-        if let Some(at) = reachable(frame, hand, element)? {
-            let to = frame.in_tab(at)?;
-            hand.move_to(frame, to)?;
-            hand.clicks(frame, 1)?;
-            hand.reach_for_keyboard();
-        } else {
-            focus(frame, element)?;
-        }
-    }
-    keeps_focus(frame, element)
 }
 
 /// Moves the mouse onto the element, checks nothing came over it on the way, and clicks
@@ -164,35 +146,38 @@ fn press(frame: &mut Frame, hand: &mut Hand, element: &Element, count: u8) -> Re
     hand.clicks(frame, count)
 }
 
-/// How long after a click a file picker request can still arrive.
-const CHOOSER_WAIT: Duration = Duration::from_millis(50);
-
-/// Whether the click asked for a file picker, which the session keeps closed.
-fn chooser_opened(frame: &mut Frame) -> bool {
-    let opened = |event: &Event| event.method == "Page.fileChooserOpened";
-    frame.connection.wait_for(opened, CHOOSER_WAIT, "").is_ok()
+/// Puts the text cursor in the element as a person does, with a click, unless it has the
+/// focus already. An element no pointer reaches right now, such as a field drawn off screen
+/// under a custom control, is focused directly instead. Fails when the page moves the focus
+/// elsewhere as the element takes it, so text never goes into another field.
+fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<()> {
+    if !focused(frame, element)? {
+        if let Some(at) = attempt(frame, hand, element, Use::Press)?.ok().flatten() {
+            let to = frame.in_tab(at)?;
+            hand.move_to(frame, to)?;
+            hand.clicks(frame, 1)?;
+            hand.reach_for_keyboard();
+        } else {
+            focus(frame, element)?;
+        }
+    }
+    keeps_focus(frame, element)
 }
 
-/// Fails when the page moved the focus elsewhere as the element took it, so text never goes
-/// into another field.
 pub(super) fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<()> {
     if focused(frame, element)? {
         return Ok(());
     }
-    Err(Failure::new(
-        Code::Covered,
-        format!(
-            "{} lost the focus to another element as it took it",
-            element.name
-        ),
-    ))
+    let message = format!(
+        "{} lost the focus to another element as it took it",
+        element.name
+    );
+    Err(Failure::new(Code::Covered, message))
 }
 
 fn focused(frame: &mut Frame, element: &Element) -> Result<bool> {
-    let focused = frame
-        .call_on(element.node, FOCUSED, &[])
-        .map_err(|failure| lost(element, failure))?;
-    Ok(focused == Value::Bool(true))
+    let focused = frame.call_on(element.node, FOCUSED, &[]);
+    Ok(focused.map_err(|failure| lost(element, failure))? == Value::Bool(true))
 }
 
 pub(super) fn focus(frame: &mut Frame, element: &Element) -> Result<()> {
@@ -203,35 +188,93 @@ pub(super) fn focus(frame: &mut Frame, element: &Element) -> Result<()> {
 }
 
 /// Clicks a checkbox, radio or switch when it is not already as wanted, then checks it took.
-fn check(frame: &mut Frame, hand: &mut Hand, element: &Element, wanted: bool) -> Result<Value> {
+fn check(
+    frame: &mut Frame,
+    hand: &mut Hand,
+    element: &Element,
+    wanted: bool,
+) -> Result<Option<Detail>> {
     let wanted = if wanted { "true" } else { "false" };
     let Some(before) = ticked(frame, element)? else {
-        return Err(Failure::new(
-            Code::NotEditable,
-            format!("{} is not a checkbox, radio or switch", element.name),
-        ));
+        let message = format!("{} is not a checkbox, radio or switch", element.name);
+        return Err(Failure::new(Code::NotEditable, message));
     };
-    if before == wanted {
-        return Ok(json!({"changed": false}));
+    if before != wanted {
+        press(frame, hand, element, 1)?;
+        let after = ticked(frame, element)?;
+        if after.as_deref() != Some(wanted) {
+            let now = after.as_deref().unwrap_or("not checkable");
+            let message = format!("{} is {now} after the click", element.name);
+            return Err(Failure::maybe_ran(Code::NotEditable, message));
+        }
     }
-    press(frame, hand, element, 1)?;
-    let after = ticked(frame, element)?;
-    if after.as_deref() == Some(wanted) {
-        return Ok(json!({"changed": true}));
-    }
-    Err(Failure::maybe_ran(
-        Code::NotEditable,
-        format!(
-            "{} is {} after the click",
-            element.name,
-            after.as_deref().unwrap_or("not checkable")
-        ),
-    ))
+    Ok(Some(("changed", (before != wanted).into())))
 }
 
 /// `true`, `false` or `mixed` for a checkbox, radio or switch; `None` for other elements.
 fn ticked(frame: &mut Frame, element: &Element) -> Result<Option<String>> {
-    Ok(element::state(frame, element)?
-        .checkable()
-        .map(str::to_owned))
+    let state = element::state(frame, element)?;
+    Ok(state.checkable().map(str::to_owned))
+}
+
+/// Presses the mouse on `source`, carries it to `target` and lets go there. Both have to be
+/// in view, and may be in different frames; the button is released even when the move fails.
+pub(super) fn drag(
+    frame: &mut Frame,
+    hand: &mut Hand,
+    source: &Target,
+    target: &Target,
+) -> Result<Output> {
+    let from = target::find(frame, source)?;
+    let start = point(frame, hand, &from, Use::Press)?;
+    let start = frame.in_tab(start)?;
+    let onto = target::find(frame, target)?;
+    let viewport = frame.viewport()?;
+    let middle = element::border(frame, &onto)?
+        .filter(|rect| !rect.is_empty())
+        .map(element::Rect::center)
+        .filter(|(x, y)| (0.0..viewport.width).contains(x) && (0.0..viewport.height).contains(y));
+    let Some((x, y)) = middle else {
+        let message = format!("{} is not in view: scroll so both ends show", onto.name);
+        return Err(Failure::new(Code::Hidden, message));
+    };
+    let end = frame.in_tab(Point { x, y })?;
+    hand.move_to(frame, start)?;
+    hand.down(frame, Button::Left, 1)?;
+    let nudge = Point {
+        x: start.x + 8.0,
+        y: start.y + 6.0,
+    };
+    let carried = hand
+        .move_to(frame, nudge)
+        .and_then(|()| hand.move_to(frame, end));
+    hand.up(frame, Button::Left, 1)?;
+    carried?;
+    Ok(Output {
+        text: format!("dragged {} onto {}", from.name, onto.name),
+        json: json!({"action": "dragged", "source": from.name, "target": onto.name}),
+    })
+}
+
+/// Moves, presses, releases or turns the mouse with no element involved. A button pressed
+/// here stays held for the next command until `mouse up`.
+pub(super) fn mouse(frame: &mut Frame, hand: &mut Hand, action: MouseAction) -> Result<String> {
+    Ok(match action {
+        MouseAction::Move { x, y } => {
+            hand.move_to(frame, Point { x, y })?;
+            format!("moved the mouse to {x},{y}")
+        }
+        MouseAction::Down { button } => {
+            hand.down(frame, button, 1)?;
+            format!("pressed the {button:?} button").to_lowercase()
+        }
+        MouseAction::Up { button } => {
+            hand.up(frame, button, 1)?;
+            format!("released the {button:?} button").to_lowercase()
+        }
+        MouseAction::Wheel { dy, dx } => {
+            hand.wheel(frame, dx, dy)?;
+            format!("turned the wheel {dx},{dy}")
+        }
+    })
 }

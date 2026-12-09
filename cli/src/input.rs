@@ -1,7 +1,6 @@
 //! Real input: trusted mouse and keyboard events, paced like a person's. [`pace`] holds the
-//! numbers to tune; [`keyboard`] holds the keyboard's half of the hand.
+//! numbers to tune; [`keys`] holds the keyboard's half of the hand.
 
-mod keyboard;
 mod keys;
 mod pace;
 
@@ -25,18 +24,6 @@ pub(crate) struct Point {
     pub(crate) y: f64,
 }
 
-/// Where a pointer lands in an element, as a share of the way from its middle to each edge,
-/// from -1 to 1. People aim for the middle and land around it, never twice on the same pixel.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Aim {
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-}
-
-impl Aim {
-    pub(crate) const MIDDLE: Self = Self { x: 0.0, y: 0.0 };
-}
-
 /// How fast a session's hand moves. Either way every event is trusted and comes in a
 /// person's order: a move before each press, one key event per character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum, Serialize, Deserialize)]
@@ -49,7 +36,7 @@ pub(crate) enum Pace {
     Fast,
 }
 
-/// A mouse button.
+/// A mouse button, named in events as it is on the command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Button {
@@ -60,14 +47,6 @@ pub(crate) enum Button {
 }
 
 impl Button {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Left => "left",
-            Self::Right => "right",
-            Self::Middle => "middle",
-        }
-    }
-
     fn bit(self) -> u8 {
         match self {
             Self::Left => 1,
@@ -110,8 +89,9 @@ impl Hand {
             };
             (frame.in_tab(start)?, None)
         };
+        let mouse = on_pixel(mouse, scale);
         Ok(Self {
-            mouse: on_pixel(mouse, scale),
+            mouse,
             held,
             scale,
             rng,
@@ -123,22 +103,20 @@ impl Hand {
         for (point, pause) in pace::path(self.mouse, to, &mut self.rng) {
             let point = on_pixel(point, self.scale);
             thread::sleep(pause);
-            let event = json!({
-                "type": "mouseMoved",
-                "x": point.x,
-                "y": point.y,
-                "button": self.held.map_or("none", Button::name),
-                "buttons": self.held.map_or(0, Button::bit),
-            });
-            mouse_event(frame, pressing(event, self.held))?;
+            let button = self.held.map_or(json!("none"), |held| json!(held));
+            let buttons = self.held.map_or(0, Button::bit);
+            let moved = json!({"type": "mouseMoved", "x": point.x, "y": point.y, "button": button});
+            self.send(frame, moved, buttons)?;
             self.mouse = point;
         }
         Ok(())
     }
 
-    /// Where in an element the next press lands.
-    pub(crate) fn aim(&mut self) -> Aim {
-        Aim {
+    /// Where in an element the next press lands, as a share of the way from its middle to
+    /// each edge, from -1 to 1. People aim for the middle and land around it, never twice on
+    /// the same pixel.
+    pub(crate) fn aim(&mut self) -> Point {
+        Point {
             x: self.rng.scatter(),
             y: self.rng.scatter(),
         }
@@ -147,14 +125,11 @@ impl Hand {
     /// Rests a moment, then clicks where the mouse is `count` times: twice is a double click.
     pub(crate) fn clicks(&mut self, frame: &mut Frame, count: u8) -> Result<()> {
         thread::sleep(self.rng.pause(40.0, 110.0));
-        for click in 1..=count {
-            self.press_and_release(frame, click)?;
-        }
-        Ok(())
+        (1..=count).try_for_each(|click| self.click(frame, click))
     }
 
     /// One press and release of the left button; the `count`th in a row pauses first.
-    fn press_and_release(&mut self, frame: &mut Frame, count: u8) -> Result<()> {
+    fn click(&mut self, frame: &mut Frame, count: u8) -> Result<()> {
         if count > 1 {
             thread::sleep(self.rng.pause(70.0, 130.0));
         }
@@ -163,26 +138,36 @@ impl Hand {
         self.up(frame, Button::Left, count)
     }
 
+    /// Presses `button` where the mouse is, the `count`th time in a row.
     pub(crate) fn down(&mut self, frame: &mut Frame, button: Button, count: u8) -> Result<()> {
         self.held = Some(button);
-        mouse_event(frame, self.button_event("mousePressed", button, count))
+        let pressed = self.button_event("mousePressed", button, count);
+        self.send(frame, pressed, button.bit())
     }
 
+    /// Releases `button` where the mouse is, the `count`th time in a row.
     pub(crate) fn up(&mut self, frame: &mut Frame, button: Button, count: u8) -> Result<()> {
         self.held = None;
-        mouse_event(frame, self.button_event("mouseReleased", button, count))
+        let released = self.button_event("mouseReleased", button, count);
+        self.send(frame, released, 0)
     }
 
     fn button_event(&self, kind: &str, button: Button, count: u8) -> Value {
-        let event = json!({
-            "type": kind,
-            "x": self.mouse.x,
-            "y": self.mouse.y,
-            "button": button.name(),
-            "buttons": self.held.map_or(0, Button::bit),
-            "clickCount": count,
-        });
-        pressing(event, self.held)
+        let (x, y) = (self.mouse.x, self.mouse.y);
+        json!({"type": kind, "x": x, "y": y, "button": button, "clickCount": count})
+    }
+
+    /// Sends a mouse event with the `buttons` held, and the force of a held button when one is.
+    fn send(&self, frame: &mut Frame, mut event: Value, buttons: u8) -> Result<()> {
+        if let Some(fields) = event.as_object_mut() {
+            fields.insert("buttons".to_owned(), buttons.into());
+            let force = self
+                .held
+                .map(|_| ("force".to_owned(), PRESSED_FORCE.into()));
+            fields.extend(force);
+        }
+        frame.top_call("Input.dispatchMouseEvent", event)?;
+        Ok(())
     }
 
     /// Turns the wheel where the mouse is by the whole number of notches nearest each delta:
@@ -193,23 +178,14 @@ impl Hand {
         while turned < across.abs().max(down.abs()) {
             let (x, y) = (self.mouse.x, self.mouse.y);
             let (step_x, step_y) = (notch(across, turned), notch(down, turned));
-            mouse_event(
-                frame,
-                json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": step_x, "deltaY": step_y}),
-            )?;
+            let wheel =
+                json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": step_x, "deltaY": step_y});
+            frame.top_call("Input.dispatchMouseEvent", wheel)?;
             turned += 1.0;
             thread::sleep(self.rng.pause(30.0, 90.0));
         }
         Ok(())
     }
-}
-
-/// `event` with the force of a button held down, when one is.
-fn pressing(mut event: Value, held: Option<Button>) -> Value {
-    if let (Some(_), Some(fields)) = (held, event.as_object_mut()) {
-        fields.insert("force".to_owned(), PRESSED_FORCE.into());
-    }
-    event
 }
 
 /// How many notches of the wheel come closest to `delta` pixels, signed.
@@ -245,19 +221,12 @@ fn on_pixel(point: Point, scale: f64) -> Point {
 fn pixel_ratio(frame: &mut Frame) -> Result<f64> {
     let metrics = frame.top_call("Page.getLayoutMetrics", json!({}))?;
     let width = |name: &str| {
-        metrics
-            .pointer(&format!("/{name}/clientWidth"))
-            .and_then(Value::as_f64)
-            .filter(|width| *width > 0.0)
+        let width = metrics.pointer(&format!("/{name}/clientWidth"));
+        width.and_then(Value::as_f64).filter(|width| *width > 0.0)
     };
     Ok(width("visualViewport")
         .zip(width("cssVisualViewport"))
         .map_or(1.0, |(device, css)| (device / css * 100.0).round() / 100.0))
-}
-
-fn mouse_event(frame: &mut Frame, event: Value) -> Result<()> {
-    frame.top_call("Input.dispatchMouseEvent", event)?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -266,10 +235,8 @@ mod tests {
 
     #[test]
     fn the_wheel_turns_whole_notches_and_the_pointer_lands_on_pixels() {
-        assert_eq!(
-            [0.0, 30.0, 250.0, -300.0, 99_999.0].map(notches),
-            [0.0, 1.0, 3.0, -3.0, 50.0]
-        );
+        let turns = [0.0, 30.0, 250.0, -300.0, 99_999.0].map(notches);
+        assert_eq!(turns, [0.0, 1.0, 3.0, -3.0, 50.0]);
         let point = Point { x: 100.3, y: 50.55 };
         assert_eq!(on_pixel(point, 1.0), Point { x: 100.0, y: 51.0 });
         assert_eq!(on_pixel(point, 1.25), Point { x: 100.0, y: 50.4 });

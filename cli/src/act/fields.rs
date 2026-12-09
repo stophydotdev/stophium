@@ -6,12 +6,15 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::perform::{focus, keeps_focus};
+use super::perform::{Detail, focus, keeps_focus};
 use super::ready::{Use, ready};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::input::Hand;
 use crate::target::{Element, lost};
+
+const FILE_INPUT: &str =
+    "function () { return this.localName === 'input' && this.type === 'file'; }";
 
 /// A `<select>`'s options, the chosen one and whether it takes several; null for another
 /// element.
@@ -51,7 +54,7 @@ pub(super) fn select(
     hand: &mut Hand,
     element: &Element,
     values: &[String],
-) -> Result<Value> {
+) -> Result<Option<Detail>> {
     ready(frame, hand, element, Use::Choose)?;
     let choices = options(frame, element)?;
     let wanted = values
@@ -65,30 +68,24 @@ pub(super) fn select(
         .collect();
     match (choices.multiple, wanted.as_slice()) {
         (true, _) => {
-            frame
-                .call_on(element.node, CHOOSE, &[json!({"value": wanted})])
-                .map_err(|failure| lost(element, failure))?;
+            let chosen = frame.call_on(element.node, CHOOSE, &[json!({"value": wanted})]);
+            chosen.map_err(|failure| lost(element, failure))?;
         }
         (false, [index]) => arrow_to(frame, hand, element, *index)?,
         (false, _) => {
-            return Err(Failure::new(
-                Code::NotEditable,
-                format!("{} takes one option", element.name),
-            ));
+            let message = format!("{} takes one option", element.name);
+            return Err(Failure::new(Code::NotEditable, message));
         }
     }
-    Ok(json!({"chosen": labels}))
+    Ok(Some(("chosen", json!(labels))))
 }
 
 fn options(frame: &mut Frame, element: &Element) -> Result<Choices> {
-    let options = frame
-        .call_on(element.node, OPTIONS, &[])
-        .map_err(|failure| lost(element, failure))?;
+    let options = frame.call_on(element.node, OPTIONS, &[]);
+    let options = options.map_err(|failure| lost(element, failure))?;
     if options.is_null() {
-        return Err(Failure::new(
-            Code::NotEditable,
-            format!("{} is not a <select>", element.name),
-        ));
+        let message = format!("{} is not a <select>", element.name);
+        return Err(Failure::new(Code::NotEditable, message));
     }
     serde_json::from_value(options)
         .map_err(|error| Failure::new(Code::Protocol, format!("select options: {error}")))
@@ -97,27 +94,24 @@ fn options(frame: &mut Frame, element: &Element) -> Result<Choices> {
 /// The option whose value, or else label, is `value`; one a person could choose.
 fn index_of(choices: &Choices, value: &str, element: &Element) -> Result<usize> {
     let options = &choices.options;
-    let index = options
-        .iter()
-        .position(|choice| choice.value == value)
-        .or_else(|| {
-            options
-                .iter()
-                .position(|choice| choice.label == value.trim())
-        })
-        .ok_or_else(|| {
-            Failure::new(
-                Code::NotFound,
-                format!("{} has no option {value:?}", element.name),
-            )
-        })?;
-    if options.get(index).is_some_and(|choice| choice.disabled) {
-        return Err(Failure::new(
-            Code::NotEditable,
-            format!("{}'s option {value:?} is disabled", element.name),
-        ));
+    let by_value = options.iter().position(|choice| choice.value == value);
+    let found = by_value.or_else(|| {
+        options
+            .iter()
+            .position(|choice| choice.label == value.trim())
+    });
+    let name = &element.name;
+    match found {
+        None => Err(Failure::new(
+            Code::NotFound,
+            format!("{name} has no option {value:?}"),
+        )),
+        Some(index) if options.get(index).is_some_and(|choice| choice.disabled) => {
+            let message = format!("{name}'s option {value:?} is disabled");
+            Err(Failure::new(Code::NotEditable, message))
+        }
+        Some(index) => Ok(index),
     }
-    Ok(index)
 }
 
 /// Focuses the `<select>` and presses the arrow keys until the option at `index` is chosen.
@@ -135,32 +129,23 @@ fn arrow_to(frame: &mut Frame, hand: &mut Hand, element: &Element, index: usize)
         };
         hand.press(frame, key)?;
     }
-    Err(Failure::maybe_ran(
-        Code::NotEditable,
-        format!(
-            "the arrow keys did not reach the option in {}",
-            element.name
-        ),
-    ))
+    let message = format!(
+        "the arrow keys did not reach the option in {}",
+        element.name
+    );
+    Err(Failure::maybe_ran(Code::NotEditable, message))
 }
 
 /// Gives a file input its files without opening a file picker.
-pub(super) fn upload(frame: &mut Frame, element: &Element, paths: &[PathBuf]) -> Result<Value> {
-    let described = frame.call("DOM.describeNode", json!({"backendNodeId": element.node}))?;
-    let tag = described.pointer("/node/localName").and_then(Value::as_str);
-    let attributes: Vec<&str> = described
-        .pointer("/node/attributes")
-        .and_then(Value::as_array)
-        .map_or_default(|attributes| attributes.iter().filter_map(Value::as_str).collect());
-    let file_input = tag == Some("input")
-        && attributes
-            .chunks(2)
-            .any(|pair| matches!(pair, ["type", kind] if kind.eq_ignore_ascii_case("file")));
-    if !file_input {
-        return Err(Failure::new(
-            Code::NotEditable,
-            format!("{} is not an <input type=file>", element.name),
-        ));
+pub(super) fn upload(
+    frame: &mut Frame,
+    element: &Element,
+    paths: &[PathBuf],
+) -> Result<Option<Detail>> {
+    let file_input = frame.call_on(element.node, FILE_INPUT, &[]);
+    if file_input.map_err(|failure| lost(element, failure))? != Value::Bool(true) {
+        let message = format!("{} is not an <input type=file>", element.name);
+        return Err(Failure::new(Code::NotEditable, message));
     }
     let files = paths
         .iter()
@@ -169,11 +154,9 @@ pub(super) fn upload(frame: &mut Frame, element: &Element, paths: &[PathBuf]) ->
                 .map_err(|error| Failure::io(path, error))
         })
         .collect::<Result<Vec<_>>>()?;
+    let given = json!({"files": files, "backendNodeId": element.node});
     frame
-        .call(
-            "DOM.setFileInputFiles",
-            json!({"files": files, "backendNodeId": element.node}),
-        )
+        .call("DOM.setFileInputFiles", given)
         .map_err(|failure| lost(element, failure))?;
-    Ok(json!({"files": files}))
+    Ok(Some(("files", json!(files))))
 }

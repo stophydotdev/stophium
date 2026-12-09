@@ -1,33 +1,28 @@
 //! Commands that act on the page with real mouse and keyboard input. Elements are named by a
 //! ref from `stophium snapshot`, or by a CSS selector.
 
-mod feed;
 mod fields;
 mod find;
 mod next;
 mod perform;
-mod pointer;
 mod ready;
 mod scroll;
 #[cfg(test)]
-mod signals;
-#[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::carried::Pointer;
 use crate::commands::{Context, Output};
 use crate::failure::{Code, Failure, Ran, Result};
 use crate::frame::{Frame, Scope};
 use crate::input::{Button, Hand};
-use crate::reference::Ref;
 use crate::target::{self, Target};
 use find::{By, Wanted};
-use perform::{Action, perform};
+use perform::{Action, Detail, perform};
 
 /// Commands that act on the page.
 #[derive(Subcommand)]
@@ -67,7 +62,7 @@ pub(crate) enum ActCommand {
         #[arg(long, conflicts_with_all = ["direction", "pixels"])]
         until_end: bool,
         #[command(flatten)]
-        rounds: feed::Rounds,
+        rounds: scroll::Rounds,
     },
     /// Click the page's next control, a `rel=next` link or a link or button such as Next ›
     /// or Load more, and wait for the page to settle.
@@ -154,23 +149,23 @@ pub(crate) enum FindAction {
 }
 
 pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
-    let (target, action) = match command {
-        ActCommand::Click { target } => (target, Action::Click),
-        ActCommand::Dblclick { target } => (target, Action::Dblclick),
-        ActCommand::Fill { target, text } => (target, Action::Fill(text)),
-        ActCommand::Type { target, text } => (target, Action::Type(text)),
-        ActCommand::Hover { target } => (target, Action::Hover),
-        ActCommand::Focus { target } => (target, Action::Focus),
-        ActCommand::Select { target, values } => (target, Action::Select(values)),
-        ActCommand::Check { target } => (target, Action::Check),
-        ActCommand::Uncheck { target } => (target, Action::Uncheck),
-        ActCommand::Scrollintoview { target } => (target, Action::ScrollIntoView),
-        ActCommand::Upload { target, paths } => (target, Action::Upload(paths)),
+    match command {
+        ActCommand::Click { target } => on(context, &target, &Action::Click),
+        ActCommand::Dblclick { target } => on(context, &target, &Action::Dblclick),
+        ActCommand::Fill { target, text } => on(context, &target, &Action::Fill(text)),
+        ActCommand::Type { target, text } => on(context, &target, &Action::Type(text)),
+        ActCommand::Hover { target } => on(context, &target, &Action::Hover),
+        ActCommand::Focus { target } => on(context, &target, &Action::Focus),
+        ActCommand::Select { target, values } => on(context, &target, &Action::Select(values)),
+        ActCommand::Check { target } => on(context, &target, &Action::Check),
+        ActCommand::Uncheck { target } => on(context, &target, &Action::Uncheck),
+        ActCommand::Scrollintoview { target } => on(context, &target, &Action::ScrollIntoView),
+        ActCommand::Upload { target, paths } => on(context, &target, &Action::Upload(paths)),
         ActCommand::Drag { source, target } => {
             let (source, target) = (Target::parse(&source)?, Target::parse(&target)?);
-            return with_hand(context, |frame, hand| {
-                pointer::drag(frame, hand, &source, &target)
-            });
+            with_hand(context, |frame, hand| {
+                perform::drag(frame, hand, &source, &target)
+            })
         }
         ActCommand::Find {
             by,
@@ -179,19 +174,31 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
             text,
             name,
         } => {
+            let action = chosen(action, text)?;
             let wanted = Wanted {
                 by,
                 value: &value,
                 name: name.as_deref(),
             };
-            return found(context, &wanted, &chosen(action, text)?);
+            with_hand(context, |frame, hand| found(frame, hand, &wanted, &action))
         }
-        ActCommand::Press { key } => {
-            return freehand(context, Free::Keys(KeyboardAction::Press { key }));
+        ActCommand::Press { key }
+        | ActCommand::Keyboard {
+            action: KeyboardAction::Press { key },
+        } => freehand(context, |frame, hand| {
+            hand.press(frame, &key)?;
+            Ok(format!("pressed {key}"))
+        }),
+        ActCommand::Keyboard {
+            action: KeyboardAction::Type { text },
+        } => freehand(context, |frame, hand| {
+            hand.type_text(frame, &text)?;
+            Ok(format!("typed {} characters", text.chars().count()))
+        }),
+        ActCommand::Mouse { action } => {
+            freehand(context, |frame, hand| perform::mouse(frame, hand, action))
         }
-        ActCommand::Keyboard { action } => return freehand(context, Free::Keys(action)),
-        ActCommand::Mouse { action } => return freehand(context, Free::Mouse(action)),
-        ActCommand::NextPage => return with_hand(context, next::next_page),
+        ActCommand::NextPage => with_hand(context, next::next_page),
         ActCommand::Scroll {
             direction: Some(direction),
             pixels,
@@ -204,18 +211,13 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
                 Direction::Left => (-pixels, 0.0),
                 Direction::Right => (pixels, 0.0),
             };
-            return freehand(context, Free::Mouse(MouseAction::Wheel { dy, dx }));
+            let wheel = MouseAction::Wheel { dy, dx };
+            freehand(context, |frame, hand| perform::mouse(frame, hand, wheel))
         }
-        ActCommand::Scroll { rounds, .. } => {
-            return with_hand(context, |frame, hand| feed::until_end(frame, hand, &rounds));
-        }
-    };
-    let target = Target::parse(&target)?;
-    with_hand(context, |frame, hand| {
-        let element = target::find(frame, &target)?;
-        let details = perform(frame, hand, &element, &action)?;
-        Ok(done(&action, &element.name, details))
-    })
+        ActCommand::Scroll { rounds, .. } => with_hand(context, |frame, hand| {
+            scroll::until_end(frame, hand, &rounds)
+        }),
+    }
 }
 
 /// Runs `act` in the session's frame with its hand, then saves the tab and where the mouse
@@ -227,20 +229,16 @@ fn with_hand(
     let mut scope = Scope::open(context)?;
     let tab = scope.tab.id.clone();
     let last = scope.record.carried.mouse.as_ref();
-    let last = last
-        .filter(|pointer| pointer.tab == tab)
-        .map(|pointer| (pointer.at, pointer.held));
+    let last = last.filter(|pointer| pointer.tab == tab);
+    let last = last.map(|pointer| (pointer.at, pointer.held));
     let mut hand = Hand::new(&mut scope.frame, last, scope.record.pace)?;
-    scope.frame.top_call(
-        "Page.setInterceptFileChooserDialog",
-        json!({"enabled": true}),
-    )?;
+    let intercept = json!({"enabled": true});
+    scope
+        .frame
+        .top_call("Page.setInterceptFileChooserDialog", intercept)?;
     let outcome = act(&mut scope.frame, &mut hand);
-    scope.record.carried.mouse = Some(Pointer {
-        tab,
-        at: hand.mouse,
-        held: hand.held,
-    });
+    let (at, held) = (hand.mouse, hand.held);
+    scope.record.carried.mouse = Some(Pointer { tab, at, held });
     match (outcome, scope.save(context)) {
         (outcome, Ok(())) => outcome,
         (Ok(_), Err(failure)) => Err(Failure {
@@ -251,14 +249,42 @@ fn with_hand(
     }
 }
 
-fn done(action: &Action, name: &str, details: Value) -> Output {
+/// Input that needs no element: `act` says what it did, and the output adds where the mouse is.
+fn freehand(
+    context: &Context,
+    act: impl FnOnce(&mut Frame, &mut Hand) -> Result<String>,
+) -> Result<Output> {
+    with_hand(context, |frame, hand| {
+        let text = act(frame, hand)?;
+        let mouse = json!({"x": hand.mouse.x, "y": hand.mouse.y});
+        Ok(Output {
+            json: json!({"action": text, "mouse": mouse}),
+            text,
+        })
+    })
+}
+
+/// Does `action` to the element `target` names.
+fn on(context: &Context, target: &str, action: &Action) -> Result<Output> {
+    let target = Target::parse(target)?;
+    with_hand(context, |frame, hand| {
+        let element = target::find(frame, &target)?;
+        let detail = perform(frame, hand, &element, action)?;
+        Ok(done(action, &element.name, detail))
+    })
+}
+
+/// What an action on the element `name` prints, with the fields `details` add to its JSON.
+fn done(action: &Action, name: &str, details: impl IntoIterator<Item = Detail>) -> Output {
     let mut text = format!("{} {name}", action.done());
-    if details.get("file_chooser").is_some() {
-        text = format!("{text}\n{}", perform::CHOOSER_KEPT_CLOSED);
-    }
     let mut json = json!({"action": action.done(), "target": name});
-    if let (Some(fields), Value::Object(details)) = (json.as_object_mut(), details) {
-        fields.extend(details);
+    for (key, value) in details {
+        if key == "file_chooser" {
+            text = format!("{text}\n{}", perform::CHOOSER_KEPT_CLOSED);
+        }
+        if let Some(fields) = json.as_object_mut() {
+            fields.insert(key.to_owned(), value);
+        }
     }
     Output { text, json }
 }
@@ -266,10 +292,8 @@ fn done(action: &Action, name: &str, details: Value) -> Output {
 fn chosen(action: FindAction, text: Option<String>) -> Result<Action> {
     let text = || {
         text.ok_or_else(|| {
-            Failure::new(
-                Code::Usage,
-                "fill, type and select take the text or option after the action",
-            )
+            let message = "fill, type and select take the text or option after the action";
+            Failure::new(Code::Usage, message)
         })
     };
     Ok(match action {
@@ -286,51 +310,21 @@ fn chosen(action: FindAction, text: Option<String>) -> Result<Action> {
 }
 
 /// Acts on what `find` matched, and names it by a ref the agent can use next.
-fn found(context: &Context, wanted: &Wanted<'_>, action: &Action) -> Result<Output> {
-    with_hand(context, |frame, hand| {
-        let (mut element, matches) = find::find(frame, wanted)?;
-        let reference = Ref {
-            node: element.node,
-            document: frame.tag()?,
-        };
-        element.name = format!("{reference} {}", element.name);
-        let details = perform(frame, hand, &element, action)?;
-        let mut output = done(action, &element.name, details);
-        if let Some(fields) = output.json.as_object_mut() {
-            fields.insert("ref".to_owned(), reference.to_string().into());
-            fields.insert("matches".to_owned(), matches.into());
-        }
-        if matches > 1 {
-            output.text = format!("{} (first of {matches} matches)", output.text);
-        }
-        Ok(output)
-    })
-}
-
-/// Input that needs no element.
-enum Free {
-    /// Keys for the focused element.
-    Keys(KeyboardAction),
-    Mouse(MouseAction),
-}
-
-fn freehand(context: &Context, input: Free) -> Result<Output> {
-    with_hand(context, |frame, hand| {
-        let text = match input {
-            Free::Keys(KeyboardAction::Press { key }) => {
-                hand.press(frame, &key)?;
-                format!("pressed {key}")
-            }
-            Free::Keys(KeyboardAction::Type { text }) => {
-                hand.type_text(frame, &text)?;
-                format!("typed {} characters", text.chars().count())
-            }
-            Free::Mouse(action) => pointer::mouse(frame, hand, action)?,
-        };
-        let at = hand.mouse;
-        Ok(Output {
-            json: json!({"action": text, "mouse": {"x": at.x, "y": at.y}}),
-            text,
-        })
-    })
+fn found(
+    frame: &mut Frame,
+    hand: &mut Hand,
+    wanted: &Wanted<'_>,
+    action: &Action,
+) -> Result<Output> {
+    let (element, reference, matches) = find::find(frame, wanted)?;
+    let detail = perform(frame, hand, &element, action)?;
+    let named = [
+        ("ref", reference.to_string().into()),
+        ("matches", matches.into()),
+    ];
+    let mut output = done(action, &element.name, detail.into_iter().chain(named));
+    if matches > 1 {
+        output.text = format!("{} (first of {matches} matches)", output.text);
+    }
+    Ok(output)
 }

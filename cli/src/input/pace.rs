@@ -150,9 +150,9 @@ mod tests {
     use super::{Pace, Point, Rng, path};
 
     #[test]
-    fn a_path_bows_and_ends_on_the_target() {
-        let mut rng = Rng::new(Pace::Human);
+    fn a_path_bows_to_the_target_and_a_fast_one_takes_a_few_short_steps() {
         let (from, to) = (Point { x: 0.0, y: 0.0 }, Point { x: 400.0, y: 0.0 });
+        let mut rng = Rng::new(Pace::Human);
         let points = path(from, to, &mut rng);
         assert!((8..=40).contains(&points.len()), "{}", points.len());
         assert_eq!(points.last().map(|(point, _)| *point), Some(to));
@@ -163,19 +163,22 @@ mod tests {
         assert!(bowed > 5.0, "the path should curve, bowed {bowed}px");
         let xs: Vec<f64> = points.iter().map(|(point, _)| point.x).collect();
         assert!(xs.windows(2).all(|pair| pair[0] <= pair[1] + 1.0), "{xs:?}");
-        let total: f64 = points.iter().map(|(_, pause)| pause.as_secs_f64()).sum();
-        assert!((0.1..1.0).contains(&total), "{total}s");
+        let seconds = |steps: &[(Point, std::time::Duration)]| {
+            steps
+                .iter()
+                .map(|(_, pause)| pause.as_secs_f64())
+                .sum::<f64>()
+        };
+        assert!(
+            (0.1..1.0).contains(&seconds(&points)),
+            "{}s",
+            seconds(&points)
+        );
         assert_eq!(path(to, to, &mut rng).len(), 1);
-    }
 
-    #[test]
-    fn a_fast_path_takes_a_few_short_steps_to_the_target() {
-        let mut rng = Rng::new(Pace::Fast);
-        let (from, to) = (Point { x: 0.0, y: 0.0 }, Point { x: 400.0, y: 0.0 });
-        let points = path(from, to, &mut rng);
-        assert_eq!(points.len(), 3);
-        assert_eq!(points.last().map(|(point, _)| *point), Some(to));
-        let total: f64 = points.iter().map(|(_, pause)| pause.as_secs_f64()).sum();
-        assert!(total < 0.02, "{total}s");
+        let fast = path(from, to, &mut Rng::new(Pace::Fast));
+        assert_eq!(fast.len(), 3);
+        assert_eq!(fast.last().map(|(point, _)| *point), Some(to));
+        assert!(seconds(&fast) < 0.02, "{}s", seconds(&fast));
     }
 }

@@ -1,6 +1,5 @@
-//! `next-page`: finding the control that shows more of a list, clicking it as `click` does, and
-//! waiting for the page to settle. The control comes from the accessibility tree; the only script
-//! is one read of the page's own `rel=next` address, in the isolated world.
+//! `next-page`: clicking the control that shows more of a list as `click` does, and waiting for
+//! the page to settle.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -8,70 +7,46 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::find::{control, element, text, tree};
 use super::perform::{Action, perform};
 use crate::commands::Output;
-use crate::failure::{Code, Failure, Result};
+use crate::failure::Result;
+use crate::form::Page;
 use crate::frame::Frame;
 use crate::input::Hand;
 use crate::poll;
-use crate::reference::Ref;
-use crate::target::{self, Element, Target};
 
 const POLL: Duration = Duration::from_millis(150);
 /// A page that has changed is settled once it holds still this long.
 const QUIET: Duration = Duration::from_millis(600);
-/// A page that has not changed by then did not react to the click.
+/// A page that has neither changed nor started to load another by then did not react to the
+/// click.
 const NOTICE: Duration = Duration::from_millis(2_000);
 const LIMIT: Duration = Duration::from_secs(15);
-
-/// The address the page itself gives for its next page, from an `<a>` or a `<link>`.
-const REL_NEXT: &str = "function () {
-  return this.ownerDocument.querySelector('a[rel~=next][href], link[rel~=next][href]')?.href ?? null;
-}";
-
-/// What a control that shows more calls itself, apart from an arrow before or after it.
-const NAMES: &[&str] = &["next", "next page", "load more", "show more"];
-const FORWARD: &[char] = &['›', '»', '→', '>'];
-
-/// The control `next-page` clicks.
-struct Control {
-    node: u64,
-    role: String,
-    name: String,
-}
+/// How long a page the click started to load may take to load, as long as `open` allows.
+const LOAD: Duration = Duration::from_secs(30);
 
 pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
-    let control = find(frame)?;
-    let reference = Ref {
-        node: control.node,
-        document: frame.tag()?,
-    };
-    let target = format!("{reference} {} {:?}", control.role, control.name);
-    let element = Element {
-        node: control.node,
-        name: target.clone(),
-    };
+    let control = control(frame)?;
+    let (element, reference) = element(frame, &control)?;
     let before = signature(frame)?;
+    page(frame).forget_loads();
     perform(frame, hand, &element, &Action::Click)?;
     let changed = settle(frame, &before)?;
-    let url = frame
-        .info()?
-        .get("url")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let info = frame.info()?;
+    let url = info.get("url").and_then(Value::as_str).unwrap_or_default();
     let after = if changed {
         format!("the page changed, now at {url}")
     } else {
         "the page did not change".to_owned()
     };
     Ok(Output {
-        text: format!("clicked {target}; {after}"),
+        text: format!("clicked {}; {after}", element.name),
         json: json!({
             "action": "clicked",
-            "target": target,
-            "role": control.role,
-            "name": control.name,
+            "target": element.name,
+            "role": text(&control, "/role/value"),
+            "name": text(&control, "/name/value").trim(),
             "ref": reference.to_string(),
             "changed": changed,
             "url": url,
@@ -79,138 +54,62 @@ pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
     })
 }
 
-/// The first control, in this order: the link to the page's `rel=next` address; a link or
-/// button named like a next control; one with an `aria-label` that says next. Disabled and
-/// hidden ones do not count.
-fn find(frame: &mut Frame) -> Result<Control> {
-    let tree = frame.call(
-        "Accessibility.getFullAXTree",
-        json!({"frameId": frame.place.id}),
-    )?;
-    let controls: Vec<&Value> = nodes(&tree)
-        .filter(|node| {
-            node.get("ignored") != Some(&Value::Bool(true))
-                && matches!(text(node, "/role/value"), "link" | "button")
-                && node.get("backendDOMNodeId").is_some()
-                && property(node, "disabled") != Some(&Value::Bool(true))
-        })
-        .collect();
-    let root = target::find(frame, &Target::Css("html".to_owned()))?;
-    let rel = frame.call_on(root.node, REL_NEXT, &[])?;
-    let found = controls
-        .iter()
-        .find(|node| rel.is_string() && property(node, "url") == Some(&rel))
-        .or_else(|| {
-            controls
-                .iter()
-                .find(|node| is_next(text(node, "/name/value")))
-        })
-        .or_else(|| controls.iter().find(|node| labelled_next(node)))
-        .ok_or_else(|| {
-            Failure::new(
-                Code::NotFound,
-                "no control for the next page: no rel=next link, no link or button named Next, \
-                 Load more or Show more, and none labelled with next",
-            )
-        })?;
-    Ok(Control {
-        node: found
-            .get("backendDOMNodeId")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| Failure::new(Code::Protocol, "the control has no DOM node"))?,
-        role: text(found, "/role/value").to_owned(),
-        name: text(found, "/name/value").trim().to_owned(),
-    })
-}
-
-/// Whether a name is `Next`, `Next page`, `Load more` or `Show more`, with or without an arrow
-/// beside it, or is only an arrow.
-fn is_next(name: &str) -> bool {
-    let words = name
-        .trim_matches(|character: char| character.is_whitespace() || FORWARD.contains(&character))
-        .to_lowercase();
-    NAMES.contains(&words.as_str()) || (words.is_empty() && !name.trim().is_empty())
-}
-
-fn labelled_next(node: &Value) -> bool {
-    node.pointer("/name/sources")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|source| text(source, "/attribute") == "aria-label")
-        .any(|source| {
-            let label = source
-                .pointer("/value/value")
-                .or_else(|| source.pointer("/attributeValue/value"));
-            label
-                .and_then(Value::as_str)
-                .is_some_and(|label| label.to_lowercase().contains("next"))
-        })
-}
-
 /// The page's document and what it says, without the focus that the click moves.
 fn signature(frame: &mut Frame) -> Result<(String, u64)> {
-    let tree = frame.call(
-        "Accessibility.getFullAXTree",
-        json!({"frameId": frame.place.id}),
-    )?;
     let mut hasher = DefaultHasher::new();
-    for node in nodes(&tree) {
-        text(node, "/role/value").hash(&mut hasher);
-        text(node, "/name/value").hash(&mut hasher);
+    for node in tree(frame)? {
+        text(&node, "/role/value").hash(&mut hasher);
+        text(&node, "/name/value").hash(&mut hasher);
     }
     Ok((frame.loader()?, hasher.finish()))
 }
 
 /// Waits for the click's effect to come to rest, and says whether the page changed: a new
-/// document, or new text in it. A page that shows no change by [`NOTICE`] did not react.
+/// document, or new text in it. A document the click starts to load is waited for until it
+/// loads, however slow its server; a page that neither changes nor starts to load another by
+/// [`NOTICE`] did not react.
 fn settle(frame: &mut Frame, before: &(String, u64)) -> Result<bool> {
     let started = Instant::now();
     let (mut last, mut moved) = (before.clone(), started);
-    let mut sample = Ok(last.clone());
     let settled = poll::until(LIMIT, POLL, || {
-        sample = signature(frame);
-        if let Some(now) = sample.as_ref().ok().filter(|now| **now != last) {
-            (last, moved) = (now.clone(), Instant::now());
+        let sample = signature(frame);
+        match page(frame).follow(Duration::ZERO, LOAD) {
+            Ok(false) => {}
+            Ok(true) => return None,
+            Err(failure) => return Some(Err(failure)),
+        }
+        if let Some(now) = sample.ok().filter(|now| *now != last) {
+            (last, moved) = (now, Instant::now());
         }
         let changed = last != *before;
         let quiet = changed && moved.elapsed() >= QUIET;
-        (quiet || (!changed && started.elapsed() >= NOTICE)).then_some(changed)
+        (quiet || (!changed && started.elapsed() >= NOTICE)).then_some(Ok(changed))
     });
-    settled.map_or_else(|| sample.map(|_| last != *before), Ok)
+    settled.unwrap_or_else(|| Ok(signature(frame)? != *before))
 }
 
-fn nodes(tree: &Value) -> impl Iterator<Item = &Value> {
-    tree.get("nodes")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-}
-
-fn property<'v>(node: &'v Value, name: &str) -> Option<&'v Value> {
-    node.get("properties")?
-        .as_array()?
-        .iter()
-        .find(|property| text(property, "/name") == name)?
-        .pointer("/value/value")
-}
-
-fn text<'v>(value: &'v Value, pointer: &str) -> &'v str {
-    value
-        .pointer(pointer)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
+/// The frame as a page whose loads [`Page::follow`] can wait for.
+fn page(frame: &mut Frame) -> Page<'_> {
+    Page {
+        connection: &mut frame.connection,
+        session: &frame.place.session,
+        frame: &frame.place.id,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpStream;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
-    use super::is_next;
-    use crate::batch::Line;
-    use crate::commands::{self, Output};
-    use crate::failure::{Code, Result};
-    use crate::testing::{Session, options, serve};
+    use crate::act::tests::run;
+    use crate::commands::open;
+    use crate::failure::Code;
+    use crate::testing::{Session, listen, options, serve};
+
+    const SLOW: Duration = Duration::from_secs(3);
 
     /// Each list is `/<kind>/<n>`, three pages long. `rel` links forward with `<a rel=next>`
     /// under an unrelated link that comes first; `link` only with `<link rel=next>` and a plain
@@ -230,56 +129,63 @@ mod tests {
         format!("<meta charset=utf-8><title>page {page}</title><h1>page {page}</h1>{more}")
     }
 
-    fn next_page(session: &Session) -> Result<Output> {
-        let line = Line::parse(&["next-page".to_owned()]).unwrap();
-        crate::session_command(line.command, &session.context)
-    }
-
-    fn title(session: &Session) -> String {
-        session.eval("document.title").as_str().unwrap().to_owned()
+    /// Serves [`lists`] slowly: the second page after [`SLOW`] without a byte, the third at
+    /// once up to its title, padded past what Chromium waits for, and the rest [`SLOW`] later.
+    fn slow_lists(stream: &TcpStream) {
+        let mut request = String::new();
+        BufReader::new(stream).read_line(&mut request).ok();
+        let path = request.split(' ').nth(1).unwrap_or("/");
+        let page = lists(path, 0);
+        let (head, rest) = page.split_at(page.find("<title>").unwrap_or(0));
+        let mut writer = stream;
+        if path.ends_with("/2") {
+            thread::sleep(SLOW);
+        }
+        let ok = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n";
+        write!(writer, "{ok}{head:2048}").ok();
+        writer.flush().ok();
+        if path.ends_with("/3") {
+            thread::sleep(SLOW);
+        }
+        writer.write_all(rest.as_bytes()).ok();
     }
 
     #[test]
-    fn names_that_say_next_match_with_or_without_an_arrow() {
-        for name in [
-            "Next",
-            "Next ›",
-            "next page »",
-            "›",
-            "→",
-            "Load more",
-            "Show more",
+    fn next_page_follows_each_kind_of_control_to_the_last_page_and_waits_for_a_slow_one() {
+        let quick = serve(lists);
+        let slow = listen(|stream| slow_lists(&stream)).port();
+        for (kind, port) in [
+            ("rel", quick),
+            ("link", quick),
+            ("button", quick),
+            ("rel", slow),
         ] {
-            assert!(is_next(name), "{name}");
-        }
-        for name in ["", "Previous", "‹ Prev", "Next steps", "Nextdoor"] {
-            assert!(!is_next(name), "{name}");
-        }
-    }
-
-    #[test]
-    fn next_page_follows_each_kind_of_control_to_the_last_page_and_fails_there() {
-        let port = serve(lists);
-        for kind in ["rel", "link", "button"] {
             let session = Session::new();
             let start = format!("http://127.0.0.1:{port}/{kind}/1");
-            commands::open(&session.context, &start, &options(), Duration::ZERO).unwrap();
-            let first = next_page(&session).unwrap();
-            assert_eq!(first.json["changed"], true, "{kind}: {}", first.text);
-            assert_eq!(title(&session), "page 2", "{kind}");
-            assert!(first.json["ref"].as_str().unwrap().starts_with("@e"));
-            next_page(&session).unwrap();
-            assert_eq!(title(&session), "page 3", "{kind}");
-            let last = next_page(&session).unwrap_err();
+            open(&session.context, &start, &options(), Duration::ZERO).unwrap();
+            next_page(&session, "page 2", port == slow);
+            next_page(&session, "page 3", port == slow);
+            let last = run(&session, &["next-page"]).unwrap_err();
             assert_eq!(last.code, Code::NotFound, "{kind}: {last}");
-            assert_eq!(title(&session), "page 3");
+            assert_eq!(session.eval("document.title"), "page 3");
         }
+    }
+
+    /// Runs `next-page`, which has to report a change and end on the page titled `title`,
+    /// after [`SLOW`] when the server is slow.
+    fn next_page(session: &Session, title: &str, slow: bool) {
+        let started = Instant::now();
+        let next = run(session, &["next-page"]).unwrap();
+        assert_eq!(next.json["changed"], true, "{}", next.text);
+        assert!(next.json["ref"].as_str().unwrap().starts_with("@e"));
+        assert!(!slow || started.elapsed() > SLOW, "{:?}", started.elapsed());
+        assert_eq!(session.eval("document.title"), title, "{}", next.text);
     }
 
     #[test]
     fn next_page_settles_after_the_page_changes_itself_and_finds_a_label_that_says_next() {
         let session = Session::open("<button aria-label='Go to the next results'>⏵</button>");
-        let labelled = next_page(&session).unwrap();
+        let labelled = run(&session, &["next-page"]).unwrap();
         assert_eq!(labelled.json["name"], "Go to the next results");
         assert_eq!(labelled.json["changed"], false);
 
@@ -287,7 +193,7 @@ mod tests {
             "<ul id=items><li>one</li></ul><button onclick=\"setTimeout(() => \
              items.insertAdjacentHTML('beforeend', '<li>two</li>'), 300)\">Load more</button>",
         );
-        let more = next_page(&session).unwrap();
+        let more = run(&session, &["next-page"]).unwrap();
         assert_eq!(more.json["changed"], true, "{}", more.text);
         assert_eq!(
             session.eval("document.getElementById('items').children.length"),
@@ -295,6 +201,9 @@ mod tests {
         );
 
         session.goto("<p>nothing to see</p>");
-        assert_eq!(next_page(&session).unwrap_err().code, Code::NotFound);
+        assert_eq!(
+            run(&session, &["next-page"]).unwrap_err().code,
+            Code::NotFound
+        );
     }
 }

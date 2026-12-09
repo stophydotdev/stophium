@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::cdp::{Connection, Event};
+use crate::element;
 use crate::failure::{Code, Failure, Result};
 use crate::poll;
 use crate::storage::origin_of;
@@ -18,6 +19,8 @@ const STEP_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a submit may take to start a navigation. A page that logs in by script starts none.
 const NAVIGATION_START: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(250);
+const STARTED: &str = "Page.frameStartedLoading";
+const STOPPED: &str = "Page.frameStoppedLoading";
 
 /// One tab's DevTools session, with page events on, holding the form being filled.
 pub(crate) struct Page<'a> {
@@ -80,21 +83,18 @@ impl Page<'_> {
     }
 
     fn first_usable(&mut self, root: &Value, selectors: &[&str]) -> Result<Option<i64>> {
-        let mut candidates = Vec::new();
+        let mut nodes = Vec::new();
         for selector in selectors {
             let params = json!({"nodeId": root, "selector": selector});
-            let found = self.call("DOM.querySelectorAll", params)?;
-            let nodes = found.get("nodeIds").and_then(Value::as_array);
-            candidates.extend(nodes.into_iter().flatten().filter_map(Value::as_i64));
+            let matched = self.call("DOM.querySelectorAll", params)?;
+            let ids = matched.get("nodeIds").and_then(Value::as_array);
+            nodes.extend(ids.into_iter().flatten().filter_map(Value::as_i64));
         }
-        candidates
-            .into_iter()
-            .find_map(|node| match self.usable(node) {
-                Ok(true) => Some(Ok(node)),
-                Ok(false) => None,
-                Err(failure) => Some(Err(failure)),
-            })
-            .transpose()
+        let mut usable = nodes.into_iter().map(|node| {
+            let usable = self.usable(node);
+            usable.map(|ok| ok.then_some(node)).transpose()
+        });
+        usable.find_map(|first| first).transpose()
     }
 
     /// Enabled, editable, laid out with a size, not wholly off the top or left of the page,
@@ -104,36 +104,36 @@ impl Page<'_> {
         let attributes: Vec<&str> = attributes
             .get("attributes")
             .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
+            .map_or_default(|attributes| attributes.iter().filter_map(Value::as_str).collect());
         let blocked = attributes.chunks(2).any(|pair| match pair {
             ["disabled" | "readonly", _] => true,
             ["type", kind] => kind.eq_ignore_ascii_case("hidden"),
             _ => false,
         });
-        let Ok(model) = self.call("DOM.getBoxModel", json!({"nodeId": node})) else {
+        let Some(rect) = self.border(node) else {
             return Ok(false);
         };
-        if blocked || !on_page(&model) {
+        if blocked || rect.is_empty() || rect.x + rect.width <= 0.0 || rect.y + rect.height <= 0.0 {
             return Ok(false);
         }
         let style = self.call("CSS.getComputedStyleForNode", json!({"nodeId": node}))?;
-        let hidden = style
-            .get("computedStyle")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .any(|property| {
-                let text = |key| property.get(key).and_then(Value::as_str);
-                match (text("name"), text("value")) {
-                    (Some("visibility"), value) => value != Some("visible"),
-                    (Some("opacity"), value) => value == Some("0"),
-                    _ => false,
-                }
-            });
+        let properties = style.get("computedStyle").and_then(Value::as_array);
+        let hidden = properties.into_iter().flatten().any(|property| {
+            let text = |key| property.get(key).and_then(Value::as_str);
+            match (text("name"), text("value")) {
+                (Some("visibility"), value) => value != Some("visible"),
+                (Some("opacity"), value) => value == Some("0"),
+                _ => false,
+            }
+        });
         Ok(!hidden)
+    }
+
+    /// The node's border box, or `None` when it has none.
+    fn border(&mut self, node: i64) -> Option<element::Rect> {
+        let model = self.call("DOM.getBoxModel", json!({"nodeId": node})).ok()?;
+        let quad = model.pointer("/model/border")?.as_array()?;
+        element::bounds(&quad.iter().filter_map(Value::as_f64).collect::<Vec<_>>())
     }
 
     /// Replaces the field's text with `text`.
@@ -150,26 +150,37 @@ impl Page<'_> {
     /// Clicks the element `selector` names, else presses Enter in `field`, then waits for any
     /// navigation that starts to finish loading, so no poll sees a page between documents.
     pub(crate) fn submit(&mut self, field: i64, selector: Option<&str>) -> Result<()> {
-        let page = (self.session, self.frame);
-        let (start, stop) = ("Page.frameStartedLoading", "Page.frameStoppedLoading");
-        for method in [start, stop] {
-            let stale = |event: &Event| on_main_frame(event, method, page);
-            let connection = &mut *self.connection;
-            iter::from_fn(|| connection.wait_for(stale, Duration::ZERO, method).ok())
-                .for_each(drop);
-        }
+        self.forget_loads();
         match selector {
             Some(selector) => self.click(selector)?,
             None => self.press_enter(field)?,
         }
-        let started = |event: &Event| on_main_frame(event, start, page);
-        let navigated = self.connection.wait_for(started, NAVIGATION_START, start);
-        if navigated.is_ok() {
-            let stopped = |event: &Event| on_main_frame(event, stop, page);
-            self.connection
-                .wait_for(stopped, STEP_TIMEOUT, "the next page")?;
-        }
+        self.follow(NAVIGATION_START, STEP_TIMEOUT)?;
         Ok(())
+    }
+
+    /// Drops the frame's load events read so far, so [`Self::follow`] sees only later ones.
+    pub(crate) fn forget_loads(&mut self) {
+        let page = (self.session, self.frame);
+        for method in [STARTED, STOPPED] {
+            let stale = |event: &Event| loading(event, method, page);
+            let connection = &mut *self.connection;
+            iter::from_fn(|| connection.wait_for(stale, Duration::ZERO, method).ok())
+                .for_each(drop);
+        }
+    }
+
+    /// Waits up to `start` for the frame to start loading a document and, when it does, up to
+    /// `load` for it to finish. Says whether one started.
+    pub(crate) fn follow(&mut self, start: Duration, load: Duration) -> Result<bool> {
+        let page = (self.session, self.frame);
+        let started = |event: &Event| loading(event, STARTED, page);
+        if self.connection.wait_for(started, start, STARTED).is_err() {
+            return Ok(false);
+        }
+        let stopped = |event: &Event| loading(event, STOPPED, page);
+        self.connection.wait_for(stopped, load, "the next page")?;
+        Ok(true)
     }
 
     fn press_enter(&mut self, field: i64) -> Result<()> {
@@ -193,8 +204,9 @@ impl Page<'_> {
             Failure::maybe_ran(Code::Login, "nothing visible matches --submit-selector")
         })?;
         self.call("DOM.scrollIntoViewIfNeeded", json!({"nodeId": button}))?;
-        let model = self.call("DOM.getBoxModel", json!({"nodeId": button}))?;
-        let (x, y) = center(&model);
+        let (x, y) = self
+            .border(button)
+            .map_or((0.0, 0.0), element::Rect::center);
         for kind in ["mousePressed", "mouseReleased"] {
             let click = json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1});
             self.call("Input.dispatchMouseEvent", click)?;
@@ -203,42 +215,9 @@ impl Page<'_> {
     }
 }
 
-/// Whether `event` is `method` on the main frame of `page`, a session and its frame.
-fn on_main_frame(event: &Event, method: &str, page: (&str, &str)) -> bool {
+/// Whether `event` is `method` on the frame of `page`, a session and its frame.
+fn loading(event: &Event, method: &str, (session, frame): (&str, &str)) -> bool {
     event.method == method
-        && event.session.as_deref() == Some(page.0)
-        && event.params.get("frameId").and_then(Value::as_str) == Some(page.1)
-}
-
-fn quad(model: &Value) -> Vec<f64> {
-    let border = model.pointer("/model/border").and_then(Value::as_array);
-    border
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_f64)
-        .collect()
-}
-
-fn on_page(model: &Value) -> bool {
-    let points = quad(model);
-    let xs = points.iter().step_by(2);
-    let ys = points.iter().skip(1).step_by(2);
-    let size = |name| {
-        model
-            .pointer(name)
-            .and_then(Value::as_f64)
-            .unwrap_or_default()
-    };
-    size("/model/width") > 0.0
-        && size("/model/height") > 0.0
-        && xs.fold(f64::MIN, |a, &b| a.max(b)) > 0.0
-        && ys.fold(f64::MIN, |a, &b| a.max(b)) > 0.0
-}
-
-fn center(model: &Value) -> (f64, f64) {
-    let points = quad(model);
-    let mean = |values: Vec<f64>| values.iter().sum::<f64>() / 4.0;
-    let xs = points.iter().step_by(2).copied().collect();
-    let ys = points.iter().skip(1).step_by(2).copied().collect();
-    (mean(xs), mean(ys))
+        && event.session.as_deref() == Some(session)
+        && event.params.get("frameId").and_then(Value::as_str) == Some(frame)
 }
