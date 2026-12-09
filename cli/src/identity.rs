@@ -7,9 +7,10 @@ use std::path::PathBuf;
 /// The binary and the identity it presents, shared by `serve` and `args`.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub(crate) struct Identity {
-    /// The stophium Chromium binary itself, not a launcher script that forks it.
+    /// The stophium Chromium binary itself, not a launcher script that forks it. Defaults to
+    /// the build `stophium install` downloads.
     #[arg(long, env = "STOPHIUM_CHROME")]
-    pub(crate) chrome: PathBuf,
+    pub(crate) chrome: Option<PathBuf>,
     /// A persona record captured with chromium/personas/capture.html.
     #[arg(long)]
     pub(crate) persona: Option<PathBuf>,
@@ -28,6 +29,11 @@ pub(crate) struct Identity {
 }
 
 impl Identity {
+    /// The browser to start: `--chrome`, `STOPHIUM_CHROME`, or the installed build.
+    pub(crate) fn chrome(&self) -> Result<PathBuf, String> {
+        crate::browser::chrome(self.chrome.as_deref())
+    }
+
     /// The stophium switches for this identity, with a random seed when none was given.
     pub(crate) fn switches(&self) -> Vec<String> {
         let mut switches = vec![format!(

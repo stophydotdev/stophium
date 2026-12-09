@@ -1,0 +1,211 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          for found in \
+            "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)" \
+            "$(node -p 'require("./packages/node/package.json").version')" \
+            "$(sed -n 's/^version = "\(.*\)"$/\1/p' packages/python/pyproject.toml)"; do
+            if [ "$found" != "$version" ]; then
+              echo "::error::$GITHUB_REF_NAME does not match version $found in Cargo.toml, packages/node or packages/python"
+              exit 1
+            fi
+          done
+          browser=chromium-$(cat chromium/VERSION)
+          if ! gh release view "$browser" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx SHA256SUMS; then
+            echo "::error::release $browser with SHA256SUMS must exist first: it is the browser stophium install downloads"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            wheel: manylinux_2_17_x86_64.musllinux_1_2_x86_64
+            npm-os: linux
+            npm-cpu: x64
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            wheel: manylinux_2_17_aarch64.musllinux_1_2_aarch64
+            npm-os: linux
+            npm-cpu: arm64
+          - platform: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            wheel: macosx_11_0_arm64
+            npm-os: darwin
+            npm-cpu: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+      TARGET: ${{ matrix.target }}
+      WHEEL_PLATFORM: ${{ matrix.wheel }}
+      NPM_OS: ${{ matrix.npm-os }}
+      NPM_CPU: ${{ matrix.npm-cpu }}
+      EXE: ${{ matrix.npm-os == 'win32' && '.exe' || '' }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: matrix.npm-os == 'linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+      - run: rustup target add "$TARGET"
+      - run: cargo build --release --locked --package stophium --target "$TARGET"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.7"
+      - name: Archive
+        run: |
+          binary=target/$TARGET/release/stophium$EXE
+          name=stophium-$VERSION-$PLATFORM
+          mkdir -p "dist/$name"
+          cp "$binary" LICENSE "dist/$name/"
+          if [ -n "$EXE" ]; then
+            (cd dist && 7z a -tzip "$name.zip" "$name" > /dev/null)
+          else
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          fi
+          rm -r "dist/$name"
+      - name: npm platform package
+        run: |
+          package=npm/cli-$PLATFORM
+          mkdir -p "$package/bin"
+          cp "target/$TARGET/release/stophium$EXE" "$package/bin/"
+          cp LICENSE "$package/"
+          cat > "$package/package.json" <<EOF
+          {
+            "name": "@stophium/cli-$PLATFORM",
+            "version": "$VERSION",
+            "description": "The stophium CLI for $PLATFORM. Install stophium, which depends on it.",
+            "license": "MIT",
+            "repository": "github:stophydotdev/stophium",
+            "os": ["$NPM_OS"],
+            "cpu": ["$NPM_CPU"],
+            "files": ["bin"],
+            "preferUnplugged": true
+          }
+          EOF
+          npm pack "./$package" --pack-destination dist
+      - name: Python wheel
+        run: |
+          cp "target/$TARGET/release/stophium$EXE" packages/python/stophium-cli
+          printf '\n[tool.hatch.build.targets.wheel.shared-scripts]\n"stophium-cli" = "stophium%s"\n' "$EXE" >> packages/python/pyproject.toml
+          uv build --wheel --out-dir dist packages/python
+          uvx --from wheel==0.48.0 wheel tags --remove --platform-tag "$WHEEL_PLATFORM" "dist/stophium-$VERSION-py3-none-any.whl"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  github:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          sha256sum stophium-*.tar.gz stophium-*.zip > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            stophium-*.tar.gz stophium-*.zip SHA256SUMS
+
+  npm:
+    needs: [version, github]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Publish the platform packages, then stophium
+        run: |
+          npm ci --prefix packages/node
+          for tarball in dist/stophium-cli-*.tgz; do
+            npm publish "$tarball" --provenance --access public
+            package=$(basename "$tarball" "-$VERSION.tgz")
+            npm pkg set --prefix packages/node "optionalDependencies.@stophium/${package#stophium-}=$VERSION"
+          done
+          npm publish ./packages/node --provenance --access public
+
+  pypi:
+    needs: github
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - run: find dist -type f ! -name '*.whl' -delete
+      - uses: pypa/gh-action-pypi-publish@release/v1

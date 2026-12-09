@@ -36,7 +36,8 @@ It works with anything that speaks the Chrome DevTools Protocol: Playwright, Pup
 Coming with v0.1:
 
 ```bash
-pip install stophium     # or: npm i stophium
+pip install stophium     # or: npm i stophium, then run stophium with npx
+stophium install         # downloads the browser this CLI needs, once
 stophium serve           # prints a CDP endpoint
 ```
 

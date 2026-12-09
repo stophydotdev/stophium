@@ -1,6 +1,9 @@
 //! The `stophium` command line.
 
+mod browser;
+mod download;
 mod identity;
+mod install;
 mod launch;
 
 use std::collections::BTreeMap;
@@ -31,6 +34,8 @@ enum Commands {
     Serve(Serve),
     /// Print the binary, switches and environment for Playwright's own `launch()`, as JSON.
     Args(Identity),
+    /// Download the stophium browser this CLI needs, unless it is installed, and print its path.
+    Install(install::Install),
 }
 
 #[derive(clap::Args)]
@@ -83,6 +88,7 @@ fn main() -> ExitCode {
             user_data_dir: serve.user_data_dir,
         }),
         Commands::Args(identity) => print_args(&identity),
+        Commands::Install(install) => install.run(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -95,7 +101,7 @@ fn main() -> ExitCode {
 
 fn print_args(identity: &Identity) -> Result<(), String> {
     let launch = LaunchArgs {
-        executable_path: identity.chrome.clone(),
+        executable_path: identity.chrome()?,
         args: identity.switches(),
         env: identity.env().into_iter().collect(),
         ignore_default_args: PLAYWRIGHT_TELLS,

@@ -75,6 +75,7 @@ fn signal_group(group: Pid, signal: Signal) {
 /// Starts Chromium and returns once its DevTools endpoint is listening, or with an error once
 /// `stop` is set.
 pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, String> {
+    let chrome = options.identity.chrome()?;
     let (profile, owns_profile) = match &options.user_data_dir {
         Some(dir) => (dir.clone(), false),
         None => (
@@ -84,8 +85,7 @@ pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, St
     };
     let ready_file = profile.join("DevToolsActivePort");
     fs::remove_file(&ready_file).ok();
-    let chrome = &options.identity.chrome;
-    let spawned = Command::new(chrome)
+    let spawned = Command::new(&chrome)
         .args(arguments(options, &profile))
         .envs(options.identity.env())
         .process_group(0)

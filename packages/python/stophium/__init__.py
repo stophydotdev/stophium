@@ -10,6 +10,7 @@ import os
 import subprocess
 from typing import TYPE_CHECKING, Unpack
 
+from stophium._cli import cli_path
 from stophium._options import LaunchArgs, LaunchOptions, merge, parse
 
 if TYPE_CHECKING:
@@ -30,8 +31,9 @@ def launch_args(
 ) -> LaunchArgs:
     """Ask the ``stophium`` CLI for the binary, switches and environment of an identity.
 
-    ``chrome`` defaults to ``STOPHIUM_CHROME``. Match ``timezone`` and ``webrtc_ip`` to your
-    proxy's exit. The CLI is ``STOPHIUM_BIN``, or ``stophium`` on ``PATH``.
+    ``chrome`` defaults to ``STOPHIUM_CHROME``, else the build ``stophium install`` downloaded.
+    Match ``timezone`` and ``webrtc_ip`` to your proxy's exit. The CLI is ``STOPHIUM_BIN``, else
+    the one the stophium wheel installed, else ``stophium`` on ``PATH``.
     """
     command = _command(chrome, persona, seed, timezone, webrtc_ip)
     result = subprocess.run(  # noqa: S603 the configured stophium CLI, an argument list, no shell
@@ -62,7 +64,7 @@ def _command(
     timezone: str | None,
     webrtc_ip: str | None,
 ) -> list[str]:
-    command = [os.environ.get("STOPHIUM_BIN", "stophium"), "args"]
+    command = [cli_path(os.environ), "args"]
     for flag, value in (
         ("--chrome", chrome),
         ("--persona", persona),
