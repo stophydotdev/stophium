@@ -1,34 +1,41 @@
 //! The keyboard's half of the hand: typing, key combos, keys held between commands and the
-//! select-all shortcut.
+//! select-all shortcut. Each command's key events go out together, in order.
 
 use serde_json::json;
 
 use super::Hand;
 use super::keys::{Key, combo, down, event};
+use crate::cdp::Call;
 use crate::failure::Result;
 use crate::frame::Frame;
+
+const KEY: &str = "Input.dispatchKeyEvent";
 
 impl Hand {
     /// Types `text` into the focused element one key at a time, with Shift for capitals and
     /// symbols. `\n` presses Enter; characters a US keyboard lacks are inserted as an input
-    /// method would.
+    /// method would, with one `input` event and no key events.
     pub(crate) fn type_text(&mut self, frame: &mut Frame, text: &str) -> Result<()> {
         let shift: Vec<Key> = Key::named("Shift").into_iter().collect();
+        let enter = combo("Enter")?;
+        let mut calls = Vec::new();
         for character in text.chars() {
             match Key::typing(character) {
-                Some((key, true)) => self.chord(frame, &shift, &key)?,
-                Some((key, false)) => self.chord(frame, &[], &key)?,
-                None if character == '\n' => self.press(frame, "Enter")?,
-                None => insert(frame, character)?,
+                Some((key, true)) => self.chord(&mut calls, &shift, &key),
+                Some((key, false)) => self.chord(&mut calls, &[], &key),
+                None if character == '\n' => self.chord(&mut calls, &enter.0, &enter.1),
+                None => calls.push(("Input.insertText", json!({"text": character.to_string()}))),
             }
         }
-        Ok(())
+        frame.top_calls(calls)
     }
 
     /// Presses a key with the modifiers written before it, such as `Enter` or `Control+a`.
     pub(crate) fn press(&mut self, frame: &mut Frame, keys: &str) -> Result<()> {
         let (modifiers, key) = combo(keys)?;
-        self.chord(frame, &modifiers, &key)
+        let mut calls = Vec::new();
+        self.chord(&mut calls, &modifiers, &key);
+        frame.top_calls(calls)
     }
 
     /// Selects everything in the focused field with the platform's shortcut: Meta+a on a
@@ -36,7 +43,9 @@ impl Hand {
     pub(crate) fn select_all(&mut self, frame: &mut Frame, mac: bool) -> Result<()> {
         let (modifiers, mut key) = combo(if mac { "Meta+a" } else { "Control+a" })?;
         key.commands = &["selectAll"];
-        self.chord(frame, &modifiers, &key)
+        let mut calls = Vec::new();
+        self.chord(&mut calls, &modifiers, &key);
+        frame.top_calls(calls)
     }
 
     /// The modifier mask of the keys held down.
@@ -49,28 +58,31 @@ impl Hand {
     /// holds them, for later commands too, until [`Hand::key_up`].
     pub(crate) fn key_down(&mut self, frame: &mut Frame, keys: &str) -> Result<()> {
         let (modifiers, pressed) = combo(keys)?;
+        let mut calls = Vec::new();
         for key in modifiers.iter().chain([&pressed]) {
             let mask = self.modifiers() | key.modifier_bit();
-            frame.top_call("Input.dispatchKeyEvent", event(down(key, mask), key, mask))?;
+            calls.push((KEY, event(down(key, mask), key, mask)));
             self.keys.push(key.name.clone());
         }
-        Ok(())
+        frame.top_calls(calls)
     }
 
     /// Lets go of the keys of a combo, the key first and then its modifiers.
     pub(crate) fn key_up(&mut self, frame: &mut Frame, keys: &str) -> Result<()> {
         let (modifiers, pressed) = combo(keys)?;
+        let mut calls = Vec::new();
         for key in [&pressed].into_iter().chain(modifiers.iter().rev()) {
             self.keys.retain(|held| *held != key.name);
             let mask = self.modifiers();
-            frame.top_call("Input.dispatchKeyEvent", event("keyUp", key, mask))?;
+            calls.push((KEY, event("keyUp", key, mask)));
         }
-        Ok(())
+        frame.top_calls(calls)
     }
 
     /// Holds the modifiers down in order, presses `key`, and lets go in reverse, each modifier
-    /// its own key as on a keyboard. Modifiers held down already stay held.
-    fn chord(&mut self, frame: &mut Frame, modifiers: &[Key], key: &Key) -> Result<()> {
+    /// its own key as on a keyboard, adding the events to `calls`. Modifiers held down already
+    /// stay held.
+    fn chord(&self, calls: &mut Vec<Call>, modifiers: &[Key], key: &Key) {
         let mut mask = self.modifiers();
         let modifiers: Vec<&Key> = modifiers
             .iter()
@@ -78,24 +90,13 @@ impl Hand {
             .collect();
         for modifier in &modifiers {
             mask |= modifier.modifier_bit();
-            frame.top_call(
-                "Input.dispatchKeyEvent",
-                event("rawKeyDown", modifier, mask),
-            )?;
+            calls.push((KEY, event("rawKeyDown", modifier, mask)));
         }
-        frame.top_call("Input.dispatchKeyEvent", event(down(key, mask), key, mask))?;
-        frame.top_call("Input.dispatchKeyEvent", event("keyUp", key, mask))?;
+        calls.push((KEY, event(down(key, mask), key, mask)));
+        calls.push((KEY, event("keyUp", key, mask)));
         for modifier in modifiers.iter().rev() {
             mask &= !modifier.modifier_bit();
-            frame.top_call("Input.dispatchKeyEvent", event("keyUp", modifier, mask))?;
+            calls.push((KEY, event("keyUp", modifier, mask)));
         }
-        Ok(())
     }
-}
-
-/// Inserts `character` at the cursor in one step, as an input method does: one `input` event
-/// and no key events.
-fn insert(frame: &mut Frame, character: char) -> Result<()> {
-    frame.top_call("Input.insertText", json!({"text": character.to_string()}))?;
-    Ok(())
 }

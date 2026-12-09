@@ -2,6 +2,7 @@
 
 mod incoming;
 mod kept;
+mod pipeline;
 mod watching;
 
 use std::cell::RefCell;
@@ -20,6 +21,7 @@ use crate::failure::{Code, Failure, Result};
 use crate::limit::Budget;
 use incoming::{Incoming, Outcome};
 pub(crate) use incoming::{field, text};
+pub(crate) use pipeline::Call;
 
 /// How long a DevTools command may take before it fails.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);

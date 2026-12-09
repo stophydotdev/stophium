@@ -119,24 +119,38 @@ impl Hand {
 
     /// Clicks where the mouse is `count` times: twice is a double click.
     pub(crate) fn clicks(&mut self, frame: &mut Frame, count: u8) -> Result<()> {
-        (1..=count).try_for_each(|click| {
-            self.down(frame, Button::Left, click)?;
-            self.up(frame, Button::Left, click)
-        })
+        let events = (1..=count).flat_map(|click| {
+            let pressed = self.pressed(Button::Left, click);
+            [pressed, self.released(Button::Left, click)]
+        });
+        let calls = events.map(|event| ("Input.dispatchMouseEvent", event));
+        frame.top_calls(calls.collect())
     }
 
     /// Presses `button` where the mouse is, the `count`th time in a row.
     pub(crate) fn down(&mut self, frame: &mut Frame, button: Button, count: u8) -> Result<()> {
-        self.held = Some(button);
-        let pressed = self.button_event("mousePressed", button, count);
-        self.send(frame, pressed, button.bit())
+        let pressed = self.pressed(button, count);
+        frame.top_call("Input.dispatchMouseEvent", pressed)?;
+        Ok(())
     }
 
     /// Releases `button` where the mouse is, the `count`th time in a row.
     pub(crate) fn up(&mut self, frame: &mut Frame, button: Button, count: u8) -> Result<()> {
+        let released = self.released(button, count);
+        frame.top_call("Input.dispatchMouseEvent", released)?;
+        Ok(())
+    }
+
+    fn pressed(&mut self, button: Button, count: u8) -> Value {
+        self.held = Some(button);
+        let pressed = self.button_event("mousePressed", button, count);
+        self.mouse_event(pressed, button.bit())
+    }
+
+    fn released(&mut self, button: Button, count: u8) -> Value {
         self.held = None;
         let released = self.button_event("mouseReleased", button, count);
-        self.send(frame, released, 0)
+        self.mouse_event(released, 0)
     }
 
     fn button_event(&self, kind: &str, button: Button, count: u8) -> Value {
@@ -145,7 +159,14 @@ impl Hand {
     }
 
     /// Sends a mouse event with the `buttons` held, and the force of a held button when one is.
-    fn send(&self, frame: &mut Frame, mut event: Value, buttons: u8) -> Result<()> {
+    fn send(&self, frame: &mut Frame, event: Value, buttons: u8) -> Result<()> {
+        frame.top_call("Input.dispatchMouseEvent", self.mouse_event(event, buttons))?;
+        Ok(())
+    }
+
+    /// `event` with the `buttons` held, the modifiers held, and the force of a held button
+    /// when one is.
+    fn mouse_event(&self, mut event: Value, buttons: u8) -> Value {
         if let Some(fields) = event.as_object_mut() {
             fields.insert("buttons".to_owned(), buttons.into());
             fields.insert("modifiers".to_owned(), self.modifiers().into());
@@ -154,12 +175,13 @@ impl Hand {
                 .map(|_| ("force".to_owned(), PRESSED_FORCE.into()));
             fields.extend(force);
         }
-        frame.top_call("Input.dispatchMouseEvent", event)?;
-        Ok(())
+        event
     }
 
     /// Turns the wheel where the mouse is by the whole number of notches nearest each delta:
-    /// at least one for a delta that is not zero, and at most [`MAX_NOTCHES`].
+    /// at least one for a delta that is not zero, and at most [`MAX_NOTCHES`]. Each notch waits
+    /// for the one before to land: Chromium merges wheel events that queue up, and the page
+    /// would see one event of several notches.
     pub(crate) fn wheel(&mut self, frame: &mut Frame, delta_x: f64, delta_y: f64) -> Result<()> {
         let (across, down) = (notches(delta_x), notches(delta_y));
         let mut turned = 0.0;

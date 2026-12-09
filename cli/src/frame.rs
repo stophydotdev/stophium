@@ -8,7 +8,7 @@ mod tests;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::cdp::{Connection, field, text};
+use crate::cdp::{Call, Connection, field, text};
 use crate::commands::{Context, current};
 use crate::element::Rect;
 use crate::failure::{Code, Failure, Result};
@@ -95,6 +95,11 @@ impl Frame {
     pub(crate) fn top_call(&mut self, method: &str, params: Value) -> Result<Value> {
         self.connection
             .call(method, params, Some(&self.tab.session))
+    }
+
+    /// Makes every call in the tab's own session for about the time of one, in order.
+    pub(crate) fn top_calls(&mut self, calls: Vec<Call>) -> Result<()> {
+        self.connection.pipeline(calls, Some(&self.tab.session))
     }
 
     /// The id of the frame's current document. Every navigation to a new document changes it.
