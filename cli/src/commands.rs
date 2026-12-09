@@ -62,7 +62,10 @@ pub(crate) enum Move {
 /// running. The dialog guard can only attach once the browser runs, so `open` places its own
 /// guard, after the start and before the page loads.
 pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Output> {
-    let started = context.browser()?.is_none() && context.store.open(&context.session, options)?.2;
+    let fresh = match context.browser()? {
+        Some(_) => None,
+        None => Some(context.store.open(&context.session, options)?.0),
+    };
     let mut output = dialog::guarded(context, || {
         let (mut record, mut connection, chosen) = current(context)?;
         let attached = tab::attach(&mut connection, &chosen)?;
@@ -71,7 +74,10 @@ pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Ou
         remember(context, &mut record, &mut connection, &chosen.id)
     })?;
     if let Some(fields) = output.json.as_object_mut() {
-        fields.insert("started".to_owned(), started.into());
+        fields.insert("started".to_owned(), fresh.is_some().into());
+    }
+    if let Some(record) = fresh.filter(|_| options.shared_cache.is_some()) {
+        crate::launch::mention_cache(&mut output, record.shared_cache.is_some());
     }
     Ok(output)
 }
