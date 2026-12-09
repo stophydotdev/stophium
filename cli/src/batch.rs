@@ -1,13 +1,14 @@
 //! `batch`: a JSON array of commands, each an argv array such as `["click", "@e3kqv"]`, run in
 //! order on one session until one fails.
 
+use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 
-use clap::Parser;
+use clap::{Command, CommandFactory, FromArgMatches, Parser};
 use serde_json::Value;
 
 use crate::SessionCommand;
@@ -33,10 +34,21 @@ pub(crate) struct Line {
     pub(crate) command: SessionCommand,
 }
 
+thread_local! {
+    /// The tree of commands lines are read with, built once: building it takes longer than
+    /// reading a line with it.
+    static TREE: RefCell<Option<Command>> = RefCell::default();
+}
+
 impl Line {
     /// Reads `argv` as the command line would, failing with clap's message as `usage`.
     pub(crate) fn parse(argv: &[String]) -> Result<Self> {
-        Self::try_parse_from(argv).map_err(|error| {
+        let parsed = TREE.with_borrow_mut(|tree| {
+            let tree = tree.get_or_insert_with(Self::command);
+            let mut matches = tree.try_get_matches_from_mut(argv)?;
+            Self::from_arg_matches_mut(&mut matches).map_err(|error| error.format(tree))
+        });
+        parsed.map_err(|error| {
             let message = error.to_string();
             let message = message.split("\n\nFor more information").next();
             let message = message.unwrap_or_default().trim_end();
