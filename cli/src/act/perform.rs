@@ -84,7 +84,8 @@ pub(crate) fn perform(
         }
         Action::Hover => {
             let at = point(frame, element, Use::Hover)?;
-            hand.move_to(frame, at)?;
+            let to = frame.in_tab(at)?;
+            hand.move_to(frame, to)?;
         }
         Action::Focus => focus(frame, element)?,
         Action::Check | Action::Uncheck => {
@@ -135,7 +136,8 @@ pub(crate) fn point(
 /// `count` times.
 fn press(frame: &mut Frame, hand: &mut Hand, element: &Element, count: u8) -> Result<()> {
     let at = point(frame, element, Use::Press)?;
-    hand.move_to(frame, at)?;
+    let to = frame.in_tab(at)?;
+    hand.move_to(frame, to)?;
     confirm(frame, element, at)?;
     hand.clicks(frame, count)
 }

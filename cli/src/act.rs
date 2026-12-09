@@ -207,7 +207,7 @@ fn with_hand(
         .filter(|pointer| pointer.tab == tab)
         .map(|pointer| (pointer.at, pointer.held));
     let mut hand = Hand::new(&mut scope.frame, last)?;
-    scope.frame.call(
+    scope.frame.top_call(
         "Page.setInterceptFileChooserDialog",
         json!({"enabled": true}),
     )?;
