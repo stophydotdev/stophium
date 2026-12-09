@@ -18,6 +18,18 @@ export interface Identity {
   timezone?: string;
   /** Public IP that WebRTC reports. Match it to your proxy's exit. */
   webrtcIp?: string;
+  /**
+   * What the browser blocks, such as `["ads", "trackers"]`. Besides `ads`, `trackers` and
+   * `annoyances` (filter lists) and `fast` (those plus images, fonts and media), it takes
+   * resource types such as `images`, `fonts`, `media` and `xhr`; `stophium args --help` lists
+   * them all. `stylesheets` and `scripts` change what pages show, and a site can detect that.
+   * Blocking happens inside the stophium browser: stock Chromium ignores it.
+   */
+  block?: string[];
+  /** Extra filter lines in Adblock Plus syntax, such as `||ads.example^`, blocked on top of `block`. */
+  rules?: string[];
+  /** A file of filter lines in the same syntax as `rules`. */
+  rulesFile?: string;
 }
 
 /** What Playwright's `chromium.launch()` needs to start stophium. */
@@ -40,6 +52,9 @@ export async function launchArgs(identity: Identity = {}): Promise<LaunchArgs> {
   if (identity.seed !== undefined) flags.push("--seed", String(identity.seed));
   if (identity.timezone !== undefined) flags.push("--timezone", identity.timezone);
   if (identity.webrtcIp !== undefined) flags.push("--webrtc-ip", identity.webrtcIp);
+  if (identity.block?.length) flags.push("--block", identity.block.join(","));
+  for (const rule of identity.rules ?? []) flags.push(`--rules=${rule}`);
+  if (identity.rulesFile !== undefined) flags.push(`--rules-file=${identity.rulesFile}`);
   const { stdout } = await run(process.env["STOPHIUM_BIN"] ?? "stophium", flags);
   return parseLaunchArgs(stdout);
 }
@@ -47,7 +62,7 @@ export async function launchArgs(identity: Identity = {}): Promise<LaunchArgs> {
 /** Starts stophium through Playwright and returns a normal Playwright `Browser`. */
 export async function launch(options: LaunchOptions = {}): Promise<Browser> {
   const stophium = await launchArgs(options);
-  const { chrome, persona, seed, timezone, webrtcIp, ...playwright } = options;
+  const { chrome, persona, seed, timezone, webrtcIp, block, rules, rulesFile, ...playwright } = options;
   return chromium.launch({
     ...playwright,
     executablePath: stophium.executablePath,

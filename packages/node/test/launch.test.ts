@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
-import { launch, launchArgs } from "../src/index.ts";
+import { launch, launchArgs, type Identity } from "../src/index.ts";
 
 process.env["STOPHIUM_BIN"] ??= new URL("../../../target/debug/stophium", import.meta.url).pathname;
 const chrome = process.env["STOPHIUM_CHROME"];
@@ -11,6 +14,36 @@ test("launchArgs turns an identity into stophium switches", async () => {
   assert.equal(args.executablePath, "/opt/stophium/chrome");
   assert.deepEqual(args.args, ["--stophium-seed=7"]);
   assert.deepEqual(args.env, { TZ: "Asia/Tokyo" });
+});
+
+test("launchArgs turns block and rules into one blocklist switch", async () => {
+  const home = await mkdtemp(join(tmpdir(), "stophium-"));
+  const previousHome = process.env["STOPHIUM_HOME"];
+  process.env["STOPHIUM_HOME"] = home;
+  const blocklist = async (identity: Identity): Promise<string[]> => {
+    const { args } = await launchArgs({ chrome: "/opt/stophium/chrome", seed: 7, ...identity });
+    return args.filter((arg) => arg !== "--stophium-seed=7");
+  };
+  try {
+    assert.deepEqual(await blocklist({ block: [], rules: [] }), []);
+
+    const [media] = await blocklist({ block: ["images", "fonts"] });
+    assert.ok(media?.startsWith(`--stophium-block=${home}/engines/`));
+    assert.deepEqual(await blocklist({ block: ["fonts", "images"] }), [media]);
+
+    const rulesFile = join(home, "rules.txt");
+    await writeFile(rulesFile, "||ads.example^");
+    const [byRule] = await blocklist({ rules: ["||ads.example^"] });
+    assert.notEqual(byRule, media);
+    assert.deepEqual(await blocklist({ rulesFile }), [byRule]);
+
+    const [leadingDash] = await blocklist({ rules: ["-banner-ad."] });
+    assert.ok(leadingDash?.startsWith("--stophium-block="));
+  } finally {
+    if (previousHome === undefined) delete process.env["STOPHIUM_HOME"];
+    else process.env["STOPHIUM_HOME"] = previousHome;
+    await rm(home, { recursive: true });
+  }
 });
 
 test("launch starts the browser through Playwright with the identity", { skip: chrome === undefined }, async () => {

@@ -30,7 +30,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.pylint]
-max-args = 7 # keyword-only identity options are the API
+max-args = 9 # keyword-only identity options are the API
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [
