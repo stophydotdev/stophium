@@ -14,7 +14,7 @@ use std::rc::Rc;
 use serde_json::json;
 
 use super::{Connection, Event, Link};
-use crate::failure::{Code, Failure, Result};
+use crate::failure::Result;
 use crate::limit::Budget;
 
 impl Connection {
@@ -34,15 +34,9 @@ impl Connection {
     /// only what happens once it starts, as on a new one. Fails once the browser has gone.
     pub(crate) fn drain(&mut self) -> Result<()> {
         let link = &mut *self.link.borrow_mut();
-        let blocking = |held: &mut Link, on: bool| {
-            let socket = held.socket.get_mut();
-            socket
-                .set_nonblocking(!on)
-                .map_err(|error| Failure::new(Code::Connection, error.to_string()))
-        };
-        blocking(link, false)?;
+        link.blocking(false)?;
         let failed = std::iter::from_fn(|| link.read().transpose()).find_map(Result::err);
-        blocking(link, true)?;
+        link.blocking(true)?;
         link.events.clear();
         failed.map_or(Ok(()), Err)
     }

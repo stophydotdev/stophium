@@ -3,27 +3,71 @@
 //! goes away. The dialog guard and the network recorder are watches. A plain command runs its
 //! watches beside it; a long-lived `batch` or `mcp` keeps them in [`Kept`] for all its commands.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::io::Write;
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
 use crate::cdp::{Connection, Event, field, text};
-use crate::failure::{Code, Result};
+use crate::failure::Result;
 use crate::tab::Attached;
 
 /// How long a command waits for a watch to attach to every tab.
 const READY_WAIT: Duration = Duration::from_secs(10);
-/// How long a read waits for an event before the watch looks at whether it should stop.
-const POLL: Duration = Duration::from_millis(1);
 
 const ATTACHED: &str = "Target.attachedToTarget";
 /// Lets a tab that Chromium holds at its start run.
 pub(crate) const RUN: &str = "Runtime.runIfWaitingForDebugger";
+/// A browser-wide command whose answer comes after every event Chromium sent before it.
+const BARRIER: &str = "Browser.getVersion";
+
+thread_local! {
+    /// The watches this thread started that no command has waited for yet.
+    static STARTING: RefCell<Vec<Rc<Starting>>> = RefCell::default();
+}
+
+/// Waits until every watch this thread started is attached to every tab, or gave up. A
+/// command calls it once it has its own connection, so the watches it runs beside attach at
+/// the same time as each other and as that connection.
+pub(crate) fn ready() {
+    for starting in STARTING.take() {
+        starting.attached();
+    }
+}
+
+/// Whether a watch attached to every tab in time, once something waited to know.
+struct Starting {
+    attached: RefCell<Option<Receiver<bool>>>,
+    result: OnceCell<bool>,
+    since: Instant,
+    stop: Arc<AtomicBool>,
+}
+
+impl Starting {
+    /// Waits for the watch to attach, up to [`READY_WAIT`] from its start; one that does not
+    /// is told to stop.
+    fn attached(&self) -> bool {
+        *self.result.get_or_init(|| self.wait())
+    }
+
+    fn wait(&self) -> bool {
+        let left = READY_WAIT.saturating_sub(self.since.elapsed());
+        let signal = self.attached.borrow_mut().take();
+        let attached = signal.is_some_and(|signal| signal.recv_timeout(left) == Ok(true));
+        if !attached {
+            self.stop.store(true, Ordering::SeqCst);
+        }
+        attached
+    }
+}
 
 /// What a watch does in each tab and with each event.
 pub(crate) trait Handler: Send + 'static {
@@ -59,31 +103,40 @@ fn attached_to(event: &Event) -> Option<Attached> {
 pub(crate) struct Watch<S> {
     ws_url: String,
     shared: Arc<S>,
-    stop: Arc<AtomicBool>,
+    starting: Rc<Starting>,
+    /// Written to once the watch should stop, which wakes its thread at once.
+    wake: UnixStream,
     worker: JoinHandle<()>,
 }
 
 impl<S> Watch<S> {
-    /// Runs `handler` on the browser at `ws_url`, sharing `shared` with it; `None` when it
-    /// could not attach to every tab in time.
+    /// Starts `handler` on the browser at `ws_url`, sharing `shared` with it, without waiting
+    /// for it to attach: [`ready`] waits. `None` when no thread could start.
     pub(crate) fn start(ws_url: &str, shared: Arc<S>, handler: impl Handler) -> Option<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready, attached) = mpsc::channel();
+        let (wake, woken) = UnixStream::pair().ok()?;
         let (url, stopping) = (ws_url.to_owned(), Arc::clone(&stop));
         let worker = thread::spawn(move || {
             let watching = Watching::attach(&url, handler);
             ready.send(watching.is_ok()).ok();
-            watching.map(|mut watching| watching.watch(&stopping)).ok();
+            watching
+                .map(|mut watching| watching.watch(&stopping, &woken))
+                .ok();
         });
-        if attached.recv_timeout(READY_WAIT) != Ok(true) {
-            stop.store(true, Ordering::SeqCst);
-            return None;
-        }
+        let starting = Rc::new(Starting {
+            attached: RefCell::new(Some(attached)),
+            result: OnceCell::new(),
+            since: Instant::now(),
+            stop,
+        });
+        STARTING.with_borrow_mut(|started| started.push(Rc::clone(&starting)));
         let ws_url = ws_url.to_owned();
         Some(Self {
             ws_url,
             shared,
-            stop,
+            starting,
+            wake,
             worker,
         })
     }
@@ -92,15 +145,20 @@ impl<S> Watch<S> {
         &self.shared
     }
 
-    /// Whether it still watches: it ends once the browser has gone.
+    /// Whether it still watches: it ends once the browser has gone, and one that did not
+    /// attach in time never watched.
     pub(crate) fn running(&self) -> bool {
-        !self.worker.is_finished()
+        self.starting.result.get() != Some(&false) && !self.worker.is_finished()
     }
 
-    /// Stops the watch once it has handled what Chromium sent, and returns what it shared.
-    pub(crate) fn stop(self) -> Arc<S> {
-        self.stop.store(true, Ordering::SeqCst);
-        self.worker.join().ok();
+    /// Stops the watch once it has handled what Chromium sent, and returns what it shared. A
+    /// watch that did not attach in time is left to end by itself.
+    pub(crate) fn stop(mut self) -> Arc<S> {
+        if self.starting.attached() {
+            self.starting.stop.store(true, Ordering::SeqCst);
+            self.wake.write_all(&[1]).ok();
+            self.worker.join().ok();
+        }
         self.shared
     }
 }
@@ -135,17 +193,35 @@ impl<H: Handler> Watching<H> {
         Ok(watching)
     }
 
-    /// Handles each event until `stop` is set, then releases the tabs; returns at once when
-    /// the browser goes away.
-    fn watch(&mut self, stop: &AtomicBool) {
+    /// Handles each event until `stop` is set and `woken` wakes it, then releases the tabs;
+    /// returns at once when the browser goes away.
+    fn watch(&mut self, stop: &AtomicBool, woken: &UnixStream) {
         while !stop.load(Ordering::SeqCst) {
-            match self.connection.wait_for(|_| true, POLL, "events") {
-                Ok(event) => self.handle(&event, false),
-                Err(failure) if failure.code == Code::Timeout => (),
+            match self.connection.next_event(woken.as_fd()) {
+                Ok(Some(event)) => self.handle(&event, false),
+                Ok(None) => (),
                 Err(_) => return,
             }
         }
         self.release();
+    }
+
+    /// Handles what Chromium sent before it answers a [`BARRIER`], within [`Handler::DRAIN`].
+    fn drain(&mut self) {
+        let Ok(id) = self.connection.send(BARRIER, json!({}), None) else {
+            return;
+        };
+        for event in self.connection.events_before(id, H::DRAIN) {
+            self.handle(&event, false);
+        }
+        self.handle_queued();
+    }
+
+    /// Handles the events read while the handler waited for its own answers.
+    fn handle_queued(&mut self) {
+        while let Ok(event) = self.connection.wait_for(|_| true, Duration::ZERO, "events") {
+            self.handle(&event, false);
+        }
     }
 
     /// Hands the event to the handler; `open` for a tab open when the watch started.
@@ -156,14 +232,14 @@ impl<H: Handler> Watching<H> {
         }
     }
 
-    /// Handles what Chromium sent, reading on for [`Handler::DRAIN`], then stops holding new
-    /// tabs. Turning auto-attach off detaches every session it made, so each tab held since
-    /// the last event is let run through a session of its own.
+    /// Handles what Chromium sent: with a [`Handler::DRAIN`], what was on its way when the
+    /// watch stopped too, read for that long at most. Then stops holding new tabs. Turning
+    /// auto-attach off detaches every session it made, so each tab held since the last event
+    /// is let run through a session of its own.
     fn release(&mut self) {
-        let drained = Instant::now() + H::DRAIN;
-        let wait = || POLL.min(drained.saturating_duration_since(Instant::now()));
-        while let Ok(event) = self.connection.wait_for(|_| true, wait(), "events") {
-            self.handle(&event, false);
+        self.handle_queued();
+        if !H::DRAIN.is_zero() {
+            self.drain();
         }
         self.handler.stop(&mut self.connection);
         let off = json!({"autoAttach": false, "waitForDebuggerOnStart": false, "flatten": true});

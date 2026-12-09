@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
 signal-hook = "0.3"
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["event", "fs", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 base64 = "0.23.1"

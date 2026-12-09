@@ -79,12 +79,14 @@ impl Context {
     }
 
     /// The session's running browser and record, through the connection [`Held`] kept when
-    /// there is one.
+    /// there is one, once the watches the command runs beside are ready.
     pub(crate) fn session_browser(&self) -> Result<Option<(Record, Connection)>> {
-        match &self.held {
+        let running = match &self.held {
             Some(held) => held.running(&self.store, &self.session),
             None => self.store.running(&self.session),
-        }
+        };
+        crate::watch::ready();
+        running
     }
 }
 

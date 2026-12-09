@@ -2,6 +2,7 @@
 
 mod incoming;
 mod kept;
+mod watching;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
