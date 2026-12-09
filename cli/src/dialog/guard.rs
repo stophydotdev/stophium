@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::Answered;
+use super::{Answered, Found};
 use crate::carried::Answer;
 use crate::cdp::{Connection, Event};
 use crate::failure::{Code, Result};
@@ -99,9 +99,9 @@ struct Dialogs {
 impl Handler for Dialogs {
     const HOLD: bool = true;
 
-    /// Arms the tab. An open tab that does not answer in time is taken to be held by a dialog
-    /// no session saw: the guard detaches from it, and dismisses the dialog once every open
-    /// tab is armed.
+    /// Arms the tab. An open tab that does not answer in time either crashed, or is held by a
+    /// dialog no session saw: the guard detaches from it, and dismisses that dialog once every
+    /// open tab is armed.
     fn attach(&mut self, connection: &mut Connection, tab: &Tab, open: bool) {
         let Ok(enable) = self.arm(connection, tab) else {
             return;
@@ -110,8 +110,18 @@ impl Handler for Dialogs {
             return;
         }
         let reply = connection.reply(enable, "Page.enable", PROBE);
-        let late = reply.is_err_and(|failure| failure.code == Code::Timeout);
-        if late && self.detach(connection, tab).is_ok() {
+        if !reply.is_err_and(|failure| failure.code == Code::Timeout) {
+            return;
+        }
+        let crashed = crashed(connection, tab);
+        if self.detach(connection, tab).is_err() {
+            return;
+        }
+        if crashed {
+            let tab = tab.id.clone();
+            let found = Found::Crashed;
+            self.shared.lock().answered.push(Answered { tab, found });
+        } else {
             self.stuck.push(tab.id.clone());
         }
     }
@@ -127,6 +137,22 @@ impl Handler for Dialogs {
             self.answer(connection, event);
         }
     }
+}
+
+/// Whether the tab's renderer is gone. The browser answers `Inspector.enable` itself, and
+/// reports a crashed tab before it answers.
+fn crashed(connection: &mut Connection, tab: &Tab) -> bool {
+    let session = Some(tab.session.as_str());
+    let crash = |event: &Event| {
+        event.method == "Inspector.targetCrashed" && event.session.as_deref() == session
+    };
+    let enabled = connection
+        .send("Inspector.enable", json!({}), session)
+        .and_then(|id| connection.reply(id, "Inspector.enable", PROBE));
+    enabled.is_ok()
+        && connection
+            .wait_for(crash, Duration::ZERO, "a crash")
+            .is_ok()
 }
 
 impl Dialogs {
@@ -169,7 +195,7 @@ impl Dialogs {
         self.arm(connection, &tab)?;
         self.shared.lock().answered.push(Answered {
             tab: tab.id,
-            seen: None,
+            found: Found::Held,
         });
         Ok(())
     }

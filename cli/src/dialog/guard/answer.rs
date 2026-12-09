@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::Dialogs;
 use crate::cdp::{Connection, Event};
-use crate::dialog::{Answered, Seen};
+use crate::dialog::{Answered, Found, Seen};
 
 impl Dialogs {
     /// Accepts `alert` and `beforeunload`; answers `confirm` and `prompt` with the plan, once,
@@ -54,7 +54,7 @@ impl Dialogs {
             };
             state.answered.push(Answered {
                 tab,
-                seen: Some(seen),
+                found: Found::Dialog(seen),
             });
         } else {
             state.plan = planned.or_else(|| state.plan.take());

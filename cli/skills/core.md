@@ -124,7 +124,7 @@ The user can cap what each command spends with `open --limit` or `mcp --limit`, 
 
 - `time`: a command still running past it fails with `stophium.timeout`.
 - `bytes`: once the tab has received this much during a command, stophium refuses its later requests and stops its loads until the command ends, and the output says `limit bytes reached`. The page may be incomplete.
-- `memory`: a renderer holding more is killed and the command fails with `stophium.limit`. Its tabs show a crashed page; open a lighter one.
+- `memory`: a renderer holding more is killed and the command fails with `stophium.limit`. Its tabs crash: the next command lists them under `crashed`, and `stophium reload` loads one again. Open a lighter page.
 
 There is no daemon, so the caps hold only while a command runs.
 

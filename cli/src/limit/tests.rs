@@ -212,4 +212,19 @@ fn a_renderer_past_the_memory_limit_is_killed() {
         "{:?}",
         started.elapsed()
     );
+    let after = run(&session.command(), &["get", "url"]).unwrap();
+    assert!(after.text.contains(" crashed"), "{}", after.text);
+    assert!(!after.text.contains("held"), "{}", after.text);
+    assert_eq!(
+        after.json["dialogs"],
+        serde_json::Value::Null,
+        "{}",
+        after.json
+    );
+    assert_eq!(
+        after.json["crashed"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        after.json
+    );
 }

@@ -22,13 +22,25 @@ use crate::session::Record;
 use crate::tab;
 pub(crate) use guard::Kept;
 
-/// A dialog the guard answered.
+/// How a crashed tab is reported, after its id.
+const CRASHED: &str =
+    "crashed, as when `--limit memory` kills its renderer: `stophium reload` loads it again";
+
+/// What the guard found in a tab: a dialog it answered, or why it could not reach the tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Answered {
     tab: String,
-    /// What the dialog was, or `None` for one that opened while no command ran: no session
-    /// can read it, so the guard dismissed it unread.
-    seen: Option<Seen>,
+    found: Found,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Found {
+    Dialog(Seen),
+    /// A dialog that opened while no command ran holds the tab. No session can read it, so the
+    /// guard dismissed it unread.
+    Held,
+    /// The tab's renderer is gone, as when `--limit memory` kills it.
+    Crashed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,9 +87,10 @@ pub(crate) fn guarded(
             guard.map_or_default(|guard| guard.stop().swap(None)),
         )
     };
-    let used = answered
-        .iter()
-        .find_map(|dialog| dialog.seen.as_ref()?.planned.as_ref());
+    let used = answered.iter().find_map(|dialog| match &dialog.found {
+        Found::Dialog(seen) => seen.planned.as_ref(),
+        Found::Held | Found::Crashed => None,
+    });
     if let (Some(used), Ok(Some(mut record))) = (used, context.record())
         && record.carried.dialog.as_ref() == Some(used)
     {
@@ -89,12 +102,18 @@ pub(crate) fn guarded(
 
 impl fmt::Display for Answered {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some(seen) = &self.seen else {
-            return write!(
-                f,
-                "tab {} was held, as by a dialog that opened between commands: dismissed it unread",
-                tab::short(&self.tab)
-            );
+        let tab = tab::short(&self.tab);
+        let seen = match &self.found {
+            Found::Dialog(seen) => seen,
+            Found::Held => {
+                return write!(
+                    f,
+                    "tab {tab} was held, as by a dialog that opened between commands: dismissed it unread"
+                );
+            }
+            Found::Crashed => {
+                return write!(f, "tab {tab} {CRASHED}");
+            }
         };
         let how = if seen.accepted {
             "accepted"
@@ -110,29 +129,42 @@ impl fmt::Display for Answered {
 }
 
 impl Answered {
-    fn json(&self) -> Value {
+    /// The entry in the output's `dialogs`; `None` for a crashed tab, which `crashed` lists.
+    fn json(&self) -> Option<Value> {
         let tab = tab::short(&self.tab);
-        match &self.seen {
-            Some(seen) => json!({
+        match &self.found {
+            Found::Dialog(seen) => Some(json!({
                 "tab": tab, "type": seen.kind, "message": seen.message, "accepted": seen.accepted,
-            }),
-            None => json!({"tab": tab, "type": null, "message": null, "accepted": false}),
+            })),
+            Found::Held => {
+                Some(json!({"tab": tab, "type": null, "message": null, "accepted": false}))
+            }
+            Found::Crashed => None,
         }
     }
 }
 
-/// Adds the dialogs answered while the command ran to its output.
+/// Adds what the guard found while the command ran to its output: the dialogs it answered in
+/// `dialogs`, and the tabs that crashed in `crashed`.
 fn mention(mut output: Output, answered: &[Answered]) -> Output {
-    if answered.is_empty() {
-        return output;
-    }
     for dialog in answered {
         output.text.push('\n');
         output.text.push_str(&dialog.to_string());
     }
-    let list: Vec<Value> = answered.iter().map(Answered::json).collect();
-    if let Some(fields) = output.json.as_object_mut() {
-        fields.insert("dialogs".to_owned(), list.into());
+    let dialogs: Vec<Value> = answered.iter().filter_map(Answered::json).collect();
+    let crashed: Vec<&str> = answered
+        .iter()
+        .filter(|answered| answered.found == Found::Crashed)
+        .map(|answered| tab::short(&answered.tab))
+        .collect();
+    let Some(fields) = output.json.as_object_mut() else {
+        return output;
+    };
+    if !dialogs.is_empty() {
+        fields.insert("dialogs".to_owned(), dialogs.into());
+    }
+    if !crashed.is_empty() {
+        fields.insert("crashed".to_owned(), crashed.into());
     }
     output
 }
