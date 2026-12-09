@@ -172,6 +172,11 @@ fn command(name: &str, args: &Args<'_>) -> Result<Argv> {
             Argv::new(&["trace", "start"]).option("categories", args.text("categories")?)
         }
         "trace_stop" => Argv::new(&["trace", "stop"]).value(args.text("path")?),
+        "contexts" => {
+            let action = args.choice("action", &["new", "close", "list"])?;
+            let context = Argv::new(&["context", &action]).option("proxy", args.text("proxy")?);
+            context.value(args.text("name")?)
+        }
         "close" => Argv::new(&["close"]),
         "network_requests" => Argv::new(&["network", "requests"])
             .option("match", args.text("match")?)

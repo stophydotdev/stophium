@@ -91,6 +91,7 @@ mod tests {
         let context = Context {
             store: session.context.store.clone(),
             session: session.context.session.clone(),
+            within: None,
             tab: None,
             held: Some(Rc::clone(&held)),
             capture: Vec::new(),

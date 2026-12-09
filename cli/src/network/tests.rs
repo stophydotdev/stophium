@@ -36,6 +36,7 @@ fn run(session: &Session, held: Option<&Rc<Held>>, argv: &[&str]) -> Result<Outp
     let context = Context {
         store: session.context.store.clone(),
         session: session.context.session.clone(),
+        within: None,
         tab: None,
         held: held.map(Rc::clone),
         capture: line.capture,

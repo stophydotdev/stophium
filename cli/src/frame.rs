@@ -65,7 +65,7 @@ impl Scope {
     /// Saves this tab as the one later commands use.
     pub(crate) fn save(&mut self, context: &Context) -> Result<()> {
         self.record.tab = Some(self.tab.id.clone());
-        context.store.save(&context.session, &self.record)
+        context.save(&self.record)
     }
 }
 

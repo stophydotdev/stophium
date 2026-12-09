@@ -1,5 +1,7 @@
 //! The session commands: each connects to its session's browser, acts and returns what to print.
 
+mod tabs;
+
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
@@ -7,6 +9,7 @@ use std::rc::Rc;
 use serde_json::{Value, json};
 
 use crate::cdp::Connection;
+use crate::contexts;
 use crate::dialog;
 use crate::failure::{Code, Failure, Result};
 use crate::held::Held;
@@ -16,6 +19,7 @@ use crate::network;
 use crate::page;
 use crate::session::{Record, Store};
 use crate::tab::{self, Tab};
+pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
 /// What a command prints: text for people and agents, JSON with `--json`.
 #[derive(Debug)]
@@ -24,10 +28,12 @@ pub(crate) struct Output {
     pub(crate) json: Value,
 }
 
-/// Which session and tab a command works on.
+/// Which session, browser context and tab a command works on.
 pub(crate) struct Context {
     pub(crate) store: Store,
     pub(crate) session: String,
+    /// The `stophium context` a command works in; `None` for the session's default one.
+    pub(crate) within: Option<String>,
     pub(crate) tab: Option<String>,
     /// What a long-lived `batch` or `mcp` keeps for all its commands; `None` for one command.
     pub(crate) held: Option<Rc<Held>>,
@@ -38,18 +44,28 @@ pub(crate) struct Context {
 }
 
 impl Context {
-    /// The session's running browser, through the connection [`Held`] kept when there is one,
+    /// The session's running browser, with the record of the context the command works in,
     /// spending this command's budget.
     pub(crate) fn browser(&self) -> Result<Option<(Record, Connection)>> {
-        let mut found = match &self.held {
-            Some(held) => held.running(&self.store, &self.session)?,
-            None => self.store.running(&self.session)?,
+        let Some((session, mut connection)) = self.session_browser()? else {
+            return Ok(None);
         };
-        if let Some((record, connection)) = &mut found {
-            self.budget.begin(record);
-            connection.spend(Rc::clone(&self.budget));
+        self.budget.begin(&session);
+        connection.spend(Rc::clone(&self.budget));
+        let record = match &self.within {
+            Some(name) => contexts::find(self, name, &session)?,
+            None => session,
+        };
+        Ok(Some((record, connection)))
+    }
+
+    /// The session's running browser and record, through the connection [`Held`] kept when
+    /// there is one.
+    pub(crate) fn session_browser(&self) -> Result<Option<(Record, Connection)>> {
+        match &self.held {
+            Some(held) => held.running(&self.store, &self.session),
+            None => self.store.running(&self.session),
         }
-        Ok(found)
     }
 }
 
@@ -107,7 +123,7 @@ pub(crate) fn get(context: &Context, title: bool) -> Result<Output> {
         json: json!({"tab": chosen.short_id(), "value": value}),
     };
     record.tab = Some(chosen.id);
-    context.store.save(&context.session, &record)?;
+    context.save(&record)?;
     Ok(output)
 }
 
@@ -118,71 +134,10 @@ pub(crate) fn screenshot(context: &Context, path: &Path, full: bool) -> Result<O
     fs::write(path, &png)
         .map_err(|error| Failure::new(Code::Io, format!("{}: {error}", path.display())))?;
     record.tab = Some(chosen.id.clone());
-    context.store.save(&context.session, &record)?;
+    context.save(&record)?;
     Ok(Output {
         text: format!("{} ({} bytes)", path.display(), png.len()),
         json: json!({"tab": chosen.short_id(), "path": path, "bytes": png.len()}),
-    })
-}
-
-pub(crate) fn tabs(context: &Context) -> Result<Output> {
-    let (record, mut connection) = running(context)?;
-    let tabs = tab::list(&mut connection)?;
-    let selected = tab::pick(&tabs, None, record.tab.as_deref()).ok();
-    let is_selected = |candidate: &Tab| selected.as_ref().is_some_and(|tab| tab.id == candidate.id);
-    let text = tabs
-        .iter()
-        .map(|tab| {
-            let mark = if is_selected(tab) { '*' } else { ' ' };
-            format!("{mark} {}  {}  {}", tab.short_id(), tab.title, tab.url)
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let json = tabs
-        .iter()
-        .map(|tab| {
-            let mut entry = tab.json();
-            if let Some(fields) = entry.as_object_mut() {
-                fields.insert("selected".to_owned(), is_selected(tab).into());
-            }
-            entry
-        })
-        .collect();
-    Ok(Output {
-        text,
-        json: Value::Array(json),
-    })
-}
-
-pub(crate) fn new_tab(context: &Context, url: Option<&str>) -> Result<Output> {
-    let (mut record, mut connection) = running(context)?;
-    let created = tab::create(&mut connection, "about:blank")?;
-    let attached = tab::attach(&mut connection, &created)?;
-    tab::focus(&mut connection, &attached)?;
-    if let Some(url) = url {
-        page::goto(&mut connection, &attached, url)?;
-    }
-    remember(context, &mut record, &mut connection, &created.id)
-}
-
-pub(crate) fn select_tab(context: &Context, wanted: &str) -> Result<Output> {
-    let (mut record, mut connection) = running(context)?;
-    let chosen = tab::pick(&tab::list(&mut connection)?, Some(wanted), None)?;
-    let attached = tab::attach(&mut connection, &chosen)?;
-    tab::focus(&mut connection, &attached)?;
-    remember(context, &mut record, &mut connection, &chosen.id)
-}
-
-pub(crate) fn close_tab(context: &Context) -> Result<Output> {
-    let (mut record, mut connection, chosen) = current(context)?;
-    tab::close(&mut connection, &chosen)?;
-    if record.tab.as_deref() == Some(&chosen.id) {
-        record.tab = None;
-        context.store.save(&context.session, &record)?;
-    }
-    Ok(Output {
-        text: format!("closed tab {}", chosen.short_id()),
-        json: json!({"closed": chosen.short_id()}),
     })
 }
 
@@ -225,7 +180,7 @@ pub(crate) fn running(context: &Context) -> Result<(Record, Connection)> {
 /// The session's browser and the tab this command works on.
 pub(crate) fn current(context: &Context) -> Result<(Record, Connection, Tab)> {
     let (record, mut connection) = running(context)?;
-    let tabs = tab::list(&mut connection)?;
+    let tabs = tab::list_in(&mut connection, record.context_id.as_deref())?;
     let chosen = tab::pick(&tabs, context.tab.as_deref(), record.tab.as_deref())?;
     Ok((record, connection, chosen))
 }
@@ -238,7 +193,7 @@ pub(crate) fn remember(
     id: &str,
 ) -> Result<Output> {
     record.tab = Some(id.to_owned());
-    context.store.save(&context.session, record)?;
+    context.save(record)?;
     let now = tab::list(connection)?
         .into_iter()
         .find(|tab| tab.id == id)
@@ -263,6 +218,7 @@ mod tests {
         Context {
             store: Store::at(dir.join("sessions")),
             session: "test".to_owned(),
+            within: None,
             tab: None,
             held: None,
             capture: Vec::new(),

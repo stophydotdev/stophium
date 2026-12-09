@@ -141,6 +141,7 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
     let named = Context {
         store: session.context.store.clone(),
         session: "test".to_owned(),
+        within: None,
         tab: record.tab,
         held: None,
         capture: Vec::new(),

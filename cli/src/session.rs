@@ -44,6 +44,10 @@ pub(crate) struct Record {
     /// The shared HTTP cache the browser holds, if it got it.
     #[serde(default)]
     pub(crate) shared_cache: Option<PathBuf>,
+    /// The browser context whose tabs its commands use: the default one for a session, its
+    /// own for a `stophium context`. `None`, where Chromium did not name it, uses every tab.
+    #[serde(default)]
+    pub(crate) context_id: Option<String>,
 }
 
 /// Where stophium keeps its files: `STOPHIUM_HOME`, else `XDG_CACHE_HOME/stophium`, else
@@ -87,6 +91,11 @@ impl Store {
         names(&self.dir)
     }
 
+    /// The folder of the session's context records.
+    pub(crate) fn contexts(&self, name: &str) -> Result<PathBuf> {
+        self.beside(name, "contexts")
+    }
+
     /// The running browser for `name`, after clearing a record whose browser is gone.
     pub(crate) fn running(&self, name: &str) -> Result<Option<(Record, Connection)>> {
         let Some(record) = self.load(name)? else {
@@ -118,6 +127,12 @@ impl Store {
                 .map_err(|error| Failure::new(Code::Usage, error))?;
             launch::launch_detached(options).map_err(|error| Failure::new(Code::Launch, error))?
         };
+        let mut connection = Connection::open(&ws_url)?;
+        let contexts = connection.call("Target.getBrowserContexts", json!({}), None);
+        let default = contexts.ok().and_then(|reply| {
+            let id = reply.get("defaultBrowserContextId")?.as_str()?;
+            Some(id.to_owned())
+        });
         let record = Record {
             pid,
             ws_url,
@@ -129,8 +144,8 @@ impl Store {
             pace: options.pace,
             limits: options.limits,
             shared_cache,
+            context_id: default,
         };
-        let connection = Connection::open(&record.ws_url)?;
         self.save(name, &record)?;
         Ok((record, connection, true))
     }
@@ -168,6 +183,7 @@ impl Store {
             launch::remove_profile(&record.profile);
         }
         fs::remove_dir_all(self.folder(name)?).ok();
+        fs::remove_dir_all(self.contexts(name)?).ok();
         remove(&self.path(name)?)
     }
 
@@ -211,6 +227,7 @@ mod tests {
             pace: Pace::Human,
             limits: Limits::default(),
             shared_cache: None,
+            context_id: None,
         };
         assert_eq!(store.load("shop").unwrap(), None);
         store.save("shop", &record).unwrap();
@@ -238,6 +255,7 @@ mod tests {
             pace: Pace::Human,
             limits: Limits::default(),
             shared_cache: None,
+            context_id: None,
         };
         store.save("old", &record).unwrap();
         assert!(store.running("old").unwrap().is_none());

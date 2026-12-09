@@ -1,6 +1,7 @@
 //! Starting Chromium with a stophium identity and finding its DevTools address.
 
 mod cache;
+mod flags;
 #[cfg(test)]
 mod tests;
 mod window;
@@ -21,6 +22,7 @@ use crate::identity::{Identity, random_seed};
 use crate::input::Pace;
 use crate::limit::Limits;
 pub(crate) use cache::{CACHE_BUSY, mention_cache, wait_free};
+pub(crate) use flags::Launch;
 use window::Screen;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);

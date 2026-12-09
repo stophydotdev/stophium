@@ -15,6 +15,7 @@ pub(crate) enum Code {
     Timeout,
     NoSession,
     NoTab,
+    NoContext,
     Io,
     StaleRef,
     NotFound,
@@ -38,6 +39,7 @@ impl Code {
             Self::Timeout => "stophium.timeout",
             Self::NoSession => "stophium.no_session",
             Self::NoTab => "stophium.no_tab",
+            Self::NoContext => "stophium.no_context",
             Self::Io => "stophium.io",
             Self::StaleRef => "stophium.stale_ref",
             Self::NotFound => "stophium.not_found",
@@ -65,6 +67,9 @@ impl Code {
             }
             Self::NoSession => "Start one with `stophium open <url>`.",
             Self::NoTab => "Pick a tab from `stophium tab list`.",
+            Self::NoContext => {
+                "Make it with `stophium context new <name>`; `stophium context list` lists them."
+            }
             Self::Io => "Check the path and its permissions.",
             Self::StaleRef => "Take a new `stophium snapshot` and use its refs.",
             Self::NotFound => {

@@ -61,7 +61,7 @@ fn choose_frame(context: &Context, target: &str) -> Result<Output> {
         record.carried.frames.remove(&tab.id);
         record.carried.mouse = None;
         record.tab = Some(tab.id);
-        context.store.save(&context.session, &record)?;
+        context.save(&record)?;
         return Ok(Output {
             text: "main frame".to_owned(),
             json: json!({"frame": "main"}),

@@ -205,6 +205,7 @@ mod tests {
         let context = Context {
             store: Store::at(dir.join("sessions")),
             session: "allow".to_owned(),
+            within: None,
             tab: None,
             held: None,
             capture: Vec::new(),
