@@ -190,9 +190,7 @@ fn load(store: &Store, session: &str, kind: &str) -> Result<Option<Running>> {
 /// Whether the process is still the recorder of `kind`: a pid alone may have passed to another
 /// process since.
 fn alive(running: &Running, kind: &str) -> bool {
-    let helper = format!("{kind}-helper").into_bytes();
-    let words = fs::read(format!("/proc/{}/cmdline", running.pid)).unwrap_or_default();
-    words.split(|byte| *byte == 0).any(|word| word == helper)
+    launch::runs_with(running.pid, &format!("{kind}-helper"))
         && Pid::from_raw(running.pid).is_some_and(launch::alive)
 }
 

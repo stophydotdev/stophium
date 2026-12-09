@@ -20,8 +20,8 @@ use super::{Limits, SIZES, TIMES, written};
 use crate::cdp::Event;
 use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
-use crate::poll;
 use crate::session::Record;
+use crate::{launch, poll};
 
 /// How long a wait on the browser may block before it checks the time and memory limits again.
 const TICK: Duration = Duration::from_millis(50);
@@ -30,7 +30,7 @@ const TICK: Duration = Duration::from_millis(50);
 const MEMORY_POLL: Duration = Duration::from_millis(100);
 /// How a renderer's command line names it. The zygote forks renderers and rewrites their
 /// command line into one string, so the switch is not an argument of its own.
-const RENDERER: &[u8] = b"--type=renderer";
+const RENDERER: &str = "--type=renderer";
 
 /// One command's spending. Every connection the command opens shares it.
 #[derive(Default)]
@@ -181,14 +181,9 @@ fn watch(group: i32, cap: u64, stopped: &Receiver<()>, killed: &OnceLock<(i32, u
 fn renderers(group: i32) -> impl Iterator<Item = (i32, u64)> {
     let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
     let pids = entries.filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok());
-    let group = group.to_string();
-    let renderer = move |pid: &i32| {
-        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        let fields = stat.rsplit_once(')').map(|(_, fields)| fields);
-        fields.and_then(|fields| fields.split_whitespace().nth(2)) == Some(group.as_str())
-            && fs::read(format!("/proc/{pid}/cmdline"))
-                .is_ok_and(|cmdline| cmdline.windows(RENDERER.len()).any(|part| part == RENDERER))
-    };
+    let group = Some(group.to_string());
+    let renderer =
+        move |pid: &i32| launch::stat(*pid, 2) == group && launch::runs_with(*pid, RENDERER);
     pids.filter(renderer).filter_map(|pid| {
         let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
         let kb = |field: &str| {

@@ -137,12 +137,28 @@ pub(crate) fn stop_group(pid: i32) {
 
 /// A process that exited but was not yet reaped by its parent counts as gone.
 pub(crate) fn alive(pid: Pid) -> bool {
-    let zombie = |stat: String| {
-        let state = stat.rsplit_once(')').map(|(_, rest)| rest.trim_start());
-        state.is_some_and(|state| state.starts_with('Z'))
-    };
-    test_kill_process(pid).is_ok()
-        && !fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(zombie)
+    test_kill_process(pid).is_ok() && stat(pid.as_raw_nonzero().get(), 0).as_deref() != Some("Z")
+}
+
+/// Field `index` of `/proc/<pid>/stat` after the process's name, which may hold spaces: 0 is
+/// its state, 2 its process group.
+pub(crate) fn stat(pid: i32, index: usize) -> Option<String> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    Some(
+        stat.rsplit_once(')')?
+            .1
+            .split_whitespace()
+            .nth(index)?
+            .to_owned(),
+    )
+}
+
+/// Whether the command line of the process `pid` holds `text`, in one argument or across them.
+pub(crate) fn runs_with(pid: i32, text: &str) -> bool {
+    let words = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    words
+        .windows(text.len())
+        .any(|part| part == text.as_bytes())
 }
 
 /// Fails unless the browser at `chrome` loads `--stophium-block`: stophium's Chromium keeps
