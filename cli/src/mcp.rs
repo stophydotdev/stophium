@@ -151,22 +151,24 @@ impl Server {
                 launch: self.launch.clone(),
                 allow: self.allow.clone(),
             };
-            let output = allow::run(open, &self.context(args.text("tab")?))?;
+            let context = self.context(args.text("tab")?, args.texts("capture")?);
+            let output = allow::run(open, &context)?;
             return Ok(vec![text(&output.json)]);
         }
-        let context = self.context(Some(args.required("tab")?));
+        let tab = Some(args.required("tab")?);
         let words = argv::argv(name, args)?;
         if name == "screenshot" {
-            return screenshot(words, &context);
+            return screenshot(words, &self.context(tab, Vec::new()));
         }
-        let output = allow::run(Line::parse(&words.into_vec())?.command, &context)?;
+        let line = Line::parse(&words.into_vec())?;
+        let output = allow::run(line.command, &self.context(tab, line.capture))?;
         Ok(vec![text(&output.json)])
     }
 
     /// Runs the batch's commands, each on `tab` unless it names its own. Pages open only
     /// through the `open` tool, which keeps the server's launch flags and capabilities.
     fn batch(&self, args: &Args<'_>) -> Result<Ran> {
-        let context = self.context(Some(args.required("tab")?));
+        let context = self.context(Some(args.required("tab")?), Vec::new());
         let commands = args.0.get("commands").cloned().unwrap_or_default();
         let commands: Vec<Vec<String>> = serde_json::from_value(commands)
             .map_err(|_| Failure::new(Code::Usage, "`commands` must be an array of argv arrays"))?;
@@ -183,12 +185,13 @@ impl Server {
         Ok(batch::run(&context, lines))
     }
 
-    fn context(&self, tab: Option<String>) -> Context {
+    fn context(&self, tab: Option<String>, capture: Vec<String>) -> Context {
         Context {
             store: self.store.clone(),
             session: self.session.clone(),
             tab,
             held: Some(Rc::clone(&self.held)),
+            capture,
         }
     }
 }

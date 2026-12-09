@@ -1,5 +1,6 @@
 //! What a long-lived `batch` or `mcp` keeps from one command to the next: the DevTools
-//! connection to the session's browser, with the isolated worlds it made, and the dialog guard.
+//! connection to the session's browser, with the isolated worlds it made, the dialog guard and
+//! the network recorder.
 //! A plain command connects, starts a guard and makes a world each time; a held one pays for
 //! them once while the browser and the page stay the same. Tab sessions still last one
 //! command each.
@@ -9,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use crate::cdp::Connection;
 use crate::dialog;
 use crate::failure::Result;
+use crate::network;
 use crate::session::{Record, Store};
 
 #[derive(Default)]
@@ -16,6 +18,7 @@ pub(crate) struct Held {
     /// The kept connection, and the DevTools address it reaches.
     connection: RefCell<Option<(String, Connection)>>,
     pub(crate) guard: dialog::Kept,
+    pub(crate) recorder: network::Kept,
     /// How many connections it opened: one per browser, while that browser stays up.
     opened: Cell<usize>,
 }
@@ -90,6 +93,7 @@ mod tests {
             session: session.context.session.clone(),
             tab: None,
             held: Some(Rc::clone(&held)),
+            capture: Vec::new(),
         };
         (held, context)
     }

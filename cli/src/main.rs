@@ -19,6 +19,7 @@ mod launch;
 mod markdown;
 mod marks;
 mod mcp;
+mod network;
 mod page;
 mod read;
 mod reference;
@@ -68,6 +69,11 @@ struct Cli {
     /// Print JSON instead of text.
     #[arg(long, global = true)]
     json: bool,
+    /// While a command acts on the page, record each request whose address matches this
+    /// pattern, with its body; `*` stands for any run of characters. Read them with
+    /// `network requests` and `network responses`.
+    #[arg(long, global = true, value_name = "GLOB")]
+    capture: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -149,6 +155,8 @@ enum SessionCommand {
     Flow(flow::FlowCommand),
     #[command(flatten)]
     Capture(capture::CaptureCommand),
+    #[command(flatten)]
+    Report(network::ReportCommand),
 }
 
 #[derive(Subcommand)]
@@ -238,11 +246,24 @@ fn main() -> ExitCode {
                 session: cli.session,
                 tab: cli.tab,
                 held: None,
+                capture: cli.capture,
             });
             return batch::main(file.as_deref(), context, json);
         }
         Commands::Skills { action } => return print(&skills::run(&action), json),
-        Commands::Session(command) => return run_session(command, cli.session, cli.tab, json),
+        Commands::Session(command) => {
+            let context = Store::from_env().map(|store| Context {
+                store,
+                session: cli.session,
+                tab: cli.tab,
+                held: None,
+                capture: cli.capture,
+            });
+            return print(
+                &context.and_then(|context| allow::run(command, &context)),
+                json,
+            );
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -251,26 +272,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// Runs a session command and prints its result, or its failure: to stdout as JSON with
-/// `--json`, else to stderr as text.
-fn run_session(
-    command: SessionCommand,
-    session: String,
-    tab: Option<String>,
-    json: bool,
-) -> ExitCode {
-    let outcome = Store::from_env().and_then(|store| {
-        let context = Context {
-            store,
-            session,
-            tab,
-            held: None,
-        };
-        allow::run(command, &context)
-    });
-    print(&outcome, json)
 }
 
 /// Prints a command's result, or its failure: to stdout as JSON with `--json`, else to stderr
@@ -323,6 +324,7 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
         SessionCommand::Act(command) => act::run(context, command),
         SessionCommand::Flow(command) => flow::run(context, command),
         SessionCommand::Capture(command) => capture::run(context, command),
+        SessionCommand::Report(command) => network::run(context, command),
     }
 }
 
