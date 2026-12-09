@@ -11,7 +11,7 @@ use ureq::{Agent, Proxy};
 
 use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
-use crate::{block, cache, http};
+use crate::{cache, http};
 
 /// A list is a few megabytes; a slow link still gets a full minute.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
@@ -50,7 +50,8 @@ const ALL: [&List; 3] = [&EASYLIST, &EASYPRIVACY, &ANNOYANCES];
 pub(crate) enum Action {
     /// List the cached filter lists and their age.
     List,
-    /// Download every filter list again, and remove engines compiled from the old ones.
+    /// Download every filter list again. An engine compiled from a list that changed is replaced
+    /// the next time it is needed.
     Update,
 }
 
@@ -91,7 +92,6 @@ fn update(root: &Path, agent: &Agent) -> Result<Output> {
             "previous_age_seconds": before.map(|age| age.as_secs()),
         }));
     }
-    block::forget_engines(root)?;
     Ok(Output {
         text: lines.join("\n"),
         json: Value::Array(entries),
