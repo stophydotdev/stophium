@@ -158,13 +158,8 @@ fn a_held_connection_acts_in_both_iframes_and_reuses_their_worlds() {
     let (session, _) = open("/");
     let refs = snapshot(&session);
     let context = Context {
-        store: session.context.store.clone(),
-        session: session.context.session.clone(),
-        within: None,
-        tab: None,
         held: Some(Rc::new(Held::default())),
-        capture: Vec::new(),
-        budget: Rc::default(),
+        ..session.command()
     };
     let line = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
     let target = |name: &str| named(&refs, name).to_string();

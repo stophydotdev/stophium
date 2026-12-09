@@ -202,15 +202,7 @@ mod tests {
             "stophium-allow-{:016x}",
             crate::identity::random_seed()
         ));
-        let context = Context {
-            store: Store::at(dir.join("sessions")),
-            session: "allow".to_owned(),
-            within: None,
-            tab: None,
-            held: None,
-            capture: Vec::new(),
-            budget: std::rc::Rc::default(),
-        };
+        let context = Context::new(Store::at(dir.join("sessions")), "allow");
         let open = |extra: &[&str]| {
             let mut argv = vec!["open", "--chrome=/bin/false", "FILE:///etc/hosts"];
             argv.extend(extra);

@@ -187,13 +187,8 @@ mod tests {
 
     fn within(session: &Session, name: Option<&str>) -> Context {
         Context {
-            store: session.context.store.clone(),
-            session: session.context.session.clone(),
             within: name.map(str::to_owned),
-            tab: None,
-            held: None,
-            capture: Vec::new(),
-            budget: std::rc::Rc::default(),
+            ..session.command()
         }
     }
 

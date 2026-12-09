@@ -287,15 +287,7 @@ mod tests {
             proxy: Some(local),
             ..Options::default()
         };
-        let context = Context {
-            store: Store::at(dir.join("sessions")),
-            session: "proxy".to_owned(),
-            within: None,
-            tab: None,
-            held: None,
-            capture: Vec::new(),
-            budget: std::rc::Rc::default(),
-        };
+        let context = Context::new(Store::at(dir.join("sessions")), "proxy");
         let opened = commands::open(&context, "http://shop.test/", &options, Duration::ZERO);
         commands::close(&context).unwrap();
         std::fs::remove_dir_all(dir).ok();

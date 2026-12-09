@@ -245,15 +245,7 @@ mod tests {
     #[test]
     fn sealed_state_survives_a_new_browser_and_reports_origins_it_skips() {
         let dir = std::env::temp_dir().join(format!("stophium-state-{:016x}", random_seed()));
-        let context = Context {
-            store: Store::at(dir.join("sessions")),
-            session: "state".to_owned(),
-            within: None,
-            tab: None,
-            held: None,
-            capture: Vec::new(),
-            budget: std::rc::Rc::default(),
-        };
+        let context = Context::new(Store::at(dir.join("sessions")), "state");
         let key = Key::from_hex(&"ab".repeat(32)).unwrap();
         commands::open(&context, "about:blank", &options(), Duration::ZERO).unwrap();
         let (_, mut first) = running(&context).unwrap();

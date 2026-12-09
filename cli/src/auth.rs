@@ -258,15 +258,7 @@ mod tests {
             ..Options::default()
         };
         let dir = std::env::temp_dir().join(format!("stophium-auth-{:016x}", random_seed()));
-        let context = Context {
-            store: Store::at(dir.join("sessions")),
-            session: "auth".to_owned(),
-            within: None,
-            tab: None,
-            held: None,
-            capture: Vec::new(),
-            budget: std::rc::Rc::default(),
-        };
+        let context = Context::new(Store::at(dir.join("sessions")), "auth");
 
         let without_code = login(format!("{site}/login"), None);
         let asked = log_in_with(&context, "site", &without_code, Some(&options));

@@ -97,13 +97,11 @@ pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
     let held = context.held.as_ref().map_or_else(Rc::default, Rc::clone);
     for line in lines {
         let context = Context {
-            store: context.store.clone(),
-            session: context.session.clone(),
             within: line.context.or_else(|| context.within.clone()),
             tab: line.tab.or_else(|| context.tab.clone()),
             held: Some(Rc::clone(&held)),
             capture: [context.capture.clone(), line.capture].concat(),
-            budget: Rc::default(),
+            ..Context::new(context.store.clone(), &context.session)
         };
         match allow::run(line.command, &context) {
             Ok(output) => ran.outputs.push(output),

@@ -26,15 +26,7 @@ impl Session {
     pub(crate) fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("stophium-test-{:016x}", random_seed()));
         Self {
-            context: Context {
-                store: Store::at(dir.join("sessions")),
-                session: "test".to_owned(),
-                within: None,
-                tab: None,
-                held: None,
-                capture: Vec::new(),
-                budget: std::rc::Rc::default(),
-            },
+            context: Context::new(Store::at(dir.join("sessions")), "test"),
             dir,
         }
     }
@@ -48,6 +40,11 @@ impl Session {
 
     pub(crate) fn goto(&self, html: &str) {
         commands::open(&self.context, &data_url(html), &options(), Duration::ZERO).unwrap();
+    }
+
+    /// A context for one more command on this session, as the command line makes for each.
+    pub(crate) fn command(&self) -> Context {
+        Context::new(self.context.store.clone(), &self.context.session)
     }
 
     pub(crate) fn scope(&self) -> Scope {

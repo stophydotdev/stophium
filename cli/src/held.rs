@@ -89,13 +89,8 @@ mod tests {
     fn held(session: &Session) -> (Rc<Held>, Context) {
         let held = Rc::new(Held::default());
         let context = Context {
-            store: session.context.store.clone(),
-            session: session.context.session.clone(),
-            within: None,
-            tab: None,
             held: Some(Rc::clone(&held)),
-            capture: Vec::new(),
-            budget: Rc::default(),
+            ..session.command()
         };
         (held, context)
     }

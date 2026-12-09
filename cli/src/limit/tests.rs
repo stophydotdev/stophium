@@ -20,19 +20,6 @@ fn run(context: &Context, words: &[&str]) -> Result<Output> {
     allow::run(Line::parse(&argv)?.command, context)
 }
 
-/// A fresh context on the session, as each command of the command line gets.
-fn command(session: &Session) -> Context {
-    Context {
-        store: session.context.store.clone(),
-        session: session.context.session.clone(),
-        within: None,
-        tab: None,
-        held: None,
-        capture: Vec::new(),
-        budget: std::rc::Rc::default(),
-    }
-}
-
 #[test]
 fn limits_take_any_subset_of_keys_with_units() {
     let all: Limits = "time=30s, bytes=20MB,memory=1gb".parse().unwrap();
@@ -75,13 +62,13 @@ fn a_command_past_its_time_limit_stops_with_timeout() {
     });
     let session = Session::new();
     run(
-        &command(&session),
+        &session.command(),
         &["open", "--limit", "time=5s", "about:blank"],
     )
     .unwrap();
 
     let started = Instant::now();
-    let stuck = run(&command(&session), &["open", &page]).unwrap_err();
+    let stuck = run(&session.command(), &["open", &page]).unwrap_err();
     assert_eq!((stuck.code, stuck.ran), (Code::Timeout, Ran::Maybe));
     assert!(
         stuck.message.contains("`--limit time=5s`"),
@@ -95,7 +82,7 @@ fn a_command_past_its_time_limit_stops_with_timeout() {
     );
 
     let waited = Instant::now();
-    let long = run(&command(&session), &["wait", "20000"]).unwrap_err();
+    let long = run(&session.command(), &["wait", "20000"]).unwrap_err();
     assert_eq!(long.code, Code::Timeout);
     assert!(
         waited.elapsed() < Duration::from_secs(10),
@@ -103,7 +90,7 @@ fn a_command_past_its_time_limit_stops_with_timeout() {
         waited.elapsed()
     );
     assert_eq!(
-        run(&command(&session), &["get", "text", "#out"])
+        run(&session.command(), &["get", "text", "#out"])
             .unwrap()
             .text,
         "here"
@@ -130,7 +117,7 @@ fn past_its_byte_limit_a_tab_gets_no_more_from_the_network() {
     let (port, sent) = streaming();
     let session = Session::new();
     let page = format!("http://127.0.0.1:{port}/");
-    let opened = run(&command(&session), &["open", "--limit", "bytes=3mb", &page]).unwrap();
+    let opened = run(&session.command(), &["open", "--limit", "bytes=3mb", &page]).unwrap();
     assert!(
         opened.text.contains("limit bytes reached"),
         "{}",
@@ -146,7 +133,7 @@ fn past_its_byte_limit_a_tab_gets_no_more_from_the_network() {
         "the server sent {sent} of {STREAMED} bytes"
     );
 
-    let read = run(&command(&session), &["get", "text", "#out"]).unwrap();
+    let read = run(&session.command(), &["get", "text", "#out"]).unwrap();
     assert_eq!(
         read.json.get("limit"),
         None,
@@ -201,13 +188,13 @@ fn a_renderer_past_the_memory_limit_is_killed() {
         "out.textContent = kept.length; setTimeout(grow, 10) })()</script>",
     ));
     run(
-        &command(&session),
+        &session.command(),
         &["open", "--limit", "memory=250mb", "about:blank"],
     )
     .unwrap();
     let started = Instant::now();
-    let killed = run(&command(&session), &["open", &page])
-        .and_then(|_| run(&command(&session), &["wait", "30000"]))
+    let killed = run(&session.command(), &["open", &page])
+        .and_then(|_| run(&session.command(), &["wait", "30000"]))
         .unwrap_err();
     assert_eq!(
         (killed.code, killed.ran),

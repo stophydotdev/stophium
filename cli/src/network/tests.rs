@@ -34,13 +34,9 @@ fn run(session: &Session, held: Option<&Rc<Held>>, argv: &[&str]) -> Result<Outp
     let argv: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
     let line = Line::parse(&argv)?;
     let context = Context {
-        store: session.context.store.clone(),
-        session: session.context.session.clone(),
-        within: None,
-        tab: None,
         held: held.map(Rc::clone),
         capture: line.capture,
-        budget: Rc::default(),
+        ..session.command()
     };
     allow::run(line.command, &context)
 }

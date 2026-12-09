@@ -46,6 +46,20 @@ pub(crate) struct Context {
 }
 
 impl Context {
+    /// A command on `session`, with nothing else chosen: the session's own browser context and
+    /// last tab, no capture, a budget of its own and nothing held from an earlier command.
+    pub(crate) fn new(store: Store, session: impl Into<String>) -> Self {
+        Self {
+            store,
+            session: session.into(),
+            within: None,
+            tab: None,
+            held: None,
+            capture: Vec::new(),
+            budget: Rc::default(),
+        }
+    }
+
     /// The session's running browser, with the record of the context the command works in,
     /// spending this command's budget.
     pub(crate) fn browser(&self) -> Result<Option<(Record, Connection)>> {
@@ -232,15 +246,7 @@ mod tests {
     use crate::session::Store;
 
     fn context(dir: &Path) -> Context {
-        Context {
-            store: Store::at(dir.join("sessions")),
-            session: "test".to_owned(),
-            within: None,
-            tab: None,
-            held: None,
-            capture: Vec::new(),
-            budget: std::rc::Rc::default(),
-        }
+        Context::new(Store::at(dir.join("sessions")), "test")
     }
 
     fn options() -> Options {

@@ -140,13 +140,8 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
     assert_eq!(record.carried.dialog, None, "a planned answer is used once");
 
     let named = Context {
-        store: session.context.store.clone(),
-        session: "test".to_owned(),
-        within: None,
         tab: record.tab,
-        held: None,
-        capture: Vec::new(),
-        budget: std::rc::Rc::default(),
+        ..session.command()
     };
     let command = ActCommand::Click {
         target: "#alert".to_owned(),

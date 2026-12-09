@@ -202,13 +202,11 @@ impl Server {
         capture: Vec<String>,
     ) -> Result<Context> {
         Ok(Context {
-            store: self.store.clone(),
-            session: self.session.clone(),
             within: args.text("context")?,
             tab,
             held: Some(Rc::clone(&self.held)),
             capture,
-            budget: Rc::default(),
+            ..Context::new(self.store.clone(), &self.session)
         })
     }
 }

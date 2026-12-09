@@ -89,15 +89,7 @@ impl Drop for Client {
         if let Some(served) = self.served.take() {
             served.join().ok();
         }
-        let context = Context {
-            store: Store::at(self.dir.join("sessions")),
-            session: "mcp".to_owned(),
-            within: None,
-            tab: None,
-            held: None,
-            capture: Vec::new(),
-            budget: std::rc::Rc::default(),
-        };
+        let context = Context::new(Store::at(self.dir.join("sessions")), "mcp");
         commands::close(&context).ok();
         std::fs::remove_dir_all(&self.dir).ok();
     }

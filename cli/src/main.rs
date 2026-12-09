@@ -214,13 +214,10 @@ fn context(
     capture: Vec<String>,
 ) -> Result<Context, Failure> {
     Ok(Context {
-        store: Store::from_env()?,
-        session,
         within,
         tab,
-        held: None,
         capture,
-        budget: std::rc::Rc::default(),
+        ..Context::new(Store::from_env()?, session)
     })
 }
 
