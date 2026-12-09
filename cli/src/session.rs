@@ -144,6 +144,7 @@ impl Store {
     /// `Browser.close` comes first because it lets Chromium write cookies and storage to
     /// the profile. Signals alone stop the network service before it flushes them.
     pub(crate) fn close(&self, name: &str) -> Result<bool> {
+        crate::recording::end_all(self, name);
         let Some(record) = self.load(name)? else {
             return Ok(false);
         };
@@ -165,6 +166,11 @@ impl Store {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(io_failure(&path, error)),
         }
+    }
+
+    /// A file beside the session's record, named for what the session keeps in it.
+    pub(crate) fn beside(&self, name: &str, extension: &str) -> Result<PathBuf> {
+        Ok(self.path(name)?.with_extension(extension))
     }
 
     fn path(&self, name: &str) -> Result<PathBuf> {

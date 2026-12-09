@@ -154,6 +154,12 @@ pub(super) fn argv(name: &str, args: &Args<'_>) -> Result<Argv> {
             let action = args.choice("action", &["accept", "dismiss"])?;
             Argv::new(&["dialog", &action]).value(args.text("text")?)
         }
+        "record_start" => Argv::new(&["record", "start"]).value(args.text("path")?),
+        "record_stop" => Argv::new(&["record", "stop"]),
+        "trace_start" => {
+            Argv::new(&["trace", "start"]).option("categories", args.text("categories")?)
+        }
+        "trace_stop" => Argv::new(&["trace", "stop"]).value(args.text("path")?),
         "close" => Argv::new(&["close"]),
         _ => return Err(Failure::new(Code::Usage, format!("no tool `{name}`"))),
     })
