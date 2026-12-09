@@ -1,6 +1,7 @@
 //! The `stophium` command line.
 
 mod act;
+mod capture;
 mod carried;
 mod cdp;
 mod commands;
@@ -12,6 +13,8 @@ mod frame;
 mod identity;
 mod input;
 mod launch;
+mod markdown;
+mod marks;
 mod page;
 mod read;
 mod reference;
@@ -104,6 +107,9 @@ enum SessionCommand {
         /// The whole page, not just the visible part.
         #[arg(long)]
         full: bool,
+        /// Draw a numbered box on each element with a ref, and print which number is which.
+        #[arg(long)]
+        marks: bool,
     },
     /// Stop the session's browser.
     Close,
@@ -115,6 +121,8 @@ enum SessionCommand {
     Act(act::ActCommand),
     #[command(flatten)]
     Flow(flow::FlowCommand),
+    #[command(flatten)]
+    Capture(capture::CaptureCommand),
 }
 
 #[derive(Subcommand)]
@@ -252,12 +260,16 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
             Some(TabAction::Select { tab }) => commands::select_tab(context, &tab),
             Some(TabAction::Close) => commands::close_tab(context),
         },
-        SessionCommand::Screenshot { path, full } => commands::screenshot(context, &path, full),
+        SessionCommand::Screenshot { path, full, marks } if marks => {
+            capture::marked(context, &path, full)
+        }
+        SessionCommand::Screenshot { path, full, .. } => commands::screenshot(context, &path, full),
         SessionCommand::Close => commands::close(context),
         SessionCommand::Sessions => commands::sessions(&context.store),
         SessionCommand::Read(command) => read::run(context, command),
         SessionCommand::Act(command) => act::run(context, command),
         SessionCommand::Flow(command) => flow::run(context, command),
+        SessionCommand::Capture(command) => capture::run(context, command),
     }
 }
 
