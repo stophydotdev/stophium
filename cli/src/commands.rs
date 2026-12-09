@@ -1,6 +1,8 @@
 //! The session commands: each connects to its session's browser, acts and returns what to print.
 
 mod tabs;
+#[cfg(test)]
+mod tests;
 
 use std::fs;
 use std::path::Path;
@@ -145,8 +147,8 @@ fn land(
     wait: Duration,
     go: impl FnOnce(&mut Connection, &Attached) -> Result<Option<Value>>,
 ) -> Result<Output> {
-    let (mut record, mut connection, chosen) = current(context)?;
-    let attached = tab::attach(&mut connection, &chosen)?;
+    let (mut record, mut connection, chosen, attached) = current_attached(context)?;
+    tab::enable(&mut connection, &attached)?;
     let response = go(&mut connection, &attached)?;
     let landed = challenge::landed(&mut connection, &attached, response, wait);
     let output = remember(context, &mut record, &mut connection, &chosen.id)?;
@@ -165,8 +167,8 @@ pub(crate) fn get(context: &Context, title: bool) -> Result<Output> {
 }
 
 pub(crate) fn screenshot(context: &Context, path: &Path, full: bool) -> Result<Output> {
-    let (mut record, mut connection, chosen) = current(context)?;
-    let attached = tab::attach(&mut connection, &chosen)?;
+    let (mut record, mut connection, chosen, attached) = current_attached(context)?;
+    tab::enable(&mut connection, &attached)?;
     let (png, _) = page::screenshot(&mut connection, &attached, full)?;
     fs::write(path, &png).map_err(|error| Failure::io(path, error))?;
     context.keep(&mut record, &chosen.id)?;
@@ -214,6 +216,23 @@ pub(crate) fn current(context: &Context) -> Result<(Record, Connection, Tab)> {
     Ok((record, connection, chosen))
 }
 
+/// [`current`], with a DevTools session on the tab. A command that names no tab asks for a
+/// session on the session's last tab while it lists the tabs, as that tab is the one picked
+/// while it is open.
+pub(crate) fn current_attached(context: &Context) -> Result<(Record, Connection, Tab, Attached)> {
+    let (record, mut connection) = running(context)?;
+    let last = record.tab.as_deref().filter(|_| context.tab.is_none());
+    let within = record.context_id.as_deref();
+    let (tabs, early) = tab::list_attaching(&mut connection, within, last)?;
+    let chosen = tab::pick(&tabs, context.tab.as_deref(), record.tab.as_deref())?;
+    let session = match early.filter(|_| Some(chosen.id.as_str()) == last) {
+        Some(session) => session,
+        None => connection.attach(&chosen.id)?,
+    };
+    let id = chosen.id.clone();
+    Ok((record, connection, chosen, Attached { session, id }))
+}
+
 /// Saves `id` as the session's tab and describes it as it is now.
 pub(crate) fn remember(
     context: &Context,
@@ -227,64 +246,4 @@ pub(crate) fn remember(
     let now = now.ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the tab closed"))?;
     let text = format!("{}  {}  {}", now.short_id(), now.title, now.url);
     Ok(Output::new(text, now.json()))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::{Move, close, close_tab, get, new_tab, open, screenshot, tabs, travel};
-    use crate::failure::Code;
-    use crate::testing::{Session, options};
-
-    #[test]
-    fn a_session_outlives_each_command_until_it_is_closed() {
-        let session = Session::new();
-        let context = &session.context;
-        let one = "data:text/html,<title>one</title>";
-        let two = "data:text/html,<title>two</title><p style='height:3000px'>tall</p>";
-
-        let first = open(context, one, &options(), Duration::ZERO).unwrap();
-        assert_eq!(first.json["started"], true);
-        let again = open(context, two, &options(), Duration::ZERO).unwrap();
-        assert_eq!(again.json["started"], false);
-        assert_eq!(again.json["tab"], first.json["tab"]);
-        let back = travel(context, Move::Back, Duration::ZERO).unwrap();
-        assert_eq!(back.json["title"], "one");
-        let forward = travel(context, Move::Forward, Duration::ZERO).unwrap();
-        assert_eq!(forward.json["title"], "two");
-        assert_eq!(get(context, true).unwrap().text, "two");
-
-        let shot = session.dir.join("full.png");
-        screenshot(context, &shot, true).unwrap();
-        let png = std::fs::read(&shot).unwrap();
-        let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
-        assert!(height >= 3000, "full page is {height}px tall");
-
-        let added = new_tab(context, Some(one), false).unwrap().json;
-        let listed = tabs(context).unwrap().json;
-        let listed = listed.as_array().unwrap();
-        let selected = listed.iter().find(|tab| tab["selected"] == true).unwrap();
-        assert_eq!((listed.len(), &selected["tab"]), (2, &added["tab"]));
-        close_tab(context).unwrap();
-        assert_eq!(get(context, true).unwrap().text, "two");
-        let (_, mut connection, before) = super::current(context).unwrap();
-        let window = new_tab(context, Some(one), true).unwrap().json;
-        let (_, _, opened) = super::current(context).unwrap();
-        let windows = [before, opened].map(|tab| {
-            let target = serde_json::json!({"targetId": tab.id});
-            connection
-                .call("Browser.getWindowForTarget", target, None)
-                .unwrap()["windowId"]
-                .clone()
-        });
-        assert_ne!(windows[0], windows[1], "a window of its own");
-        assert_eq!(window["title"], "one");
-        close_tab(context).unwrap();
-
-        let profile = context.store.load("test").unwrap().unwrap().profile;
-        assert_eq!(close(context).unwrap().json["closed"], true);
-        assert!(!profile.exists(), "the session's own profile is removed");
-        assert_eq!(get(context, false).unwrap_err().code, Code::NoSession);
-    }
 }

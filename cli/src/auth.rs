@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::commands::{Context, Output, current, remember};
+use crate::commands::{Context, Output, current_attached, remember};
 use crate::failure::{Code, Failure, Result};
 use crate::launch::Options;
 use crate::sealed::{self, Key};
@@ -182,8 +182,8 @@ fn log_in(context: &Context, name: &str, login: &Login, start: Option<&Options>)
     {
         context.store.open(&context.session, options)?;
     }
-    let (mut record, mut connection, chosen) = current(context)?;
-    let attached = tab::attach(&mut connection, &chosen)?;
+    let (mut record, mut connection, chosen, attached) = current_attached(context)?;
+    tab::enable(&mut connection, &attached)?;
     if start.is_some() {
         page::goto(&mut connection, &attached, &login.url)?;
     }

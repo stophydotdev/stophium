@@ -43,16 +43,37 @@ pub(crate) fn short(id: &str) -> &str {
 /// The open tabs in the browser context `id`, or in every context for `None`, in Chromium's
 /// order.
 pub(crate) fn list(connection: &mut Connection, id: Option<&str>) -> Result<Vec<Tab>> {
-    #[derive(Deserialize)]
-    struct Targets {
-        #[serde(rename = "targetInfos")]
-        tabs: Vec<Tab>,
-    }
-    let mut tabs = connection
-        .call_as::<Targets>("Target.getTargets", json!({}), None)?
-        .tabs;
+    let targets = connection.call_as("Target.getTargets", json!({}), None)?;
+    Ok(pages(targets, id))
+}
+
+/// [`list`], with a session attached to the tab `target` at the same time when there is one:
+/// `None` when that failed, as for a tab that closed.
+pub(crate) fn list_attaching(
+    connection: &mut Connection,
+    id: Option<&str>,
+    target: Option<&str>,
+) -> Result<(Vec<Tab>, Option<String>)> {
+    let Some(target) = target else {
+        return Ok((list(connection, id)?, None));
+    };
+    let (targets, session) = connection.attach_with(target, ("Target.getTargets", json!({})))?;
+    let targets = serde_json::from_value(targets)
+        .map_err(|error| Failure::new(Code::Protocol, format!("Target.getTargets: {error}")))?;
+    Ok((pages(targets, id), session.ok()))
+}
+
+#[derive(Deserialize)]
+struct Targets {
+    #[serde(rename = "targetInfos")]
+    tabs: Vec<Tab>,
+}
+
+/// The tabs among `targets` in the browser context `id`, or in every context for `None`.
+fn pages(targets: Targets, id: Option<&str>) -> Vec<Tab> {
+    let mut tabs = targets.tabs;
     tabs.retain(|tab| tab.kind == "page" && (id.is_none() || tab.context.as_deref() == id));
-    Ok(tabs)
+    tabs
 }
 
 /// The tab named by `wanted`, a prefix of its id; else the last tab used; else the first.
@@ -83,22 +104,29 @@ pub(crate) struct Attached {
 
 /// A session on the tab, with page events turned on.
 pub(crate) fn attach(connection: &mut Connection, tab: &Tab) -> Result<Attached> {
-    let attached = attach_sending(connection, tab)?;
-    let session = Some(attached.session.as_str());
-    connection.call("Page.enable", json!({}), session)?;
+    let session = connection.attach(&tab.id)?;
+    let attached = Attached {
+        session,
+        id: tab.id.clone(),
+    };
+    enable(connection, &attached)?;
     Ok(attached)
 }
 
-/// [`attach`], without waiting for `Page.enable` to answer, for a command that waits for no
+/// Turns page events on in the tab and waits until they are.
+pub(crate) fn enable(connection: &mut Connection, tab: &Attached) -> Result<()> {
+    connection.call("Page.enable", json!({}), Some(&tab.session))?;
+    Ok(())
+}
+
+/// [`enable`], without waiting for `Page.enable` to answer, for a command that waits for no
 /// page event the tab's renderer sends: a session runs its commands in order, and a tab that
 /// cannot take it fails the command's next call instead. A navigation the browser starts can
 /// move the tab to a new renderer before the old one has turned page events on, which then
-/// stay off, so commands that navigate use [`attach`].
-pub(crate) fn attach_sending(connection: &mut Connection, tab: &Tab) -> Result<Attached> {
-    let session = connection.attach(&tab.id)?;
-    connection.send("Page.enable", json!({}), Some(&session))?;
-    let id = tab.id.clone();
-    Ok(Attached { session, id })
+/// stay off, so commands that navigate use [`enable`].
+pub(crate) fn enable_sending(connection: &mut Connection, tab: &Attached) -> Result<()> {
+    connection.send("Page.enable", json!({}), Some(&tab.session))?;
+    Ok(())
 }
 
 /// Turns on `Page.lifecycleEvent`. Chromium first repeats the states the tab's documents

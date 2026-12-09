@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use clap::{ArgGroup, ValueEnum};
 use serde_json::{Value, json};
 
-use crate::commands::{Context, Output, current};
+use crate::commands::{Context, Output, current, current_attached};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::{Frame, Scope};
 use crate::page;
@@ -171,8 +171,8 @@ fn at_url(context: &Context, pattern: &str, deadline: Instant) -> Result<String>
 /// states the page already reached when a session turns lifecycle events on, so a page that
 /// loaded before this command counts too; events of an earlier document do not.
 fn loaded(context: &Context, load: Load, deadline: Instant) -> Result<String> {
-    let (mut record, mut connection, chosen) = current(context)?;
-    let attached = tab::attach(&mut connection, &chosen)?;
+    let (mut record, mut connection, chosen, attached) = current_attached(context)?;
+    tab::enable(&mut connection, &attached)?;
     tab::watch_lifecycle(&mut connection, &attached)?;
     let tree = connection.call("Page.getFrameTree", json!({}), Some(&attached.session))?;
     let loader = crate::cdp::field(&tree, "/frameTree/frame/loaderId", "Page.getFrameTree")?;

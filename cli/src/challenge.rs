@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::cdp::Connection;
-use crate::commands::{Context, Output, current};
+use crate::commands::{Context, Output, current_attached};
 use crate::failure::{Code, Failure, Ran, Result};
 use crate::limit;
 use crate::page;
@@ -203,8 +203,8 @@ pub(crate) fn mention(mut output: Output, landed: Result<Option<Cleared>>) -> Re
 /// `stophium challenge`: the challenge the tab shows now. It reads the document alone, as the
 /// headers of a response that came before the command are gone.
 pub(crate) fn check(context: &Context) -> Result<Output> {
-    let (mut record, mut connection, chosen) = current(context)?;
-    let attached = tab::attach(&mut connection, &chosen)?;
+    let (mut record, mut connection, chosen, attached) = current_attached(context)?;
+    tab::enable(&mut connection, &attached)?;
     let page = read(&mut connection, &attached, None)?;
     context.keep(&mut record, &chosen.id)?;
     let shown = page.marker();

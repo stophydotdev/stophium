@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::cdp::{Connection, Event};
-use crate::commands::{Context, Output, current};
+use crate::commands::{Context, Output, current_attached};
 use crate::failure::{Code, Failure, Result};
 use crate::state::Item;
 use crate::tab;
@@ -67,10 +67,10 @@ impl<'a> Place<'a> {
 }
 
 pub(crate) fn run(context: &Context, area: Area, action: Option<Action>) -> Result<Output> {
-    let (mut record, mut connection, chosen) = current(context)?;
+    let (mut record, mut connection, chosen, attached) = current_attached(context)?;
     let no_page = || Failure::new(Code::Usage, "the tab shows no web page: open one first");
     let origin = origin_of(&chosen.url).ok_or_else(no_page)?;
-    let session = connection.attach(&chosen.id)?;
+    let session = attached.session;
     let place = Place::new(&session, &origin, area);
     let (text, json) = match action.unwrap_or(Action::Get { key: None }) {
         Action::Get { key: None } => {

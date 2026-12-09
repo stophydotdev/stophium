@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::cdp::{Call, Connection, field, text};
-use crate::commands::{Context, current};
+use crate::commands::{Context, current_attached};
 use crate::element::Rect;
 use crate::failure::{Code, Failure, Result};
 use crate::reference::Tag;
@@ -47,9 +47,9 @@ pub(crate) struct Scope {
 impl Scope {
     /// The session's current tab, and the frame chosen in it or else its main frame.
     pub(crate) fn open(context: &Context) -> Result<Self> {
-        let (record, mut connection, tab) = current(context)?;
+        let (record, mut connection, tab, attached) = current_attached(context)?;
         connection.know_worlds(&record.carried.worlds);
-        let attached = tab::attach_sending(&mut connection, &tab)?;
+        tab::enable_sending(&mut connection, &attached)?;
         let main = Place {
             session: attached.session,
             target: attached.id.clone(),
