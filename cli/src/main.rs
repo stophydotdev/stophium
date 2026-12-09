@@ -35,6 +35,7 @@ mod mcp;
 mod network;
 mod overrides;
 mod page;
+mod parse;
 mod poll;
 mod proxy;
 mod read;
@@ -63,6 +64,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+
 use serde::Serialize;
 
 use crate::commands::{Context, Output};
@@ -78,6 +80,12 @@ use crate::session::Store;
 struct Cli {
     #[command(subcommand)]
     command: Commands,
+    #[command(flatten)]
+    globals: Globals,
+}
+
+#[derive(clap::Args)]
+struct Globals {
     /// The session to use. Each session is its own browser.
     #[arg(
         long,
@@ -153,12 +161,15 @@ enum Commands {
 fn main() -> ExitCode {
     let Cli {
         command,
-        session,
-        context: within,
-        tab,
-        json,
-        capture,
-    } = Cli::parse();
+        globals:
+            Globals {
+                session,
+                context: within,
+                tab,
+                json,
+                capture,
+            },
+    } = parse::cli();
     let context = || -> Result<Context, Failure> {
         Ok(Context {
             within,
