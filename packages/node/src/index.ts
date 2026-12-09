@@ -4,11 +4,13 @@ import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 import type { Browser, LaunchOptions as PlaywrightLaunchOptions } from "playwright-core";
 
+import { cliPath } from "./cli.ts";
+
 const run = promisify(execFile);
 
 /** Who the browser claims to be. Every field is optional. */
 export interface Identity {
-  /** The stophium Chromium binary. Defaults to `STOPHIUM_CHROME`. */
+  /** The stophium Chromium binary. Defaults to `STOPHIUM_CHROME`, else the build `stophium install` downloaded. */
   chrome?: string;
   /** A persona record captured with chromium/personas/capture.html. */
   persona?: string;
@@ -32,7 +34,7 @@ export interface LaunchArgs {
 /** An identity plus Playwright's own launch options, such as `headless` or `proxy`. The binary comes from `chrome`. */
 export type LaunchOptions = Identity & Omit<PlaywrightLaunchOptions, "executablePath">;
 
-/** Asks the `stophium` CLI for the binary, switches and environment of an identity. */
+/** Asks the `stophium` CLI for the binary, switches and environment of an identity. The CLI is `STOPHIUM_BIN`, else the one npm installed with this package, else `stophium` on `PATH`. */
 export async function launchArgs(identity: Identity = {}): Promise<LaunchArgs> {
   const flags: string[] = ["args"];
   if (identity.chrome !== undefined) flags.push("--chrome", identity.chrome);
@@ -40,7 +42,7 @@ export async function launchArgs(identity: Identity = {}): Promise<LaunchArgs> {
   if (identity.seed !== undefined) flags.push("--seed", String(identity.seed));
   if (identity.timezone !== undefined) flags.push("--timezone", identity.timezone);
   if (identity.webrtcIp !== undefined) flags.push("--webrtc-ip", identity.webrtcIp);
-  const { stdout } = await run(process.env["STOPHIUM_BIN"] ?? "stophium", flags);
+  const { stdout } = await run(cliPath(), flags);
   return parseLaunchArgs(stdout);
 }
 
