@@ -2,11 +2,17 @@
 
 mod cdp;
 mod commands;
+mod cookie_input;
+mod cookies;
 mod failure;
 mod identity;
 mod launch;
 mod page;
+mod sealed;
 mod session;
+mod state;
+mod state_file;
+mod storage;
 mod tab;
 
 use std::collections::BTreeMap;
@@ -66,6 +72,9 @@ enum SessionCommand {
         url: String,
         #[command(flatten)]
         launch: Launch,
+        /// Load cookies and localStorage from this state file when this starts the browser.
+        #[arg(long)]
+        state: Option<PathBuf>,
     },
     /// Go back one page.
     Back,
@@ -95,6 +104,22 @@ enum SessionCommand {
     Close,
     /// List running sessions.
     Sessions,
+    /// Print, set or clear cookies. Prints them with no subcommand.
+    Cookies {
+        #[command(subcommand)]
+        action: Option<cookies::Action>,
+    },
+    /// Read or write the tab's localStorage or sessionStorage. Prints it with no subcommand.
+    Storage {
+        area: storage::Area,
+        #[command(subcommand)]
+        action: Option<storage::Action>,
+    },
+    /// Save, load or import cookies and localStorage.
+    State {
+        #[command(subcommand)]
+        action: state::Action,
+    },
 }
 
 #[derive(Subcommand)]
@@ -216,7 +241,10 @@ fn run_session(
 
 fn session_command(command: SessionCommand, context: &Context) -> Result<Output, Failure> {
     match command {
-        SessionCommand::Open { url, launch } => commands::open(context, &url, &launch.options()),
+        SessionCommand::Open { url, launch, state } => match state {
+            Some(path) => state::open(context, &url, &launch.options(), &path),
+            None => commands::open(context, &url, &launch.options()),
+        },
         SessionCommand::Back => commands::travel(context, Move::Back),
         SessionCommand::Forward => commands::travel(context, Move::Forward),
         SessionCommand::Reload => commands::travel(context, Move::Reload),
@@ -230,6 +258,9 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
         SessionCommand::Screenshot { path, full } => commands::screenshot(context, &path, full),
         SessionCommand::Close => commands::close(context),
         SessionCommand::Sessions => commands::sessions(&context.store),
+        SessionCommand::Cookies { action } => cookies::run(context, action),
+        SessionCommand::Storage { area, action } => storage::run(context, area, action),
+        SessionCommand::State { action } => state::run(context, action),
     }
 }
 
