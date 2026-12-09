@@ -1,20 +1,27 @@
 //! Commands that act on the page with real mouse and keyboard input. Elements are named by a
 //! ref from `stophium snapshot`, or by a CSS selector.
 
+mod fields;
+mod find;
 mod perform;
+mod pointer;
 mod ready;
 #[cfg(test)]
 mod tests;
 
-use clap::Subcommand;
+use std::path::PathBuf;
+
+use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use crate::carried::Pointer;
 use crate::commands::{Context, Output};
-use crate::failure::{Failure, Ran, Result};
+use crate::failure::{Code, Failure, Ran, Result};
 use crate::frame::{Frame, Scope};
-use crate::input::Hand;
+use crate::input::{Button, Hand};
+use crate::reference::Ref;
 use crate::target::{self, Target};
+use find::{By, Wanted};
 use perform::{Action, perform};
 
 /// Commands that act on the page.
@@ -34,16 +41,72 @@ pub(crate) enum ActCommand {
     Hover { target: String },
     /// Focus an element.
     Focus { target: String },
+    /// Choose options in a <select> by value or label.
+    Select {
+        target: String,
+        #[arg(required = true)]
+        values: Vec<String>,
+    },
     /// Tick a checkbox, radio or switch.
     Check { target: String },
     /// Untick a checkbox or switch.
     Uncheck { target: String },
+    /// Scroll with the mouse wheel where the mouse is.
+    Scroll {
+        direction: Direction,
+        #[arg(default_value_t = 300.0)]
+        pixels: f64,
+    },
     /// Scroll an element into view.
     Scrollintoview { target: String },
+    /// Drag one element onto another with the mouse.
+    Drag { source: String, target: String },
+    /// Give a file input files, without opening a file picker.
+    Upload {
+        target: String,
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
+    /// Move, press, release or turn the wheel of the mouse.
+    Mouse {
+        #[command(subcommand)]
+        action: MouseAction,
+    },
     /// Type text or press a key in the focused element.
     Keyboard {
         #[command(subcommand)]
         action: KeyboardAction,
+    },
+    /// Find an element by role, text, label or placeholder, then act on it.
+    Find {
+        by: By,
+        value: String,
+        action: FindAction,
+        /// The text for fill and type, or the option for select.
+        text: Option<String>,
+        /// With role: the accessible name must contain this.
+        #[arg(long)]
+        name: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Subcommand)]
+pub(crate) enum MouseAction {
+    /// Move to a point in the viewport, in CSS pixels.
+    Move { x: f64, y: f64 },
+    Down {
+        #[arg(default_value = "left")]
+        button: Button,
+    },
+    Up {
+        #[arg(default_value = "left")]
+        button: Button,
+    },
+    /// Turn the wheel: positive pixels scroll down and right.
+    Wheel {
+        dy: f64,
+        #[arg(default_value_t = 0.0)]
+        dx: f64,
     },
 }
 
@@ -51,6 +114,28 @@ pub(crate) enum ActCommand {
 pub(crate) enum KeyboardAction {
     Type { text: String },
     Press { key: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// What `find` does to the element it finds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum FindAction {
+    Click,
+    Dblclick,
+    Hover,
+    Focus,
+    Check,
+    Uncheck,
+    Fill,
+    Type,
+    Select,
 }
 
 pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
@@ -61,13 +146,45 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
         ActCommand::Type { target, text } => (target, Action::Type(text)),
         ActCommand::Hover { target } => (target, Action::Hover),
         ActCommand::Focus { target } => (target, Action::Focus),
+        ActCommand::Select { target, values } => (target, Action::Select(values)),
         ActCommand::Check { target } => (target, Action::Check),
         ActCommand::Uncheck { target } => (target, Action::Uncheck),
         ActCommand::Scrollintoview { target } => (target, Action::ScrollIntoView),
+        ActCommand::Upload { target, paths } => (target, Action::Upload(paths)),
+        ActCommand::Drag { source, target } => {
+            let (source, target) = (Target::parse(&source)?, Target::parse(&target)?);
+            return with_hand(context, |frame, hand| {
+                pointer::drag(frame, hand, &source, &target)
+            });
+        }
+        ActCommand::Find {
+            by,
+            value,
+            action,
+            text,
+            name,
+        } => {
+            let wanted = Wanted {
+                by,
+                value: &value,
+                name: name.as_deref(),
+            };
+            return found(context, &wanted, &chosen(action, text)?);
+        }
         ActCommand::Press { key } => {
             return freehand(context, Free::Keys(KeyboardAction::Press { key }));
         }
         ActCommand::Keyboard { action } => return freehand(context, Free::Keys(action)),
+        ActCommand::Mouse { action } => return freehand(context, Free::Mouse(action)),
+        ActCommand::Scroll { direction, pixels } => {
+            let (dx, dy) = match direction {
+                Direction::Up => (0.0, -pixels),
+                Direction::Down => (0.0, pixels),
+                Direction::Left => (-pixels, 0.0),
+                Direction::Right => (pixels, 0.0),
+            };
+            return freehand(context, Free::Mouse(MouseAction::Wheel { dy, dx }));
+        }
     };
     let target = Target::parse(&target)?;
     with_hand(context, |frame, hand| {
@@ -122,10 +239,55 @@ fn done(action: &Action, name: &str, details: Value) -> Output {
     Output { text, json }
 }
 
+fn chosen(action: FindAction, text: Option<String>) -> Result<Action> {
+    let text = || {
+        text.ok_or_else(|| {
+            Failure::new(
+                Code::Usage,
+                "fill, type and select take the text or option after the action",
+            )
+        })
+    };
+    Ok(match action {
+        FindAction::Click => Action::Click,
+        FindAction::Dblclick => Action::Dblclick,
+        FindAction::Hover => Action::Hover,
+        FindAction::Focus => Action::Focus,
+        FindAction::Check => Action::Check,
+        FindAction::Uncheck => Action::Uncheck,
+        FindAction::Fill => Action::Fill(text()?),
+        FindAction::Type => Action::Type(text()?),
+        FindAction::Select => Action::Select(vec![text()?]),
+    })
+}
+
+/// Acts on what `find` matched, and names it by a ref the agent can use next.
+fn found(context: &Context, wanted: &Wanted<'_>, action: &Action) -> Result<Output> {
+    with_hand(context, |frame, hand| {
+        let (mut element, matches) = find::find(frame, wanted)?;
+        let reference = Ref {
+            node: element.node,
+            document: frame.letters()?,
+        };
+        element.name = format!("{reference} {}", element.name);
+        let details = perform(frame, hand, &element, action)?;
+        let mut output = done(action, &element.name, details);
+        if let Some(fields) = output.json.as_object_mut() {
+            fields.insert("ref".to_owned(), reference.to_string().into());
+            fields.insert("matches".to_owned(), matches.into());
+        }
+        if matches > 1 {
+            output.text = format!("{} (first of {matches} matches)", output.text);
+        }
+        Ok(output)
+    })
+}
+
 /// Input that needs no element.
 enum Free {
     /// Keys for the focused element.
     Keys(KeyboardAction),
+    Mouse(MouseAction),
 }
 
 fn freehand(context: &Context, input: Free) -> Result<Output> {
@@ -139,6 +301,7 @@ fn freehand(context: &Context, input: Free) -> Result<Output> {
                 hand.type_text(frame, &text)?;
                 format!("typed {} characters", text.chars().count())
             }
+            Free::Mouse(action) => pointer::mouse(frame, hand, action)?,
         };
         let at = hand.mouse;
         Ok(Output {
