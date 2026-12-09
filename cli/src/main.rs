@@ -2,6 +2,7 @@
 
 mod cdp;
 mod commands;
+mod element;
 mod failure;
 mod frame;
 mod identity;
@@ -12,6 +13,7 @@ mod reference;
 mod session;
 mod snapshot;
 mod tab;
+mod target;
 #[cfg(test)]
 mod testing;
 
@@ -109,6 +111,8 @@ enum SessionCommand {
 enum Get {
     Url,
     Title,
+    #[command(flatten)]
+    Element(read::GetElement),
 }
 
 #[derive(Subcommand)]
@@ -228,6 +232,9 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
         SessionCommand::Back => commands::travel(context, Move::Back),
         SessionCommand::Forward => commands::travel(context, Move::Forward),
         SessionCommand::Reload => commands::travel(context, Move::Reload),
+        SessionCommand::Get {
+            what: Get::Element(what),
+        } => read::get(context, &what),
         SessionCommand::Get { what } => commands::get(context, matches!(what, Get::Title)),
         SessionCommand::Tab { action } => match action {
             None | Some(TabAction::List) => commands::tabs(context),

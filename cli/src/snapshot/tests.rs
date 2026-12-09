@@ -1,5 +1,8 @@
 use super::{Options, Rendered, take};
+use crate::element;
+use crate::failure::Code;
 use crate::reference::Ref;
+use crate::target::{self, Target};
 use crate::testing::Session;
 
 /// The snapshot's element lines with every ref written `@ref`.
@@ -19,6 +22,13 @@ fn hide_ref(word: &str) -> &str {
     } else {
         word
     }
+}
+
+fn find(snapshot: &Rendered, name: &str) -> Target {
+    let Some(labelled) = snapshot.refs.iter().find(|labelled| labelled.name == name) else {
+        panic!("no ref named {name} in\n{}", snapshot.text);
+    };
+    Target::Ref(labelled.reference)
 }
 
 #[test]
@@ -54,6 +64,33 @@ fn a_form_reads_as_compact_text() {
         .join("\n")
     );
     assert_eq!(snapshot.refs.len(), 5);
+}
+
+#[test]
+fn stale_refs_fail_instead_of_reaching_another_element() {
+    let session = Session::open("<button>Keep</button><button>Drop</button><button>Hide</button>");
+    let mut frame = session.scope().frame;
+    let snapshot = take(&mut frame, Options::default()).unwrap();
+    session.eval(
+        "const [, drop, hide] = document.querySelectorAll('button'); drop.remove(); hide.hidden = true",
+    );
+    let dropped = target::find(&mut frame, &find(&snapshot, "Drop")).unwrap_err();
+    assert_eq!(dropped.code, Code::StaleRef);
+    assert!(
+        dropped.message.ends_with("is no longer on the page"),
+        "{dropped}"
+    );
+    let hidden = target::find(&mut frame, &find(&snapshot, "Hide")).unwrap();
+    assert!(!element::state(&mut frame, &hidden).unwrap().visible());
+
+    session.goto("<button>Keep</button><button>Other</button>");
+    let mut after = session.scope().frame;
+    let navigated = target::find(&mut after, &find(&snapshot, "Keep")).unwrap_err();
+    assert_eq!(navigated.code, Code::StaleRef);
+    assert!(
+        navigated.message.ends_with("is from an earlier page"),
+        "{navigated}"
+    );
 }
 
 #[test]
