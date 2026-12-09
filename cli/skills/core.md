@@ -58,7 +58,7 @@ A CSS selector works wherever a ref does.
 ## Acting
 
 - `click`, `dblclick`, `hover`, `focus`, `check`, `uncheck` and `scrollintoview` take a ref.
-- `fill <ref> <text>` replaces a field's text. `type <ref> <text>` types at the cursor. Both click into the field and press each key as a person does, about five keys a second.
+- `fill <ref> <text>` replaces a field's text: it clicks into the field, selects what is there and inserts the text in one piece, as a paste does. `type <ref> <text>` types at the cursor, clicking into the field and pressing each key as a person does.
 - `select <ref> <value>...` picks options by value or label. `press <key>` presses a key in the focused element, such as `Enter` or `Control+a`.
 - `keydown <key>` holds a key down across commands until `keyup <key>`; a held Shift goes with the clicks that follow.
 - `scroll down 500`, `drag <ref> <ref>`, `upload <ref> <path>...`.

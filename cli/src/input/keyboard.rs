@@ -23,7 +23,9 @@ impl Hand {
 
     /// Replaces the text in the focused field: selects it all with the platform's shortcut,
     /// Meta+a on a Mac, where Control+a moves to the start of the line, and Control+a
-    /// elsewhere; then types `text`, or presses Delete for none. The keys go out together.
+    /// elsewhere; then inserts `text` in one piece, as a paste or autofill does, with the
+    /// `beforeinput` and `input` events that brings, or presses Delete for none. Everything
+    /// goes out together.
     pub(crate) fn replace(&mut self, frame: &mut Frame, mac: bool, text: &str) -> Result<()> {
         let (modifiers, mut key) = combo(if mac { "Meta+a" } else { "Control+a" })?;
         key.commands = &["selectAll"];
@@ -32,8 +34,9 @@ impl Hand {
         if text.is_empty() {
             let (none, delete) = combo("Delete")?;
             self.chord(&mut calls, &none, &delete);
+        } else {
+            calls.push(("Input.insertText", json!({"text": text})));
         }
-        self.typing(&mut calls, text)?;
         frame.top_calls(calls)
     }
 

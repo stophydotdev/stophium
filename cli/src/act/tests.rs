@@ -14,7 +14,7 @@ const LOG: &str = "<script>const root = document.documentElement, log = []; let 
     'keydown', 'keyup', 'input', 'change'])
     addEventListener(type, (e) => {
       log.push({type, previous, target: e.target.id ?? '', x: e.clientX, y: e.clientY, trusted: e.isTrusted,
-        pressure: e.pressure, key: e.key, delta: e.deltaY, at: e.timeStamp});
+        pressure: e.pressure, key: e.key, delta: e.deltaY, at: e.timeStamp, input: e.inputType});
       previous = type;
       root.dataset.log = JSON.stringify(log);
     }, true);</script>";
@@ -115,7 +115,7 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
 }
 
 #[test]
-fn fields_are_clicked_into_and_typed_key_by_key() {
+fn fields_are_clicked_into_filled_in_one_piece_and_typed_key_by_key() {
     let session = Session::open(&format!(
         "{LOG}<input id=name value=old><textarea id=notes></textarea>\
          <input id=decoy onfocus=\"document.querySelector('#next').focus()\"><input id=next>"
@@ -134,12 +134,13 @@ fn fields_are_clicked_into_and_typed_key_by_key() {
         .iter()
         .filter_map(|down| down["key"].as_str())
         .collect();
+    assert_eq!(keys, ["Control", "a"], "select all, then insert");
+    let inputs = events(&session, "input");
+    assert_eq!(inputs.len(), 1, "one input for the whole value");
     assert_eq!(
-        keys,
-        ["Control", "a", "Shift", "A", "d", "a"],
-        "select all, then type"
+        (&inputs[0]["input"], &inputs[0]["trusted"]),
+        (&json!("insertText"), &json!(true))
     );
-    assert_eq!(events(&session, "input").len(), 3, "one input per key");
 
     run(&session.context, &["type", "#name", "!"]).unwrap();
     assert_eq!(
