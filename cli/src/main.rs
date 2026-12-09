@@ -5,6 +5,7 @@ mod block_check;
 mod cache;
 mod cdp;
 mod commands;
+mod engines;
 mod failure;
 mod http;
 mod identity;
@@ -299,4 +300,28 @@ fn serve_browser(options: &launch::Options) -> Result<(), String> {
         thread::sleep(Duration::from_millis(100));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{Cli, Commands};
+
+    #[test]
+    fn a_rule_that_starts_with_a_hyphen_is_a_value_not_a_flag() {
+        let args = [
+            "stophium",
+            "args",
+            "--chrome",
+            "c",
+            "--rules",
+            "-ad-x",
+            "--rules=-b-",
+        ];
+        let Commands::Args { block, .. } = Cli::try_parse_from(args).unwrap().command else {
+            panic!("not the args command");
+        };
+        assert_eq!(block.rules, ["-ad-x", "-b-"]);
+    }
 }
