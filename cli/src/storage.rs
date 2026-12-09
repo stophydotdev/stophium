@@ -3,12 +3,13 @@
 
 use std::time::Duration;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use crate::cdp::Connection;
+use crate::cdp::{Connection, Event};
 use crate::commands::{Context, Output, current};
 use crate::failure::{Code, Failure, Result};
-use crate::tab::field;
+use crate::state::Item;
+use crate::tab;
 
 /// How long DevTools may take to show an empty page from an origin.
 const BLANK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -30,108 +31,86 @@ pub(crate) enum Action {
     Clear,
 }
 
-/// One origin's storage area on one attached tab.
+/// One origin's storage area, through the DevTools session `tab` of a tab that shows it.
 pub(crate) struct Place<'a> {
-    pub(crate) session: &'a str,
-    pub(crate) origin: &'a str,
-    pub(crate) area: Area,
+    tab: &'a str,
+    origin: &'a str,
+    area: Area,
 }
 
-impl Place<'_> {
-    fn call(
-        &self,
-        connection: &mut Connection,
-        method: &str,
-        item: Map<String, Value>,
-    ) -> Result<Value> {
-        let local = matches!(self.area, Area::Local);
-        let mut params = item;
-        params.insert(
-            "storageId".to_owned(),
-            json!({"securityOrigin": self.origin, "isLocalStorage": local}),
-        );
-        connection.call(method, Value::Object(params), Some(self.session))
+impl<'a> Place<'a> {
+    pub(crate) fn new(tab: &'a str, origin: &'a str, area: Area) -> Self {
+        Self { tab, origin, area }
     }
 
-    pub(crate) fn items(&self, connection: &mut Connection) -> Result<Vec<(String, String)>> {
-        let reply = self.call(connection, "DOMStorage.getDOMStorageItems", Map::new())?;
-        Ok(reply
-            .get("entries")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| match entry.as_array().map(Vec::as_slice) {
-                Some([Value::String(key), Value::String(value)]) => {
-                    Some((key.clone(), value.clone()))
-                }
-                _ => None,
-            })
-            .collect())
+    fn call(&self, connection: &mut Connection, method: &str, params: Value) -> Result<Value> {
+        let local = matches!(self.area, Area::Local);
+        let id = json!({"securityOrigin": self.origin, "isLocalStorage": local});
+        let mut params = params;
+        if let Some(fields) = params.as_object_mut() {
+            fields.insert("storageId".to_owned(), id);
+        }
+        connection.call(&format!("DOMStorage.{method}"), params, Some(self.tab))
+    }
+
+    pub(crate) fn items(&self, connection: &mut Connection) -> Result<Vec<Item>> {
+        let reply = self.call(connection, "getDOMStorageItems", json!({}))?;
+        let entries = reply.get("entries").cloned().unwrap_or_default();
+        let failed = |error: serde_json::Error| format!("DOMStorage.getDOMStorageItems: {error}");
+        serde_json::from_value(entries).map_err(|error| Failure::new(Code::Protocol, failed(error)))
     }
 
     pub(crate) fn set(&self, connection: &mut Connection, key: &str, value: &str) -> Result<()> {
-        let item = Map::from_iter([
-            ("key".to_owned(), key.into()),
-            ("value".to_owned(), value.into()),
-        ]);
-        self.call(connection, "DOMStorage.setDOMStorageItem", item)?;
-        Ok(())
-    }
-
-    fn clear(&self, connection: &mut Connection) -> Result<()> {
-        self.call(connection, "DOMStorage.clear", Map::new())?;
-        Ok(())
+        let item = json!({"key": key, "value": value});
+        self.call(connection, "setDOMStorageItem", item).map(drop)
     }
 }
 
 pub(crate) fn run(context: &Context, area: Area, action: Option<Action>) -> Result<Output> {
     let (mut record, mut connection, chosen) = current(context)?;
-    let origin = origin_of(&chosen.url)
-        .ok_or_else(|| Failure::new(Code::Usage, "the tab shows no web page: open one first"))?;
-    let session = attach(&mut connection, &chosen.id)?;
-    let place = Place {
-        session: &session,
-        origin: &origin,
-        area,
-    };
-    let output = match action.unwrap_or(Action::Get { key: None }) {
+    let no_page = || Failure::new(Code::Usage, "the tab shows no web page: open one first");
+    let origin = origin_of(&chosen.url).ok_or_else(no_page)?;
+    let session = connection.attach(&chosen.id)?;
+    let place = Place::new(&session, &origin, area);
+    let (text, json) = match action.unwrap_or(Action::Get { key: None }) {
         Action::Get { key: None } => {
             let items = place.items(&mut connection)?;
-            let text = items.iter().map(|(key, value)| format!("{key}={value}"));
-            Output {
-                text: text.collect::<Vec<_>>().join("\n"),
-                json: Value::Object(items.into_iter().map(|(k, v)| (k, v.into())).collect()),
-            }
+            let lines: Vec<String> = items
+                .iter()
+                .map(|item| format!("{}={}", item.name, item.value))
+                .collect();
+            let json = items.into_iter().map(|item| (item.name, item.value.into()));
+            (lines.join("\n"), Value::Object(json.collect()))
         }
         Action::Get { key: Some(key) } => {
             let items = place.items(&mut connection)?;
             let value = items
                 .into_iter()
-                .find(|(name, _)| *name == key)
-                .map(|(_, v)| v);
-            Output {
-                text: value.clone().unwrap_or_default(),
-                json: json!({"key": key, "value": value}),
-            }
+                .find(|item| item.name == key)
+                .map(|item| item.value);
+            (
+                value.clone().unwrap_or_default(),
+                json!({"key": key, "value": value}),
+            )
         }
         Action::Set { key, value } => {
             place.set(&mut connection, &key, &value)?;
-            Output {
-                text: format!("set {key} for {origin}"),
-                json: json!({"origin": origin, "set": key}),
-            }
+            (
+                format!("set {key} for {origin}"),
+                json!({"origin": origin, "set": key}),
+            )
         }
         Action::Clear => {
-            place.clear(&mut connection)?;
-            Output {
-                text: format!("cleared {origin}"),
-                json: json!({"origin": origin, "cleared": true}),
-            }
+            place.call(&mut connection, "clear", json!({}))?;
+            (
+                format!("cleared {origin}"),
+                json!({"origin": origin, "cleared": true}),
+            )
         }
     };
     record.tab = Some(chosen.id);
     context.save(&record)?;
-    Ok(output)
+    Ok(Output { text, json })
 }
 
 /// `scheme://host[:port]` of an http or https address, with default ports left out.
@@ -151,73 +130,50 @@ pub(crate) fn origin_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| format!("{scheme}://{}", host.to_ascii_lowercase()))
 }
 
-/// A flat DevTools session on a tab, without turning on any events.
-pub(crate) fn attach(connection: &mut Connection, target: &str) -> Result<String> {
-    let params = json!({"targetId": target, "flatten": true});
-    let attached = connection.call("Target.attachToTarget", params, None)?;
-    field(&attached, "/sessionId", "Target.attachToTarget")
-}
-
-/// Runs `work` on a new tab showing an empty page from `origin`, then closes the tab. DevTools
-/// serves the page, so no request reaches the network. `DOMStorage` only reaches origins that a
-/// frame shows, which is why loading storage needs this.
+/// Runs `work` on a new tab in the browser context `within`, showing an empty page from
+/// `origin`, then closes the tab. DevTools serves the page, so no request reaches the network.
+/// `DOMStorage` only reaches origins that a frame shows, which is why loading storage needs this.
 pub(crate) fn at_origin<T>(
     connection: &mut Connection,
+    within: Option<&str>,
     origin: &str,
     work: impl FnOnce(&mut Connection, &str) -> Result<T>,
 ) -> Result<T> {
     let pattern = json!({"patterns": [{"urlPattern": format!("{origin}/*")}]});
     connection.call("Fetch.enable", pattern, None)?;
-    let outcome = in_new_tab(connection, origin, work);
+    let outcome = tab::create(connection, &format!("{origin}/"), within).and_then(|blank| {
+        let outcome = serve_empty_page(connection, &blank.id);
+        let outcome = outcome.and_then(|session| work(connection, &session));
+        connection.call("Target.closeTarget", json!({"targetId": blank.id}), None)?;
+        outcome
+    });
     connection.call("Fetch.disable", json!({}), None)?;
-    outcome
-}
-
-fn in_new_tab<T>(
-    connection: &mut Connection,
-    origin: &str,
-    work: impl FnOnce(&mut Connection, &str) -> Result<T>,
-) -> Result<T> {
-    let url = format!("{origin}/");
-    let created = connection.call("Target.createTarget", json!({"url": url}), None)?;
-    let id = field(&created, "/targetId", "Target.createTarget")?;
-    let outcome = serve_empty_page(connection, &id).and_then(|session| work(connection, &session));
-    connection.call("Target.closeTarget", json!({"targetId": id}), None)?;
     outcome
 }
 
 /// Answers the tab's document request with an empty page and waits for it to load. Requests
 /// from other tabs that match the pattern go on to the network unchanged.
 fn serve_empty_page(connection: &mut Connection, target: &str) -> Result<String> {
-    let session = attach(connection, target)?;
+    let session = connection.attach(target)?;
     connection.call("Page.enable", json!({}), Some(&session))?;
+    let is_paused =
+        |event: &Event| event.method == "Fetch.requestPaused" && event.session.is_none();
     loop {
-        let paused = connection.wait_for(
-            |event| event.method == "Fetch.requestPaused" && event.session.is_none(),
-            BLANK_TIMEOUT,
-            "an empty page",
-        )?;
+        let paused = connection.wait_for(is_paused, BLANK_TIMEOUT, "an empty page")?;
         let param = |name| paused.params.get(name).and_then(Value::as_str);
-        let ours = param("frameId") == Some(target) && param("resourceType") == Some("Document");
         let request = param("requestId");
-        if !ours {
-            connection.call("Fetch.continueRequest", json!({"requestId": request}), None)?;
-            continue;
+        if param("frameId") == Some(target) && param("resourceType") == Some("Document") {
+            let html = json!([{"name": "Content-Type", "value": "text/html"}]);
+            let page = json!({"requestId": request, "responseCode": 200, "responseHeaders": html, "body": ""});
+            connection.call("Fetch.fulfillRequest", page, None)?;
+            break;
         }
-        let page = json!({
-            "requestId": request,
-            "responseCode": 200,
-            "responseHeaders": [{"name": "Content-Type", "value": "text/html"}],
-            "body": "",
-        });
-        connection.call("Fetch.fulfillRequest", page, None)?;
-        break;
+        connection.call("Fetch.continueRequest", json!({"requestId": request}), None)?;
     }
-    connection.wait_for(
-        |event| event.method == "Page.loadEventFired" && event.session.as_deref() == Some(&session),
-        BLANK_TIMEOUT,
-        "an empty page",
-    )?;
+    let ours = Some(session.as_str());
+    let loaded =
+        |event: &Event| event.method == "Page.loadEventFired" && event.session.as_deref() == ours;
+    connection.wait_for(loaded, BLANK_TIMEOUT, "an empty page")?;
     Ok(session)
 }
 
@@ -228,20 +184,13 @@ mod tests {
     #[test]
     fn origins_are_scheme_host_and_any_other_port() {
         let origin = |url| origin_of(url);
-        assert_eq!(
-            origin("https://Shop.Example/a?b#c").as_deref(),
-            Some("https://shop.example")
-        );
-        assert_eq!(
-            origin("https://shop.example:443/").as_deref(),
-            Some("https://shop.example")
-        );
-        assert_eq!(
-            origin("http://user:pw@127.0.0.1:8080/x").as_deref(),
-            Some("http://127.0.0.1:8080")
-        );
-        assert_eq!(origin("about:blank"), None);
-        assert_eq!(origin("data:text/html,x"), None);
-        assert_eq!(origin("file:///tmp/x"), None);
+        let https = Some("https://shop.example".to_owned());
+        assert_eq!(origin("https://Shop.Example/a?b#c"), https);
+        assert_eq!(origin("https://shop.example:443/"), https);
+        let port = origin("http://user:pw@127.0.0.1:8080/x");
+        assert_eq!(port.as_deref(), Some("http://127.0.0.1:8080"));
+        for other in ["about:blank", "data:text/html,x", "file:///tmp/x"] {
+            assert_eq!(origin(other), None);
+        }
     }
 }
