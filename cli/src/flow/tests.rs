@@ -143,6 +143,7 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
         session: "test".to_owned(),
         tab: record.tab,
         held: None,
+        budget: std::rc::Rc::default(),
     };
     let command = ActCommand::Click {
         target: "#alert".to_owned(),

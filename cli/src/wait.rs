@@ -52,7 +52,10 @@ pub(crate) enum Load {
 pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     let deadline = Instant::now() + Duration::from_millis(wait.timeout);
     let (what, detail) = if let Some(ms) = wait.ms {
-        thread::sleep(Duration::from_millis(ms));
+        if let Some(record) = context.store.load(&context.session)? {
+            context.budget.begin(&record);
+        }
+        context.budget.sleep(Duration::from_millis(ms))?;
         (format!("waited {ms}ms"), json!({"ms": ms}))
     } else if let Some(load) = wait.load {
         (

@@ -30,6 +30,7 @@ impl Session {
                 session: "test".to_owned(),
                 tab: None,
                 held: None,
+                budget: std::rc::Rc::default(),
             },
             dir,
         }

@@ -96,6 +96,7 @@ impl Drop for Client {
             session: "mcp".to_owned(),
             tab: None,
             held: None,
+            budget: std::rc::Rc::default(),
         };
         commands::close(&context).ok();
         std::fs::remove_dir_all(&self.dir).ok();

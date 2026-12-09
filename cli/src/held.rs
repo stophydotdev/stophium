@@ -90,6 +90,7 @@ mod tests {
             session: session.context.session.clone(),
             tab: None,
             held: Some(Rc::clone(&held)),
+            budget: Rc::default(),
         };
         (held, context)
     }

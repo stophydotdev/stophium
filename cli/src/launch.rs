@@ -16,6 +16,7 @@ use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 use crate::allow::Capability;
 use crate::identity::{Identity, random_seed};
 use crate::input::Pace;
+use crate::limit::Limits;
 use window::Screen;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -36,6 +37,8 @@ pub(crate) struct Options {
     pub(crate) allowed: Vec<Capability>,
     /// Kept in the session's record for the commands that click and type.
     pub(crate) pace: Pace,
+    /// Kept in the session's record; each command keeps to them.
+    pub(crate) limits: Limits,
 }
 
 /// A running browser. Dropping it stops Chromium and removes a profile it created.

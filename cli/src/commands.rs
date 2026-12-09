@@ -11,6 +11,7 @@ use crate::dialog;
 use crate::failure::{Code, Failure, Result};
 use crate::held::Held;
 use crate::launch::Options;
+use crate::limit::Budget;
 use crate::page;
 use crate::session::{Record, Store};
 use crate::tab::{self, Tab};
@@ -29,15 +30,23 @@ pub(crate) struct Context {
     pub(crate) tab: Option<String>,
     /// What a long-lived `batch` or `mcp` keeps for all its commands; `None` for one command.
     pub(crate) held: Option<Rc<Held>>,
+    /// What this command spent against the session's `--limit`.
+    pub(crate) budget: Rc<Budget>,
 }
 
 impl Context {
-    /// The session's running browser, through the connection [`Held`] kept when there is one.
+    /// The session's running browser, through the connection [`Held`] kept when there is one,
+    /// spending this command's budget.
     pub(crate) fn browser(&self) -> Result<Option<(Record, Connection)>> {
-        match &self.held {
-            Some(held) => held.running(&self.store, &self.session),
-            None => self.store.running(&self.session),
+        let mut found = match &self.held {
+            Some(held) => held.running(&self.store, &self.session)?,
+            None => self.store.running(&self.session)?,
+        };
+        if let Some((record, connection)) = &mut found {
+            self.budget.begin(record);
+            connection.spend(Rc::clone(&self.budget));
         }
+        Ok(found)
     }
 }
 
@@ -245,6 +254,7 @@ mod tests {
             session: "test".to_owned(),
             tab: None,
             held: None,
+            budget: std::rc::Rc::default(),
         }
     }
 

@@ -94,6 +94,7 @@ pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
             session: context.session.clone(),
             tab: line.tab.or_else(|| context.tab.clone()),
             held: Some(Rc::clone(&held)),
+            budget: Rc::default(),
         };
         match allow::run(line.command, &context) {
             Ok(output) => ran.outputs.push(output),

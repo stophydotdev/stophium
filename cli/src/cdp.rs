@@ -2,6 +2,7 @@
 
 mod incoming;
 mod kept;
+mod spent;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -16,6 +17,7 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
 use crate::failure::{Code, Failure, Result};
+use crate::limit::Budget;
 use crate::tab::field;
 pub(crate) use incoming::Event;
 use incoming::{Incoming, Outcome};
@@ -45,6 +47,8 @@ struct Link {
     /// frame and the frame's id. A frame that moves to another process is reached through
     /// another target, where the same context id means another world.
     worlds: HashMap<(String, String), i64>,
+    /// The command this connection works for, while one does.
+    budget: Option<Rc<Budget>>,
 }
 
 impl Connection {
@@ -73,6 +77,7 @@ impl Connection {
             events: VecDeque::new(),
             sessions: HashMap::new(),
             worlds: HashMap::new(),
+            budget: None,
         };
         Ok(Self {
             link: Rc::new(RefCell::new(link)),
@@ -139,8 +144,11 @@ impl Connection {
         let params = json!({"targetId": target, "flatten": true});
         let attached = self.call("Target.attachToTarget", params, None)?;
         let session = field(&attached, "/sessionId", "Target.attachToTarget")?;
-        let sessions = &mut self.link.borrow_mut().sessions;
-        sessions.insert(target.to_owned(), session.clone());
+        self.link
+            .borrow_mut()
+            .sessions
+            .insert(target.to_owned(), session.clone());
+        self.meter(&session)?;
         Ok(session)
     }
 }
@@ -233,11 +241,15 @@ impl Link {
 
     fn next(&mut self, deadline: Instant, what: &str) -> Result<Incoming> {
         until(|| {
+            let tick = match &self.budget {
+                Some(budget) => budget.check(what).map(|()| budget.tick())?,
+                None => None,
+            };
             let left = deadline
                 .checked_duration_since(Instant::now())
                 .filter(|left| !left.is_zero())
                 .ok_or_else(|| Failure::maybe_ran(Code::Timeout, what))?;
-            self.read(left)
+            self.read(tick.map_or(left, |tick| tick.min(left)))
         })
     }
 
@@ -269,6 +281,11 @@ impl Link {
     /// Reads one message, forgetting the session it names when Chromium detached it.
     fn parse(&mut self, text: &str) -> Incoming {
         let incoming = Incoming::parse(text);
+        if let Incoming::Event(event) = &incoming
+            && self.metered(event)
+        {
+            return Incoming::Other;
+        }
         if let Incoming::Event(event) = &incoming
             && event.method == "Target.detachedFromTarget"
         {
