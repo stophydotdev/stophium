@@ -10,7 +10,7 @@ Chromium at the tag in `VERSION`, with our C++ in `src/` and our changes in `pat
 - `patches/`: one fingerprint surface per patch, applied in the order `series` lists. `0001` makes Chromium report what Google Chrome reports, `01xx` persona (hardware, screen, GPU strings, storage quota), `02xx` headless, `03xx` readback noise, `04xx` fonts, `05xx` OS identity and voices, `06xx` WebRTC and proxy timing, `07xx` CDP input, `08xx` WebGL and WebGPU profile.
 
 - `personas/`: the persona schema and `capture.html`, the page that captures a record on a real device.
-- `checks/`: scripts that load probe pages in a build and compare what they report with a persona.
+- `checks/`: scripts that load probe pages in a build and compare what they report with a persona. `scoreboard.py` scores a browser against public bot-detection pages and flags a page that used to pass; its docstring has the commands.
 
 A patch never creates a file: new files go in `src/`. `cargo xtask repo` enforces that, and that `series` lists every patch exactly once.
 
