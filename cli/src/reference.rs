@@ -1,6 +1,6 @@
 //! Refs: handles on snapshot elements that a later command can still act on.
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::str::FromStr;
 
 use crate::failure::{Code, Failure};
@@ -36,19 +36,19 @@ pub(crate) enum Tag {
 impl Tag {
     /// The tag of the document Chromium calls `loader`, in the tab's main frame or an iframe.
     pub(crate) fn of(loader: &str, main: bool) -> Self {
-        let hash = loader.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        let mut hash = loader.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
             (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
         });
-        if main {
-            let [first, second, third, _] = hash.to_le_bytes();
-            return Self::Main([first, second, third].map(|byte| b'a' + byte % 26));
-        }
-        let mut rest = hash;
-        Self::Frame([(); 5].map(|()| {
-            let digit = u8::try_from(rest % 26).unwrap_or_default();
-            rest /= 26;
+        let mut letter = |()| {
+            let digit = u8::try_from(hash % 26).unwrap_or_default();
+            hash /= 26;
             b'a' + digit
-        }))
+        };
+        if main {
+            Self::Main([(); 3].map(&mut letter))
+        } else {
+            Self::Frame([(); 5].map(letter))
+        }
     }
 
     fn letters(&self) -> &[u8] {
@@ -61,11 +61,8 @@ impl Tag {
 
 impl fmt::Display for Ref {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "@e{}", self.node)?;
-        self.document
-            .letters()
-            .iter()
-            .try_for_each(|letter| f.write_char(char::from(*letter)))
+        let letters = String::from_utf8_lossy(self.document.letters());
+        write!(f, "@e{}{letters}", self.node)
     }
 }
 
@@ -74,32 +71,24 @@ impl FromStr for Ref {
 
     /// Reads `@e42kqv`, or `e42kqv` without the `@`.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let invalid = || {
+        let body = text.strip_prefix('@').unwrap_or(text).strip_prefix('e');
+        let digits =
+            body.map(|body| body.trim_end_matches(|letter: char| letter.is_ascii_lowercase()));
+        let parsed = body.zip(digits).and_then(|(body, digits)| {
+            let tail = body.strip_prefix(digits)?.as_bytes();
+            let document = match tail.len() {
+                3 => Tag::Main(tail.try_into().ok()?),
+                _ => Tag::Frame(tail.try_into().ok()?),
+            };
+            let digits_only = digits.bytes().all(|digit| digit.is_ascii_digit());
+            let node = digits.parse().ok().filter(|_| digits_only)?;
+            Some(Self { node, document })
+        });
+        parsed.ok_or_else(|| {
             Failure::new(
                 Code::Usage,
-                format!(
-                    "{text:?} is not a ref: expected @e, digits and three or five letters, like @e42kqv"
-                ),
+                format!("{text:?} is not a ref: expected @e, digits and three or five letters, like @e42kqv"),
             )
-        };
-        let body = text
-            .strip_prefix('@')
-            .unwrap_or(text)
-            .strip_prefix('e')
-            .ok_or_else(invalid)?;
-        let digits = body.trim_end_matches(|letter: char| letter.is_ascii_lowercase());
-        let tail = body.strip_prefix(digits).unwrap_or_default().as_bytes();
-        if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
-            return Err(invalid());
-        }
-        let document = match tail.len() {
-            3 => tail.try_into().map(Tag::Main),
-            _ => tail.try_into().map(Tag::Frame),
-        }
-        .map_err(|_| invalid())?;
-        Ok(Self {
-            node: digits.parse().map_err(|_| invalid())?,
-            document,
         })
     }
 }
@@ -110,23 +99,26 @@ mod tests {
     use crate::failure::Code;
 
     #[test]
-    fn refs_print_and_parse_back() {
-        let loader = "CD6D6BE32C7EA53519844C74792F09F8";
+    fn refs_print_and_parse_back_and_each_document_gets_its_own_letters() {
         for (main, length) in [(true, 7), (false, 9)] {
             let reference = Ref {
                 node: 42,
-                document: Tag::of(loader, main),
+                document: Tag::of("CD6D6BE32C7EA53519844C74792F09F8", main),
             };
             let printed = reference.to_string();
-            assert!(printed.starts_with("@e42"), "{printed}");
-            assert_eq!(printed.len(), length, "{printed}");
+            assert!(
+                printed.starts_with("@e42") && printed.len() == length,
+                "{printed}"
+            );
             assert_eq!(printed.parse::<Ref>().unwrap(), reference);
             assert_eq!(
                 printed.trim_start_matches('@').parse::<Ref>().unwrap(),
                 reference
             );
+            assert_eq!(Tag::of("A1", main), Tag::of("A1", main));
+            assert_ne!(Tag::of("A1", main), Tag::of("A2", main));
         }
-        for bad in [
+        let bad = [
             "",
             "@e",
             "@e42",
@@ -137,21 +129,10 @@ mod tests {
             "@eabc",
             "@e+4abc",
             "@e4Abc",
-        ] {
-            assert_eq!(bad.parse::<Ref>().unwrap_err().code, Code::Usage, "{bad}");
-        }
-    }
-
-    #[test]
-    fn each_document_gets_its_own_letters() {
-        assert_eq!(Tag::of("A1", true), Tag::of("A1", true));
-        assert_ne!(Tag::of("A1", true), Tag::of("A2", true));
-        assert_ne!(Tag::of("A1", false), Tag::of("A2", false));
-        assert!(
-            Tag::of("A1", false)
-                .letters()
-                .iter()
-                .all(u8::is_ascii_lowercase)
-        );
+        ];
+        assert!(bad.iter().all(|bad| {
+            bad.parse::<Ref>()
+                .is_err_and(|failure| failure.code == Code::Usage)
+        }));
     }
 }
