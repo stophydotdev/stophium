@@ -1,42 +1,54 @@
-//! Bringing an element into view with the mouse wheel, as a person scrolls to it.
+//! Turning the wheel: to bring an element into view as a person scrolls to it, and round
+//! after round to load an infinite feed until the page stops getting taller. The page's size
+//! comes from `Page.getLayoutMetrics`, so no script runs.
 
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
+
+use crate::commands::Output;
 use crate::element::{self, Rect};
-use crate::failure::Result;
+use crate::failure::{Code, Failure, Result};
 use crate::frame::{Frame, Viewport};
 use crate::input::Hand;
 use crate::poll;
-use crate::target::Element;
+use crate::target::{Element, lost};
 
 /// The most turns of the wheel spent reaching one element.
 const TURNS: usize = 4;
-const POLL: Duration = Duration::from_millis(50);
+const RESTING_POLL: Duration = Duration::from_millis(50);
 /// A turn that has not moved the element by then did nothing.
 const NOTICE: Duration = Duration::from_millis(300);
 /// The longest a turn's scrolling may take to come to rest.
 const SETTLE: Duration = Duration::from_millis(1_500);
 
-/// Turns the wheel until the element's box is in view from top to bottom, so the page sees a
-/// person's scrolling instead of a jump with no input before it. What the wheel cannot do,
-/// such as scrolling sideways, or reaching a box in another process's frame or in a
-/// scrolling element the mouse is not over, is left to `DOM.scrollIntoViewIfNeeded` after it.
+const GROWING_POLL: Duration = Duration::from_millis(100);
+
+/// Brings the element into view. The wheel turns first, until its box is in view from top to
+/// bottom, so the page sees a person's scrolling instead of a jump with no input before it.
+/// `DOM.scrollIntoViewIfNeeded` then does what the wheel cannot, such as scrolling sideways,
+/// or reaching a box in another process's frame or in a scrolling element the mouse is not over.
 pub(super) fn into_view(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<()> {
-    if !frame.place.hops.is_empty() {
-        return Ok(());
-    }
-    for _ in 0..TURNS {
+    let turns = if frame.place.hops.is_empty() {
+        TURNS
+    } else {
+        0
+    };
+    for _ in 0..turns {
         let Some(rect) = element::border(frame, element)? else {
-            return Ok(());
+            break;
         };
         let Some(distance) = distance(frame.viewport()?, rect, hand.aim().y) else {
-            return Ok(());
+            break;
         };
         hand.wheel(frame, 0.0, distance)?;
         if !moved(frame, element, rect)? {
-            return Ok(());
+            break;
         }
     }
+    let node = json!({"backendNodeId": element.node});
+    let scrolled = frame.call("DOM.scrollIntoViewIfNeeded", node);
+    scrolled.map_err(|failure| lost(element, failure))?;
     Ok(())
 }
 
@@ -47,17 +59,15 @@ fn distance(viewport: Viewport, rect: Rect, aim: f64) -> Option<f64> {
     let (top, bottom) = (rect.y, rect.y + rect.height);
     let in_view = top >= 0.0 && bottom <= viewport.height;
     let fills = top <= 0.0 && bottom >= viewport.height;
-    if in_view || fills || rect.is_empty() {
-        return None;
-    }
-    Some(f64::midpoint(top, bottom) - viewport.height * 0.15f64.mul_add(aim, 0.5))
+    let middle = viewport.height * 0.15f64.mul_add(aim, 0.5);
+    (!in_view && !fills && !rect.is_empty()).then(|| f64::midpoint(top, bottom) - middle)
 }
 
 /// Waits for the element to come to rest after a turn of the wheel, and says whether it moved.
 fn moved(frame: &mut Frame, element: &Element, before: Rect) -> Result<bool> {
     let started = Instant::now();
     let mut last = Ok(Some(before));
-    poll::until(SETTLE, POLL, || {
+    poll::until(SETTLE, RESTING_POLL, || {
         let now = element::border(frame, element);
         let resting = now.as_ref().map_or(true, |now| {
             let moved = *now != Some(before);
@@ -69,11 +79,172 @@ fn moved(frame: &mut Frame, element: &Element, before: Rect) -> Result<bool> {
     Ok(last? != Some(before))
 }
 
+/// How `scroll --until-end` is bounded.
+#[derive(clap::Args)]
+pub(crate) struct Rounds {
+    /// With --until-end: the most rounds to scroll.
+    #[arg(long, default_value_t = 50, conflicts_with = "direction")]
+    max: usize,
+    /// With --until-end: how long the page may stay the same height before it counts as the
+    /// end, such as 1.5s or 500ms.
+    #[arg(long, default_value = "1.5s", value_parser = duration, conflicts_with = "direction")]
+    idle: Duration,
+}
+
+fn duration(text: &str) -> std::result::Result<Duration, String> {
+    let (number, unit) = match text.strip_suffix("ms") {
+        Some(number) => (number, 0.001),
+        None => (text.strip_suffix('s').unwrap_or(text), 1.0),
+    };
+    let seconds = number
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .map(|number| number * unit);
+    seconds
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .ok_or_else(|| format!("`{text}` is not a duration such as 1.5s or 500ms"))
+}
+
+/// How tall the page is, and how much of it is left below the viewport, in CSS pixels.
+#[derive(Clone, Copy)]
+struct Extent {
+    height: f64,
+    left: f64,
+}
+
+fn extent(frame: &mut Frame) -> Result<Extent> {
+    let metrics = frame.top_call("Page.getLayoutMetrics", json!({}))?;
+    let size = |pointer: &str| {
+        let size = metrics.pointer(pointer).and_then(Value::as_f64);
+        size.ok_or_else(|| Failure::new(Code::Protocol, "Page.getLayoutMetrics returned no size"))
+    };
+    let (top, view) = (
+        size("/cssLayoutViewport/pageY")?,
+        size("/cssLayoutViewport/clientHeight")?,
+    );
+    let height = size("/cssContentSize/height")?;
+    Ok(Extent {
+        height,
+        left: height - top - view,
+    })
+}
+
+/// Turns the wheel down to the bottom of the page, then waits `rounds.idle` for it to grow;
+/// again while it does. Stops at the first round where it does not, with the bottom in view, or
+/// after `rounds.max` rounds.
+pub(super) fn until_end(frame: &mut Frame, hand: &mut Hand, rounds: &Rounds) -> Result<Output> {
+    let first = extent(frame)?;
+    let (mut now, mut turned, mut reached) = (first, 0, false);
+    while turned < rounds.max && !reached {
+        turned += 1;
+        hand.wheel(frame, 0.0, now.left.max(1.0))?;
+        let (after, grew) = settle(frame, now.height, rounds.idle)?;
+        reached = !grew && after.left < 1.0;
+        now = after;
+    }
+    let verdict = if reached {
+        "reached the end".to_owned()
+    } else {
+        format!(
+            "stopped at --max {} rounds, so there may be more",
+            rounds.max
+        )
+    };
+    let plural = if turned == 1 { "" } else { "s" };
+    let (from, to) = (first.height, now.height);
+    let text = format!(
+        "scrolled {turned} round{plural}: the page grew from {from:.0}px to {to:.0}px; {verdict}"
+    );
+    Ok(Output {
+        json: json!({
+            "action": text,
+            "rounds": turned,
+            "reached_end": reached,
+            "height_before": from,
+            "height": to,
+            "mouse": {"x": hand.mouse.x, "y": hand.mouse.y},
+        }),
+        text,
+    })
+}
+
+/// Waits up to `idle` for the page to grow past `height`. Gives the page as it is then, and
+/// whether it grew.
+fn settle(frame: &mut Frame, height: f64, idle: Duration) -> Result<(Extent, bool)> {
+    let mut now = None;
+    let grown = poll::until(idle, GROWING_POLL, || {
+        let sample = extent(frame);
+        let grew = sample
+            .as_ref()
+            .map_or(true, |sample| sample.height > height);
+        now = Some(sample);
+        grew.then_some(())
+    });
+    Ok((now.unwrap_or_else(|| extent(frame))?, grown.is_some()))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::distance;
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::{distance, duration};
+    use crate::act::tests::run;
+    use crate::commands::open;
     use crate::element::Rect;
     use crate::frame::Viewport;
+    use crate::input::Pace;
+    use crate::launch::Options;
+    use crate::testing::{Session, data_url, options};
+
+    /// 20 more 100px items each time the page is scrolled near its bottom, up to 200, after a
+    /// delay like a network's.
+    const FEED: &str = "<body style=margin:0><div id=feed></div><script>
+      let count = 0;
+      function more() {
+        for (let i = 0; i < 20 && count < 200; i++) {
+          const item = document.createElement('p');
+          item.style.cssText = 'height:100px;margin:0';
+          item.textContent = 'item ' + ++count;
+          feed.append(item);
+        }
+      }
+      more();
+      addEventListener('scroll', () => {
+        if (innerHeight + scrollY >= document.documentElement.scrollHeight - 300) setTimeout(more, 150);
+      });
+    </script>";
+
+    #[test]
+    fn durations_take_seconds_or_milliseconds() {
+        assert_eq!(duration("1.5s"), Ok(Duration::from_millis(1_500)));
+        assert_eq!(duration("400ms"), Ok(Duration::from_millis(400)));
+        assert_eq!(duration("2"), Ok(Duration::from_secs(2)));
+        assert!(duration("soon").is_err() && duration("-1s").is_err());
+    }
+
+    #[test]
+    fn scrolling_to_the_end_loads_the_whole_feed_and_the_limit_stops_it_early() {
+        let session = Session::new();
+        let fast = Options {
+            pace: Pace::Fast,
+            ..options()
+        };
+        open(&session.context, &data_url(FEED), &fast, Duration::ZERO).unwrap();
+        let feed = || session.eval("document.querySelectorAll('#feed p').length");
+        let words = ["scroll", "--until-end", "--max", "2", "--idle", "1s"];
+        let limited = run(&session, &words).unwrap();
+        assert_eq!(limited.json["reached_end"], false);
+        assert_eq!(limited.json["rounds"], 2);
+        assert!(feed().as_u64() < Some(200));
+
+        let done = run(&session, &["scroll", "--until-end", "--idle", "700ms"]).unwrap();
+        assert_eq!(done.json["reached_end"], true, "{}", done.text);
+        assert_eq!(feed(), 200);
+        assert_eq!(done.json["height"], json!(20_000.0));
+    }
 
     #[test]
     fn the_wheel_brings_a_box_to_the_middle_only_when_it_is_out_of_view() {
@@ -83,14 +254,14 @@ mod tests {
             width: 1_000.0,
             height: 800.0,
         };
-        let rect = |y: f64, height: f64| Rect {
-            x: 10.0,
-            y,
-            width: 100.0,
-            height,
-        };
         let scroll = |y: f64, height: f64, aim: f64| {
-            distance(viewport, rect(y, height), aim).map(f64::round)
+            let rect = Rect {
+                x: 10.0,
+                y,
+                width: 100.0,
+                height,
+            };
+            distance(viewport, rect, aim).map(f64::round)
         };
         assert_eq!(scroll(100.0, 40.0, 0.0), None);
         assert_eq!(scroll(-50.0, 2_000.0, 0.0), None);
