@@ -1,5 +1,8 @@
 //! Capturing the page: `pdf`, `content` and screenshots with numbered marks.
 
+mod markdown;
+mod marks;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,12 +14,11 @@ use crate::element::{self, Rect};
 use crate::failure::{Failure, Result};
 use crate::frame::{Frame, Scope};
 use crate::input::Point;
-use crate::markdown::markdown;
-use crate::marks;
 use crate::page;
 use crate::snapshot::{self, Labelled};
 use crate::tab;
 use crate::target::Element;
+use markdown::markdown;
 
 /// Commands that capture the page.
 #[derive(Subcommand)]

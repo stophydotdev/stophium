@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use percent_encoding::percent_decode_str;
 
-use crate::totp::Totp;
+use crate::auth::totp::Totp;
 
 pub(crate) const USERNAME: &str = "ada@example.test";
 pub(crate) const PASSWORD: &str = "correct horse";

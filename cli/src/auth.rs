@@ -1,7 +1,10 @@
 //! The `auth` command: a vault of logins, sealed with the keychain's key, and logging in with
 //! one. Passwords and TOTP secrets come in only on stdin and never leave in any output.
 
+mod form;
 mod login;
+pub(crate) mod totp;
+mod vault;
 
 use std::io::{self, BufRead as _};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,13 +14,13 @@ use serde_json::{Value, json};
 
 use crate::commands::{Context, Output, current, remember};
 use crate::failure::{Code, Failure, Result};
-use crate::form::Page;
 use crate::launch::Options;
 use crate::sealed::{self, Key};
 use crate::storage::origin_of;
-use crate::totp::Totp;
-use crate::vault::{Login, Vault};
 use crate::{page, tab};
+use form::Page;
+use totp::Totp;
+use vault::{Login, Vault};
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Action {
@@ -220,13 +223,13 @@ fn describe(name: &str, login: &Login) -> Value {
 #[cfg(test)]
 mod tests {
     use super::log_in;
+    use super::vault::Login;
     use crate::commands::{Context, close};
     use crate::failure::Code;
     use crate::identity::random_seed;
     use crate::login_site::{self, PASSWORD, SECRET, USERNAME};
     use crate::session::Store;
     use crate::testing::options;
-    use crate::vault::Login;
 
     fn login(url: &str, totp: Option<&str>) -> Login {
         Login {

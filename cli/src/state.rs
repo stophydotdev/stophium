@@ -3,6 +3,8 @@
 //! `storageState`. State files are plain JSON, or sealed when a key is available, and readable
 //! by their owner only either way.
 
+mod import;
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -16,7 +18,7 @@ use crate::launch::{self, Options};
 use crate::sealed::{self, Key};
 use crate::session::Record;
 use crate::storage::{Area, Place, at_origin, origin_of};
-use crate::{import, tab};
+use crate::tab;
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct State {

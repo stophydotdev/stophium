@@ -1,6 +1,8 @@
 //! Files that can hold secrets: sealed with XChaCha20-Poly1305 when a key is available, and
 //! always written readable by their owner only.
 
+mod keychain;
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -13,7 +15,6 @@ use chacha20poly1305::{KeyInit as _, XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 
 use crate::failure::{Code, Failure, Result};
-use crate::keychain;
 
 /// Holds the key as 64 hex characters, for machines without an OS keychain.
 const KEY_VAR: &str = "STOPHIUM_KEY";

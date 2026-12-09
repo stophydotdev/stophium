@@ -6,11 +6,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
+use super::form::Page;
+use super::totp::Totp;
+use super::vault::Login;
 use crate::failure::{Code, Failure, Result};
-use crate::form::Page;
 use crate::storage::origin_of;
-use crate::totp::Totp;
-use crate::vault::Login;
 
 const USERNAME: &[&str] = &[
     "input[autocomplete~=username]",
