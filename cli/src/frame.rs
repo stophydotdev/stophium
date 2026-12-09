@@ -5,9 +5,12 @@ mod place;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::carried::World;
 use crate::cdp::{Call, Connection, field, text};
 use crate::commands::{Context, current};
 use crate::element::Rect;
@@ -28,6 +31,8 @@ pub(crate) struct Frame {
     tab: Place,
     /// The isolated world made, or found still alive, in this frame by this command.
     world: Option<i64>,
+    /// The elements resolved in that world, by backend node id, as remote object ids.
+    objects: HashMap<u64, String>,
 }
 
 /// What a page command works on: the session's record, its tab and the frame in that tab.
@@ -41,6 +46,7 @@ impl Scope {
     /// The session's current tab, and the frame chosen in it or else its main frame.
     pub(crate) fn open(context: &Context) -> Result<Self> {
         let (record, mut connection, tab) = current(context)?;
+        connection.know_worlds(&record.carried.worlds);
         let attached = tab::attach(&mut connection, &tab)?;
         let main = Place {
             session: attached.session,
@@ -54,6 +60,7 @@ impl Scope {
             place: main.clone(),
             tab: main,
             world: None,
+            objects: HashMap::new(),
         };
         if let Some(chosen) = record.carried.frames.get(&tab.id) {
             frame.enter(chosen)?;
@@ -61,8 +68,9 @@ impl Scope {
         Ok(Self { record, tab, frame })
     }
 
-    /// Saves this tab as the one later commands use.
+    /// Saves this tab as the one later commands use, with the isolated worlds they can use again.
     pub(crate) fn save(&mut self, context: &Context) -> Result<()> {
+        self.record.carried.worlds = self.frame.connection.worlds();
         context.keep(&mut self.record, &self.tab.id)
     }
 }
@@ -73,6 +81,7 @@ impl Frame {
         if place != self.place {
             self.place = place;
             self.world = None;
+            self.objects.clear();
         }
     }
 
@@ -157,61 +166,86 @@ impl Frame {
     /// Calls `function` with the element as `this` in the frame's isolated world, and returns
     /// the JSON value it gives back. `arguments` are `Runtime.CallArgument`s: `{"value": ...}`,
     /// or `{"objectId": ...}` from [`Frame::object`]. Objects live as long as the DevTools
-    /// session and the document.
+    /// session and the document. An element resolved earlier in the command is resolved again
+    /// when the call on it fails, as after its document went away.
     pub(crate) fn call_on(
         &mut self,
         node: u64,
         function: &str,
         arguments: &[Value],
     ) -> Result<Value> {
-        let object = self.object(node)?;
-        let reply = self.call(
-            "Runtime.callFunctionOn",
-            json!({"objectId": object, "functionDeclaration": function, "arguments": arguments, "returnByValue": true, "awaitPromise": true}),
-        )?;
+        let kept = self.objects.contains_key(&node);
+        let reply = match self.run_on(node, function, arguments) {
+            Err(failure) if kept && failure.code == Code::Protocol => {
+                self.objects.clear();
+                self.run_on(node, function, arguments)
+            }
+            reply => reply,
+        }?;
         if let Some(thrown) = thrown(&reply) {
             return Err(Failure::maybe_ran(Code::Protocol, thrown));
         }
         Ok(reply.pointer("/result/value").cloned().unwrap_or_default())
     }
 
+    fn run_on(&mut self, node: u64, function: &str, arguments: &[Value]) -> Result<Value> {
+        let object = self.object(node)?;
+        self.call(
+            "Runtime.callFunctionOn",
+            json!({"objectId": object, "functionDeclaration": function, "arguments": arguments, "returnByValue": true, "awaitPromise": true}),
+        )
+    }
+
     /// The element as an object in the frame's isolated world, which the page's own scripts
     /// cannot see. Chromium makes a new world for every `Page.createIsolatedWorld`, even under
-    /// a name it was given before, and each lives as long as its document, so a connection
-    /// kept across commands reuses the world it made in a frame; once the frame shows another
-    /// document, the element is resolved again in a new world.
+    /// a name it was given before, and each lives as long as its document, so a world made in
+    /// the frame's current document by an earlier command, or on a kept connection, is used
+    /// again; once the frame shows another document, the element is resolved in a new world.
     pub(crate) fn object(&mut self, node: u64) -> Result<String> {
-        let (target, id) = (&self.place.target, &self.place.id);
-        let kept = self.world.is_none();
-        let reused = self.world.or_else(|| self.connection.world(target, id));
-        let resolved = reused.map(|world| self.resolve(node, world));
-        if let Some(resolved) = resolved.filter(|resolved| resolved.is_ok() || !kept) {
-            return resolved;
+        if let Some(object) = self.objects.get(&node) {
+            return Ok(object.clone());
+        }
+        if let Some(world) = self.world {
+            return self.resolve(node, world);
+        }
+        let loader = self.loader()?;
+        let (target, frame) = (self.place.target.clone(), self.place.id.clone());
+        if let Some(world) = self.connection.world(&target, &frame, &loader)
+            && let Ok(object) = self.resolve(node, world)
+        {
+            return Ok(object);
         }
         let created = self.call(
             "Page.createIsolatedWorld",
-            json!({"frameId": self.place.id, "worldName": ""}),
+            json!({"frameId": frame, "worldName": ""}),
         )?;
-        let world = created.get("executionContextId").and_then(Value::as_i64);
-        let world = world.ok_or_else(|| {
+        let id = created.get("executionContextId").and_then(Value::as_i64);
+        let id = id.ok_or_else(|| {
             Failure::new(
                 Code::Protocol,
                 "Page.createIsolatedWorld returned no context",
             )
         })?;
-        let place = &self.place;
-        self.connection.keep_world(&place.target, &place.id, world);
-        self.resolve(node, world)
+        let world = World {
+            target,
+            frame,
+            loader,
+            id,
+        };
+        self.connection.keep_world(world);
+        self.resolve(node, id)
     }
 
     fn resolve(&mut self, node: u64, world: i64) -> Result<String> {
+        if self.world != Some(world) {
+            self.objects.clear();
+        }
         self.world = Some(world);
         let params = json!({"backendNodeId": node, "executionContextId": world});
-        field(
-            &self.call("DOM.resolveNode", params)?,
-            "/object/objectId",
-            "DOM.resolveNode",
-        )
+        let reply = self.call("DOM.resolveNode", params)?;
+        let object = field(&reply, "/object/objectId", "DOM.resolveNode")?;
+        self.objects.insert(node, object.clone());
+        Ok(object)
     }
 }
 

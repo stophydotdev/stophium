@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
+use crate::carried::World;
 use crate::failure::{Code, Failure, Result};
 use crate::limit::Budget;
 use incoming::{Incoming, Outcome};
@@ -44,10 +45,8 @@ struct Link {
     /// The session this connection attached to each target, by target id, until Chromium
     /// detaches it.
     sessions: HashMap<String, String>,
-    /// The isolated world it made last in each frame, by the target whose session reaches the
-    /// frame and the frame's id. A frame that moves to another process is reached through
-    /// another target, where the same context id means another world.
-    worlds: HashMap<(String, String), i64>,
+    /// The isolated world it knows of in each frame's document, oldest first.
+    worlds: Vec<World>,
     /// The command this connection works for, while one does.
     budget: Option<Rc<Budget>>,
 }
@@ -82,7 +81,7 @@ impl Connection {
             next_id: 0,
             events: VecDeque::new(),
             sessions: HashMap::new(),
-            worlds: HashMap::new(),
+            worlds: Vec::new(),
             budget: None,
         };
         Ok(Self {
