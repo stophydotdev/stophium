@@ -22,7 +22,7 @@ pub(super) fn drag(
 ) -> Result<Output> {
     let from = target::find(frame, source)?;
     let onto = target::find(frame, target)?;
-    let start = point(frame, &from, Use::Press)?;
+    let start = point(frame, hand, &from, Use::Press)?;
     let end = in_view(frame, &onto)?;
     let (start, end) = (frame.in_tab(start)?, frame.in_tab(end)?);
     hand.move_to(frame, start)?;

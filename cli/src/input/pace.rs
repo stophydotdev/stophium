@@ -16,6 +16,21 @@ const MAX_MOVE_MS: f64 = 650.0;
 const BOW: (f64, f64) = (0.06, 0.22);
 /// The bow never exceeds this many pixels.
 const MAX_BOW: f64 = 90.0;
+/// How far a press lands from the element's middle: a normal spread with this standard
+/// deviation, as a share of the way to its edge, cut off at the edge.
+const SCATTER: f64 = 0.35;
+
+/// How long a key stays down, in milliseconds. Across the 20,400 passwords typed for CMU's
+/// keystroke-dynamics benchmark (Killourhy and Maxion, 2009), the 10th to 90th percentile
+/// is 56 to 129 ms.
+pub(super) const KEY_HOLD_MS: (f64, f64) = (60.0, 125.0);
+/// The pause between clicking into a field and typing: the Keystroke-Level Model gives
+/// 0.4 s for moving a hand from the mouse to the keyboard.
+pub(super) const TO_KEYBOARD_MS: (f64, f64) = (300.0, 550.0);
+/// Pixels one notch of a mouse wheel scrolls in Chrome on Windows.
+pub(super) const NOTCH: f64 = 100.0;
+/// The most notches one turn of the wheel takes.
+pub(super) const MAX_NOTCHES: f64 = 50.0;
 
 /// Random numbers for timing and paths. Not for anything secret.
 pub(super) struct Rng(u64);
@@ -40,6 +55,14 @@ impl Rng {
     /// A pause of `low..high` milliseconds.
     pub(super) fn pause(&mut self, low: f64, high: f64) -> Duration {
         Duration::from_secs_f64(self.between(low, high) / 1000.0)
+    }
+
+    /// A share from -1 to 1, mostly near 0: where along one axis a press lands, from the
+    /// middle to the edge.
+    pub(super) fn scatter(&mut self) -> f64 {
+        let (radius, turn) = (self.between(f64::EPSILON, 1.0), self.between(0.0, 1.0));
+        let normal = (-2.0 * radius.ln()).sqrt() * (std::f64::consts::TAU * turn).cos();
+        (normal * SCATTER).clamp(-1.0, 1.0)
     }
 }
 

@@ -6,6 +6,9 @@ mod find;
 mod perform;
 mod pointer;
 mod ready;
+mod scroll;
+#[cfg(test)]
+mod signals;
 #[cfg(test)]
 mod tests;
 
@@ -51,7 +54,8 @@ pub(crate) enum ActCommand {
     Check { target: String },
     /// Untick a checkbox or switch.
     Uncheck { target: String },
-    /// Scroll with the mouse wheel where the mouse is.
+    /// Scroll with the mouse wheel where the mouse is, by the nearest whole number of
+    /// 100-pixel notches.
     Scroll {
         direction: Direction,
         #[arg(default_value_t = 300.0)]
@@ -102,7 +106,7 @@ pub(crate) enum MouseAction {
         #[arg(default_value = "left")]
         button: Button,
     },
-    /// Turn the wheel: positive pixels scroll down and right.
+    /// Turn the wheel: positive pixels scroll down and right, in whole 100-pixel notches.
     Wheel {
         dy: f64,
         #[arg(default_value_t = 0.0)]

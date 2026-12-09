@@ -44,14 +44,14 @@ Keep secrets out of output. Fill a password only into the field the user meant, 
 - `get text|html|value <ref>`, `get attr <ref> <name>`, `get url`, `get title`.
 - `is visible|enabled|checked <ref>` prints true or false.
 - `content --markdown` prints the page as Markdown.
-- `screenshot [path] [--full] [--marks]`. `--marks` numbers each ref in the image.
+- `screenshot [path] [--full] [--marks]`. `--marks` numbers each ref in the image. `--full` resizes the page for a moment, which the page can see; leave it out on sites that watch for bots.
 
 A CSS selector works wherever a ref does.
 
 ## Acting
 
 - `click`, `dblclick`, `hover`, `focus`, `check`, `uncheck` and `scrollintoview` take a ref.
-- `fill <ref> <text>` replaces a field's text. `type <ref> <text>` types at the cursor.
+- `fill <ref> <text>` replaces a field's text. `type <ref> <text>` types at the cursor. Both click into the field and press each key as a person does, about five keys a second.
 - `select <ref> <value>...` picks options by value or label.
 - `press <key>` presses a key in the focused element, such as `Enter` or `Control+a`.
 - `scroll down 500`, `drag <ref> <ref>`, `upload <ref> <path>...`.

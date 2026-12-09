@@ -123,8 +123,11 @@ pub(crate) fn close(connection: &mut Connection, tab: &Tab) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn focus(connection: &mut Connection, tab: &Tab) -> Result<()> {
-    connection.call("Target.activateTarget", json!({"targetId": tab.id}), None)?;
+/// Brings the tab to the front with the keyboard focus, as a person's click on it does, so
+/// its page reads `document.hasFocus()` as true. `Target.activateTarget` only switches tabs,
+/// and a browser started with DevTools gives its first tab no focus at all.
+pub(crate) fn focus(connection: &mut Connection, tab: &Attached) -> Result<()> {
+    connection.call("Page.bringToFront", json!({}), Some(&tab.session))?;
     Ok(())
 }
 
