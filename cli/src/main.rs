@@ -5,7 +5,6 @@ mod allow;
 mod auth;
 mod batch;
 mod block;
-mod block_check;
 mod browser;
 mod capture;
 mod carried;
@@ -19,7 +18,6 @@ mod dialog;
 mod dispatch;
 mod download;
 mod element;
-mod engines;
 mod eval;
 mod failure;
 #[cfg(test)]
@@ -131,7 +129,7 @@ enum Commands {
         action: Option<lists::Action>,
     },
     #[command(subcommand, hide = true)]
-    Block(block_check::Command),
+    Block(block::Command),
     /// Serve the session's commands as MCP tools over stdin and stdout.
     Mcp {
         #[command(flatten)]
@@ -183,7 +181,7 @@ fn main() -> ExitCode {
         Commands::Serve(launch) => serve_browser(launch),
         Commands::Args { identity, block } => print_args(&identity, &block),
         Commands::Lists { action } => return print(&lists::run(action), json),
-        Commands::Block(command) => return print(&block_check::run(command), json),
+        Commands::Block(command) => return print(&block::run(command), json),
         Commands::Install(install) => install.run(),
         Commands::Relay => proxy::relay().map_err(|error| error.to_string()),
         Commands::Recorder(job) => {

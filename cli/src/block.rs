@@ -1,13 +1,26 @@
 //! `--block`: filter lists, resource types and raw rules compiled into one adblock-rust engine
-//! file, which the browser loads through `--stophium-block`.
+//! file, which the browser loads through `--stophium-block`; and `stophium block check`, which
+//! loads an engine compiled from the same lists and rules with each rule's text kept, and says
+//! whether it blocks one request and by which rule.
+//!
+//! Engine files live in the cache. Each kind of request keeps one file, and a change to its
+//! lists makes a new file that replaces it the first time it is needed.
+
+#[cfg(test)]
+mod tests;
 
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use adblock::lists::{ParseOptions, parse_filter};
+use adblock::Engine;
+use adblock::lists::{FilterSet, ParseOptions, parse_filter};
+use adblock::request::Request;
+use serde_json::json;
 
-use crate::engines::{self, Sources};
+use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
+use crate::lists::write_atomically;
 use crate::{home, lists};
 
 /// The `adblock` crate version the engine files are written with. A test checks it against
@@ -119,139 +132,125 @@ pub(crate) fn engine_at(root: &Path, flags: &Flags, rule_text: bool) -> Result<O
     if lists.is_empty() && rules.is_none() {
         return Ok(None);
     }
-    engines::compiled(root, Sources { lists, rules }, rule_text).map(Some)
+    compiled(root, lists, rules, rule_text).map(Some)
 }
 
-#[cfg(test)]
-mod tests {
-    use std::path::{Path, PathBuf};
-
-    use super::{ADBLOCK_VERSION, Blocked, Flags, engine_at, switch};
-    use crate::block_check::verdict;
-    use crate::engines::{Sources, compiled};
-    use crate::failure::Code;
-
-    fn root() -> PathBuf {
-        let seed = crate::identity::random_seed();
-        let root = std::env::temp_dir().join(format!("stophium-block-{seed:016x}"));
-        std::fs::create_dir_all(root.join("lists")).unwrap();
-        root
+/// The engine file for `lists`, each by name with its text, and `rules`, one per line, in the
+/// cache under `root`, compiled first when it is not there.
+///
+/// The file is named by a hash of the crate version, the rules and the names of the lists, then
+/// a hash of the lists' text. Unchanged lists reuse the file, and `stophium lists update` leaves
+/// it alone. Changed lists make a new file, which removes the older files of the same first part;
+/// one that cannot be removed only costs disk space. With `rule_text` the engine can say which
+/// rule matched, at the cost of a larger file.
+fn compiled(
+    root: &Path,
+    lists: Vec<(&'static str, String)>,
+    rules: Option<String>,
+    rule_text: bool,
+) -> Result<PathBuf> {
+    let (mut kind, mut content) = (DefaultHasher::new(), DefaultHasher::new());
+    let names: Vec<_> = lists.iter().map(|(name, _)| name).collect();
+    (ADBLOCK_VERSION, rule_text, names, &rules).hash(&mut kind);
+    let texts: Vec<String> = lists.into_iter().map(|(_, text)| text).collect();
+    Hash::hash_slice(&texts, &mut content);
+    let dir = root.join("engines");
+    let prefix = format!("{:016x}-", kind.finish());
+    let path = dir.join(format!("{prefix}{:016x}.dat", content.finish()));
+    if path.exists() {
+        return Ok(path);
     }
-
-    /// Whether the engine blocks a request for `url` from a page of `site.example`, and the
-    /// rule it names.
-    fn check(engine: &Path, url: &str, kind: &str) -> (bool, Option<String>) {
-        let bytes = std::fs::read(engine).unwrap();
-        let verdict = verdict(&bytes, url, "https://site.example/", kind).unwrap();
-        (verdict.blocked, verdict.filter)
+    let mut set = FilterSet::new(rule_text);
+    for text in texts.into_iter().chain(rules) {
+        set.add_filter_list(text, ParseOptions::default());
     }
-
-    fn engine(root: &Path, block: Vec<Blocked>, rules: &[&str]) -> Option<PathBuf> {
-        let rules = rules.iter().map(|rule| (*rule).to_owned()).collect();
-        let flags = Flags {
-            block,
-            rules,
-            ..Flags::default()
-        };
-        engine_at(root, &flags, false).unwrap()
-    }
-
-    #[test]
-    fn presets_types_and_rules_compile_into_one_cached_engine() {
-        let root = root();
-        let list = "[Adblock Plus 2.0]\n||ads.example^\n@@||ads.example/allowed.js\n";
-        for (name, text) in [
-            ("easylist", list),
-            ("easyprivacy", ""),
-            ("fanboy-annoyance", ""),
-        ] {
-            std::fs::write(root.join(format!("lists/{name}.txt")), text).unwrap();
+    write_atomically(&path, &Engine::new_with_filter_set(set).serialize())?;
+    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let replaced = entry.file_name().to_string_lossy().starts_with(&prefix);
+        if replaced && entry.path() != path {
+            fs::remove_file(entry.path()).ok();
         }
-        let ads = engine(
-            &root,
-            vec![Blocked::Ads, Blocked::Images],
-            &["||t.example^$script"],
-        );
-        let ads = ads.unwrap();
-        let blocks = |file: &Path, url, kind| check(file, url, kind).0;
-        assert!(blocks(&ads, "https://ads.example/banner.js", "script"));
-        assert!(!blocks(&ads, "https://ads.example/allowed.js", "script"));
-        assert!(blocks(&ads, "https://site.example/logo.png", "image"));
-        assert!(!blocks(&ads, "https://site.example/app.js", "script"));
-        assert!(blocks(&ads, "https://t.example/t.js", "script"));
-        let again = engine(
-            &root,
-            vec![Blocked::Images, Blocked::Ads],
-            &["||t.example^$script"],
-        );
-        assert_eq!(again, Some(ads.clone()));
-        let more = engine(
-            &root,
-            vec![Blocked::Ads, Blocked::Images, Blocked::Fonts],
-            &[],
-        );
-        assert!(more.is_some_and(|more| more != ads));
-
-        let fast = engine(&root, vec![Blocked::Fast], &[]).unwrap();
-        for kind in ["image", "font", "media"] {
-            assert!(blocks(&fast, "https://site.example/x", kind), "{kind}");
-        }
-        assert!(!blocks(&fast, "https://site.example/x", "stylesheet"));
-        assert!(blocks(&fast, "https://ads.example/banner.js", "script"));
-        assert_eq!(engine(&root, Vec::new(), &[]), None);
-        let unparsed = Flags {
-            rules: vec!["##".to_owned()],
-            ..Flags::default()
-        };
-        assert_eq!(
-            engine_at(&root, &unparsed, false).unwrap_err().code,
-            Code::Usage
-        );
-        std::fs::remove_dir_all(root).unwrap();
     }
+    Ok(path)
+}
 
-    #[test]
-    fn a_changed_list_replaces_its_engine_and_only_checks_keep_rule_text() {
-        let root = root();
-        let compile = |list: &str, rules: &str, rule_text| {
-            let lists = vec![("easylist", list.to_owned())];
-            let sources = Sources {
-                lists,
-                rules: Some(rules.to_owned()),
-            };
-            compiled(&root, sources, rule_text).unwrap()
-        };
-        let old = compile("||ads.example^\n", "", false);
-        let rules_only = compile("", "*$image", false);
-        assert_eq!(compile("||ads.example^\n", "", false), old);
-        let list = "||ads.example^\n||more.example^\n@@||ads.example/ok.js\n";
-        let lean = compile(list, "", false);
-        assert!(!old.exists(), "the engine it replaces is removed");
-        assert!(rules_only.exists(), "an engine without that list stays");
-        assert!(check(&lean, "https://more.example/a.js", "script").0);
+#[derive(clap::Subcommand)]
+pub(crate) enum Command {
+    /// Print whether the engine that the block flags compile to blocks a request, and by which rule.
+    Check {
+        url: String,
+        /// The request's resource type.
+        #[arg(long = "type", default_value = "other", value_parser = [
+            "document", "subdocument", "stylesheet", "script", "image", "font", "media", "object",
+            "xhr", "websocket", "ping", "other",
+        ])]
+        kind: String,
+        /// The page that makes the request. Left out, the request counts as third-party.
+        #[arg(long)]
+        source_url: Option<String>,
+        #[command(flatten)]
+        flags: Flags,
+    },
+}
 
-        let kept = compile(list, "", true);
-        let size = |engine: &PathBuf| std::fs::metadata(engine).unwrap().len();
-        assert!(size(&lean) < size(&kept));
-        for url in ["https://ads.example/ok.js", "https://site.example/app.js"] {
-            assert!(!check(&lean, url, "script").0 && !check(&kept, url, "script").0);
-        }
-        let rule = Some("||ads.example^".to_owned());
-        assert_eq!(
-            check(&kept, "https://ads.example/a.js", "script"),
-            (true, rule.clone())
-        );
-        let lean_rule = check(&lean, "https://ads.example/a.js", "script");
-        assert!(lean_rule.0 && lean_rule.1 != rule);
-        std::fs::remove_dir_all(root).unwrap();
-    }
+/// What the engine decided for one request.
+#[derive(Debug)]
+pub(crate) struct Verdict {
+    pub(crate) blocked: bool,
+    pub(crate) filter: Option<String>,
+    exception: Option<String>,
+}
 
-    #[test]
-    fn the_switch_names_the_engine_and_the_version_matches_the_lock() {
-        let engine = PathBuf::from("/c/engines/ab.dat");
-        assert_eq!(switch(&engine), "--stophium-block=/c/engines/ab.dat");
-        let lock = include_str!("../../Cargo.lock");
-        let entry = format!("name = \"adblock\"\nversion = \"{ADBLOCK_VERSION}\"");
-        assert!(lock.contains(&entry));
-    }
+/// `stophium block check`.
+pub(crate) fn run(command: Command) -> Result<Output> {
+    let Command::Check {
+        url,
+        kind,
+        source_url,
+        flags,
+    } = command;
+    let nothing = "nothing to check against: pass --block, --rules or --rules-file";
+    let engine = engine_at(&home::cache()?, &flags, true)?;
+    let engine = engine.ok_or_else(|| Failure::new(Code::Usage, nothing))?;
+    let bytes = fs::read(&engine).map_err(|error| Failure::io(&engine, error))?;
+    let verdict = verdict(&bytes, &url, source_url.as_deref().unwrap_or(""), &kind)?;
+    let decision = if verdict.blocked {
+        "blocked"
+    } else {
+        "allowed"
+    };
+    let exception = verdict.exception.as_ref().filter(|_| !verdict.blocked);
+    Ok(Output {
+        text: match exception.or(verdict.filter.as_ref()) {
+            Some(rule) => format!("{decision}  {rule}"),
+            None => decision.to_owned(),
+        },
+        json: json!({
+            "url": url,
+            "type": kind,
+            "blocked": verdict.blocked,
+            "filter": verdict.filter,
+            "exception": verdict.exception,
+            "engine": engine,
+        }),
+    })
+}
+
+/// Loads a serialized engine and checks one request against it.
+pub(crate) fn verdict(engine: &[u8], url: &str, source_url: &str, kind: &str) -> Result<Verdict> {
+    let mut loaded = Engine::default();
+    loaded
+        .deserialize(engine)
+        .map_err(|error| Failure::new(Code::Lists, format!("engine file: {error:?}")))?;
+    let request = Request::new(url, source_url, kind, "GET")
+        .map_err(|error| Failure::new(Code::Usage, format!("{url}: {error}")))?;
+    let result = loaded.check_network_request(&request);
+    let text = |rule: Option<adblock::sourcemap::FilterRuleDebugInfo>| {
+        rule.map(|rule| rule.raw_line.clone().unwrap_or_else(|| rule.to_string()))
+    };
+    Ok(Verdict {
+        blocked: result.should_block(),
+        filter: text(result.filter),
+        exception: text(result.exception),
+    })
 }
