@@ -104,9 +104,9 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use crate::act::tests::run;
     use crate::commands::open;
     use crate::failure::Code;
+    use crate::testing::run;
     use crate::testing::{Session, listen, options, serve};
 
     const SLOW: Duration = Duration::from_secs(3);
@@ -165,7 +165,7 @@ mod tests {
             open(&session.context, &start, &options(), Duration::ZERO).unwrap();
             next_page(&session, "page 2", port == slow);
             next_page(&session, "page 3", port == slow);
-            let last = run(&session, &["next-page"]).unwrap_err();
+            let last = run(&session.context, &["next-page"]).unwrap_err();
             assert_eq!(last.code, Code::NotFound, "{kind}: {last}");
             assert_eq!(session.eval("document.title"), "page 3");
         }
@@ -175,7 +175,7 @@ mod tests {
     /// after [`SLOW`] when the server is slow.
     fn next_page(session: &Session, title: &str, slow: bool) {
         let started = Instant::now();
-        let next = run(session, &["next-page"]).unwrap();
+        let next = run(&session.context, &["next-page"]).unwrap();
         assert_eq!(next.json["changed"], true, "{}", next.text);
         assert!(next.json["ref"].as_str().unwrap().starts_with("@e"));
         assert!(!slow || started.elapsed() > SLOW, "{:?}", started.elapsed());
@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn next_page_settles_after_the_page_changes_itself_and_finds_a_label_that_says_next() {
         let session = Session::open("<button aria-label='Go to the next results'>⏵</button>");
-        let labelled = run(&session, &["next-page"]).unwrap();
+        let labelled = run(&session.context, &["next-page"]).unwrap();
         assert_eq!(labelled.json["name"], "Go to the next results");
         assert_eq!(labelled.json["changed"], false);
 
@@ -193,7 +193,7 @@ mod tests {
             "<ul id=items><li>one</li></ul><button onclick=\"setTimeout(() => \
              items.insertAdjacentHTML('beforeend', '<li>two</li>'), 300)\">Load more</button>",
         );
-        let more = run(&session, &["next-page"]).unwrap();
+        let more = run(&session.context, &["next-page"]).unwrap();
         assert_eq!(more.json["changed"], true, "{}", more.text);
         assert_eq!(
             session.eval("document.getElementById('items').children.length"),
@@ -202,7 +202,7 @@ mod tests {
 
         session.goto("<p>nothing to see</p>");
         assert_eq!(
-            run(&session, &["next-page"]).unwrap_err().code,
+            run(&session.context, &["next-page"]).unwrap_err().code,
             Code::NotFound
         );
     }

@@ -170,30 +170,21 @@ fn has_login(proxy: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::batch::Line;
-    use crate::commands::{Context, Output};
-    use crate::failure::{Code, Ran, Result};
-    use crate::testing::{Session, serve};
+    use crate::failure::{Code, Ran};
+    use crate::testing::{self, Session, serve};
 
     /// Sets a `job` cookie from the query, then shows the page's cookies.
     const COOKIE_PAGE: &str = "<p id=out></p><script>if (location.search) document.cookie = \
         'job=' + location.search.slice(1); out.textContent = document.cookie || 'none'</script>";
 
-    /// The command line `words` in the session's context `name`, or its own for `None`.
-    fn cli(session: &Session, name: Option<&str>, words: &[&str]) -> Result<Output> {
-        let context = Context {
-            within: name.map(str::to_owned),
-            ..session.command()
-        };
-        let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-        crate::allow::run(Line::parse(&argv)?.command, &context)
-    }
-
     #[test]
     fn each_context_keeps_its_own_cookies_and_tabs_until_it_or_its_browser_closes() {
         let site = format!("http://127.0.0.1:{}/", serve(|_, _| COOKIE_PAGE.to_owned()));
         let session = Session::open("<p>default</p>");
-        let run = |name, words: &[&str]| cli(&session, name, words);
+        let run = |name: Option<&str>, words: &[&str]| {
+            let within = name.map_or_else(Vec::new, |name| vec!["--context", name]);
+            testing::run(&session.context, &[&within[..], words].concat())
+        };
         let (default, a, b) = (None, Some("a"), Some("b"));
         run(default, &["context", "new", "a"]).unwrap();
         run(default, &["context", "new", "b"]).unwrap();
@@ -238,20 +229,16 @@ mod tests {
     fn a_context_proxy_carries_only_that_context_and_a_login_waits_for_the_relay() {
         let port = serve(|path, _| format!("<p id=out>proxied {path}</p>"));
         let session = Session::open("<p>default</p>");
-        let new = |proxy: &str| cli(&session, None, &["context", "new", "job", "--proxy", proxy]);
+        let run = |words: &[&str]| testing::run(&session.context, words);
+        let new = |proxy: &str| run(&["context", "new", "job", "--proxy", proxy]);
         let login = new(&format!("http://user:pw@127.0.0.1:{port}")).unwrap_err();
         assert_eq!((login.code, login.ran), (Code::Usage, Ran::No));
 
         new(&format!("http://127.0.0.1:{port}")).unwrap();
-        cli(
-            &session,
-            Some("job"),
-            &["open", "http://stophium.test/page"],
-        )
-        .unwrap();
-        let read = cli(&session, Some("job"), &["get", "text", "#out"]).unwrap();
+        run(&["--context", "job", "open", "http://stophium.test/page"]).unwrap();
+        let read = run(&["--context", "job", "get", "text", "#out"]).unwrap();
         assert_eq!(read.text, "proxied http://stophium.test/page");
-        let direct = cli(&session, None, &["open", "http://stophium.test/page"]).unwrap_err();
+        let direct = run(&["open", "http://stophium.test/page"]).unwrap_err();
         assert_eq!(direct.code, Code::Navigation);
     }
 }

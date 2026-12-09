@@ -3,25 +3,15 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::allow;
-use crate::batch::Line;
 use crate::cdp::{Connection, Event};
-use crate::commands::Output;
-use crate::failure::Result;
 use crate::tab;
-use crate::testing::{Session, data_url};
-
-/// Runs `argv` as the command line would.
-fn run(session: &Session, argv: &[&str]) -> Result<Output> {
-    let argv: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
-    allow::run(Line::parse(&argv)?.command, &session.context)
-}
+use crate::testing::{Session, data_url, run};
 
 #[test]
 fn alerts_are_accepted_and_a_confirm_is_dismissed_unless_planned() {
     let session = Session::new();
     let page = data_url("<script>alert('welcome')</script><title>loaded</title>");
-    let opened = run(&session, &["open", &page]).unwrap().json;
+    let opened = run(&session.context, &["open", &page]).unwrap().json;
     assert_eq!(
         (&opened["started"], &opened["title"]),
         (&json!(true), &json!("loaded"))
@@ -30,11 +20,15 @@ fn alerts_are_accepted_and_a_confirm_is_dismissed_unless_planned() {
     assert_eq!(opened["dialogs"][0]["tab"], opened["tab"]);
 
     let confirm = data_url("<script>document.title = confirm('sure?')</script>");
-    let dismissed = run(&session, &["tab", "new", &confirm]).unwrap().json;
+    let dismissed = run(&session.context, &["tab", "new", &confirm])
+        .unwrap()
+        .json;
     assert_eq!(dismissed["title"], "false");
     assert_eq!(dismissed["dialogs"][0]["type"], "confirm");
-    run(&session, &["dialog", "accept"]).unwrap();
-    let accepted = run(&session, &["tab", "new", &confirm]).unwrap().json;
+    run(&session.context, &["dialog", "accept"]).unwrap();
+    let accepted = run(&session.context, &["tab", "new", &confirm])
+        .unwrap()
+        .json;
     assert_eq!(accepted["title"], "true");
     assert_eq!(accepted["dialogs"][0]["accepted"], true);
     let record = session.context.store.load("test").unwrap().unwrap();
@@ -48,12 +42,15 @@ fn a_dialog_between_commands_is_dismissed_by_the_next_command() {
          <script>setTimeout(() => { alert('late'); document.title = 'after' }, 2000)</script>",
     );
     thread::sleep(Duration::from_millis(3500));
-    let next = run(&session, &["snapshot"]).unwrap();
+    let next = run(&session.context, &["snapshot"]).unwrap();
     assert!(next.text.contains("button \"go\""), "{}", next.text);
     assert!(next.text.contains("dismissed it unread"), "{}", next.text);
     assert_eq!(next.json["dialogs"][0]["type"], Value::Null);
-    assert_eq!(run(&session, &["get", "title"]).unwrap().text, "after");
-    assert!(run(&session, &["snapshot"]).unwrap().json["dialogs"].is_null());
+    assert_eq!(
+        run(&session.context, &["get", "title"]).unwrap().text,
+        "after"
+    );
+    assert!(run(&session.context, &["snapshot"]).unwrap().json["dialogs"].is_null());
 }
 
 /// A page whose button opens a popup that alerts at once, then again a second later, after
@@ -67,11 +64,11 @@ const OPENER: &str = "<title>opener</title><button onclick=pop()>pop</button><sc
 #[test]
 fn alerts_in_a_popup_are_answered_during_and_between_commands() {
     let session = Session::open(OPENER);
-    let clicked = run(&session, &["click", "button"]).unwrap();
+    let clicked = run(&session.context, &["click", "button"]).unwrap();
     let dialogs = clicked.json["dialogs"].as_array().unwrap();
     assert_eq!(dialogs.len(), 1, "{}", clicked.text);
     assert_eq!(dialogs[0]["message"], "from the popup");
-    let tabs = run(&session, &["tab", "list"]).unwrap().json;
+    let tabs = run(&session.context, &["tab", "list"]).unwrap().json;
     let popup = tabs
         .as_array()
         .unwrap()
@@ -80,7 +77,7 @@ fn alerts_in_a_popup_are_answered_during_and_between_commands() {
     assert_eq!(dialogs[0]["tab"], popup.unwrap()["tab"]);
 
     thread::sleep(Duration::from_millis(2000));
-    let next = run(&session, &["snapshot"]).unwrap();
+    let next = run(&session.context, &["snapshot"]).unwrap();
     assert!(next.text.contains("button \"pop\""), "{}", next.text);
     assert!(next.text.contains("dismissed it unread"), "{}", next.text);
 }
@@ -118,6 +115,6 @@ fn a_popup_held_for_a_guard_that_was_killed_runs_at_the_next_command() {
     };
     assert!(titles(&mut look).contains(&"opener".to_owned()));
 
-    run(&session, &["snapshot"]).unwrap();
+    run(&session.context, &["snapshot"]).unwrap();
     assert!(titles(&mut look).contains(&"ran on".to_owned()));
 }

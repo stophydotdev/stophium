@@ -96,38 +96,24 @@ fn main_world(frame: &mut Frame) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use serde_json::json;
 
-    use super::{Eval, run};
     use crate::allow::Capability;
-    use crate::commands;
     use crate::failure::{Code, Ran};
-    use crate::launch::Options;
-    use crate::testing::{Session, data_url, options};
+    use crate::testing::{Session, data_url, run};
 
     #[test]
     fn scripts_run_in_the_main_world_only_when_the_session_allows_eval() {
         let page = "<title>Shop</title><script>window.shop = {items: 2}</script>";
-        let script = |script: &str| Eval {
-            script: Some(script.to_owned()),
-            file: None,
-        };
-        let denied = run(&Session::open(page).context, script("document.title")).unwrap_err();
+        let denied = run(&Session::open(page).context, &["eval", "document.title"]).unwrap_err();
         assert_eq!((denied.code, denied.ran), (Code::Denied, Ran::No));
         assert!(
             denied.message.ends_with("without `--allow eval`"),
             "{denied}"
         );
 
-        let session = Session::new();
-        let allowed = Options {
-            allowed: vec![Capability::Eval],
-            ..options()
-        };
-        commands::open(&session.context, &data_url(page), &allowed, Duration::ZERO).unwrap();
-        let eval = |source: &str| run(&session.context, script(source));
+        let session = Session::allowing(&[Capability::Eval], &data_url(page));
+        let eval = |source: &str| run(&session.context, &["eval", source]);
         assert_eq!(eval("document.title").unwrap().text, "Shop");
         let shop = eval("window.shop").unwrap();
         assert_eq!(
@@ -140,11 +126,7 @@ mod tests {
         assert_eq!((thrown.code, thrown.ran), (Code::Usage, Ran::Yes));
         let said = "the script threw: ReferenceError: missing is not defined";
         assert_eq!(thrown.message, said);
-        let outside = Eval {
-            script: None,
-            file: Some("/etc/hostname".into()),
-        };
-        let files = run(&session.context, outside).unwrap_err();
+        let files = run(&session.context, &["eval", "--file", "/etc/hostname"]).unwrap_err();
         assert!(
             files.message.ends_with("without `--allow files`"),
             "{files}"

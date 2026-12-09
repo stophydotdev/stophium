@@ -75,11 +75,10 @@ mod tests {
     use rustix::process::{Pid, Signal, kill_process_group};
 
     use super::Held;
-    use crate::allow;
-    use crate::batch::{self, Line};
-    use crate::commands::{Context, Output};
-    use crate::failure::{Code, Ran, Result};
-    use crate::testing::{self, Session};
+    use crate::batch;
+    use crate::commands::Context;
+    use crate::failure::{Code, Ran};
+    use crate::testing::{self, Session, run};
 
     fn argv(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
@@ -93,10 +92,6 @@ mod tests {
             ..session.command()
         };
         (held, context)
-    }
-
-    fn run(context: &Context, words: &[&str]) -> Result<Output> {
-        allow::run(Line::parse(&argv(words))?.command, context)
     }
 
     #[test]

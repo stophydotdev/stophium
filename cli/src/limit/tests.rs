@@ -6,20 +6,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{Limits, SIZES, TIMES, written};
-use crate::allow;
-use crate::batch::Line;
-use crate::commands::Output;
-use crate::failure::{Code, Ran, Result};
-use crate::testing::{Session, data_url, listen};
+use crate::failure::{Code, Ran};
+use crate::testing::{Session, data_url, listen, run};
 
 const MB: u64 = 1 << 20;
 /// How much the streaming frame sends, unless the browser stops reading.
 const STREAMED: u64 = 64 * MB;
-
-fn run(session: &Session, words: &[&str]) -> Result<Output> {
-    let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-    allow::run(Line::parse(&argv)?.command, &session.command())
-}
 
 /// A server for `/hang`, whose image never loads, and `/stream`, whose frame streams
 /// [`STREAMED`] bytes at about 6 MB a second; and how many bytes it has streamed.
@@ -89,9 +81,13 @@ fn limits_take_any_subset_of_keys_with_units() {
 fn a_command_past_its_time_limit_stops_with_timeout() {
     let (address, _) = server();
     let session = Session::new();
-    run(&session, &["open", "--limit", "time=5s", "about:blank"]).unwrap();
+    run(
+        &session.context,
+        &["open", "--limit", "time=5s", "about:blank"],
+    )
+    .unwrap();
     let started = Instant::now();
-    let stuck = run(&session, &["open", &format!("{address}/hang")]).unwrap_err();
+    let stuck = run(&session.context, &["open", &format!("{address}/hang")]).unwrap_err();
     assert_eq!((stuck.code, stuck.ran), (Code::Timeout, Ran::Maybe));
     assert!(
         stuck.message.contains("`--limit time=5s`"),
@@ -105,7 +101,7 @@ fn a_command_past_its_time_limit_stops_with_timeout() {
     );
     let waited = Instant::now();
     assert_eq!(
-        run(&session, &["wait", "20000"]).unwrap_err().code,
+        run(&session.context, &["wait", "20000"]).unwrap_err().code,
         Code::Timeout
     );
     assert!(
@@ -114,7 +110,9 @@ fn a_command_past_its_time_limit_stops_with_timeout() {
         waited.elapsed()
     );
     assert_eq!(
-        run(&session, &["get", "text", "#out"]).unwrap().text,
+        run(&session.context, &["get", "text", "#out"])
+            .unwrap()
+            .text,
         "here"
     );
 }
@@ -124,7 +122,7 @@ fn past_its_byte_limit_a_tab_gets_no_more_from_the_network() {
     let (address, sent) = server();
     let session = Session::new();
     let page = format!("{address}/stream");
-    let opened = run(&session, &["open", "--limit", "bytes=3mb", &page]).unwrap();
+    let opened = run(&session.context, &["open", "--limit", "bytes=3mb", &page]).unwrap();
     assert!(
         opened.text.contains("limit bytes reached"),
         "{}",
@@ -139,7 +137,7 @@ fn past_its_byte_limit_a_tab_gets_no_more_from_the_network() {
         sent < STREAMED / 2,
         "the server sent {sent} of {STREAMED} bytes"
     );
-    let read = run(&session, &["get", "text", "#out"]).unwrap();
+    let read = run(&session.context, &["get", "text", "#out"]).unwrap();
     assert_eq!(
         read.json.get("limit"),
         None,
@@ -157,10 +155,14 @@ fn a_renderer_past_the_memory_limit_is_killed() {
         "kept.push(new Uint8Array(32 << 20).fill(1));",
         "out.textContent = kept.length; setTimeout(grow, 10) })()</script>",
     ));
-    run(&session, &["open", "--limit", "memory=1gb", "about:blank"]).unwrap();
+    run(
+        &session.context,
+        &["open", "--limit", "memory=1gb", "about:blank"],
+    )
+    .unwrap();
     let started = Instant::now();
-    let killed = run(&session, &["open", &page])
-        .and_then(|_| run(&session, &["wait", "30000"]))
+    let killed = run(&session.context, &["open", &page])
+        .and_then(|_| run(&session.context, &["wait", "30000"]))
         .unwrap_err();
     assert_eq!(
         (killed.code, killed.ran),
@@ -178,7 +180,7 @@ fn a_renderer_past_the_memory_limit_is_killed() {
         "{:?}",
         started.elapsed()
     );
-    let after = run(&session, &["get", "url"]).unwrap();
+    let after = run(&session.context, &["get", "url"]).unwrap();
     assert!(
         after.text.contains(" crashed") && !after.text.contains("held"),
         "{}",

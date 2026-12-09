@@ -191,12 +191,12 @@ mod tests {
     use serde_json::json;
 
     use super::{distance, duration};
-    use crate::act::tests::run;
     use crate::commands::open;
     use crate::element::Rect;
     use crate::frame::Viewport;
     use crate::input::Pace;
     use crate::launch::Options;
+    use crate::testing::run;
     use crate::testing::{Session, data_url, options};
 
     /// 20 more 100px items each time the page is scrolled near its bottom, up to 200, after a
@@ -235,12 +235,16 @@ mod tests {
         open(&session.context, &data_url(FEED), &fast, Duration::ZERO).unwrap();
         let feed = || session.eval("document.querySelectorAll('#feed p').length");
         let words = ["scroll", "--until-end", "--max", "2", "--idle", "1s"];
-        let limited = run(&session, &words).unwrap();
+        let limited = run(&session.context, &words).unwrap();
         assert_eq!(limited.json["reached_end"], false);
         assert_eq!(limited.json["rounds"], 2);
         assert!(feed().as_u64() < Some(200));
 
-        let done = run(&session, &["scroll", "--until-end", "--idle", "700ms"]).unwrap();
+        let done = run(
+            &session.context,
+            &["scroll", "--until-end", "--idle", "700ms"],
+        )
+        .unwrap();
         assert_eq!(done.json["reached_end"], true, "{}", done.text);
         assert_eq!(feed(), 200);
         assert_eq!(done.json["height"], json!(20_000.0));

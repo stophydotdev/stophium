@@ -6,10 +6,8 @@ use serde_json::{Value, json};
 
 use super::recorder::cut;
 use super::{append, read};
-use crate::allow;
-use crate::batch::Line;
 use crate::cdp::Connection;
-use crate::commands::Output;
+use crate::commands::{Context, Output};
 use crate::failure::Result;
 use crate::held::Held;
 use crate::tab;
@@ -32,10 +30,14 @@ fn shop(path: &str, _: u16) -> String {
 
 /// Runs `argv` as the command line would, on `held` when given.
 fn run(session: &Session, held: Option<&Rc<Held>>, argv: &[&str]) -> Result<Output> {
-    let argv: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
-    let (line, mut context) = (Line::parse(&argv)?, session.command());
-    (context.held, context.capture) = (held.map(Rc::clone), line.capture);
-    allow::run(line.command, &context)
+    let held = held.map(Rc::clone);
+    testing::run(
+        &Context {
+            held,
+            ..session.command()
+        },
+        argv,
+    )
 }
 
 /// The last part of each listed address.

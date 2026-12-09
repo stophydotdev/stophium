@@ -1,13 +1,13 @@
 use std::thread;
 use std::time::Duration;
 
-use crate::act::tests::run;
 use crate::commands::{Context, open};
 use crate::failure::Code;
+use crate::testing::run;
 use crate::testing::{self, Session, options};
 
 fn snapshot(session: &Session) -> String {
-    run(session, &["snapshot", "-i"]).unwrap().text
+    run(&session.context, &["snapshot", "-i"]).unwrap().text
 }
 
 #[test]
@@ -16,15 +16,18 @@ fn waits_end_when_their_condition_holds() {
         "<script>setTimeout(() => { document.body.insertAdjacentHTML('beforeend', \
          '<button id=late>Late</button><p>All set now</p>'); }, 400)</script>",
     );
-    let shown = run(&session, &["wait", "--ref", "#late"]).unwrap();
+    let shown = run(&session.context, &["wait", "--ref", "#late"]).unwrap();
     assert_eq!(shown.text, "#late is visible");
-    assert!(run(&session, &["wait", "--text", "All  set"]).is_ok());
-    assert!(run(&session, &["wait", "--load", "networkidle"]).is_ok());
-    assert!(run(&session, &["wait", "--url", "data:**"]).is_ok());
-    assert!(run(&session, &["wait", "120"]).is_ok());
-    let late = run(&session, &["wait", "--text", "never", "--timeout", "300"]);
+    assert!(run(&session.context, &["wait", "--text", "All  set"]).is_ok());
+    assert!(run(&session.context, &["wait", "--load", "networkidle"]).is_ok());
+    assert!(run(&session.context, &["wait", "--url", "data:**"]).is_ok());
+    assert!(run(&session.context, &["wait", "120"]).is_ok());
+    let late = run(
+        &session.context,
+        &["wait", "--text", "never", "--timeout", "300"],
+    );
     assert_eq!(late.unwrap_err().code, Code::Timeout);
-    let both = run(&session, &["wait", "100", "--text", "x"]).unwrap_err();
+    let both = run(&session.context, &["wait", "100", "--text", "x"]).unwrap_err();
     assert_eq!(both.code, Code::Usage);
 }
 
@@ -52,26 +55,30 @@ fn frames_are_read_and_clicked_in_process_and_out() {
         .nth(1)
         .unwrap();
     for (frame, name, other) in [("#near", "near", "far"), (far, "far", "near")] {
-        run(&session, &["frame", frame]).unwrap();
+        run(&session.context, &["frame", frame]).unwrap();
         let text = snapshot(&session);
         assert!(text.contains(&format!("button \"{name}\"")), "{text}");
         assert!(!text.contains(&format!("button \"{other}")), "{text}");
         let button = text.lines().find(|line| line.contains("button")).unwrap();
-        run(&session, &["click", button.split(' ').next().unwrap()]).unwrap();
+        run(
+            &session.context,
+            &["click", button.split(' ').next().unwrap()],
+        )
+        .unwrap();
         assert!(snapshot(&session).contains(&format!("{name} clicked")));
-        run(&session, &["frame", "main"]).unwrap();
+        run(&session.context, &["frame", "main"]).unwrap();
     }
     let main = snapshot(&session);
     let both = main.contains("button \"near clicked\"") && main.contains("button \"far clicked\"");
     assert!(both, "the main frame shows both iframes' content: {main}");
-    run(&session, &["frame", "#near"]).unwrap();
+    run(&session.context, &["frame", "#near"]).unwrap();
     session.eval("setTimeout(() => frameElement.remove()); 0");
     thread::sleep(Duration::from_millis(300));
-    let back = run(&session, &["frame", "main"]);
+    let back = run(&session.context, &["frame", "main"]);
     assert!(back.is_ok(), "main works after the frame is gone");
     assert!(snapshot(&session).contains("Iframe"));
     assert_eq!(
-        run(&session, &["frame", "body"]).unwrap_err().code,
+        run(&session.context, &["frame", "body"]).unwrap_err().code,
         Code::NotEditable
     );
 }
@@ -84,20 +91,20 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
          <button id=prompt onclick='this.textContent = prompt(\"name?\")'>prompt</button>\
          <script>onbeforeunload = (event) => event.preventDefault()</script>",
     );
-    let alerted = run(&session, &["click", "#alert"]).unwrap().text;
+    let alerted = run(&session.context, &["click", "#alert"]).unwrap().text;
     assert!(
         alerted.ends_with("dialog alert \"hi\" accepted"),
         "{alerted}"
     );
-    let dismissed = run(&session, &["click", "#confirm"]).unwrap();
+    let dismissed = run(&session.context, &["click", "#confirm"]).unwrap();
     assert!(
         dismissed.text.contains("dismissed: to accept it"),
         "{}",
         dismissed.text
     );
     assert_eq!(dismissed.json["dialogs"][0]["type"], "confirm");
-    run(&session, &["dialog", "accept", "Ada"]).unwrap();
-    run(&session, &["click", "#prompt"]).unwrap();
+    run(&session.context, &["dialog", "accept", "Ada"]).unwrap();
+    run(&session.context, &["click", "#prompt"]).unwrap();
     let text = snapshot(&session);
     let answered = ["\"after\"", "\"false\"", "\"Ada\""]
         .iter()

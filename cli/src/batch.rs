@@ -14,6 +14,7 @@ use crate::SessionCommand;
 use crate::allow;
 use crate::commands::{Context, Output};
 use crate::failure::{Code, Failure, Result};
+use crate::held::Held;
 
 /// One session command as an argv without the binary's name.
 #[derive(Parser)]
@@ -42,6 +43,19 @@ impl Line {
             let message = message.strip_prefix("error: ").unwrap_or(message);
             Failure::new(Code::Usage, message)
         })
+    }
+
+    /// Runs the command in its own `--context` and `--tab`, or else the context's, adding its
+    /// `--capture` patterns to the context's and keeping what `held` keeps.
+    pub(crate) fn run(self, context: &Context, held: Option<Rc<Held>>) -> Result<Output> {
+        let context = Context {
+            within: self.context.or_else(|| context.within.clone()),
+            tab: self.tab.or_else(|| context.tab.clone()),
+            held,
+            capture: [context.capture.clone(), self.capture].concat(),
+            ..Context::new(context.store.clone(), &context.session)
+        };
+        allow::run(self.command, &context)
     }
 }
 
@@ -90,14 +104,7 @@ pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
     let mut ran = Ran::default();
     let held = context.held.as_ref().map_or_else(Rc::default, Rc::clone);
     for line in lines {
-        let context = Context {
-            within: line.context.or_else(|| context.within.clone()),
-            tab: line.tab.or_else(|| context.tab.clone()),
-            held: Some(Rc::clone(&held)),
-            capture: [context.capture.clone(), line.capture].concat(),
-            ..Context::new(context.store.clone(), &context.session)
-        };
-        match allow::run(line.command, &context) {
+        match line.run(context, Some(Rc::clone(&held))) {
             Ok(output) => ran.outputs.push(output),
             Err(failure) => {
                 return Ran {

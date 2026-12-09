@@ -4,14 +4,13 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::allow::Capability;
-use crate::commands::{self, Context};
+use crate::commands::Context;
 use crate::failure::Code;
 use crate::held::Held;
-use crate::launch::Options;
 use crate::poll;
 use crate::reference::{Ref, Tag};
 use crate::snapshot::tests::{body, named, run, snapshot};
-use crate::testing::{self, Session, options};
+use crate::testing::{self, Session};
 
 /// `/` is a shop on 127.0.0.1 with a form in a same-site iframe, which runs in the shop's
 /// process, and one in a cross-site iframe on `localhost`, which runs in its own. `/nest/N`
@@ -50,15 +49,9 @@ fn pages(path: &str, port: u16) -> String {
 
 /// A session on the page at `path` of a new server, and the server's port.
 fn open(path: &str) -> (Session, u16) {
-    let session = Session::new();
     let port = testing::serve(pages);
     let url = format!("http://127.0.0.1:{port}{path}");
-    let allowed = Options {
-        allowed: vec![Capability::Eval],
-        ..options()
-    };
-    commands::open(&session.context, &url, &allowed, Duration::ZERO).unwrap();
-    (session, port)
+    (Session::allowing(&[Capability::Eval], &url), port)
 }
 
 #[test]

@@ -10,7 +10,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::allow::Capability;
+use crate::batch::Line;
 use crate::commands::{self, Context, Output};
+use crate::failure::Result;
 use crate::frame::Scope;
 use crate::identity::{Identity, random_seed};
 use crate::launch::Options;
@@ -34,6 +37,17 @@ impl Session {
     pub(crate) fn open(html: &str) -> Self {
         let session = Self::new();
         session.goto(html);
+        session
+    }
+
+    /// Starts a browser on `url` that allows `allowed`, as `open --allow` does.
+    pub(crate) fn allowing(allowed: &[Capability], url: &str) -> Self {
+        let session = Self::new();
+        let options = Options {
+            allowed: allowed.to_vec(),
+            ..options()
+        };
+        commands::open(&session.context, url, &options, Duration::ZERO).unwrap();
         session
     }
 
@@ -68,6 +82,12 @@ impl Drop for Session {
         commands::close(&self.context).ok();
         std::fs::remove_dir_all(&self.dir).ok();
     }
+}
+
+/// Runs the command line `words` on `context` as `stophium` does, `--allow` checks included.
+pub(crate) fn run(context: &Context, words: &[&str]) -> Result<Output> {
+    let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+    Line::parse(&argv)?.run(context, context.held.clone())
 }
 
 /// Opens `html`, served as a `data:` URL, as `open` does in `context`.

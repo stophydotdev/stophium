@@ -163,22 +163,14 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{Item, Origin, apply, capture};
-    use crate::allow;
-    use crate::batch::Line;
-    use crate::commands::{Context, Output, running};
+    use crate::commands::{Context, running};
     use crate::cookies::within;
-    use crate::failure::Result;
     use crate::sealed::{self, Key};
     use crate::state_file;
-    use crate::testing::{Session, serve};
-
-    fn cli(context: &Context, words: &[&str]) -> Result<Output> {
-        let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-        allow::run(Line::parse(&argv)?.command, context)
-    }
+    use crate::testing::{Session, run, serve};
 
     fn cookie_names(context: &Context) -> Vec<Value> {
-        let jar = cli(context, &["cookies", "get"]).unwrap().json;
+        let jar = run(context, &["cookies", "get"]).unwrap().json;
         jar.as_array()
             .unwrap()
             .iter()
@@ -198,11 +190,11 @@ mod tests {
             ..session.command()
         };
         let (default, a, b) = (session.command(), named("a"), named("b"));
-        cli(&default, &["context", "new", "a"]).unwrap();
-        cli(&default, &["context", "new", "b"]).unwrap();
-        cli(&a, &["open", &site]).unwrap();
-        cli(&a, &["cookies", "set", "sid", "s3cret"]).unwrap();
-        cli(&a, &["storage", "local", "set", "token", "t1"]).unwrap();
+        run(&default, &["context", "new", "a"]).unwrap();
+        run(&default, &["context", "new", "b"]).unwrap();
+        run(&a, &["open", &site]).unwrap();
+        run(&a, &["cookies", "set", "sid", "s3cret"]).unwrap();
+        run(&a, &["storage", "local", "set", "token", "t1"]).unwrap();
         let sid = vec![json!("sid")];
         assert_eq!([cookie_names(&a), cookie_names(&b)], [sid.clone(), vec![]]);
         assert_eq!(cookie_names(&default), Vec::<Value>::new());
@@ -228,15 +220,15 @@ mod tests {
         let mut loaded = state_file::read(&file, || Ok(key())).unwrap();
         let (b_record, mut b_cdp) = running(&b).unwrap();
         apply(&mut b_cdp, within(&b, &b_record), &loaded).unwrap();
-        cli(&a, &["cookies", "clear"]).unwrap();
+        run(&a, &["cookies", "clear"]).unwrap();
         assert_eq!([cookie_names(&a), cookie_names(&b)], [vec![], sid.clone()]);
-        cli(&b, &["open", &site]).unwrap();
+        run(&b, &["open", &site]).unwrap();
         assert_eq!(
-            cli(&b, &["storage", "local", "get", "token"]).unwrap().text,
+            run(&b, &["storage", "local", "get", "token"]).unwrap().text,
             "t1"
         );
 
-        cli(&default, &["close"]).unwrap();
+        run(&default, &["close"]).unwrap();
         let null = Origin {
             origin: "null".to_owned(),
             items: Vec::new(),
@@ -244,7 +236,7 @@ mod tests {
         loaded.origins.push(null);
         state_file::save(&file, &loaded, None).unwrap();
         let path = file.to_string_lossy();
-        let opened = cli(&default, &["open", "--state", &path, &site]).unwrap();
+        let opened = run(&default, &["open", "--state", &path, &site]).unwrap();
         let report = json!({"cookies": 1, "origins": [site], "skippedOrigins": ["null"]});
         assert_eq!(
             (&opened.json["started"], &opened.json["state"]),
@@ -252,7 +244,7 @@ mod tests {
         );
         assert_eq!(cookie_names(&default), sid);
         assert_eq!(
-            cli(&default, &["storage", "local", "get", "token"])
+            run(&default, &["storage", "local", "get", "token"])
                 .unwrap()
                 .text,
             "t1"

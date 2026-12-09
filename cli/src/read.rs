@@ -129,11 +129,8 @@ fn attribute(described: &Value, name: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
-
-    use crate::batch::Line;
-    use crate::failure::{Code, Result};
-    use crate::testing::Session;
+    use crate::failure::{Code, Failure};
+    use crate::testing::{Session, run};
 
     #[test]
     fn elements_read_by_selector_and_ref() {
@@ -143,11 +140,7 @@ mod tests {
             "<button disabled>Off</button><button style=visibility:hidden>Ghost</button>",
             "<input type=checkbox id=styled checked disabled style=display:none>",
         ));
-        let run = |words: &[&str]| -> Result<Value> {
-            let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-            let command = Line::parse(&argv)?.command;
-            Ok(crate::session_command(command, &session.context)?.json)
-        };
+        let run = |words: &[&str]| Ok::<_, Failure>(run(&session.context, words)?.json);
         let value = |words: &[&str]| run(words).map(|json| json["value"].clone());
         assert_eq!(value(&["get", "text", "#intro"]).unwrap(), "Hello there");
         assert_eq!(value(&["get", "html", "p"]).unwrap(), "Hello <b>there</b>");

@@ -3,11 +3,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::batch::Line;
-use crate::commands::Output;
-use crate::dialog::guarded;
-use crate::failure::{Code, Result};
-use crate::testing::Session;
+use crate::allow::Capability;
+use crate::failure::Code;
+use crate::testing::{Session, data_url, run};
 
 /// Logs the events detection scripts read to `<html data-log>` as JSON, which the tests read
 /// from their isolated world. `previous` is the type of the event logged just before.
@@ -20,15 +18,6 @@ const LOG: &str = "<script>const root = document.documentElement, log = []; let 
       previous = type;
       root.dataset.log = JSON.stringify(log);
     }, true);</script>";
-
-/// Runs one command line on the session beside the dialog guard, as `stophium` does.
-pub(crate) fn run(session: &Session, words: &[&str]) -> Result<Output> {
-    let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-    let line = Line::parse(&argv)?;
-    guarded(&session.context, || {
-        crate::session_command(line.command, &session.context)
-    })
-}
 
 /// The events of type `kind` the page logged, oldest first.
 fn events(session: &Session, kind: &str) -> Vec<Value> {
@@ -57,7 +46,7 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
     );
 
     assert_eq!(
-        run(&session, &["click", "#far"]).unwrap().text,
+        run(&session.context, &["click", "#far"]).unwrap().text,
         "clicked #far"
     );
     assert_eq!(
@@ -88,7 +77,7 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
         before > 1_000.0,
         "the click scrolled the button into view: {before}"
     );
-    run(&session, &["scroll", "up", "600"]).unwrap();
+    run(&session.context, &["scroll", "up", "600"]).unwrap();
     let scrolled = (0..40).any(|_| {
         thread::sleep(Duration::from_millis(50));
         session.eval("scrollY").as_f64() < Some(before - 500.0)
@@ -96,7 +85,7 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
     assert!(scrolled, "the wheel scrolls the page back up");
 
     for _ in 0..5 {
-        run(&session, &["click", "#wide"]).unwrap();
+        run(&session.context, &["click", "#wide"]).unwrap();
     }
     let edges = session.eval(
         "(box => [box.left, box.right, box.top, box.bottom])(document.querySelector('#wide').getBoundingClientRect())",
@@ -131,7 +120,7 @@ fn fields_are_clicked_into_and_typed_key_by_key() {
          <input id=decoy onfocus=\"document.querySelector('#next').focus()\"><input id=next>"
     ));
     let value = |id: &str| session.eval(&format!("document.querySelector('#{id}').value"));
-    run(&session, &["fill", "#name", "Ada"]).unwrap();
+    run(&session.context, &["fill", "#name", "Ada"]).unwrap();
     assert_eq!(value("name"), "Ada");
     let focus = || {
         events(&session, "focus")
@@ -155,14 +144,14 @@ fn fields_are_clicked_into_and_typed_key_by_key() {
     let held = at(&events(&session, "keyup")).unwrap() - at(&downs).unwrap();
     assert!(held >= 50.0, "keys stay down like a person's, not {held}ms");
 
-    run(&session, &["type", "#name", "!"]).unwrap();
+    run(&session.context, &["type", "#name", "!"]).unwrap();
     assert_eq!(
         focus().count(),
         1,
         "a field that has the focus is not clicked again"
     );
-    run(&session, &["type", "#notes", "Hi!"]).unwrap();
-    run(&session, &["press", "Enter"]).unwrap();
+    run(&session.context, &["type", "#notes", "Hi!"]).unwrap();
+    run(&session.context, &["press", "Enter"]).unwrap();
     assert_eq!(
         (value("name"), value("notes")),
         ("Ada!".into(), "Hi!\n".into())
@@ -171,7 +160,7 @@ fn fields_are_clicked_into_and_typed_key_by_key() {
     let trusted = typed.iter().all(|down| down["trusted"] == true);
     assert!(trusted && typed.last().unwrap()["key"] == "Enter");
 
-    let stolen = run(&session, &["fill", "#decoy", "x"]).unwrap_err();
+    let stolen = run(&session.context, &["fill", "#decoy", "x"]).unwrap_err();
     assert_eq!(stolen.code, Code::Covered, "{stolen}");
     assert_eq!(
         value("next"),
@@ -189,8 +178,8 @@ fn blocked_actions_name_what_blocks_them_and_check_ticks_once() {
          <p style=margin-top:200px><button id=menu onmouseenter=\"tip.hidden = false\">menu</button></p>\
          <div id=tip hidden style='position:fixed;inset:0'></div>",
     );
-    let failure = |words: &[&str]| run(&session, words).unwrap_err();
-    let check = || run(&session, &["check", "#agree"]).unwrap().json["changed"].clone();
+    let failure = |words: &[&str]| run(&session.context, words).unwrap_err();
+    let check = || run(&session.context, &["check", "#agree"]).unwrap().json["changed"].clone();
     assert_eq!((check(), check()), (json!(true), json!(false)));
     assert_eq!(
         session.eval("document.querySelector('#agree').checked"),
@@ -219,10 +208,9 @@ fn blocked_actions_name_what_blocks_them_and_check_ticks_once() {
 
 #[test]
 fn selects_choose_options_and_uploads_skip_the_picker() {
-    let session = Session::open(&format!(
-        "{LOG}<select id=size><option value=s>Small<option value=l>Large</select><input type=file id=file>"
-    ));
-    let chosen = run(&session, &["select", "#size", "Large"]).unwrap();
+    let page = "<select id=size><option value=s>Small<option value=l>Large</select><input type=file id=file>";
+    let session = Session::allowing(&[Capability::Files], &data_url(&format!("{LOG}{page}")));
+    let chosen = run(&session.context, &["select", "#size", "Large"]).unwrap();
     assert_eq!(chosen.json["chosen"], json!(["Large"]));
     assert_eq!(session.eval("document.querySelector('#size').value"), "l");
     let change = events(&session, "change");
@@ -234,13 +222,13 @@ fn selects_choose_options_and_uploads_skip_the_picker() {
     let file = std::env::temp_dir().join(format!("stophium-upload-{}.txt", std::process::id()));
     std::fs::write(&file, "hello").unwrap();
     let path = file.to_str().unwrap();
-    run(&session, &["upload", "#file", path]).unwrap();
+    run(&session.context, &["upload", "#file", path]).unwrap();
     assert_eq!(
         session.eval("document.querySelector('#file').files[0].size"),
         5
     );
     std::fs::remove_file(&file).ok();
-    let missing = run(&session, &["upload", "#file", "/nonexistent"]).unwrap_err();
+    let missing = run(&session.context, &["upload", "#file", "/nonexistent"]).unwrap_err();
     assert_eq!(missing.code, Code::Io);
 }
 
@@ -250,7 +238,7 @@ fn find_acts_on_what_a_person_would_name() {
         "<label>Email <input id=email></label><input id=search placeholder='Search docs'>\
          <button onclick=\"this.textContent = 'sent'\">Send it</button><p>Read <a href=/more onclick='event.preventDefault(); this.id = \"opened\"'>more</a></p>",
     );
-    let find = |words: &[&str]| run(&session, &[&["find"], words].concat());
+    let find = |words: &[&str]| run(&session.context, &[&["find"], words].concat());
     find(&["label", "email", "fill", "a@b.c"]).unwrap();
     find(&["placeholder", "search", "type", "rust"]).unwrap();
     let sent = find(&["role", "button", "click", "--name", "send"]).unwrap();
