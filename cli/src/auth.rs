@@ -4,19 +4,18 @@
 use std::io::{self, BufRead as _};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::commands::{Context, Output, current, remember};
 use crate::failure::{Code, Failure, Result};
 use crate::form::Page;
 use crate::launch::Options;
-use crate::login;
-use crate::page;
 use crate::sealed::{self, Key};
 use crate::storage::origin_of;
-use crate::tab;
 use crate::totp::Totp;
 use crate::vault::{Login, Vault};
+use crate::{login, page, tab};
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Action {
@@ -32,8 +31,9 @@ pub(crate) enum Action {
     Delete { name: String },
 }
 
-/// Selectors that name the form's fields when the attributes do not.
-#[derive(clap::Args)]
+/// Selectors that name the form's fields when the attributes do not. A saved login keeps them
+/// under these names too.
+#[derive(clap::Args, Default, Serialize, Deserialize)]
 #[expect(
     clippy::struct_field_names,
     reason = "clap makes each field's name its flag, and these match agent-browser's flags"
@@ -41,13 +41,13 @@ pub(crate) enum Action {
 pub(crate) struct Selectors {
     /// The username field.
     #[arg(long)]
-    username_selector: Option<String>,
+    pub(crate) username_selector: Option<String>,
     /// The password field.
     #[arg(long)]
-    password_selector: Option<String>,
+    pub(crate) password_selector: Option<String>,
     /// The element to click to submit. Enter submits otherwise.
     #[arg(long)]
-    submit_selector: Option<String>,
+    pub(crate) submit_selector: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -83,30 +83,52 @@ pub(crate) struct LogIn {
 pub(crate) fn run(context: &Context, action: Action) -> Result<Output> {
     let vault = Vault::from_env()?;
     let key = sealed::required_key()?;
-    match action {
-        Action::Save(save) => saved(&vault, &key, save),
-        Action::Login(args) => log_in(context, &vault, &key, args),
-        Action::List => list(&vault, &key),
+    let (text, json) = match action {
+        Action::Save(save) => return saved(&vault, &key, save),
+        Action::Login(args) => {
+            let mut login = vault.load(&args.name, &key)?;
+            let (chosen, saved) = (args.selectors, login.selectors);
+            login.selectors = Selectors {
+                username_selector: chosen.username_selector.or(saved.username_selector),
+                password_selector: chosen.password_selector.or(saved.password_selector),
+                submit_selector: chosen.submit_selector.or(saved.submit_selector),
+            };
+            let options = args.launch.options()?;
+            let start = (!args.no_navigate).then_some(&options);
+            return log_in(context, &args.name, &login, start);
+        }
+        Action::List => {
+            let names = vault.names()?;
+            let logins = names.iter().map(|name| vault.load(name, &key));
+            let logins = logins.collect::<Result<Vec<_>>>()?;
+            let each = || names.iter().zip(&logins);
+            let lines =
+                each().map(|(name, login)| format!("{name}  {}  {}", login.username, login.url));
+            let lines: Vec<String> = lines.collect();
+            (
+                lines.join("\n"),
+                each().map(|(name, login)| describe(name, login)).collect(),
+            )
+        }
         Action::Show { name } => {
             let login = vault.load(&name, &key)?;
             let totp = if login.totp.is_some() { "yes" } else { "no" };
-            Ok(Output {
-                text: format!(
-                    "url: {}\nusername: {}\ntotp: {totp}",
-                    login.url, login.username
-                ),
-                json: describe(&name, &login),
-            })
+            let text = format!(
+                "url: {}\nusername: {}\ntotp: {totp}",
+                login.url, login.username
+            );
+            (text, describe(&name, &login))
         }
         Action::Delete { name } => {
             let deleted = vault.delete(&name)?;
-            let text = if deleted { "deleted" } else { "there was no" };
-            Ok(Output {
-                text: format!("{text} login `{name}`"),
-                json: json!({"name": name, "deleted": deleted}),
-            })
+            let what = if deleted { "deleted" } else { "there was no" };
+            (
+                format!("{what} login `{name}`"),
+                json!({"name": name, "deleted": deleted}),
+            )
         }
-    }
+    };
+    Ok(Output { text, json })
 }
 
 /// Saves a login whose password, and TOTP secret if asked for, are lines of stdin.
@@ -120,54 +142,36 @@ fn saved(vault: &Vault, key: &Key, save: Save) -> Result<Output> {
     let mut stdin = io::stdin().lock().lines();
     let mut line = |what| {
         let line = stdin.next().transpose().ok().flatten().unwrap_or_default();
-        let line = line.trim_end_matches('\r').to_owned();
-        Some(line)
-            .filter(|line| !line.is_empty())
-            .ok_or_else(|| Failure::new(Code::Usage, format!("stdin has no {what} line")))
+        let line = Some(line.trim_end_matches('\r').to_owned()).filter(|line| !line.is_empty());
+        line.ok_or_else(|| Failure::new(Code::Usage, format!("stdin has no {what} line")))
     };
     let password = line("password")?;
     let totp = save.totp_stdin.then(|| line("TOTP secret")).transpose()?;
     if let Some(secret) = &totp {
         Totp::parse(secret).map_err(|error| Failure::new(Code::Usage, error))?;
     }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let (url, username, selectors) = (save.url, save.username, save.selectors);
+    let saved = now.map_or(0, |since| since.as_secs());
     let login = Login {
-        url: save.url,
-        username: save.username,
+        url,
+        username,
         password,
         totp,
-        username_selector: save.selectors.username_selector,
-        password_selector: save.selectors.password_selector,
-        submit_selector: save.selectors.submit_selector,
-        saved: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs()),
+        selectors,
+        saved,
     };
     vault.save(&save.name, &login, key)?;
+    let text = format!("saved login `{}` for {}", save.name, login.url);
     Ok(Output {
-        text: format!("saved login `{}` for {}", save.name, login.url),
+        text,
         json: describe(&save.name, &login),
     })
 }
 
-fn log_in(context: &Context, vault: &Vault, key: &Key, args: LogIn) -> Result<Output> {
-    let mut login = vault.load(&args.name, key)?;
-    let chosen = args.selectors;
-    login.username_selector = chosen.username_selector.or(login.username_selector);
-    login.password_selector = chosen.password_selector.or(login.password_selector);
-    login.submit_selector = chosen.submit_selector.or(login.submit_selector);
-    let options = args.launch.options()?;
-    let start = (!args.no_navigate).then_some(&options);
-    log_in_with(context, &args.name, &login, start)
-}
-
 /// Logs in on the session's tab: after opening the login page with `start`, which also
 /// starts the browser if needed, or on the page the tab shows when `start` is `None`.
-fn log_in_with(
-    context: &Context,
-    name: &str,
-    login: &Login,
-    start: Option<&Options>,
-) -> Result<Output> {
+fn log_in(context: &Context, name: &str, login: &Login, start: Option<&Options>) -> Result<Output> {
     if let Some(options) = start
         && context.browser()?.is_none()
     {
@@ -178,12 +182,15 @@ fn log_in_with(
     if start.is_some() {
         page::goto(&mut connection, &attached, &login.url)?;
     }
-    let mut form = Page {
-        connection: &mut connection,
-        session: &attached.session,
-        frame: &attached.frame,
-    };
-    let one_time_code = login::log_in(&mut form, login)?;
+    let (session, frame) = (&attached.session, &attached.frame);
+    let one_time_code = login::log_in(
+        &mut Page {
+            connection: &mut connection,
+            session,
+            frame,
+        },
+        login,
+    )?;
     let mut output = remember(context, &mut record, &mut connection, &chosen.id)?;
     output.text = format!("logged in with `{name}`\n{}", output.text);
     if let Some(fields) = output.json.as_object_mut() {
@@ -193,88 +200,62 @@ fn log_in_with(
     Ok(output)
 }
 
-fn list(vault: &Vault, key: &Key) -> Result<Output> {
-    let mut lines = Vec::new();
-    let mut entries = Vec::new();
-    for name in vault.names()? {
-        let login = vault.load(&name, key)?;
-        lines.push(format!("{name}  {}  {}", login.username, login.url));
-        entries.push(describe(&name, &login));
-    }
-    Ok(Output {
-        text: lines.join("\n"),
-        json: Value::Array(entries),
-    })
-}
-
 /// Everything about a login except its password and TOTP secret.
 fn describe(name: &str, login: &Login) -> Value {
+    let chosen = &login.selectors;
     json!({
         "name": name,
         "url": login.url,
         "username": login.username,
         "totp": login.totp.is_some(),
-        "usernameSelector": login.username_selector,
-        "passwordSelector": login.password_selector,
-        "submitSelector": login.submit_selector,
+        "usernameSelector": chosen.username_selector,
+        "passwordSelector": chosen.password_selector,
+        "submitSelector": chosen.submit_selector,
         "saved": login.saved,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::log_in_with;
+    use super::log_in;
     use crate::commands::{Context, close};
     use crate::failure::Code;
-    use crate::identity::{Identity, random_seed};
-    use crate::launch::Options;
+    use crate::identity::random_seed;
     use crate::login_site::{self, PASSWORD, SECRET, USERNAME};
     use crate::session::Store;
+    use crate::testing::options;
     use crate::vault::Login;
 
-    fn login(url: String, totp: Option<&str>) -> Login {
+    fn login(url: &str, totp: Option<&str>) -> Login {
         Login {
-            url,
+            url: url.to_owned(),
             username: USERNAME.to_owned(),
             password: PASSWORD.to_owned(),
             totp: totp.map(str::to_owned),
-            username_selector: None,
-            password_selector: None,
-            submit_selector: None,
+            selectors: super::Selectors::default(),
             saved: 0,
         }
     }
 
     #[test]
     fn a_saved_login_signs_in_past_decoys_and_a_one_time_code() {
-        let site = login_site::start();
-        let chrome = std::env::var_os("STOPHIUM_CHROME")
-            .expect("set STOPHIUM_CHROME to a stophium or Chromium binary to run browser tests");
-        let options = Options {
-            identity: Identity {
-                chrome: Some(chrome.into()),
-                ..Identity::default()
-            },
-            ..Options::default()
-        };
+        let url = format!("{}/login", login_site::start());
         let dir = std::env::temp_dir().join(format!("stophium-auth-{:016x}", random_seed()));
         let context = Context::new(Store::at(dir.join("sessions")), "auth");
+        let options = options();
 
-        let without_code = login(format!("{site}/login"), None);
-        let asked = log_in_with(&context, "site", &without_code, Some(&options));
-        let asked = asked.unwrap_err();
+        let asked = log_in(&context, "site", &login(&url, None), Some(&options)).unwrap_err();
         assert_eq!(asked.code, Code::Login, "{}", asked.message);
         assert!(asked.message.contains("one-time code"), "{}", asked.message);
 
-        let full = login(format!("{site}/login"), Some(SECRET));
-        let output = log_in_with(&context, "site", &full, Some(&options)).unwrap();
-        assert_eq!(output.json["url"], format!("{site}/account"));
+        let output = log_in(&context, "site", &login(&url, Some(SECRET)), Some(&options)).unwrap();
+        assert_eq!(output.json["url"], url.replace("/login", "/account"));
         assert_eq!(output.json["oneTimeCode"], true);
         let printed = format!("{}{}", output.text, output.json);
         assert!(!printed.contains(PASSWORD) && !printed.contains(SECRET));
 
-        let elsewhere = login("https://elsewhere.test/login".to_owned(), Some(SECRET));
-        let refused = log_in_with(&context, "elsewhere", &elsewhere, None).unwrap_err();
+        let elsewhere = login("https://elsewhere.test/login", Some(SECRET));
+        let refused = log_in(&context, "elsewhere", &elsewhere, None).unwrap_err();
         assert_eq!(refused.code, Code::Login);
         assert!(!refused.message.contains(PASSWORD));
         close(&context).unwrap();

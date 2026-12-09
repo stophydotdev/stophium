@@ -46,20 +46,22 @@ pub(crate) fn log_in(page: &mut Page<'_>, login: &Login) -> Result<bool> {
         .map(Totp::parse)
         .transpose()
         .map_err(usage)?;
-    let origin = origin_of(&login.url)
-        .ok_or_else(|| usage("the login's address is not http or https".to_owned()))?;
-    let usernames = selectors(login.username_selector.as_deref(), USERNAME);
-    let passwords = selectors(login.password_selector.as_deref(), PASSWORD);
+    let origin = origin_of(&login.url);
+    let origin =
+        origin.ok_or_else(|| usage("the login's address is not http or https".to_owned()))?;
+    let chosen = &login.selectors;
+    let usernames = selectors(chosen.username_selector.as_deref(), USERNAME);
+    let passwords = selectors(chosen.password_selector.as_deref(), PASSWORD);
+    let submit = chosen.submit_selector.as_deref();
     page.call("DOM.enable", json!({}))?;
     page.call("CSS.enable", json!({}))?;
-    page.on_origin(&origin)
-        .map_err(|failure| Failure::new(failure.code, failure.message))?;
-    let [username, password] = page
-        .wait("login form", |page| {
-            let found = page.find([&usernames, &passwords])?;
-            Ok(found.iter().any(Option::is_some).then_some(found))
-        })
-        .map_err(|failure| Failure::new(failure.code, failure.message))?;
+    let nothing_typed = |failure: Failure| Failure::new(failure.code, failure.message);
+    page.on_origin(&origin).map_err(nothing_typed)?;
+    let form = page.wait("login form", |page| {
+        let found = page.find([&usernames, &passwords])?;
+        Ok(found.iter().any(Option::is_some).then_some(found))
+    });
+    let [username, password] = form.map_err(nothing_typed)?;
     page.on_origin(&origin)?;
     if let Some(username) = username {
         page.type_into(username, &login.username)?;
@@ -67,7 +69,7 @@ pub(crate) fn log_in(page: &mut Page<'_>, login: &Login) -> Result<bool> {
     let password = match (password, username) {
         (Some(password), _) => password,
         (None, Some(username)) => {
-            page.submit(username, login.submit_selector.as_deref())?;
+            page.submit(username, submit)?;
             let asked = page.wait("password field", |page| {
                 let [found] = page.find([&passwords])?;
                 Ok(found)
@@ -78,7 +80,7 @@ pub(crate) fn log_in(page: &mut Page<'_>, login: &Login) -> Result<bool> {
         (None, None) => return Err(usage("no login fields".to_owned())),
     };
     page.type_into(password, &login.password)?;
-    page.submit(password, login.submit_selector.as_deref())?;
+    page.submit(password, submit)?;
     let code_field = page.wait("page after the password", |page| {
         Ok(match page.find([ONE_TIME_CODE, &passwords])? {
             [Some(code), _] => Some(Some(code)),
