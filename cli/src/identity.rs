@@ -1,12 +1,13 @@
-//! Who the browser claims to be: the switches and environment every launch shares.
-
-mod devices;
+//! Who the browser claims to be: the switches and environment every launch shares, and the
+//! real device it looks like, from records captured with `chromium/devices/capture.html` and
+//! kept in `STOPHIUM_HOME/devices`.
 
 use std::collections::hash_map::RandomState;
+use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 
-pub(crate) use devices::{Browser, Os};
+use serde_json::Value;
 
 /// The binary and the identity it presents, shared by `serve` and `args`.
 #[derive(clap::Args, Debug, Clone, Default)]
@@ -44,6 +45,28 @@ pub(crate) struct Identity {
     pub(crate) extra: Vec<String>,
 }
 
+/// An OS a device was captured on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum Os {
+    Windows,
+    Macos,
+    Linux,
+}
+
+/// A browser to look like. Each reports the Chromium version stophium ships, as the real
+/// browser of that version does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+pub(crate) enum Browser {
+    #[default]
+    Chrome,
+    /// Microsoft Edge. Not in this build yet.
+    Edge,
+    /// Brave. Not in this build yet.
+    Brave,
+    /// Helium. Not in this build yet. Few people use it, so it stands out more than Chrome.
+    Helium,
+}
+
 impl Identity {
     /// The browser to start: `--chrome`, `STOPHIUM_CHROME`, or the installed build.
     pub(crate) fn chrome(&self) -> Result<PathBuf, String> {
@@ -51,12 +74,23 @@ impl Identity {
     }
 
     /// The device record this identity presents: `--device`, else one captured on `--os`,
-    /// else none. Fails for an OS with no capture and for a browser this build cannot be.
+    /// else none. Fails for an OS with no capture, and for a browser whose brand and features
+    /// this build cannot present yet, rather than claim it while looking like Chrome.
     pub(crate) fn device(&self) -> Result<Option<PathBuf>, String> {
-        self.browser.supported()?;
+        if self.browser != Browser::Chrome {
+            return Err(format!(
+                "--browser {} needs a stophium Chromium build that presents it, which has not \
+                 shipped yet; use --browser chrome",
+                name(&self.browser)
+            ));
+        }
         match (&self.device, self.os) {
             (Some(device), _) => Ok(Some(device.clone())),
-            (None, Some(os)) => devices::pick(os, self.seed.unwrap_or_else(random_seed)).map(Some),
+            (None, Some(os)) => {
+                let home = crate::home::cache().map_err(|failure| failure.to_string())?;
+                let seed = self.seed.unwrap_or_else(random_seed);
+                pick(&home.join("devices"), os, seed).map(Some)
+            }
             (None, None) => Ok(None),
         }
     }
@@ -64,21 +98,15 @@ impl Identity {
     /// The stophium switches for this identity presenting `device`, with a random seed when
     /// none was given.
     pub(crate) fn switches(&self, device: Option<&Path>) -> Vec<String> {
-        let mut switches = vec![format!(
-            "--stophium-seed={}",
-            self.seed.unwrap_or_else(random_seed)
-        )];
-        if let Some(device) = device {
-            switches.push(format!("--stophium-persona={}", device.display()));
-        }
-        if let Some(ip) = &self.webrtc_ip {
-            switches.push(format!("--stophium-webrtc-ip={ip}"));
-        }
-        if let Some(locale) = &self.locale {
-            switches.push(format!("--lang={locale}"));
-        }
-        switches.extend(self.extra.iter().cloned());
-        switches
+        let seed = self.seed.unwrap_or_else(random_seed);
+        let switches = [
+            Some(format!("--stophium-seed={seed}")),
+            device.map(|device| format!("--stophium-persona={}", device.display())),
+            (self.webrtc_ip.as_ref()).map(|ip| format!("--stophium-webrtc-ip={ip}")),
+            (self.locale.as_ref()).map(|locale| format!("--lang={locale}")),
+        ];
+        let switches = switches.into_iter().flatten();
+        switches.chain(self.extra.iter().cloned()).collect()
     }
 
     /// Environment variables Chromium needs. The time zone is read from `TZ` at startup,
@@ -86,15 +114,11 @@ impl Identity {
     /// ignores `--lang` and takes its locale from `LANGUAGE`, then derives Accept-Language
     /// from it as a localized install would.
     pub(crate) fn env(&self) -> Vec<(&'static str, String)> {
-        let timezone = self
-            .timezone
-            .iter()
-            .map(|timezone| ("TZ", timezone.clone()));
-        let locale = self
-            .locale
-            .iter()
-            .map(|locale| ("LANGUAGE", locale.clone()));
-        timezone.chain(locale).collect()
+        let variables = [("TZ", &self.timezone), ("LANGUAGE", &self.locale)];
+        let set = variables
+            .into_iter()
+            .map(|(name, value)| Some((name, value.clone()?)));
+        set.flatten().collect()
     }
 }
 
@@ -104,14 +128,52 @@ pub(crate) fn random_seed() -> u64 {
     hasher.finish()
 }
 
+/// One device captured on `os`, chosen by `seed` from the records in `dir`.
+fn pick(dir: &Path, os: Os, seed: u64) -> Result<PathBuf, String> {
+    let os = name(&os);
+    let captured_on = |path: &PathBuf| {
+        let record: Option<Value> = fs::read(path)
+            .ok()
+            .and_then(|text| serde_json::from_slice(&text).ok());
+        let captured = record
+            .as_ref()
+            .and_then(|record| record.pointer("/platform/os"));
+        captured.and_then(Value::as_str) == Some(os.as_str())
+    };
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut captured: Vec<PathBuf> = entries
+        .map(|entry| entry.path())
+        .filter(captured_on)
+        .collect();
+    captured.sort();
+    let count = u64::try_from(captured.len()).unwrap_or(u64::MAX);
+    let index = seed
+        .checked_rem(count)
+        .and_then(|index| usize::try_from(index).ok());
+    let device = index.and_then(|index| captured.into_iter().nth(index));
+    device.ok_or_else(|| {
+        format!(
+            "no device captured on {os} in {}: capture one with chromium/devices/capture.html \
+             and save it there, or pass --device <file>",
+            dir.display()
+        )
+    })
+}
+
+fn name(value: &impl clap::ValueEnum) -> String {
+    let value = value.to_possible_value();
+    value.map_or_else(String::new, |value| value.get_name().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
 
-    use super::Identity;
+    use super::{Browser, Identity, Os, pick};
 
     #[test]
-    fn identity_becomes_stophium_switches_and_tz() {
+    fn identity_becomes_stophium_switches_and_tz_and_the_seed_is_random_when_left_out() {
         let identity = Identity {
             seed: Some(7),
             webrtc_ip: Some("203.0.113.7".to_owned()),
@@ -130,19 +192,41 @@ mod tests {
                 "--disable-gpu",
             ]
         );
-        assert_eq!(
-            identity.env(),
-            [
-                ("TZ", "America/New_York".to_owned()),
-                ("LANGUAGE", "de-DE".to_owned())
-            ]
-        );
+        let (zone, locale) = ("America/New_York".to_owned(), "de-DE".to_owned());
+        assert_eq!(identity.env(), [("TZ", zone), ("LANGUAGE", locale)]);
+        let switches = Identity::default().switches(None);
+        assert!(matches!(&switches[..], [seed] if seed.starts_with("--stophium-seed=")));
     }
 
     #[test]
-    fn seed_is_random_when_left_out() {
-        let switches = Identity::default().switches(None);
-        assert_eq!(switches.len(), 1);
-        assert!(switches[0].starts_with("--stophium-seed="));
+    fn a_device_is_picked_by_the_os_it_was_captured_on_and_only_chrome_ships_today() {
+        let dir = std::env::temp_dir().join(format!("stophium-devices-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let platform = |os: &str| format!(r#"{{"id":"x","platform":{{"os":"{os}"}}}}"#);
+        for (file, os) in [
+            ("a-windows", "windows"),
+            ("b-windows", "windows"),
+            ("c-macos", "macos"),
+        ] {
+            fs::write(dir.join(file).with_extension("json"), platform(os)).unwrap();
+        }
+        fs::write(dir.join("notes.txt"), "not a device").unwrap();
+        for (os, seed, file) in [
+            (Os::Windows, 0, "a-windows.json"),
+            (Os::Windows, 3, "b-windows.json"),
+            (Os::Macos, 7, "c-macos.json"),
+        ] {
+            assert_eq!(pick(&dir, os, seed).unwrap(), dir.join(file));
+        }
+        let missing = pick(&dir, Os::Linux, 0).unwrap_err();
+        assert!(missing.contains("no device captured on linux"), "{missing}");
+        fs::remove_dir_all(dir).unwrap();
+        let edge = Identity {
+            browser: Browser::Edge,
+            ..Identity::default()
+        };
+        let refused = edge.device().unwrap_err();
+        assert!(refused.starts_with("--browser edge needs"), "{refused}");
+        assert_eq!(Identity::default().device(), Ok(None));
     }
 }
