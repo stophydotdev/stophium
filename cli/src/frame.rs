@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::cdp::{Connection, field, text};
 use crate::commands::{Context, current};
+use crate::element::Rect;
 use crate::failure::{Code, Failure, Result};
 use crate::reference::Tag;
 use crate::session::Record;
@@ -27,19 +28,6 @@ pub(crate) struct Frame {
     tab: Place,
     /// The isolated world made, or found still alive, in this frame by this command.
     world: Option<i64>,
-}
-
-/// The part of the page in view: how far it is scrolled, and its size, in CSS pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-pub(crate) struct Viewport {
-    #[serde(rename = "pageX")]
-    pub(crate) left: f64,
-    #[serde(rename = "pageY")]
-    pub(crate) top: f64,
-    #[serde(rename = "clientWidth")]
-    pub(crate) width: f64,
-    #[serde(rename = "clientHeight")]
-    pub(crate) height: f64,
 }
 
 /// What a page command works on: the session's record, its tab and the frame in that tab.
@@ -127,17 +115,17 @@ impl Frame {
 
     /// The part of the frame's process's root frame in view, in CSS pixels. Boxes of elements
     /// in the frame are given in it.
-    pub(crate) fn viewport(&mut self) -> Result<Viewport> {
+    pub(crate) fn viewport(&mut self) -> Result<Rect> {
         let session = self.place.session.clone();
         self.viewport_in(&session)
     }
 
     /// The viewport of the root frame of the process `session` reaches.
-    pub(crate) fn viewport_in(&mut self, session: &str) -> Result<Viewport> {
+    pub(crate) fn viewport_in(&mut self, session: &str) -> Result<Rect> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Metrics {
-            css_layout_viewport: Viewport,
+            css_layout_viewport: Rect,
         }
         let metrics: Metrics =
             self.connection

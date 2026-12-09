@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::scroll::into_view;
 use crate::element::{self, Rect};
 use crate::failure::{Code, Failure, Result};
-use crate::frame::{Frame, Viewport};
+use crate::frame::Frame;
 use crate::input::{Hand, Point};
 use crate::poll;
 use crate::target::Element;
@@ -121,7 +121,7 @@ pub(super) fn confirm(frame: &mut Frame, element: &Element, point: Point) -> Res
 /// The point `aim`, from [`Hand::aim`], picks in the part of `rect` inside the viewport, or `None` when no part
 /// is. It stays within the middle 80% of that part and at most 32 pixels from its middle, as
 /// people press near a control's label even on a wide one.
-fn visible_point(viewport: Viewport, rect: Rect, aim: Point) -> Option<Point> {
+fn visible_point(viewport: Rect, rect: Rect, aim: Point) -> Option<Point> {
     let (left, right) = (rect.x.max(0.0), (rect.x + rect.width).min(viewport.width));
     let (top, bottom) = (rect.y.max(0.0), (rect.y + rect.height).min(viewport.height));
     let reach = |low: f64, high: f64| ((high - low) * 0.4).min(32.0);
@@ -142,7 +142,7 @@ fn hit(
     frame: &mut Frame,
     element: &Element,
     point: Point,
-    viewport: Viewport,
+    viewport: Rect,
 ) -> Result<Option<Failure>> {
     let session = frame.place.session.clone();
     let Some(hit) = node_at(frame, &session, point, viewport) else {
@@ -166,10 +166,10 @@ fn hit(
 
 /// The node a pointer at `point` reaches in the process `session` reaches.
 /// `DOM.getNodeForLocation` takes page coordinates, so the scroll offset is added.
-fn node_at(frame: &mut Frame, session: &str, point: Point, viewport: Viewport) -> Option<u64> {
+fn node_at(frame: &mut Frame, session: &str, point: Point, viewport: Rect) -> Option<u64> {
     let params = json!({
-        "x": pixel(point.x + viewport.left),
-        "y": pixel(point.y + viewport.top),
+        "x": pixel(point.x + viewport.x),
+        "y": pixel(point.y + viewport.y),
         "includeUserAgentShadowDOM": false,
         "ignorePointerEventsNone": false,
     });

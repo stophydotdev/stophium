@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::commands::Output;
 use crate::element::{self, Rect};
 use crate::failure::{Code, Failure, Result};
-use crate::frame::{Frame, Viewport};
+use crate::frame::Frame;
 use crate::input::Hand;
 use crate::poll;
 use crate::target::{Element, lost};
@@ -55,7 +55,7 @@ pub(super) fn into_view(frame: &mut Frame, hand: &mut Hand, element: &Element) -
 /// How far to scroll down, or up when negative, so the box's middle lands near the middle of
 /// the viewport; `aim`, from -1 to 1, moves the landing up to 15% of the viewport either way.
 /// `None` when the box is in view from top to bottom or fills the viewport.
-fn distance(viewport: Viewport, rect: Rect, aim: f64) -> Option<f64> {
+fn distance(viewport: Rect, rect: Rect, aim: f64) -> Option<f64> {
     let (top, bottom) = (rect.y, rect.y + rect.height);
     let in_view = top >= 0.0 && bottom <= viewport.height;
     let fills = top <= 0.0 && bottom >= viewport.height;
@@ -193,7 +193,6 @@ mod tests {
     use super::{distance, duration};
     use crate::commands::open;
     use crate::element::Rect;
-    use crate::frame::Viewport;
     use crate::input::Pace;
     use crate::launch::Options;
     use crate::testing::run;
@@ -252,9 +251,9 @@ mod tests {
 
     #[test]
     fn the_wheel_brings_a_box_to_the_middle_only_when_it_is_out_of_view() {
-        let viewport = Viewport {
-            left: 0.0,
-            top: 0.0,
+        let viewport = Rect {
+            x: 0.0,
+            y: 0.0,
             width: 1_000.0,
             height: 800.0,
         };

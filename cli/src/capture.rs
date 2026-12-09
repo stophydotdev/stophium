@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::commands::{Context, Output};
 use crate::element::{self, Rect};
 use crate::failure::{Failure, Result};
-use crate::frame::{Frame, Scope, Viewport};
+use crate::frame::{Frame, Scope};
 use crate::input::Point;
 use crate::markdown::markdown;
 use crate::marks;
@@ -114,12 +114,8 @@ pub(crate) fn marked(context: &Context, path: &Path, full: bool) -> Result<Outpu
 
 /// Each element a snapshot gives a ref whose box shows in the screenshot, numbered from 1,
 /// with its box in the screenshot's CSS pixels.
-fn place(frame: &mut Frame, view: Viewport, full: bool) -> Result<Vec<(usize, Rect, Labelled)>> {
-    let (left, top) = if full {
-        (view.left, view.top)
-    } else {
-        (0.0, 0.0)
-    };
+fn place(frame: &mut Frame, view: Rect, full: bool) -> Result<Vec<(usize, Rect, Labelled)>> {
+    let (left, top) = if full { (view.x, view.y) } else { (0.0, 0.0) };
     let mut placed = Vec::new();
     let mut reached = None;
     for labelled in snapshot::take(frame, true, usize::MAX)?.refs {

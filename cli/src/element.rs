@@ -1,17 +1,23 @@
 //! What the accessibility tree and layout say about one element, read without page script.
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::failure::{Code, Result};
 use crate::frame::Frame;
 use crate::target::{Element, lost};
 
-/// Where an element is, in CSS pixels from the top left of the frame's viewport.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A box in CSS pixels: an element's, from the top left of its frame's viewport, or the
+/// viewport's, from the top left of the page, as `Page.getLayoutMetrics` names its fields.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub(crate) struct Rect {
+    #[serde(rename = "pageX")]
     pub(crate) x: f64,
+    #[serde(rename = "pageY")]
     pub(crate) y: f64,
+    #[serde(rename = "clientWidth")]
     pub(crate) width: f64,
+    #[serde(rename = "clientHeight")]
     pub(crate) height: f64,
 }
 
