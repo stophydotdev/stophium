@@ -1,6 +1,14 @@
-//! Keys as `Input.dispatchKeyEvent` describes them, on a US keyboard.
+//! The keyboard's half of the hand: typing, key combos and the select-all shortcut, with keys
+//! as `Input.dispatchKeyEvent` describes them on a US keyboard.
 
+use std::thread;
+
+use serde_json::{Value, json};
+
+use super::Hand;
+use super::pace::{KEY_HOLD_MS, TO_KEYBOARD_MS};
 use crate::failure::{Code, Failure, Result};
+use crate::frame::Frame;
 
 /// Keys by name: the DOM `code` and the Windows key code Chromium reports for each.
 const NAMED: &[(&str, &str, u16)] = &[
@@ -53,22 +61,22 @@ const US_KEYS: &[(char, char, &str, u16)] = &[
 ];
 
 /// The modifier mask bit `Input.dispatchKeyEvent` takes for Shift.
-pub(super) const SHIFT: u8 = 8;
+const SHIFT: u8 = 8;
 
 /// One key as `Input.dispatchKeyEvent` describes it.
 #[derive(Debug)]
-pub(super) struct Key {
-    pub(super) name: String,
-    pub(super) code: String,
-    pub(super) virtual_code: u16,
-    pub(super) text: String,
+struct Key {
+    name: String,
+    code: String,
+    virtual_code: u16,
+    text: String,
     /// Editing commands Chromium runs as the key goes down. A browser's own key bindings run
     /// them for a real key, and CDP input skips those bindings.
-    pub(super) commands: &'static [&'static str],
+    commands: &'static [&'static str],
 }
 
 impl Key {
-    pub(super) fn named(name: &str) -> Option<Self> {
+    fn named(name: &str) -> Option<Self> {
         let &(key, code, virtual_code) = NAMED
             .iter()
             .find(|(key, ..)| key.eq_ignore_ascii_case(name))?;
@@ -77,17 +85,23 @@ impl Key {
             "Space" => " ",
             _ => "",
         };
-        Some(Self {
-            name: if key == "Space" { " " } else { key }.to_owned(),
-            code: code.to_owned(),
+        let shown = if key == "Space" { " " } else { key };
+        Some(Self::new(shown, code.to_owned(), virtual_code, text))
+    }
+
+    fn new(name: &str, code: String, virtual_code: u16, text: &str) -> Self {
+        let (name, text) = (name.to_owned(), text.to_owned());
+        Self {
+            name,
+            code,
             virtual_code,
-            text: text.to_owned(),
+            text,
             commands: &[],
-        })
+        }
     }
 
     /// The key that types `character` on a US keyboard, and whether it needs Shift.
-    pub(super) fn typing(character: char) -> Option<(Self, bool)> {
+    fn typing(character: char) -> Option<(Self, bool)> {
         let (code, virtual_code, shifted) = if character.is_ascii_alphabetic() {
             let upper = character.to_ascii_uppercase();
             let virtual_code = u16::from(u8::try_from(upper).ok()?);
@@ -102,17 +116,11 @@ impl Key {
                 .find(|&&(plain, shifted, ..)| plain == character || shifted == character)?;
             (code.to_owned(), virtual_code, plain != character)
         };
-        let key = Self {
-            name: character.to_string(),
-            code,
-            virtual_code,
-            text: character.to_string(),
-            commands: &[],
-        };
-        Some((key, shifted))
+        let text = character.to_string();
+        Some((Self::new(&text, code, virtual_code, &text), shifted))
     }
 
-    pub(super) fn modifier_bit(&self) -> u8 {
+    fn modifier_bit(&self) -> u8 {
         match self.name.as_str() {
             "Alt" => 1,
             "Control" => 2,
@@ -124,48 +132,143 @@ impl Key {
 }
 
 /// Reads a combo such as `Enter`, `a`, `Shift+Tab` or `Control+a` into its held modifiers and
-/// the key pressed with them.
-pub(super) fn combo(text: &str) -> Result<(Vec<Key>, Key)> {
+/// the key pressed with them. A letter pressed with Shift held is the capital, as on a keyboard.
+fn combo(text: &str) -> Result<(Vec<Key>, Key)> {
     let (held, name) = match text.rsplit_once('+') {
         Some((held, name)) if !name.is_empty() => (held, name),
         _ => ("", text),
     };
     let unknown = |part: &str| {
+        let hint = "use names like Enter, Tab, ArrowDown, a or Control+a";
         Failure::new(
             Code::Usage,
-            format!(
-                "unknown key {part:?} in {text:?}: use names like Enter, Tab, ArrowDown, a or Control+a"
-            ),
+            format!("unknown key {part:?} in {text:?}: {hint}"),
         )
     };
     let mut modifiers = held
         .split('+')
         .filter(|part| !part.is_empty())
         .map(|part| {
-            Key::named(part)
-                .filter(|key| key.modifier_bit() != 0)
-                .ok_or_else(|| unknown(part))
+            let modifier = Key::named(part).filter(|key| key.modifier_bit() != 0);
+            modifier.ok_or_else(|| unknown(part))
         })
         .collect::<Result<Vec<_>>>()?;
     let shift_held = modifiers.iter().any(|key| key.modifier_bit() == SHIFT);
-    let (key, needs_shift) = pressed(name, shift_held).ok_or_else(|| unknown(name))?;
+    let mut characters = name.chars();
+    let pressed = match (characters.next(), characters.next()) {
+        (Some(letter), None) if shift_held && letter.is_ascii_lowercase() => {
+            Key::typing(letter.to_ascii_uppercase())
+        }
+        (Some(character), None) => Key::typing(character),
+        _ => Key::named(name).map(|key| (key, false)),
+    };
+    let (key, needs_shift) = pressed.ok_or_else(|| unknown(name))?;
     if needs_shift && !shift_held {
         modifiers.extend(Key::named("Shift"));
     }
     Ok((modifiers, key))
 }
 
-/// The key `name` names, and whether typing it takes Shift. A letter pressed with Shift held
-/// is the capital, as on a keyboard.
-fn pressed(name: &str, shift_held: bool) -> Option<(Key, bool)> {
-    let mut characters = name.chars();
-    match (characters.next(), characters.next()) {
-        (Some(letter), None) if shift_held && letter.is_ascii_lowercase() => {
-            Key::typing(letter.to_ascii_uppercase())
-        }
-        (Some(character), None) => Key::typing(character),
-        _ => Key::named(name).map(|key| (key, false)),
+impl Hand {
+    /// Rests as long as a person takes to move a hand from the mouse to the keyboard.
+    pub(crate) fn reach_for_keyboard(&mut self) {
+        thread::sleep(self.rng.pause(TO_KEYBOARD_MS.0, TO_KEYBOARD_MS.1));
     }
+
+    /// Types `text` into the focused element one key at a time, with Shift for capitals and
+    /// symbols. `\n` presses Enter; characters a US keyboard lacks are inserted as an input
+    /// method would.
+    pub(crate) fn type_text(&mut self, frame: &mut Frame, text: &str) -> Result<()> {
+        let shift: Vec<Key> = Key::named("Shift").into_iter().collect();
+        for character in text.chars() {
+            match Key::typing(character) {
+                Some((key, true)) => self.chord(frame, &shift, &key)?,
+                Some((key, false)) => self.chord(frame, &[], &key)?,
+                None if character == '\n' => self.press(frame, "Enter")?,
+                None => self.insert(frame, character)?,
+            }
+            let (low, high) = gap_after(character);
+            thread::sleep(self.rng.pause(low, high));
+        }
+        Ok(())
+    }
+
+    /// Inserts `character` at the cursor in one step, as an input method does: one `input`
+    /// event and no key events.
+    fn insert(&mut self, frame: &mut Frame, character: char) -> Result<()> {
+        thread::sleep(self.rng.pause(30.0, 90.0));
+        frame.top_call("Input.insertText", json!({"text": character.to_string()}))?;
+        Ok(())
+    }
+
+    /// Presses a key with the modifiers written before it, such as `Enter` or `Control+a`.
+    pub(crate) fn press(&mut self, frame: &mut Frame, keys: &str) -> Result<()> {
+        let (modifiers, key) = combo(keys)?;
+        self.chord(frame, &modifiers, &key)
+    }
+
+    /// Selects everything in the focused field with the platform's shortcut: Meta+a on a
+    /// Mac, where Control+a moves to the start of the line, and Control+a elsewhere.
+    pub(crate) fn select_all(&mut self, frame: &mut Frame, mac: bool) -> Result<()> {
+        let (modifiers, mut key) = combo(if mac { "Meta+a" } else { "Control+a" })?;
+        key.commands = &["selectAll"];
+        self.chord(frame, &modifiers, &key)
+    }
+
+    /// Holds the modifiers down in order, presses `key`, and lets go in reverse, each modifier
+    /// its own key as on a keyboard.
+    fn chord(&mut self, frame: &mut Frame, modifiers: &[Key], key: &Key) -> Result<()> {
+        let mut mask = 0;
+        for modifier in modifiers {
+            mask |= modifier.modifier_bit();
+            frame.top_call(
+                "Input.dispatchKeyEvent",
+                event("rawKeyDown", modifier, mask),
+            )?;
+            thread::sleep(self.rng.pause(20.0, 60.0));
+        }
+        let types_text = !key.text.is_empty() && mask & !SHIFT == 0;
+        let kind = if types_text { "keyDown" } else { "rawKeyDown" };
+        frame.top_call("Input.dispatchKeyEvent", event(kind, key, mask))?;
+        thread::sleep(self.rng.pause(KEY_HOLD_MS.0, KEY_HOLD_MS.1));
+        frame.top_call("Input.dispatchKeyEvent", event("keyUp", key, mask))?;
+        for modifier in modifiers.iter().rev() {
+            thread::sleep(self.rng.pause(10.0, 40.0));
+            mask &= !modifier.modifier_bit();
+            frame.top_call("Input.dispatchKeyEvent", event("keyUp", modifier, mask))?;
+        }
+        Ok(())
+    }
+}
+
+/// The pause after typing `character`, in milliseconds: longer between words.
+fn gap_after(character: char) -> (f64, f64) {
+    if character == ' ' {
+        (60.0, 220.0)
+    } else {
+        (35.0, 140.0)
+    }
+}
+
+/// One `Input.dispatchKeyEvent` for `key` with the `modifiers` mask held.
+fn event(kind: &str, key: &Key, modifiers: u8) -> Value {
+    let text = if kind == "keyDown" {
+        key.text.as_str()
+    } else {
+        ""
+    };
+    let commands: &[&str] = if kind == "keyUp" { &[] } else { key.commands };
+    json!({
+        "type": kind,
+        "key": key.name,
+        "code": key.code,
+        "windowsVirtualKeyCode": key.virtual_code,
+        "modifiers": modifiers,
+        "location": u8::from(key.modifier_bit() != 0),
+        "text": text,
+        "unmodifiedText": text,
+        "commands": commands,
+    })
 }
 
 #[cfg(test)]
