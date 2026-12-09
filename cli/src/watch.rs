@@ -43,6 +43,9 @@ pub(crate) trait Handler: Send + 'static {
 
     /// Handles any event but an attach.
     fn event(&mut self, connection: &mut Connection, event: &Event);
+
+    /// Undoes, as the watch stops, what Chromium would keep after the watch's sessions go.
+    fn stop(&mut self, _connection: &mut Connection) {}
 }
 
 /// The tab Chromium attached a watch to in `event`: the watch's session on it, and its id.
@@ -162,6 +165,7 @@ impl<H: Handler> Watching<H> {
         while let Ok(event) = self.connection.wait_for(|_| true, wait(), "events") {
             self.handle(&event, false);
         }
+        self.handler.stop(&mut self.connection);
         let off = json!({"autoAttach": false, "waitForDebuggerOnStart": false, "flatten": true});
         let released = H::HOLD
             && self
@@ -216,12 +220,17 @@ impl<S> Kept<S> {
     pub(crate) fn with<T>(&self, using: impl FnOnce(&Watch<S>) -> T) -> Option<T> {
         self.0.borrow().as_ref().map(using)
     }
+
+    /// Stops the kept watch, if there is one.
+    pub(crate) fn stop(&self) {
+        if let Some(watch) = self.0.borrow_mut().take() {
+            watch.stop();
+        }
+    }
 }
 
 impl<S> Drop for Kept<S> {
     fn drop(&mut self) {
-        if let Some(watch) = self.0.get_mut().take() {
-            watch.stop();
-        }
+        self.stop();
     }
 }

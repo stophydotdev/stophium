@@ -6,9 +6,10 @@ use serde_json::{Value, json};
 
 use super::recorder::cut;
 use super::{append, read};
+use crate::allow::Capability;
 use crate::cdp::Connection;
 use crate::commands::{Context, Output};
-use crate::failure::Result;
+use crate::failure::{Code, Result};
 use crate::held::Held;
 use crate::tab;
 use crate::testing::{self, Session};
@@ -158,5 +159,100 @@ fn the_page_cannot_tell_it_is_recorded() {
     assert_ne!(
         seen, "0",
         "Runtime.enable trips the probe, so the probe works"
+    );
+}
+
+/// What a page can read about a fetch of `/api/data`: its status, type, headers and body, and
+/// its resource timing entry, timing aside.
+const PROBE_FETCH: &str = "fetch('/api/data?' + Math.random(), {cache: 'no-store'}).then(r =>
+  r.text().then(body => {
+    const entry = performance.getEntriesByType('resource').at(-1);
+    return [r.status, r.type, [...r.headers].join(), body, entry.nextHopProtocol,
+      entry.encodedBodySize, entry.decodedBodySize, entry.transferSize > 0, entry.responseStatus,
+      entry.deliveryType, entry.initiatorType, entry.renderBlockingStatus];
+  }), failed => 'failed: ' + failed.message)";
+
+/// What `fetch` of `path` gives the page: status, type, the `x-from` header and the body.
+fn fetched(session: &Session, path: &str) -> Value {
+    let script = format!(
+        "fetch('{path}').then(r => r.text().then(body => [r.status, r.headers.get('content-type'),
+           r.headers.get('x-from'), body]), failed => 'failed')"
+    );
+    run(session, None, &["eval", &script]).unwrap().json["value"].clone()
+}
+
+#[test]
+fn routes_answer_or_fail_requests_while_commands_run_and_the_page_cannot_tell() {
+    let denied = run(
+        &Session::open(""),
+        None,
+        &["network", "route", "*", "--abort"],
+    );
+    assert_eq!(denied.unwrap_err().code, Code::Denied);
+    let url = format!("http://127.0.0.1:{}/", testing::site());
+    let session = Session::allowing(&[Capability::Eval, Capability::Route], &url);
+    let cli = |argv: &[&str]| run(&session, None, argv).unwrap();
+    let real = json!([200, "application/json", null, r#"{"real":true}"#]);
+    let unseen = cli(&["eval", PROBE_FETCH]).json["value"].clone();
+
+    cli(&["network", "route", "*/api/*", "--body", r#"{"mock":1}"#]);
+    let mocked = json!([200, "application/json", null, r#"{"mock":1}"#]);
+    assert_eq!(fetched(&session, "/api/data"), mocked);
+    let routed = [
+        "network", "route", "*/api/*", "--status", "404", "--body", "gone",
+    ];
+    cli(&[&routed[..], &["--header", "x-from:stophium"]].concat());
+    assert_eq!(
+        fetched(&session, "/api/data"),
+        json!([404, null, "stophium", "gone"])
+    );
+    cli(&["network", "route", "*/api/*", "--abort"]);
+    assert_eq!(fetched(&session, "/api/data"), "failed");
+    let between = "fetch('/api/data').then(r => r.status, () => 'failed')";
+    assert_eq!(
+        session.eval(between),
+        200,
+        "not intercepted between commands"
+    );
+
+    cli(&[
+        "network",
+        "route",
+        "*/api/*",
+        "--abort",
+        "--resource-type",
+        "image,script",
+    ]);
+    assert_eq!(fetched(&session, "/api/data"), real);
+    let passed = cli(&["eval", PROBE_FETCH]).json["value"].clone();
+    assert_eq!(
+        passed, unseen,
+        "a request paused and let go looks untouched"
+    );
+    assert_eq!(cli(&["network", "unroute"]).json["removed"], 1);
+    let record = session.context.store.load("test").unwrap().unwrap();
+    assert!(record.carried.overrides.is_empty(), "no routes, no Fetch");
+}
+
+#[test]
+fn credentials_answer_the_login_prompts_of_their_own_site_only() {
+    let port = testing::site();
+    let url = format!("http://127.0.0.1:{port}/");
+    let session = Session::allowing(&[Capability::Eval], &url);
+    let cli = |argv: &[&str]| run(&session, None, argv).unwrap();
+    let set = cli(&["set", "credentials", "u", "p"]);
+    assert_eq!(
+        set.text,
+        format!("credentials of u for http://127.0.0.1:{port}, while commands run")
+    );
+    assert_eq!(
+        fetched(&session, "/auth"),
+        json!([200, "text/plain", null, "in"])
+    );
+    cli(&["open", &format!("http://localhost:{port}/")]);
+    assert_eq!(
+        fetched(&session, "/auth")[0],
+        401,
+        "another site's prompt is cancelled"
     );
 }

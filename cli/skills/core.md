@@ -49,6 +49,7 @@ A CSS selector works wherever a ref does.
 - Iframes show in the snapshot, three levels deep, indented under their `Iframe` line. Their refs carry five letters, such as `@e7kqvab`, and work like any other: no `frame` needed. `frame <ref>` reads and selects inside one iframe from then on; `frame main` goes back.
 - `get text|html|value <ref>`, `get attr <ref> <name>`, `get url`, `get title`. `is visible|enabled|checked <ref>` prints true or false.
 - `get count <selector>` counts matches, `get box <ref>` prints x, y, width and height in CSS pixels, `get styles <ref> [property...]` the computed style.
+- `highlight <ref>` outlines an element with DevTools' overlay, never page styles, so later screenshots show it; `highlight` alone removes it.
 - `content --markdown` prints the page as Markdown.
 - `challenge` prints the bot challenge the tab shows, such as `cloudflare (turnstile)`, or `none`. `open`, `back`, `forward` and `reload` check every page they load.
 - `screenshot [path] [--full] [--marks]`. `--marks` numbers each ref in the image. `--full` resizes the page for a moment, which the page can see; leave it out on sites that watch for bots.
@@ -85,9 +86,19 @@ Add `--capture <glob>` to `open`, `click` or any other command that acts, and st
 
 - `network requests [--match <glob>]` lists method, status, type, address and size. `--clear` forgets them all.
 - `network responses [--match <glob>] [--body]` prints each response, and its body with `--body`. With `--json`, JSON bodies come parsed.
+- `network route <glob> [--abort | --status <n> --body <text|@file> --header k:v...]` answers or fails matching requests, `network unroute [glob]` drops routes. Needs `--allow route`. Routes hold only while commands run: between them, requests reach the network.
 - `errors` lists the requests that failed and the errors the page reported. `console` lists what the page reported: network errors, interventions, violations and deprecations.
 
 Commands record while they act on the page; `batch` and `mcp` keep recording between their commands too. The page's own `console.log` calls and uncaught exceptions are not readable yet: reading them unseen needs a buffer inside Chromium, which comes later.
+
+## Browser settings
+
+`set` overrides every tab while commands run, and `batch` and `mcp` keep them between their commands; otherwise the page sees the browser as it is between commands. `set clear` forgets them.
+
+- `set viewport <w> <h> [scale]`. A viewport that disagrees with the device's screen is a fingerprint tell.
+- `set device "Pixel 9"` sets viewport, touch and Chrome on Android's user agent at this browser's version; devices that run Safari are refused.
+- `set geo <lat> <lon>` reports a location to the tab's site. `set offline [on|off]`. `set headers name:value...`. `set media dark|light|reduced-motion|print|screen`.
+- `set credentials <user> <pass> [--origin <url>]` answers one site's HTTP login prompts, the tab's by default.
 
 ## Dialogs
 

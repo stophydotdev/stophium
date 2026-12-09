@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::input::{Button, Point};
+use crate::overrides::Overrides;
 
 /// State page commands carry from one call to the next.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -19,6 +20,10 @@ pub(crate) struct Carried {
     /// How to answer the next `confirm` or `prompt`, set by `stophium dialog`.
     #[serde(default)]
     pub(crate) dialog: Option<Answer>,
+    /// What `set`, `network route` and `highlight` override in every tab while commands run.
+    /// Only the session's own record keeps them, for every context.
+    #[serde(default, skip_serializing_if = "Overrides::is_empty")]
+    pub(crate) overrides: Overrides,
 }
 
 /// The mouse and keyboard on one tab: where the mouse is, in the tab's viewport, the button

@@ -16,7 +16,8 @@ use crate::failure::{Code, Failure, Result};
 use crate::flow::FlowCommand;
 use crate::input::Pace;
 use crate::limit::Limits;
-use crate::{SessionCommand, TabAction, dialog, network};
+use crate::network::{NetworkCommand, ReportCommand, route};
+use crate::{SessionCommand, TabAction, dialog, network, overrides};
 
 /// Something a session may do only when `--allow` named it as the session started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
@@ -68,18 +69,19 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
     guarded(command, context)
 }
 
-/// Runs a session command beside the dialog guard, and one that acts on the page beside the
-/// network recorder too, without checking what the session allows.
+/// Runs a session command beside the dialog guard and the session's overrides, and one that
+/// acts on the page beside the network recorder too, without checking what the session allows.
 pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Output> {
     let records = network::records(&command);
     let run = || crate::session_command(command, context);
-    let outcome = dialog::guarded(context, || {
+    let recorded = || {
         if records {
             network::recorded(context, run)
         } else {
             run()
         }
-    });
+    };
+    let outcome = dialog::guarded(context, || overrides::applied(context, recorded));
     context.budget.finish(outcome)
 }
 
@@ -114,6 +116,14 @@ fn needed(command: &SessionCommand) -> Vec<Capability> {
     } else if let SessionCommand::Eval(eval) = command {
         let file = eval.file.as_deref().filter(|path| !inside(path));
         return [Some(Capability::Eval), file.map(|_| Capability::Files)]
+            .into_iter()
+            .flatten()
+            .collect();
+    } else if let SessionCommand::Report(ReportCommand::Network(NetworkCommand::Route(route))) =
+        command
+    {
+        let file = route::body_file(route).filter(|path| !inside(path));
+        return [Some(Capability::Route), file.map(|_| Capability::Files)]
             .into_iter()
             .flatten()
             .collect();

@@ -8,8 +8,8 @@ use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
 use crate::launch::{self, Launch};
 use crate::{
-    act, allow, auth, capture, challenge, contexts, cookies, flow, network, read, recording, state,
-    storage,
+    act, allow, auth, capture, challenge, contexts, cookies, flow, network, read, recording, set,
+    state, storage,
 };
 
 /// Commands that drive a named session's browser.
@@ -104,6 +104,15 @@ pub(crate) enum SessionCommand {
     /// Run JavaScript in the page and print its value. Needs a session started with
     /// `--allow eval`; the page can see what the script does.
     Eval(crate::eval::Eval),
+    /// Override the viewport, device, location, network or media of every tab, while
+    /// commands run.
+    Set {
+        #[command(subcommand)]
+        what: set::SetCommand,
+    },
+    /// Outline an element with DevTools' overlay, for screenshots and headed debugging, from
+    /// the next command on, while commands run. With no element, remove the outline.
+    Highlight { target: Option<String> },
     #[command(flatten)]
     Report(network::ReportCommand),
     #[command(flatten)]
@@ -197,6 +206,8 @@ pub(crate) fn session_command(
         SessionCommand::Flow(command) => flow::run(context, command),
         SessionCommand::Capture(command) => capture::run(context, command),
         SessionCommand::Eval(eval) => crate::eval::run(context, eval),
+        SessionCommand::Set { what } => set::run(context, what),
+        SessionCommand::Highlight { target } => set::highlight(context, target.as_deref()),
         SessionCommand::Report(command) => network::run(context, command),
         SessionCommand::Recording(command) => recording::run(context, command),
     }
