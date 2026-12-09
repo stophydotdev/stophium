@@ -25,8 +25,8 @@ use crate::{SessionCommand, TabAction};
 pub(crate) enum Capability {
     /// Run JavaScript in the page.
     Eval,
-    /// Read or write files outside the working directory: uploads, PDFs, screenshots, and
-    /// `file:` pages anywhere.
+    /// Read or write files outside the working directory: uploads, PDFs, screenshots, videos,
+    /// traces, and `file:` pages anywhere.
     Files,
     /// Save files the page downloads.
     Downloads,
@@ -116,6 +116,8 @@ fn needed(command: &SessionCommand) -> Option<Capability> {
         vec![path]
     } else if let SessionCommand::Act(ActCommand::Upload { paths, .. }) = command {
         paths.iter().map(PathBuf::as_path).collect()
+    } else if let SessionCommand::Recording(command) = command {
+        command.path().into_iter().collect()
     } else if let SessionCommand::Open { url, .. }
     | SessionCommand::Tab {
         action: Some(TabAction::New { url: Some(url) }),
@@ -163,7 +165,7 @@ fn inside(path: &Path) -> bool {
 mod tests {
     use std::path::Path;
 
-    use super::{inside, run};
+    use super::{Capability, inside, needed, run};
     use crate::batch::Line;
     use crate::commands::Context;
     use crate::failure::{Code, Ran};
@@ -177,6 +179,21 @@ mod tests {
         assert!(!inside(Path::new("../shot.png")));
         assert!(!inside(Path::new("not/../../shot.png")));
         assert!(!inside(Path::new("/shot.png")));
+    }
+
+    #[test]
+    fn videos_and_traces_need_files_like_screenshots_when_they_leave_the_working_directory() {
+        let needs = |words: &[&str]| {
+            let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+            needed(&Line::parse(&argv).unwrap().command)
+        };
+        assert_eq!(needs(&["record", "start"]), None);
+        assert_eq!(needs(&["record", "start", "out/flow.mp4"]), None);
+        assert_eq!(needs(&["record", "stop"]), None);
+        assert_eq!(needs(&["trace", "start"]), None);
+        let files = Some(Capability::Files);
+        assert_eq!(needs(&["record", "start", "../flow.webm"]), files);
+        assert_eq!(needs(&["trace", "stop", "/tmp/trace.json"]), files);
     }
 
     #[test]

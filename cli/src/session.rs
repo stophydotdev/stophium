@@ -142,6 +142,7 @@ impl Store {
     /// the profile. Signals alone stop the network service before it flushes them. A browser
     /// that held the shared cache counts as closed once the cache is free for the next one.
     pub(crate) fn close(&self, name: &str) -> Result<bool> {
+        crate::recording::end_all(self, name);
         let Some(record) = self.load(name)? else {
             return Ok(false);
         };
@@ -168,6 +169,11 @@ impl Store {
         }
         fs::remove_dir_all(self.folder(name)?).ok();
         remove(&self.path(name)?)
+    }
+
+    /// A file beside the session's record, named for what the session keeps in it.
+    pub(crate) fn beside(&self, name: &str, extension: &str) -> Result<PathBuf> {
+        Ok(self.path(name)?.with_extension(extension))
     }
 
     fn path(&self, name: &str) -> Result<PathBuf> {

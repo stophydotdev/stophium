@@ -24,6 +24,7 @@ pub(crate) enum Code {
     NotEditable,
     Denied,
     Limit,
+    NotRecording,
 }
 
 impl Code {
@@ -46,6 +47,7 @@ impl Code {
             Self::NotEditable => "stophium.not_editable",
             Self::Denied => "stophium.denied",
             Self::Limit => "stophium.limit",
+            Self::NotRecording => "stophium.not_recording",
         }
     }
 
@@ -83,6 +85,9 @@ impl Code {
             }
             Self::Limit => {
                 "The page needs more than the session's `--limit` allows. Open a lighter page; only the user can raise the limit."
+            }
+            Self::NotRecording => {
+                "Start one with `stophium record start` or `stophium trace start`."
             }
         }
     }

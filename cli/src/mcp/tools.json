@@ -175,6 +175,44 @@
     "inputSchema": { "type": "object", "properties": {}, "required": [] }
   },
   {
+    "name": "record_start",
+    "description": "Start recording the tab as a video, in the background. Stop it with record_stop.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": { "type": "string", "description": "A .webm or .mp4 file. Defaults to recording.webm." }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "record_stop",
+    "description": "Finish the recording and return the video's path.",
+    "inputSchema": { "type": "object", "properties": {}, "required": [] }
+  },
+  {
+    "name": "trace_start",
+    "description": "Start a performance and network trace of the browser, in the background. Stop it with trace_stop.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "categories": { "type": "string", "description": "Trace categories, comma separated. Defaults to the ones Chrome's Performance panel reads." }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "trace_stop",
+    "description": "Finish the trace and save it as JSON that Chrome's Performance panel or Perfetto opens.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": { "type": "string", "description": "Where to save it. Defaults to trace.json." }
+      },
+      "required": []
+    }
+  },
+  {
     "name": "batch",
     "description": "Run session commands in order and stop at the first failure. Returns one result per command that ran, the failure last.",
     "inputSchema": {

@@ -62,6 +62,12 @@ A CSS selector works wherever a ref does.
 - `next-page` clicks the `rel=next` link or the Next, Load more or Show more control and waits for the page to settle; on `not_found`, snapshot and click the control by ref.
 - `find role button click --name Save` acts on what a person would name. Its output carries the element's ref.
 
+## Recording a failure
+
+- `record start [path.webm|path.mp4]` records the tab as video in the background; `record stop` finishes it and prints the path. Without ffmpeg on PATH it leaves the frames and their timestamps in a folder beside the path and says so.
+- `trace start [--categories=a,b]` traces the browser's performance and network in the background; `trace stop [path.json]` saves JSON that Chrome's Performance panel and Perfetto open.
+- Both stop by themselves when the browser goes away or after 30 minutes, and `close` finishes them first. A path outside the working directory needs `--allow files`.
+
 ## Waiting
 
 `wait <ms>`, `wait --ref <ref>`, `wait --text <text>`, `wait --url '**/done'` or `wait --load networkidle`. Wait after an action that loads a page, then take a snapshot.

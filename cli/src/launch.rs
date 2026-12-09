@@ -155,7 +155,7 @@ pub(crate) fn stop_group(pid: i32) {
 }
 
 /// A process that exited but was not yet reaped by its parent counts as gone.
-fn alive(pid: Pid) -> bool {
+pub(crate) fn alive(pid: Pid) -> bool {
     test_kill_process(pid).is_ok()
         && !fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
             stat.rsplit_once(')')
