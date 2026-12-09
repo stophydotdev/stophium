@@ -131,8 +131,7 @@ fn at_url(context: &Context, pattern: &str, deadline: Instant) -> Result<String>
         let now = now.ok_or_else(|| Failure::new(Code::NoTab, "the tab closed while waiting"))?;
         Ok(glob(pattern, &now.url, false).then_some(now.url))
     })?;
-    record.tab = Some(chosen.id);
-    context.save(&record)?;
+    context.keep(&mut record, &chosen.id)?;
     Ok(url)
 }
 
@@ -155,8 +154,7 @@ fn loaded(context: &Context, load: Load, deadline: Instant) -> Result<String> {
     connection
         .wait_for(page::lifecycle(&attached, name, &loader), left, &what)
         .map_err(|failure| Failure::new(failure.code, failure.message))?;
-    record.tab = Some(chosen.id);
-    context.save(&record)?;
+    context.keep(&mut record, &chosen.id)?;
     Ok(format!("the page reached {name}"))
 }
 

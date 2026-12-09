@@ -154,19 +154,19 @@ fn land(
 pub(crate) fn get(context: &Context, title: bool) -> Result<Output> {
     let (mut record, _, chosen) = current(context)?;
     let value = if title { &chosen.title } else { &chosen.url };
-    let output = Output::new(value, json!({"tab": chosen.short_id(), "value": value}));
-    record.tab = Some(chosen.id);
-    context.save(&record)?;
-    Ok(output)
+    context.keep(&mut record, &chosen.id)?;
+    Ok(Output::new(
+        value,
+        json!({"tab": chosen.short_id(), "value": value}),
+    ))
 }
 
 pub(crate) fn screenshot(context: &Context, path: &Path, full: bool) -> Result<Output> {
     let (mut record, mut connection, chosen) = current(context)?;
     let attached = tab::attach(&mut connection, &chosen)?;
-    let png = page::screenshot(&mut connection, &attached, full)?;
+    let (png, _) = page::screenshot(&mut connection, &attached, full)?;
     fs::write(path, &png).map_err(|error| Failure::io(path, error))?;
-    record.tab = Some(chosen.id.clone());
-    context.save(&record)?;
+    context.keep(&mut record, &chosen.id)?;
     let (tab, bytes) = (chosen.short_id(), png.len());
     let text = format!("{} ({bytes} bytes)", path.display());
     let json = json!({"tab": tab, "path": path, "bytes": bytes});
@@ -218,8 +218,7 @@ pub(crate) fn remember(
     connection: &mut Connection,
     id: &str,
 ) -> Result<Output> {
-    record.tab = Some(id.to_owned());
-    context.save(record)?;
+    context.keep(record, id)?;
     let tabs = tab::list(connection)?;
     let now = tabs.into_iter().find(|tab| tab.id == id);
     let now = now.ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the tab closed"))?;

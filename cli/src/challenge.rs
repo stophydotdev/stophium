@@ -206,8 +206,7 @@ pub(crate) fn check(context: &Context) -> Result<Output> {
     let (mut record, mut connection, chosen) = current(context)?;
     let attached = tab::attach(&mut connection, &chosen)?;
     let page = read(&mut connection, &attached, None)?;
-    record.tab = Some(chosen.id.clone());
-    context.store.save(&context.session, &record)?;
+    context.keep(&mut record, &chosen.id)?;
     let shown = page.marker();
     Ok(Output {
         text: shown.as_ref().map_or_else(|| "none".to_owned(), named),

@@ -108,8 +108,7 @@ pub(crate) fn run(context: &Context, area: Area, action: Option<Action>) -> Resu
             )
         }
     };
-    record.tab = Some(chosen.id);
-    context.save(&record)?;
+    context.keep(&mut record, &chosen.id)?;
     Ok(Output { text, json })
 }
 

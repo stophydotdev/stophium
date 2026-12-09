@@ -56,8 +56,7 @@ fn main_frame(context: &Context) -> Result<Output> {
     let (mut record, _, tab) = current(context)?;
     record.carried.frames.remove(&tab.id);
     record.carried.mouse = None;
-    record.tab = Some(tab.id);
-    context.save(&record)?;
+    context.keep(&mut record, &tab.id)?;
     Ok(Output {
         text: "main frame".to_owned(),
         json: json!({"frame": "main"}),

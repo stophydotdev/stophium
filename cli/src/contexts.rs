@@ -146,6 +146,12 @@ impl Context {
             None => self.store.save(&self.session, record),
         }
     }
+
+    /// Saves the tab `id` as the one later commands use when they name none.
+    pub(crate) fn keep(&self, record: &mut Record, id: &str) -> Result<()> {
+        record.tab = Some(id.to_owned());
+        self.save(record)
+    }
 }
 
 /// The session's running browser and record, whatever context the command names.
@@ -197,6 +203,7 @@ mod tests {
         }
 
         run(a, &["tab", "new"]).unwrap();
+        assert_eq!(run(a, &["challenge"]).unwrap().text, "none");
         let count = |name| {
             run(name, &["tab", "list"])
                 .unwrap()

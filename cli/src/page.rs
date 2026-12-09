@@ -141,32 +141,34 @@ pub(crate) fn is_document(event: &Event, tab: &Attached) -> bool {
         && text(&event.params, "/frameId") == Some(&tab.frame)
 }
 
-/// A PNG of the viewport, or of the whole page when `full` is set.
+/// A PNG of the viewport, or of the whole page when `full` is set, with the whole page's width
+/// in CSS pixels then.
 pub(crate) fn screenshot(
     connection: &mut Connection,
     tab: &Attached,
     full: bool,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Option<f64>)> {
     let mut params = json!({"format": "png", "optimizeForSpeed": true});
+    let mut width = None;
     if full {
-        let (width, height) = content_size(connection, tab)?;
-        let clip = json!({"x": 0, "y": 0, "width": width, "height": height, "scale": 1});
+        let metrics = connection.call("Page.getLayoutMetrics", json!({}), Some(&tab.session))?;
+        let size = |name| {
+            metrics
+                .pointer(&format!("/cssContentSize/{name}"))?
+                .as_f64()
+        };
+        let size = size("width").zip(size("height"));
+        let no_size = || Failure::new(Code::Protocol, "Page.getLayoutMetrics returned no size");
+        let (wide, high) = size.ok_or_else(no_size)?;
+        let clip = json!({"x": 0, "y": 0, "width": wide, "height": high, "scale": 1});
         params = json!({"format": "png", "optimizeForSpeed": true, "captureBeyondViewport": true, "clip": clip});
+        width = Some(wide);
     }
     let captured = connection.call("Page.captureScreenshot", params, Some(&tab.session))?;
-    decode(&captured, "Page.captureScreenshot", "screenshot")
-}
-
-/// The width and height of the tab's whole page, in CSS pixels.
-pub(crate) fn content_size(connection: &mut Connection, tab: &Attached) -> Result<(f64, f64)> {
-    let metrics = connection.call("Page.getLayoutMetrics", json!({}), Some(&tab.session))?;
-    let size = |name| {
-        metrics
-            .pointer(&format!("/cssContentSize/{name}"))?
-            .as_f64()
-    };
-    let size = size("width").zip(size("height"));
-    size.ok_or_else(|| Failure::new(Code::Protocol, "Page.getLayoutMetrics returned no size"))
+    Ok((
+        decode(&captured, "Page.captureScreenshot", "screenshot")?,
+        width,
+    ))
 }
 
 /// The bytes of the base64 `data` in the reply to `method`, a capture of `what`.

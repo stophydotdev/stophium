@@ -75,12 +75,8 @@ pub(crate) fn marked(context: &Context, path: &Path, full: bool) -> Result<Outpu
     let attached = tab::attach(&mut frame.connection, &scope.tab)?;
     let view = frame.viewport_in(&attached.session)?;
     let placed = place(frame, view, full)?;
-    let png = page::screenshot(&mut frame.connection, &attached, full)?;
-    let width = if full {
-        page::content_size(&mut frame.connection, &attached)?.0
-    } else {
-        view.width
-    };
+    let (png, width) = page::screenshot(&mut frame.connection, &attached, full)?;
+    let width = width.unwrap_or(view.width);
     let pixels = png.get(16..20).and_then(|bytes| bytes.try_into().ok());
     let scale = pixels.map_or(1.0, |pixels| f64::from(u32::from_be_bytes(pixels)) / width);
     let boxes: Vec<_> = placed
