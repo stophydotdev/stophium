@@ -4,6 +4,7 @@ mod act;
 mod allow;
 mod args;
 mod batch;
+mod browser;
 mod capture;
 mod carried;
 mod cdp;
@@ -12,6 +13,7 @@ mod commands;
 mod contexts;
 mod dialog;
 mod dispatch;
+mod download;
 mod element;
 mod failure;
 mod flow;
@@ -19,6 +21,7 @@ mod frame;
 mod held;
 mod identity;
 mod input;
+mod install;
 mod launch;
 mod limit;
 mod markdown;
@@ -109,6 +112,8 @@ enum Commands {
         #[command(subcommand)]
         action: skills::Skills,
     },
+    /// Download the stophium browser this CLI needs, unless it is installed, and print its path.
+    Install(install::Install),
     #[command(flatten)]
     Recorder(recording::Recorder),
     #[command(flatten)]
@@ -124,6 +129,7 @@ fn main() -> ExitCode {
             .map_err(|failure| failure.message)
             .and_then(|options| serve_browser(&options)),
         Commands::Args(identity) => args::print(&identity),
+        Commands::Install(install) => install.run(),
         Commands::Recorder(job) => {
             stop_on_signals().and_then(|stop| recording::recorder(&job, &stop))
         }

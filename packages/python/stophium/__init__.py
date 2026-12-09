@@ -10,6 +10,7 @@ import subprocess
 from os import environ
 from typing import TYPE_CHECKING, Literal, Unpack
 
+from stophium._cli import cli_path
 from stophium._options import LaunchArgs, LaunchOptions, merge, parse
 
 if TYPE_CHECKING:
@@ -38,10 +39,10 @@ def launch_args(
 ) -> LaunchArgs:
     """Ask the ``stophium`` CLI for the binary, switches and environment of an identity.
 
-    ``chrome`` defaults to ``STOPHIUM_CHROME``. ``os`` looks like a real device captured on
-    that OS; ``device`` names one captured record instead. Match ``timezone`` and
-    ``webrtc_ip`` to your proxy's exit. The CLI is ``STOPHIUM_BIN``, or ``stophium`` on
-    ``PATH``.
+    ``chrome`` defaults to ``STOPHIUM_CHROME``, else the build ``stophium install`` downloaded.
+    ``os`` looks like a real device captured on that OS; ``device`` names one captured record
+    instead. Match ``timezone`` and ``webrtc_ip`` to your proxy's exit. The CLI is
+    ``STOPHIUM_BIN``, else the one the stophium wheel installed, else ``stophium`` on ``PATH``.
     """
     command = _command(
         {
@@ -70,7 +71,7 @@ async def _launch_args_async(identity: dict[str, str | int | None]) -> LaunchArg
 
 
 def _command(identity: dict[str, str | int | None]) -> list[str]:
-    command = [environ.get("STOPHIUM_BIN", "stophium"), "args"]
+    command = [cli_path(environ), "args"]
     for name, value in identity.items():
         if value is not None:
             command += ["--" + name.replace("_", "-"), str(value)]

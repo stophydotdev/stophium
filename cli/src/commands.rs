@@ -248,7 +248,7 @@ mod tests {
             .expect("set STOPHIUM_CHROME to a stophium or Chromium binary to run browser tests");
         Options {
             identity: Identity {
-                chrome: chrome.into(),
+                chrome: Some(chrome.into()),
                 ..Identity::default()
             },
             ..Options::default()

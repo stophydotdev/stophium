@@ -181,6 +181,7 @@ struct Started {
 
 fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started, String> {
     let device = options.identity.device()?;
+    let chrome = options.identity.chrome()?;
     let (profile, owns_profile) = match &options.user_data_dir {
         Some(dir) => (dir.clone(), false),
         None => (
@@ -194,8 +195,7 @@ fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started
         Some(dir) => cache::take(dir)?,
         None => None,
     };
-    let chrome = &options.identity.chrome;
-    let mut command = Command::new(chrome);
+    let mut command = Command::new(&chrome);
     let cache = taken.as_ref().map(|taken| taken.dir.as_path());
     command
         .args(arguments(options, &profile, device.as_deref(), cache))

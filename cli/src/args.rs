@@ -38,7 +38,7 @@ struct LaunchArgs {
 pub(crate) fn print(identity: &Identity) -> Result<(), String> {
     let device = identity.device()?;
     let launch = LaunchArgs {
-        executable_path: identity.chrome.clone(),
+        executable_path: identity.chrome()?,
         args: identity.switches(device.as_deref()),
         env: identity.env().into_iter().collect(),
         ignore_default_args: PLAYWRIGHT_TELLS,

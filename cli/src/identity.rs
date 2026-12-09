@@ -11,9 +11,10 @@ pub(crate) use devices::{Browser, Os};
 /// The binary and the identity it presents, shared by `serve` and `args`.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub(crate) struct Identity {
-    /// The stophium Chromium binary itself, not a launcher script that forks it.
+    /// The stophium Chromium binary itself, not a launcher script that forks it. Defaults to
+    /// the build `stophium install` downloads.
     #[arg(long, env = "STOPHIUM_CHROME")]
-    pub(crate) chrome: PathBuf,
+    pub(crate) chrome: Option<PathBuf>,
     /// The OS to look like, taken from a real device captured on it. The host's own OS
     /// shows when left out.
     #[arg(long, value_enum)]
@@ -40,6 +41,11 @@ pub(crate) struct Identity {
 }
 
 impl Identity {
+    /// The browser to start: `--chrome`, `STOPHIUM_CHROME`, or the installed build.
+    pub(crate) fn chrome(&self) -> Result<PathBuf, String> {
+        crate::browser::chrome(self.chrome.as_deref())
+    }
+
     /// The device record this identity presents: `--device`, else one captured on `--os`,
     /// else none. Fails for an OS with no capture and for a browser this build cannot be.
     pub(crate) fn device(&self) -> Result<Option<PathBuf>, String> {

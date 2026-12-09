@@ -279,7 +279,7 @@ mod tests {
         let (store, dir) = store();
         let options = crate::launch::Options {
             identity: crate::identity::Identity {
-                chrome: chrome.into(),
+                chrome: Some(chrome.into()),
                 ..crate::identity::Identity::default()
             },
             user_data_dir: Some(dir.join("profile")),
