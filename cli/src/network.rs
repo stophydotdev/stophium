@@ -98,32 +98,16 @@ pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
     };
     let wanted = |url: &str| pattern.as_deref().is_none_or(|glob| matches(glob, url));
     let entries = read(&folder.join(NETWORK), |entry| wanted(field(entry, "url")))?;
-    if entries.is_empty() {
-        let text = "no captured requests: give `--capture <glob>` to open, click or another \
-                    command that acts";
-        return Ok(Output {
-            text: text.to_owned(),
-            json: json!([]),
-        });
-    }
     let (mut lines, mut json) = (Vec::new(), Vec::new());
     for mut entry in entries {
-        let status = entry
-            .get("status")
-            .and_then(Value::as_i64)
-            .map(|code| code.to_string());
-        let status = status.or_else(|| Some(entry.get("error")?.as_str()?.to_owned()));
+        let status = entry.get("status").filter(|status| status.is_i64());
+        let error = || Some(entry.get("error")?.as_str()?.to_owned());
+        let status = status.map(Value::to_string).or_else(error);
         let size = entry.get("size").and_then(Value::as_f64);
         let size = size.map_or_else(String::new, |size| format!(" {size} bytes"));
-        let (method, kind, url) = (
-            field(&entry, "method"),
-            field(&entry, "type"),
-            field(&entry, "url"),
-        );
-        lines.push(format!(
-            "{method} {} {kind} {url}{size}",
-            status.as_deref().unwrap_or("-")
-        ));
+        let [method, kind, url] = ["method", "type", "url"].map(|key| field(&entry, key));
+        let status = status.as_deref().unwrap_or("-");
+        lines.push(format!("{method} {status} {kind} {url}{size}"));
         let base64 = entry.get("base64") == Some(&Value::Bool(true));
         if let Some(Value::String(text)) = entry.remove("body").filter(|_| body) {
             lines.push(format!("{}\n", text.trim_end()));
@@ -132,9 +116,16 @@ pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
         }
         json.push(Value::Object(entry));
     }
-    let text = lines.join("\n").trim_end().to_owned();
+    let joined = lines.join("\n");
+    let text = match joined.trim_end() {
+        "" => {
+            "no captured requests: give `--capture <glob>` to open, click or another command \
+               that acts"
+        }
+        text => text,
+    };
     Ok(Output {
-        text,
+        text: text.to_owned(),
         json: Value::Array(json),
     })
 }
@@ -194,8 +185,8 @@ fn reports(folder: &Path, keep: impl Fn(&str, &str) -> bool, none: &str) -> Resu
     let line = |entry: &Entry| {
         let url = entry.get("url").and_then(Value::as_str);
         let url = url.map_or_else(String::new, |url| format!(" {url}"));
-        let (level, source) = (field(entry, "level"), field(entry, "source"));
-        format!("{level} {source}: {}{url}", field(entry, "text"))
+        let [level, source, text] = ["level", "source", "text"].map(|key| field(entry, key));
+        format!("{level} {source}: {text}{url}")
     };
     let lines: Vec<String> = entries.iter().map(line).collect();
     let text = if lines.is_empty() {
