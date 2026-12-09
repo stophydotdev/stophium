@@ -133,6 +133,23 @@ impl Hand {
         })
     }
 
+    /// Turns the wheel where the mouse is, in notches of at most 100 pixels.
+    pub(crate) fn wheel(&mut self, frame: &mut Frame, delta_x: f64, delta_y: f64) -> Result<()> {
+        let notches = (1..=50_u32)
+            .find(|notches| f64::from(*notches) * 100.0 >= delta_x.abs().max(delta_y.abs()))
+            .unwrap_or(50);
+        for _ in 0..notches {
+            let (x, y) = (self.mouse.x, self.mouse.y);
+            let (step_x, step_y) = (delta_x / f64::from(notches), delta_y / f64::from(notches));
+            mouse_event(
+                frame,
+                json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": step_x, "deltaY": step_y}),
+            )?;
+            thread::sleep(self.rng.pause(30.0, 90.0));
+        }
+        Ok(())
+    }
+
     /// Types `text` into the focused element one key at a time, with Shift for capitals and
     /// symbols. `\n` presses Enter; characters a US keyboard lacks are inserted as an input
     /// method would.

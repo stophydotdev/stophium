@@ -39,6 +39,8 @@ pub(crate) enum Use {
     Press,
     /// Text goes into it: enabled, editable and not read-only.
     Type,
+    /// An option is chosen in it: enabled.
+    Choose,
 }
 
 /// Waits until the element can be used this way. For [`Use::Hover`] and [`Use::Press`], scrolls
@@ -86,7 +88,7 @@ fn attempt(
             format!("{name} is read-only"),
         )));
     }
-    if purpose == Use::Type {
+    if matches!(purpose, Use::Type | Use::Choose) {
         return Ok(Ok(None));
     }
     frame

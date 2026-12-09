@@ -1,4 +1,9 @@
-use super::{ActCommand, run};
+use std::path::PathBuf;
+
+use serde_json::json;
+
+use super::find::By;
+use super::{ActCommand, Direction, FindAction, run};
 use crate::failure::Code;
 use crate::testing::Session;
 
@@ -54,6 +59,22 @@ fn clicks_are_trusted_and_the_mouse_travels_a_curve() {
         mouse.is_some(),
         "the mouse position is kept for the next command"
     );
+
+    let before = session.eval("scrollY").as_f64().unwrap();
+    assert!(
+        before > 1_000.0,
+        "the click scrolled the button into view: {before}"
+    );
+    let up = ActCommand::Scroll {
+        direction: Direction::Up,
+        pixels: 600.0,
+    };
+    act(&session, up);
+    let scrolled = (0..40).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        session.eval("scrollY").as_f64() < Some(before - 500.0)
+    });
+    assert!(scrolled, "the wheel scrolls the page back up");
 }
 
 #[test]
@@ -172,4 +193,94 @@ fn blocked_actions_name_what_blocks_them() {
         session.eval("document.querySelector('#under').textContent"),
         "under"
     );
+}
+
+#[test]
+fn selects_choose_options_and_uploads_skip_the_picker() {
+    let session = Session::open(&format!(
+        "{LOG}<select id=size><option value=s>Small<option value=l>Large</select>\
+         <input type=file id=file>"
+    ));
+    let large = vec!["Large".to_owned()];
+    let chosen = act(
+        &session,
+        ActCommand::Select {
+            target: target("#size"),
+            values: large,
+        },
+    );
+    assert_eq!(chosen.json["chosen"], json!(["Large"]));
+    assert_eq!(session.eval("document.querySelector('#size').value"), "l");
+    assert!(
+        logged(&session, "change:true:"),
+        "the arrow keys fire a trusted change"
+    );
+
+    let file = std::env::temp_dir().join(format!("stophium-upload-{}.txt", std::process::id()));
+    std::fs::write(&file, "hello").unwrap();
+    act(
+        &session,
+        ActCommand::Upload {
+            target: target("#file"),
+            paths: vec![file.clone()],
+        },
+    );
+    assert_eq!(
+        session.eval("document.querySelector('#file').files[0].size"),
+        5
+    );
+    std::fs::remove_file(file).ok();
+    let nowhere = vec![PathBuf::from("/nonexistent")];
+    let missing = run(
+        &session.context,
+        ActCommand::Upload {
+            target: target("#file"),
+            paths: nowhere,
+        },
+    );
+    assert_eq!(missing.unwrap_err().code, Code::Io);
+}
+
+#[test]
+fn find_acts_on_what_a_person_would_name() {
+    let session = Session::open(
+        "<label>Email <input id=email></label><input id=search placeholder='Search docs'>\
+         <button onclick=\"this.textContent = 'sent'\">Send it</button><p>Read <a href=/more onclick='event.preventDefault(); this.id = \"opened\"'>more</a></p>",
+    );
+    let find = |by, value: &str, action, text: Option<&str>, name: Option<&str>| {
+        run(
+            &session.context,
+            ActCommand::Find {
+                by,
+                value: value.to_owned(),
+                action,
+                text: text.map(str::to_owned),
+                name: name.map(str::to_owned),
+            },
+        )
+    };
+    find(By::Label, "email", FindAction::Fill, Some("a@b.c"), None).unwrap();
+    find(
+        By::Placeholder,
+        "search",
+        FindAction::Type,
+        Some("rust"),
+        None,
+    )
+    .unwrap();
+    let sent = find(By::Role, "button", FindAction::Click, None, Some("send")).unwrap();
+    assert!(
+        sent.json["ref"].as_str().unwrap().starts_with("@e"),
+        "{}",
+        sent.json
+    );
+    assert_eq!(sent.json["matches"], 1);
+    assert_eq!(
+        session.eval("[...document.querySelectorAll('input, button')].map((field) => field.value || field.textContent)"),
+        json!(["a@b.c", "rust", "sent"])
+    );
+    find(By::Text, "more", FindAction::Click, None, None).unwrap();
+    assert_eq!(session.eval("document.querySelector('a').id"), "opened");
+    let none = find(By::Role, "button", FindAction::Click, None, Some("cancel")).unwrap_err();
+    assert_eq!(none.code, Code::NotFound);
 }

@@ -1,9 +1,12 @@
 //! What each action does to its element, once the element is ready for it.
 
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 
 use std::time::Duration;
 
+use super::fields;
 use super::ready::{Use, confirm, ready};
 use crate::cdp::Event;
 use crate::element;
@@ -35,6 +38,8 @@ pub(crate) enum Action {
     Uncheck,
     Fill(String),
     Type(String),
+    Select(Vec<String>),
+    Upload(Vec<PathBuf>),
     ScrollIntoView,
 }
 
@@ -50,6 +55,8 @@ impl Action {
             Self::Uncheck => "unchecked",
             Self::Fill(_) => "filled",
             Self::Type(_) => "typed into",
+            Self::Select(_) => "selected in",
+            Self::Upload(_) => "uploaded to",
             Self::ScrollIntoView => "scrolled to",
         }
     }
@@ -100,6 +107,8 @@ pub(crate) fn perform(
             keeps_focus(frame, element)?;
             hand.type_text(frame, text)?;
         }
+        Action::Select(values) => return fields::select(frame, hand, element, values),
+        Action::Upload(paths) => return fields::upload(frame, element, paths),
         Action::ScrollIntoView => {
             frame
                 .call(
@@ -142,7 +151,7 @@ fn chooser_opened(frame: &mut Frame) -> bool {
 
 /// Fails when the page moved the focus elsewhere as the element took it, so text never goes
 /// into another field.
-fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<()> {
+pub(super) fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<()> {
     let focused = frame
         .call_on(element.node, FOCUSED, &[])
         .map_err(|failure| lost(element, failure))?;
@@ -158,7 +167,7 @@ fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<()> {
     ))
 }
 
-fn focus(frame: &mut Frame, element: &Element) -> Result<()> {
+pub(super) fn focus(frame: &mut Frame, element: &Element) -> Result<()> {
     frame
         .call("DOM.focus", json!({"backendNodeId": element.node}))
         .map_err(|failure| lost(element, failure))?;
