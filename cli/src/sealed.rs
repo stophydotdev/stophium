@@ -173,7 +173,7 @@ fn envelope(bytes: &[u8]) -> Option<Envelope> {
 /// Writes through a temporary file made with mode 0600, so the file is never readable by
 /// others and a reader never sees half of it.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let failed = |error: io::Error| Failure::new(Code::Io, format!("{}: {error}", path.display()));
+    let failed = |error: io::Error| Failure::io(path, error);
     let mut partial = path.as_os_str().to_owned();
     partial.push(".partial");
     match fs::remove_file(&partial) {

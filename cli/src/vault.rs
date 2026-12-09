@@ -3,7 +3,7 @@
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::DirBuilderExt as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -50,8 +50,8 @@ impl Vault {
             .recursive(true)
             .mode(0o700)
             .create(&self.dir)
-            .map_err(|error| io_failure(&self.dir, &error))?;
-        let json = serde_json::to_vec(login).map_err(|error| io_failure(&path, &error))?;
+            .map_err(|error| Failure::io(&self.dir, error))?;
+        let json = serde_json::to_vec(login).map_err(|error| Failure::io(&path, error))?;
         sealed::write_private(&path, &sealed::seal(key, &purpose(name), &json)?)
     }
 
@@ -61,7 +61,7 @@ impl Vault {
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(missing()),
-            Err(error) => return Err(io_failure(&path, &error)),
+            Err(error) => return Err(Failure::io(&path, error)),
         };
         if !sealed::is_sealed(&bytes) {
             return Err(Failure::new(
@@ -79,7 +79,7 @@ impl Vault {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(io_failure(&self.dir, &error)),
+            Err(error) => return Err(Failure::io(&self.dir, error)),
         };
         let mut names: Vec<String> = entries
             .filter_map(|entry| {
@@ -97,7 +97,7 @@ impl Vault {
         match fs::remove_file(&path) {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(io_failure(&path, &error)),
+            Err(error) => Err(Failure::io(&path, error)),
         }
     }
 
@@ -120,10 +120,6 @@ impl Vault {
 
 fn purpose(name: &str) -> String {
     format!("stophium auth {name}")
-}
-
-fn io_failure(path: &Path, error: &dyn std::fmt::Display) -> Failure {
-    Failure::new(Code::Io, format!("{}: {error}", path.display()))
 }
 
 #[cfg(test)]

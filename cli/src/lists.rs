@@ -70,9 +70,9 @@ pub(crate) fn text(root: &Path, list: &List) -> Result<String> {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             download(&agent(), list.url, &path)?;
-            fs::read_to_string(&path).map_err(|unreadable| io_failure(&path, &unreadable))
+            fs::read_to_string(&path).map_err(|unreadable| Failure::io(&path, unreadable))
         }
-        Err(error) => Err(io_failure(&path, &error)),
+        Err(error) => Err(Failure::io(&path, error)),
     }
 }
 
@@ -150,11 +150,11 @@ fn download(agent: &Agent, url: &str, path: &Path) -> Result<usize> {
 /// Writes through a temporary file next to `path`, so a reader never sees half of it.
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|error| io_failure(dir, &error))?;
+        fs::create_dir_all(dir).map_err(|error| Failure::io(dir, error))?;
     }
     let partial = path.with_extension("partial");
-    fs::write(&partial, bytes).map_err(|error| io_failure(&partial, &error))?;
-    fs::rename(&partial, path).map_err(|error| io_failure(path, &error))
+    fs::write(&partial, bytes).map_err(|error| Failure::io(&partial, error))?;
+    fs::rename(&partial, path).map_err(|error| Failure::io(path, error))
 }
 
 fn path(root: &Path, list: &List) -> PathBuf {
@@ -180,10 +180,6 @@ fn words(age: Duration) -> String {
         (0, hours, _) => format!("{hours} h old"),
         (days, _, _) => format!("{days} days old"),
     }
-}
-
-pub(crate) fn io_failure(path: &Path, error: &io::Error) -> Failure {
-    Failure::new(Code::Io, format!("{}: {error}", path.display()))
 }
 
 #[cfg(test)]

@@ -11,7 +11,6 @@ use serde_json::json;
 use crate::block::{self, Flags};
 use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
-use crate::lists::io_failure;
 
 /// The resource types a request can have, named as in filter rules.
 const TYPES: [&str; 12] = [
@@ -66,7 +65,7 @@ pub(crate) fn run(command: Command) -> Result<Output> {
             "nothing to check against: pass --block, --rules or --rules-file",
         )
     })?;
-    let bytes = fs::read(&engine).map_err(|error| io_failure(&engine, &error))?;
+    let bytes = fs::read(&engine).map_err(|error| Failure::io(&engine, error))?;
     let verdict = verdict(&bytes, &url, source_url.as_deref().unwrap_or(""), &kind)?;
     let decision = if verdict.blocked {
         "blocked"

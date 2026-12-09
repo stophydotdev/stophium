@@ -9,7 +9,7 @@ use adblock::lists::{ParseOptions, parse_filter};
 use crate::engines::{self, Sources};
 use crate::failure::{Code, Failure, Result};
 use crate::home;
-use crate::lists::{self, List, io_failure};
+use crate::lists::{self, List};
 
 /// The `adblock` crate version the engine files are written with. A test checks it against
 /// `Cargo.lock`, and it is part of every engine file's name.
@@ -177,7 +177,7 @@ fn sources(root: &Path, flags: &Flags) -> Result<Sources> {
         rules.push(rule.clone());
     }
     for path in &flags.rules_file {
-        rules.push(fs::read_to_string(path).map_err(|error| io_failure(path, &error))?);
+        rules.push(fs::read_to_string(path).map_err(|error| Failure::io(path, error))?);
     }
     Ok(Sources {
         lists,

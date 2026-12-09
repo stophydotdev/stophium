@@ -14,9 +14,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
 
-use super::{MAX_BYTES, MAX_RUN, io_failure, ready};
+use super::{MAX_BYTES, MAX_RUN, ready};
 use crate::cdp::{Connection, Event};
-use crate::failure::{Code, Result};
+use crate::failure::{Code, Failure, Result};
 
 /// How often a recorder with no frames to save looks at whether it was told to stop.
 const TICK: Duration = Duration::from_millis(250);
@@ -39,7 +39,7 @@ pub(super) fn frames_dir(video: &Path) -> PathBuf {
 /// then makes the video.
 pub(super) fn run(ws_url: &str, tab: &str, video: &Path, stop: &AtomicBool) -> Result<()> {
     let dir = frames_dir(video);
-    fs::create_dir(&dir).map_err(io_failure(&dir))?;
+    fs::create_dir(&dir).map_err(|error| Failure::io(&dir, error))?;
     let mut connection = Connection::open(ws_url)?;
     let session = connection.attach(tab)?;
     let params = json!({"format": "jpeg"});
@@ -48,7 +48,7 @@ pub(super) fn run(ws_url: &str, tab: &str, video: &Path, stop: &AtomicBool) -> R
     let times = save_frames(&mut connection, &session, &dir, stop);
     let ended = SystemTime::now().duration_since(UNIX_EPOCH);
     let list = concat_list(&times, ended.map_or(0.0, |ended| ended.as_secs_f64()));
-    fs::write(dir.join(LIST), list).map_err(io_failure(&dir))?;
+    fs::write(dir.join(LIST), list).map_err(|error| Failure::io(&dir, error))?;
     encode(video, &dir, times.is_empty())
 }
 
@@ -118,7 +118,7 @@ fn concat_list(times: &[f64], ended: f64) -> String {
 /// ffmpeg, or when it fails, they stay.
 fn encode(video: &Path, dir: &Path, empty: bool) -> Result<()> {
     if empty {
-        return fs::remove_dir_all(dir).map_err(io_failure(dir));
+        return fs::remove_dir_all(dir).map_err(|error| Failure::io(dir, error));
     }
     let codec: &[&str] = if video
         .extension()
@@ -149,8 +149,10 @@ fn encode(video: &Path, dir: &Path, empty: bool) -> Result<()> {
         .stderr(Stdio::null())
         .status();
     match made {
-        Ok(status) if status.success() => fs::remove_dir_all(dir).map_err(io_failure(dir)),
-        Ok(_) => fs::remove_file(video).map_err(io_failure(video)),
+        Ok(status) if status.success() => {
+            fs::remove_dir_all(dir).map_err(|error| Failure::io(dir, error))
+        }
+        Ok(_) => fs::remove_file(video).map_err(|error| Failure::io(video, error)),
         Err(_) => Ok(()),
     }
 }

@@ -161,8 +161,8 @@ pub(super) fn start(
         pid,
         path: saves_to.to_owned(),
     })
-    .map_err(io_failure(&file))?;
-    fs::write(&file, text).map_err(io_failure(&file))?;
+    .map_err(|error| Failure::io(&file, error))?;
+    fs::write(&file, text).map_err(|error| Failure::io(&file, error))?;
     Ok(pid)
 }
 
@@ -173,10 +173,5 @@ pub(super) fn ready() {
 }
 
 pub(super) fn absolute(path: &Path) -> Result<PathBuf> {
-    std::path::absolute(path).map_err(io_failure(path))
-}
-
-pub(super) fn io_failure<E: std::fmt::Display>(path: &Path) -> impl Fn(E) -> Failure {
-    let path = path.to_owned();
-    move |error| Failure::new(Code::Io, format!("{}: {error}", path.display()))
+    std::path::absolute(path).map_err(|error| Failure::io(path, error))
 }

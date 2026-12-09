@@ -166,7 +166,7 @@ pub(super) fn upload(frame: &mut Frame, element: &Element, paths: &[PathBuf]) ->
         .iter()
         .map(|path| {
             path.canonicalize()
-                .map_err(|error| Failure::new(Code::Io, format!("{}: {error}", path.display())))
+                .map_err(|error| Failure::io(path, error))
         })
         .collect::<Result<Vec<_>>>()?;
     frame

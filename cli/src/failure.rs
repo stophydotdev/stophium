@@ -1,6 +1,7 @@
 //! Every error the CLI reports: a stable code, whether the action ran, and what to do next.
 
 use std::fmt;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -163,6 +164,11 @@ impl Failure {
             message: message.into(),
             extra: None,
         }
+    }
+
+    /// A file operation on `path` that failed with `error`.
+    pub(crate) fn io(path: &Path, error: impl fmt::Display) -> Self {
+        Self::new(Code::Io, format!("{}: {error}", path.display()))
     }
 
     /// A failure after the action was sent.

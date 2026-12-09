@@ -145,9 +145,7 @@ fn read(connection: &mut Connection, domains: &[String]) -> Result<State> {
 
 /// A private temporary user data folder holding the profile's login files as `Default`.
 fn copy_profile(profile: &Path) -> Result<PathBuf> {
-    let failed = |path: &Path, error: io::Error| {
-        Failure::new(Code::Io, format!("{}: {error}", path.display()))
-    };
+    let failed = |path: &Path, error: io::Error| Failure::io(path, error);
     let has_cookies = ["Cookies", "Network/Cookies"]
         .iter()
         .any(|name| profile.join(name).is_file());

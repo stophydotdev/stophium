@@ -16,8 +16,7 @@ const PURPOSE: &str = "stophium state";
 
 /// Reads a state file, sealed or plain. The key is looked up only for a sealed file.
 pub(crate) fn read(path: &Path) -> Result<State> {
-    let bytes = fs::read(path)
-        .map_err(|error| Failure::new(Code::Io, format!("{}: {error}", path.display())))?;
+    let bytes = fs::read(path).map_err(|error| Failure::io(path, error))?;
     let key = if sealed::is_sealed(&bytes) {
         sealed::key()?
     } else {

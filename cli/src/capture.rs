@@ -207,8 +207,7 @@ fn png_width(png: &[u8]) -> Option<f64> {
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
-    fs::write(path, bytes)
-        .map_err(|error| Failure::new(Code::Io, format!("{}: {error}", path.display())))
+    fs::write(path, bytes).map_err(|error| Failure::io(path, error))
 }
 
 #[cfg(test)]

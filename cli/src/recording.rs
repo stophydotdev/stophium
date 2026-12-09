@@ -23,7 +23,7 @@ use serde_json::json;
 use crate::commands::{self, Context, Output};
 use crate::failure::{Code, Failure, Result};
 pub(crate) use process::end_all;
-use process::{Kind, absolute, finish, io_failure, ready, recorder_command, start};
+use process::{Kind, absolute, finish, ready, recorder_command, start};
 
 /// How long a recorder runs before it finishes by itself.
 const MAX_RUN: Duration = Duration::from_mins(30);
@@ -228,7 +228,7 @@ fn stop_trace(context: &Context, path: &Path) -> Result<Output> {
                 "the browser went away before the trace ended, so none was saved",
             )
         } else {
-            io_failure(path)(error)
+            Failure::io(path, error)
         }
     })?;
     fs::remove_file(&staged).ok();

@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{MAX_RUN, io_failure, ready};
+use super::{MAX_RUN, ready};
 use crate::cdp::Connection;
-use crate::failure::{Code, Result};
+use crate::failure::{Code, Failure, Result};
 use crate::tab::field;
 
 /// What Chrome's Performance panel records: the main thread, frames, network and user timings.
@@ -66,17 +66,17 @@ pub(super) fn run(
         "the trace to complete",
     )?;
     let handle = field(&done.params, "/stream", "Tracing.tracingComplete")?;
-    let mut file = BufWriter::new(File::create(path).map_err(io_failure(path))?);
+    let mut file = BufWriter::new(File::create(path).map_err(|error| Failure::io(path, error))?);
     loop {
         let read = json!({"handle": handle, "size": CHUNK});
         let chunk: Chunk = connection.call_as("IO.read", read, None)?;
         file.write_all(chunk.data.as_bytes())
-            .map_err(io_failure(path))?;
+            .map_err(|error| Failure::io(path, error))?;
         if chunk.eof {
             break;
         }
     }
-    file.flush().map_err(io_failure(path))?;
+    file.flush().map_err(|error| Failure::io(path, error))?;
     connection
         .call("IO.close", json!({"handle": handle}), None)
         .ok();

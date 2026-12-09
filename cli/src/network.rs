@@ -77,7 +77,7 @@ pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
             what: NetworkCommand::Requests { clear: true, .. },
         } => {
             let path = folder.join(NETWORK);
-            files::clear(&path).map_err(|error| io(&path, &error))?;
+            files::clear(&path).map_err(|error| Failure::io(&path, error))?;
             Ok(Output {
                 text: "cleared the captured requests".to_owned(),
                 json: json!({"cleared": true}),
@@ -150,7 +150,7 @@ pub(crate) fn matches(pattern: &str, url: &str) -> bool {
 /// The newest captured requests whose address matches `pattern`.
 fn captured(folder: &Path, pattern: Option<&str>) -> Result<Vec<Captured>> {
     let path = folder.join(NETWORK);
-    let entries: Vec<Captured> = files::read(&path).map_err(|error| io(&path, &error))?;
+    let entries: Vec<Captured> = files::read(&path).map_err(|error| Failure::io(&path, error))?;
     let wanted = |entry: &Captured| pattern.is_none_or(|pattern| matches(pattern, &entry.url));
     Ok(newest(entries.into_iter().filter(wanted).collect()))
 }
@@ -196,7 +196,7 @@ fn listed(entries: Vec<Captured>, body: bool) -> Result<Output> {
 /// The newest reports that `keep` keeps, one line each; `none` says there were none.
 fn reports(folder: &Path, keep: impl Fn(&Reported) -> bool, none: &str) -> Result<Output> {
     let path = folder.join(CONSOLE);
-    let entries: Vec<Reported> = files::read(&path).map_err(|error| io(&path, &error))?;
+    let entries: Vec<Reported> = files::read(&path).map_err(|error| Failure::io(&path, error))?;
     let entries = newest(entries.into_iter().filter(keep).collect());
     let lines: Vec<String> = entries
         .iter()
@@ -226,8 +226,4 @@ fn newest<T>(mut entries: Vec<T>) -> Vec<T> {
 
 fn to_json(value: &impl Serialize) -> Result<Value> {
     serde_json::to_value(value).map_err(|error| Failure::new(Code::Io, error.to_string()))
-}
-
-fn io(path: &Path, error: &std::io::Error) -> Failure {
-    Failure::new(Code::Io, format!("{}: {error}", path.display()))
 }

@@ -29,26 +29,26 @@ pub(crate) fn read(path: &Path) -> Result<Option<Record>> {
     match fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text)
             .map(Some)
-            .map_err(|error| io_failure(path, error)),
+            .map_err(|error| Failure::io(path, error)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(io_failure(path, error)),
+        Err(error) => Err(Failure::io(path, error)),
     }
 }
 
 /// Writes the record through a temporary file, so a reader never sees half of it.
 pub(crate) fn write(path: &Path, record: &Record) -> Result<()> {
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|error| io_failure(dir, error))?;
+        fs::create_dir_all(dir).map_err(|error| Failure::io(dir, error))?;
     }
-    let text = serde_json::to_string(record).map_err(|error| io_failure(path, error))?;
+    let text = serde_json::to_string(record).map_err(|error| Failure::io(path, error))?;
     let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
-    fs::write(&partial, text).map_err(|error| io_failure(&partial, error))?;
-    fs::rename(&partial, path).map_err(|error| io_failure(path, error))
+    fs::write(&partial, text).map_err(|error| Failure::io(&partial, error))?;
+    fs::rename(&partial, path).map_err(|error| Failure::io(path, error))
 }
 
 pub(crate) fn remove(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_failure(path, error)),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(Failure::io(path, error)),
         _ => Ok(()),
     }
 }
@@ -58,7 +58,7 @@ pub(crate) fn names(dir: &Path) -> Result<Vec<String>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(io_failure(dir, error)),
+        Err(error) => return Err(Failure::io(dir, error)),
     };
     let mut names: Vec<String> = entries
         .filter_map(|entry| {
@@ -68,8 +68,4 @@ pub(crate) fn names(dir: &Path) -> Result<Vec<String>> {
         .collect();
     names.sort();
     Ok(names)
-}
-
-fn io_failure(path: &Path, error: impl std::fmt::Display) -> Failure {
-    Failure::new(Code::Io, format!("{}: {error}", path.display()))
 }

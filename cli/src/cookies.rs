@@ -191,7 +191,7 @@ fn to_set(set: &Set, tab_url: &str) -> Result<Vec<Cookie>> {
 }
 
 fn read_input(file: &Path) -> Result<String> {
-    let failed = |error: io::Error| Failure::new(Code::Io, format!("{}: {error}", file.display()));
+    let failed = |error: io::Error| Failure::io(file, error);
     if file == Path::new("-") {
         let mut text = String::new();
         io::stdin().read_to_string(&mut text).map_err(failed)?;

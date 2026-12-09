@@ -161,8 +161,7 @@ pub(crate) fn screenshot(context: &Context, path: &Path, full: bool) -> Result<O
     let (mut record, mut connection, chosen) = current(context)?;
     let attached = tab::attach(&mut connection, &chosen)?;
     let png = page::screenshot(&mut connection, &attached, full)?;
-    fs::write(path, &png)
-        .map_err(|error| Failure::new(Code::Io, format!("{}: {error}", path.display())))?;
+    fs::write(path, &png).map_err(|error| Failure::io(path, error))?;
     record.tab = Some(chosen.id.clone());
     context.save(&record)?;
     Ok(Output {
