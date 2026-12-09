@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: build.sh fetch <work> | apply <work> [patch ...] | build <work> dev|release | check <work> [patch ...]'
+usage='usage: build.sh fetch <work> | apply <work> [patch ...] | build <work> dev|release | check <work> [patch ...] | pack <work> dev|release [--dry-run]'
 [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 step=$1
@@ -86,6 +86,27 @@ EOF
       tail -n 5 "$log"
       echo "CHECK FAIL (full log on the box: $log)"
       exit 1
+    fi
+    ;;
+  pack)
+    # stophium install unpacks this archive as is: the browser at its root, libstophium_block beside it for --block.
+    cd "$work/src/out/${1:?dev or release}"
+    case $(uname -m) in
+      x86_64) platform=linux-x64 ;;
+      aarch64) platform=linux-arm64 ;;
+      *) echo "no release platform for $(uname -m)" >&2; exit 2 ;;
+    esac
+    files=(chrome chrome_crashpad_handler icudtl.dat v8_context_snapshot.bin ./*.pak libEGL.so libGLESv2.so
+      libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json locales libstophium_block.so)
+    for file in "${files[@]}"; do [ -e "$file" ] || { echo "$PWD/$file is missing: run build first" >&2; exit 1; }; done
+    archive="$work/stophium-chromium-$version-$platform.tar.gz"
+    if [ "${2:-}" = --dry-run ]; then
+      echo "would pack $archive:"
+      find "${files[@]}" | sed 's|^\./||' | sort
+    else
+      tar -czf "$archive" --transform 's|^\./||' "${files[@]}"
+      tar -tzf "$archive" | sort
+      echo "packed $archive"
     fi
     ;;
   *) echo "$usage" >&2; exit 2 ;;
