@@ -1,37 +1,74 @@
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Limits, Size, Time};
+use super::{Limits, SIZES, TIMES, written};
 use crate::allow;
 use crate::batch::Line;
-use crate::commands::{Context, Output};
+use crate::commands::Output;
 use crate::failure::{Code, Ran, Result};
 use crate::testing::{Session, data_url, listen};
 
 const MB: u64 = 1 << 20;
-const HEAD: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text";
+/// How much the streaming frame sends, unless the browser stops reading.
+const STREAMED: u64 = 64 * MB;
 
-fn run(context: &Context, words: &[&str]) -> Result<Output> {
+fn run(session: &Session, words: &[&str]) -> Result<Output> {
     let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-    allow::run(Line::parse(&argv)?.command, context)
+    allow::run(Line::parse(&argv)?.command, &session.command())
+}
+
+/// A server for `/hang`, whose image never loads, and `/stream`, whose frame streams
+/// [`STREAMED`] bytes at about 6 MB a second; and how many bytes it has streamed.
+fn server() -> (String, Arc<AtomicU64>) {
+    let sent = Arc::new(AtomicU64::new(0));
+    let counted = Arc::clone(&sent);
+    let address = listen(move |stream| answer(stream, &counted));
+    (format!("http://{address}"), sent)
+}
+
+fn answer(mut stream: TcpStream, sent: &AtomicU64) {
+    let mut request = String::new();
+    BufReader::new(&stream).read_line(&mut request).ok();
+    let head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text";
+    let page = match request.split(' ').nth(1).unwrap_or_default() {
+        "/hang" => "<p id=out>here</p><img src=/never>",
+        "/stream" => "<p id=out>light</p><iframe src=/big></iframe>",
+        "/big" => "",
+        _ => return thread::sleep(Duration::from_secs(600)),
+    };
+    if !page.is_empty() {
+        write!(stream, "{head}/html\r\n\r\n{page}").ok();
+        return;
+    }
+    write!(stream, "{head}/plain\r\n\r\n").ok();
+    let chunk = vec![b'a'; 64 << 10];
+    while sent.load(Ordering::Relaxed) < STREAMED && stream.write_all(&chunk).is_ok() {
+        sent.fetch_add(64 << 10, Ordering::Relaxed);
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
 fn limits_take_any_subset_of_keys_with_units() {
-    let all: Limits = "time=30s, bytes=20MB,memory=1gb".parse().unwrap();
-    assert_eq!(all.time, Some(Duration::from_secs(30)));
-    assert_eq!(all.bytes, Some(20 * MB));
-    assert_eq!(all.memory, Some(1 << 30));
-    let some: Limits = "time=1500ms".parse().unwrap();
+    let all = Limits {
+        time: Some(Duration::from_secs(30)),
+        bytes: Some(20 * MB),
+        memory: Some(1 << 30),
+    };
+    assert_eq!("time=30s, bytes=20MB,memory=1gb".parse(), Ok(all));
+    let time = Some(Duration::from_millis(1500));
     assert_eq!(
-        (some.time, some.bytes, some.memory),
-        (Some(Duration::from_millis(1500)), None, None)
+        "time=1500ms".parse(),
+        Ok(Limits {
+            time,
+            ..Limits::default()
+        })
     );
-    assert_eq!("".parse::<Limits>().unwrap(), Limits::default());
+    assert_eq!("".parse(), Ok(Limits::default()));
     for wrong in [
         "time=30",
         "time=0s",
@@ -43,32 +80,18 @@ fn limits_take_any_subset_of_keys_with_units() {
     ] {
         assert!(wrong.parse::<Limits>().is_err(), "{wrong}");
     }
-    assert_eq!(Size(20 * MB).to_string(), "20mb");
-    assert_eq!(Size(10_700_000).to_string(), "10.2mb");
-    assert_eq!(Size(576_052 * 1024).to_string(), "562.6mb");
-    assert_eq!(Size(512 * 1024).to_string(), "512kb");
-    assert_eq!(Time(Duration::from_millis(1500)).to_string(), "1500ms");
+    let sizes = [20 * MB, 10_700_000, 576_052 * 1024, 512 * 1024].map(|size| written(size, &SIZES));
+    assert_eq!(sizes, ["20mb", "10.2mb", "562.6mb", "512kb"]);
+    assert_eq!(written(1500, &TIMES), "1500ms");
 }
 
 #[test]
 fn a_command_past_its_time_limit_stops_with_timeout() {
-    let hang = TcpListener::bind("127.0.0.1:0").unwrap();
-    let page = format!("http://{}/", hang.local_addr().unwrap());
-    thread::spawn(move || {
-        hang.incoming()
-            .flatten()
-            .filter_map(page_or_hold)
-            .collect::<Vec<_>>()
-    });
+    let (address, _) = server();
     let session = Session::new();
-    run(
-        &session.command(),
-        &["open", "--limit", "time=5s", "about:blank"],
-    )
-    .unwrap();
-
+    run(&session, &["open", "--limit", "time=5s", "about:blank"]).unwrap();
     let started = Instant::now();
-    let stuck = run(&session.command(), &["open", &page]).unwrap_err();
+    let stuck = run(&session, &["open", &format!("{address}/hang")]).unwrap_err();
     assert_eq!((stuck.code, stuck.ran), (Code::Timeout, Ran::Maybe));
     assert!(
         stuck.message.contains("`--limit time=5s`"),
@@ -80,44 +103,28 @@ fn a_command_past_its_time_limit_stops_with_timeout() {
         "{:?}",
         started.elapsed()
     );
-
     let waited = Instant::now();
-    let long = run(&session.command(), &["wait", "20000"]).unwrap_err();
-    assert_eq!(long.code, Code::Timeout);
+    assert_eq!(
+        run(&session, &["wait", "20000"]).unwrap_err().code,
+        Code::Timeout
+    );
     assert!(
         waited.elapsed() < Duration::from_secs(10),
         "{:?}",
         waited.elapsed()
     );
     assert_eq!(
-        run(&session.command(), &["get", "text", "#out"])
-            .unwrap()
-            .text,
+        run(&session, &["get", "text", "#out"]).unwrap().text,
         "here"
     );
 }
 
-/// Answers the page, whose image never loads: its request is kept and never answered.
-fn page_or_hold(mut stream: TcpStream) -> Option<TcpStream> {
-    let mut request = String::new();
-    BufReader::new(&stream).read_line(&mut request).ok();
-    if !request.starts_with("GET / ") {
-        return Some(stream);
-    }
-    write!(
-        stream,
-        "{HEAD}/html\r\n\r\n<p id=out>here</p><img src=/never>"
-    )
-    .ok();
-    None
-}
-
 #[test]
 fn past_its_byte_limit_a_tab_gets_no_more_from_the_network() {
-    let (port, sent) = streaming();
+    let (address, sent) = server();
     let session = Session::new();
-    let page = format!("http://127.0.0.1:{port}/");
-    let opened = run(&session.command(), &["open", "--limit", "bytes=3mb", &page]).unwrap();
+    let page = format!("{address}/stream");
+    let opened = run(&session, &["open", "--limit", "bytes=3mb", &page]).unwrap();
     assert!(
         opened.text.contains("limit bytes reached"),
         "{}",
@@ -132,8 +139,7 @@ fn past_its_byte_limit_a_tab_gets_no_more_from_the_network() {
         sent < STREAMED / 2,
         "the server sent {sent} of {STREAMED} bytes"
     );
-
-    let read = run(&session.command(), &["get", "text", "#out"]).unwrap();
+    let read = run(&session, &["get", "text", "#out"]).unwrap();
     assert_eq!(
         read.json.get("limit"),
         None,
@@ -141,37 +147,8 @@ fn past_its_byte_limit_a_tab_gets_no_more_from_the_network() {
     );
 }
 
-/// How much the streaming server sends for a frame, unless the browser stops reading.
-const STREAMED: u64 = 64 * MB;
-
-/// A page with a frame that streams [`STREAMED`] bytes at about 6 MB a second, and how many bytes
-/// the server has written so far.
-fn streaming() -> (u16, Arc<AtomicU64>) {
-    let sent = Arc::new(AtomicU64::new(0));
-    let counted = Arc::clone(&sent);
-    let address = listen(move |stream| answer(stream, &counted));
-    (address.port(), sent)
-}
-
-fn answer(mut stream: TcpStream, sent: &AtomicU64) {
-    let mut request = String::new();
-    BufReader::new(&stream).read_line(&mut request).ok();
-    if request.starts_with("GET / ") {
-        write!(
-            stream,
-            "{HEAD}/html\r\n\r\n<p id=out>light</p><iframe src=/big></iframe>"
-        )
-        .ok();
-        return;
-    }
-    let chunk = vec![b'a'; 64 << 10];
-    write!(stream, "{HEAD}/plain\r\n\r\n").ok();
-    while sent.load(Ordering::Relaxed) < STREAMED && stream.write_all(&chunk).is_ok() {
-        sent.fetch_add(64 << 10, Ordering::Relaxed);
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
+/// The cap is far above what an ordinary renderer holds, which is a few hundred MB resident
+/// with Chromium's shared files, so the later commands' watches find only the page that grows.
 #[test]
 fn a_renderer_past_the_memory_limit_is_killed() {
     let session = Session::new();
@@ -180,14 +157,10 @@ fn a_renderer_past_the_memory_limit_is_killed() {
         "kept.push(new Uint8Array(32 << 20).fill(1));",
         "out.textContent = kept.length; setTimeout(grow, 10) })()</script>",
     ));
-    run(
-        &session.command(),
-        &["open", "--limit", "memory=250mb", "about:blank"],
-    )
-    .unwrap();
+    run(&session, &["open", "--limit", "memory=1gb", "about:blank"]).unwrap();
     let started = Instant::now();
-    let killed = run(&session.command(), &["open", &page])
-        .and_then(|_| run(&session.command(), &["wait", "30000"]))
+    let killed = run(&session, &["open", &page])
+        .and_then(|_| run(&session, &["wait", "30000"]))
         .unwrap_err();
     assert_eq!(
         (killed.code, killed.ran),
@@ -196,7 +169,7 @@ fn a_renderer_past_the_memory_limit_is_killed() {
         killed.message
     );
     assert!(
-        killed.message.contains("`--limit memory=250mb`"),
+        killed.message.contains("`--limit memory=1gb`"),
         "{}",
         killed.message
     );
@@ -205,18 +178,16 @@ fn a_renderer_past_the_memory_limit_is_killed() {
         "{:?}",
         started.elapsed()
     );
-    let after = run(&session.command(), &["get", "url"]).unwrap();
-    assert!(after.text.contains(" crashed"), "{}", after.text);
-    assert!(!after.text.contains("held"), "{}", after.text);
-    assert_eq!(
-        after.json["dialogs"],
-        serde_json::Value::Null,
+    let after = run(&session, &["get", "url"]).unwrap();
+    assert!(
+        after.text.contains(" crashed") && !after.text.contains("held"),
         "{}",
-        after.json
+        after.text
     );
+    let crashed = after.json["crashed"].as_array().map(Vec::len);
     assert_eq!(
-        after.json["crashed"].as_array().map(Vec::len),
-        Some(1),
+        (&after.json["dialogs"], crashed),
+        (&serde_json::Value::Null, Some(1)),
         "{}",
         after.json
     );

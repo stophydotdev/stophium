@@ -3,11 +3,9 @@
 //! unchecked between commands.
 
 mod budget;
-mod memory;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -15,9 +13,8 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use budget::Budget;
 
-const KB: u64 = 1 << 10;
-const MB: u64 = 1 << 20;
-const GB: u64 = 1 << 30;
+const SIZES: [(&str, u64); 3] = [("gb", 1 << 30), ("mb", 1 << 20), ("kb", 1 << 10)];
+const TIMES: [(&str, u64); 3] = [("m", 60_000), ("s", 1_000), ("ms", 1)];
 
 /// The caps a session started with, any of them unset.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,15 +44,19 @@ impl FromStr for Limits {
             .map(str::trim)
             .filter(|pair| !pair.is_empty())
         {
-            let (key, value) = pair
-                .split_once('=')
-                .ok_or_else(|| format!("`{pair}`: write key=value, such as time=30s"))?;
-            let value = value.trim().to_ascii_lowercase();
-            let size = || size(&value).ok_or_else(|| unit(pair, "kb, mb or gb"));
+            let wrong = || format!("`{pair}`: write key=value, such as time=30s");
+            let (key, value) = pair.split_once('=').ok_or_else(wrong)?;
+            let (units, names) = match key.trim() {
+                "time" => (TIMES, "ms, s or m"),
+                _ => (SIZES, "kb, mb or gb"),
+            };
+            let value = amount(&value.trim().to_ascii_lowercase(), &units).filter(|n| *n > 0);
+            let value = value
+                .ok_or_else(|| format!("`{pair}`: give a whole number above 0 and one of {names}"));
             match key.trim() {
-                "time" => limits.time = Some(time(&value).ok_or_else(|| unit(pair, "ms, s or m"))?),
-                "bytes" => limits.bytes = Some(size()?),
-                "memory" => limits.memory = Some(size()?),
+                "time" => limits.time = Some(Duration::from_millis(value?)),
+                "bytes" => limits.bytes = Some(value?),
+                "memory" => limits.memory = Some(value?),
                 other => return Err(format!("`{other}`: the limits are time, bytes and memory")),
             }
         }
@@ -63,58 +64,22 @@ impl FromStr for Limits {
     }
 }
 
-fn unit(pair: &str, units: &str) -> String {
-    format!("`{pair}`: give a whole number above 0 and one of {units}")
-}
-
-/// A positive whole number followed by one of `units`, times that unit's size.
-fn amount(value: &str, units: &[(&str, u64)]) -> Option<u64> {
-    let digits = value.find(|c: char| !c.is_ascii_digit())?;
-    let (number, suffix) = value.split_at(digits);
+/// A whole number followed by one of `units`, times that unit's size.
+pub(crate) fn amount(value: &str, units: &[(&str, u64)]) -> Option<u64> {
+    let (number, suffix) = value.split_at(value.find(|c: char| !c.is_ascii_digit())?);
     let (_, scale) = units.iter().find(|(name, _)| *name == suffix)?;
-    number
-        .parse::<u64>()
-        .ok()?
-        .checked_mul(*scale)
-        .filter(|total| *total > 0)
+    number.parse::<u64>().ok()?.checked_mul(*scale)
 }
 
-fn time(value: &str) -> Option<Duration> {
-    amount(value, &[("ms", 1), ("s", 1_000), ("m", 60_000)]).map(Duration::from_millis)
-}
-
-fn size(value: &str) -> Option<u64> {
-    amount(value, &[("kb", KB), ("mb", MB), ("gb", GB)])
-}
-
-/// A number of bytes as `--limit` writes it: in the largest unit that divides it, else in MB.
-pub(crate) struct Size(pub(crate) u64);
-
-impl fmt::Display for Size {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            bytes if bytes % GB == 0 => write!(f, "{}gb", bytes / GB),
-            bytes if bytes % MB == 0 => write!(f, "{}mb", bytes / MB),
-            bytes if bytes < MB && bytes % KB == 0 => write!(f, "{}kb", bytes / KB),
-            bytes => write!(
-                f,
-                "{:.1}mb",
-                f64::from(u32::try_from(bytes / KB).unwrap_or(u32::MAX)) / 1024.0
-            ),
-        }
-    }
-}
-
-/// A time as `--limit` writes it.
-pub(crate) struct Time(pub(crate) Duration);
-
-impl fmt::Display for Time {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let ms = self.0.as_millis();
-        match ms {
-            ms if ms % 60_000 == 0 => write!(f, "{}m", ms / 60_000),
-            ms if ms % 1_000 == 0 => write!(f, "{}s", ms / 1_000),
-            ms => write!(f, "{ms}ms"),
-        }
-    }
+/// `amount` as `--limit` writes it: in the largest of `units` that divides it. A size no unit
+/// divides, or that only `kb` divides past a megabyte, is written in MB with one decimal.
+fn written(amount: u64, units: &[(&str, u64)]) -> String {
+    let unit = units.iter().find(|(name, scale)| {
+        amount.is_multiple_of(*scale) && !(*name == "kb" && amount >= 1 << 20)
+    });
+    let Some((name, scale)) = unit else {
+        let kb = f64::from(u32::try_from(amount >> 10).unwrap_or(u32::MAX));
+        return format!("{:.1}mb", kb / 1024.0);
+    };
+    format!("{}{name}", amount / scale)
 }

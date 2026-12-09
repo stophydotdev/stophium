@@ -5,7 +5,7 @@
 mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::process::{Command, Output};
+    use std::process::Command;
     use std::thread;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,101 +18,83 @@ mod tests {
         </style><div></div><p style=height:3000px>tall</p>";
 
     /// A session of its own in a folder of its own, closed and removed when dropped.
-    struct Home {
-        dir: PathBuf,
-    }
+    struct Home(PathBuf);
 
     impl Home {
         fn new() -> Self {
-            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-            let name = format!(
-                "stophium-recording-{}-{}",
-                std::process::id(),
-                nanos.as_nanos()
-            );
-            let dir = std::env::temp_dir().join(name);
-            fs::create_dir_all(&dir).unwrap();
-            Self { dir }
-        }
-
-        fn run(&self, words: &[&str]) -> Output {
-            Command::new(env!("CARGO_BIN_EXE_stophium"))
-                .arg("--json")
-                .args(words)
-                .current_dir(&self.dir)
-                .env("STOPHIUM_HOME", self.dir.join("home"))
-                .output()
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
                 .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir()
+                .join(format!("stophium-recording-{}-{nanos}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
         }
 
         /// The command's JSON, which a failure prints on stdout too.
         fn json(&self, words: &[&str]) -> Value {
-            let out = self.run(words);
+            let out = Command::new(env!("CARGO_BIN_EXE_stophium"))
+                .arg("--json")
+                .args(words)
+                .current_dir(&self.0)
+                .env("STOPHIUM_HOME", self.0.join("home"))
+                .output()
+                .unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);
             serde_json::from_slice(&out.stdout)
                 .unwrap_or_else(|error| panic!("{words:?}: {error}: {stderr}"))
         }
 
-        fn browser_group(&self) -> Pid {
-            let record = fs::read_to_string(self.dir.join("home/sessions/default.json")).unwrap();
-            let record: Value = serde_json::from_str(&record).unwrap();
-            Pid::from_raw(i32::try_from(record["pid"].as_i64().unwrap()).unwrap()).unwrap()
+        /// Starts recording to `video` and waits until the recorder saved a frame, so stopping
+        /// it has something to keep; returns the recorder's pid.
+        fn recording(&self, video: &str) -> i64 {
+            let started = self.json(&["record", "start", video]);
+            let first = self
+                .0
+                .join(video)
+                .with_extension("frames")
+                .join("000001.jpg");
+            assert!(eventually(|| first.is_file()), "no frame: {started}");
+            started["pid"].as_i64().unwrap()
+        }
+
+        /// Stops the recording and checks it kept a video, or else the frames, for want of
+        /// ffmpeg.
+        fn stopped(&self) {
+            let stopped = self.json(&["record", "stop"]);
+            let video = stopped["path"]
+                .as_str()
+                .map(|video| fs::read(video).unwrap());
+            let webm = video.is_some_and(|video| video.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]));
+            let frames = stopped["list"]
+                .as_str()
+                .is_some_and(|list| Path::new(list).is_file());
+            assert!(webm || frames, "{stopped}");
         }
     }
 
     impl Drop for Home {
         fn drop(&mut self) {
-            self.run(&["close"]);
-            fs::remove_dir_all(&self.dir).ok();
+            self.json(&["close"]);
+            fs::remove_dir_all(&self.0).ok();
         }
     }
 
-    fn pid(started: &Value) -> i64 {
-        started["pid"]
-            .as_i64()
-            .unwrap_or_else(|| panic!("not started: {started}"))
+    /// Whether `done` comes true within a minute.
+    fn eventually(done: impl Fn() -> bool) -> bool {
+        let waited = || {
+            thread::sleep(Duration::from_millis(100));
+            false
+        };
+        (0..600).any(|_| done() || waited())
     }
 
-    /// Whether the process was not running: gone, or exited and not yet reaped.
+    /// Whether the process is not running: gone, or exited and not yet reaped.
     fn exited(pid: i64) -> bool {
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
         let rest = stat.rsplit_once(')').map(|(_, rest)| rest.trim_start());
         rest.is_none_or(|rest| rest.starts_with('Z'))
-    }
-
-    /// Waits up to a minute for the process to go.
-    fn goes(pid: i64) -> bool {
-        let waits = || {
-            thread::sleep(Duration::from_millis(50));
-            false
-        };
-        (0..1200).any(|_| exited(pid) || waits())
-    }
-
-    /// Waits until the recorder has saved a frame of `video`, so stopping it has something to keep.
-    fn has_frame(home: &Home, video: &str) -> bool {
-        let first = home
-            .dir
-            .join(video)
-            .with_extension("frames")
-            .join("000001.jpg");
-        let waits = || {
-            thread::sleep(Duration::from_millis(100));
-            false
-        };
-        (0..300).any(|_| first.is_file() || waits())
-    }
-
-    /// Whether `stopped` describes a video, or else the frames kept for want of ffmpeg.
-    fn assert_recorded(stopped: &Value) {
-        if let Some(video) = stopped["path"].as_str() {
-            assert_eq!(fs::read(video).unwrap()[..4], [0x1A, 0x45, 0xDF, 0xA3]);
-        } else {
-            let list = stopped["list"]
-                .as_str()
-                .unwrap_or_else(|| panic!("{stopped}"));
-            assert!(Path::new(list).is_file(), "{stopped}");
-        }
     }
 
     #[test]
@@ -122,36 +104,49 @@ mod tests {
         let denied = home.json(&["record", "start", "../escape.webm"]);
         assert_eq!(denied["error"]["code"], "stophium.denied");
 
-        home.json(&["record", "start", "flow.webm"]);
         home.json(&["trace", "start"]);
+        home.recording("flow.webm");
         let twice = home.json(&["record", "start", "other.webm"]);
         assert_eq!(twice["error"]["code"], "stophium.usage");
         home.json(&["scroll", "down", "300"]);
-        assert!(has_frame(&home, "flow.webm"));
-        assert_recorded(&home.json(&["record", "stop"]));
+        home.stopped();
         home.json(&["trace", "stop", "trace.json"]);
-        let text = fs::read_to_string(home.dir.join("trace.json")).unwrap();
-        let trace: Value = serde_json::from_str(&text).unwrap();
+        let trace: Value =
+            serde_json::from_slice(&fs::read(home.0.join("trace.json")).unwrap()).unwrap();
         assert!(trace["traceEvents"].as_array().unwrap().len() > 100);
-        let again = home.json(&["record", "stop"]);
-        assert_eq!(again["error"]["code"], "stophium.not_recording");
+        assert_eq!(
+            home.json(&["record", "stop"])["error"]["code"],
+            "stophium.not_recording"
+        );
     }
 
     #[test]
     fn no_recorder_outlives_its_session_or_its_browser() {
         let home = Home::new();
         home.json(&["open", PAGE]);
-        let closed = pid(&home.json(&["record", "start", "closed.webm"]));
-        assert!(has_frame(&home, "closed.webm"));
+        let closed = home.recording("closed.webm");
         home.json(&["close"]);
-        assert!(goes(closed), "closing the session left recorder {closed}");
-        assert_recorded(&home.json(&["record", "stop"]));
+        assert!(
+            eventually(|| exited(closed)),
+            "closing the session left recorder {closed}"
+        );
+        home.stopped();
 
         home.json(&["open", PAGE]);
-        let killed = pid(&home.json(&["record", "start", "killed.webm"]));
-        assert!(has_frame(&home, "killed.webm"));
-        kill_process_group(home.browser_group(), Signal::KILL).unwrap();
-        assert!(goes(killed), "killing the browser left recorder {killed}");
-        assert_recorded(&home.json(&["record", "stop"]));
+        let killed = home.recording("killed.webm");
+        let record = fs::read(home.0.join("home/sessions/default.json")).unwrap();
+        let browser = serde_json::from_slice::<Value>(&record).unwrap()["pid"]
+            .as_i64()
+            .unwrap();
+        kill_process_group(
+            Pid::from_raw(i32::try_from(browser).unwrap()).unwrap(),
+            Signal::KILL,
+        )
+        .unwrap();
+        assert!(
+            eventually(|| exited(killed)),
+            "killing the browser left recorder {killed}"
+        );
+        home.stopped();
     }
 }

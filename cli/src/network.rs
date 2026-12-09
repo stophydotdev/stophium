@@ -8,35 +8,48 @@
 //! Neither domain shows the page a client: unlike `Runtime` and `Console`, neither reads the
 //! page's objects. The page's own console calls and uncaught exceptions reach a client only
 //! through those two, so reading them waits for a buffer inside Chromium.
+//!
+//! Each file holds one JSON line per entry, appended as each is recorded. A file that passes
+//! [`ROTATE_BYTES`] is moved aside, replacing the one moved aside before, so a session keeps at
+//! most two of each.
 
-mod files;
 mod recorder;
 #[cfg(test)]
 mod tests;
-mod watcher;
 
-use std::path::Path;
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
-use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::SessionCommand;
 use crate::commands::{Context, Output};
-use crate::failure::{Code, Failure, Result};
+use crate::failure::{Failure, Result};
 use crate::flow::FlowCommand;
 use crate::wait;
-use files::{CONSOLE, Captured, NETWORK, REQUEST, Reported, SHOWN};
 pub(crate) use recorder::Kept;
+
+/// How many entries a listing shows at most: the newest.
+const SHOWN: usize = 500;
+/// The size past which a file is moved aside before the next entry.
+const ROTATE_BYTES: u64 = 64 << 20;
+/// The requests that matched a `--capture` pattern, each with its response and body.
+const NETWORK: &str = "network.jsonl";
+/// What the page reported, and every request that failed, from the source [`REQUEST`].
+const CONSOLE: &str = "console.jsonl";
+const REQUEST: &str = "request";
+
+/// One recorded entry, as its JSON line holds it.
+type Entry = Map<String, Value>;
 
 /// Commands that read what commands recorded.
 #[derive(Subcommand)]
 pub(crate) enum ReportCommand {
     /// Read the requests that `--capture` recorded.
-    Network {
-        #[command(subcommand)]
-        what: NetworkCommand,
-    },
+    #[command(subcommand)]
+    Network(NetworkCommand),
     /// Print what the page reported while commands acted on it: network errors,
     /// interventions, violations and deprecations. The page's own console calls are not here
     /// yet: reading them unseen needs a buffer inside Chromium, which comes later.
@@ -71,27 +84,50 @@ pub(crate) enum NetworkCommand {
 
 pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
     let folder = context.store.folder(&context.session)?;
-    let errors = |entry: &Reported| entry.level == "error" && entry.source != "network";
-    match command {
-        ReportCommand::Network {
-            what: NetworkCommand::Requests { clear: true, .. },
-        } => {
-            let path = folder.join(NETWORK);
-            files::clear(&path).map_err(|error| Failure::io(&path, error))?;
-            Ok(Output {
-                text: "cleared the captured requests".to_owned(),
-                json: json!({"cleared": true}),
-            })
+    let (pattern, body) = match command {
+        ReportCommand::Console => return reports(&folder, |_, from| from != REQUEST, "nothing"),
+        ReportCommand::Errors => {
+            let errors = |level: &str, from: &str| level == "error" && from != "network";
+            return reports(&folder, errors, "no errors");
         }
-        ReportCommand::Network {
-            what: NetworkCommand::Requests { pattern, .. },
-        } => listed(captured(&folder, pattern.as_deref())?, false),
-        ReportCommand::Network {
-            what: NetworkCommand::Responses { pattern, body },
-        } => listed(captured(&folder, pattern.as_deref())?, body),
-        ReportCommand::Console => reports(&folder, |entry| entry.source != REQUEST, "nothing"),
-        ReportCommand::Errors => reports(&folder, errors, "no errors"),
+        ReportCommand::Network(NetworkCommand::Requests { clear: true, .. }) => {
+            return clear(&folder.join(NETWORK));
+        }
+        ReportCommand::Network(NetworkCommand::Requests { pattern, .. }) => (pattern, false),
+        ReportCommand::Network(NetworkCommand::Responses { pattern, body }) => (pattern, body),
+    };
+    let wanted = |url: &str| pattern.as_deref().is_none_or(|glob| matches(glob, url));
+    let entries = read(&folder.join(NETWORK), |entry| wanted(field(entry, "url")))?;
+    let (mut lines, mut json) = (Vec::new(), Vec::new());
+    for mut entry in entries {
+        let status = entry.get("status").filter(|status| status.is_i64());
+        let error = || Some(entry.get("error")?.as_str()?.to_owned());
+        let status = status.map(Value::to_string).or_else(error);
+        let size = entry.get("size").and_then(Value::as_f64);
+        let size = size.map_or_else(String::new, |size| format!(" {size} bytes"));
+        let [method, kind, url] = ["method", "type", "url"].map(|key| field(&entry, key));
+        let status = status.as_deref().unwrap_or("-");
+        lines.push(format!("{method} {status} {kind} {url}{size}"));
+        let base64 = entry.get("base64") == Some(&Value::Bool(true));
+        if let Some(Value::String(text)) = entry.remove("body").filter(|_| body) {
+            lines.push(format!("{}\n", text.trim_end()));
+            let parsed = serde_json::from_str(&text).ok().filter(|_| !base64);
+            entry.insert("body".to_owned(), parsed.unwrap_or(Value::String(text)));
+        }
+        json.push(Value::Object(entry));
     }
+    let joined = lines.join("\n");
+    let text = match joined.trim_end() {
+        "" => {
+            "no captured requests: give `--capture <glob>` to open, click or another command \
+               that acts"
+        }
+        text => text,
+    };
+    Ok(Output {
+        text: text.to_owned(),
+        json: Value::Array(json),
+    })
 }
 
 /// Whether `command` acts on the page, and so runs beside a recorder. `open` starts its own,
@@ -107,8 +143,9 @@ pub(crate) fn records(command: &SessionCommand) -> bool {
     )
 }
 
-/// Runs `command` beside a recorder of the session's browser. With `--capture` patterns, it
-/// then waits briefly for the requests they matched to finish.
+/// Runs `command` beside a recorder of the session's browser: the one a long-lived `batch` or
+/// `mcp` keeps, else one of its own. With `--capture` patterns, it then waits briefly for the
+/// requests they matched to finish.
 pub(crate) fn recorded(
     context: &Context,
     command: impl FnOnce() -> Result<Output>,
@@ -117,113 +154,100 @@ pub(crate) fn recorded(
     let (Ok(Some(record)), Ok(folder)) = (found, context.store.folder(&context.session)) else {
         return command();
     };
-    let patterns = context.capture.clone();
-    let settle = !patterns.is_empty();
-    if let Some(held) = &context.held {
-        let url = &record.ws_url;
-        let more = patterns.clone();
-        let start = || recorder::start(url, folder, patterns);
-        held.recorder
-            .on(url, start, |recorder| recorder.shared().add(more));
-        let outcome = command();
-        if settle {
-            held.recorder.with(recorder::settle);
-        }
-        return outcome;
-    }
-    let recorder = recorder::start(&record.ws_url, folder, patterns);
+    let own = Kept::default();
+    let kept = context.held.as_ref().map_or(&own, |held| &held.recorder);
+    let start = || recorder::start(&record.ws_url, folder);
+    kept.on(&record.ws_url, start, |recorder| {
+        recorder::add(recorder, &context.capture);
+    });
     let outcome = command();
-    if let Some(recorder) = recorder {
-        if settle {
-            recorder::settle(&recorder);
-        }
-        recorder.stop();
+    if !context.capture.is_empty() {
+        kept.with(recorder::settle);
     }
     outcome
 }
 
 /// Whether `url` matches `pattern`, where `*` stands for any run of characters, `/` included.
-pub(crate) fn matches(pattern: &str, url: &str) -> bool {
+fn matches(pattern: &str, url: &str) -> bool {
     wait::glob(&pattern.replace('*', "**"), url)
 }
 
-/// The newest captured requests whose address matches `pattern`.
-fn captured(folder: &Path, pattern: Option<&str>) -> Result<Vec<Captured>> {
-    let path = folder.join(NETWORK);
-    let entries: Vec<Captured> = files::read(&path).map_err(|error| Failure::io(&path, error))?;
-    let wanted = |entry: &Captured| pattern.is_none_or(|pattern| matches(pattern, &entry.url));
-    Ok(newest(entries.into_iter().filter(wanted).collect()))
+/// The text of `key` in `entry`, or nothing.
+fn field<'e>(entry: &'e Entry, key: &str) -> &'e str {
+    entry.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// One line per request; with `body`, each body after its line. In JSON a body that reads as
-/// JSON comes parsed.
-fn listed(entries: Vec<Captured>, body: bool) -> Result<Output> {
-    if entries.is_empty() {
-        return Ok(Output {
-            text: "no captured requests: give `--capture <glob>` to open, click or another command that acts".to_owned(),
-            json: json!([]),
-        });
-    }
-    let mut lines = Vec::new();
-    let mut list = Vec::new();
-    for mut entry in entries {
-        let status = entry.status.map(|status| status.to_string());
-        let status = status
-            .or_else(|| entry.error.clone())
-            .unwrap_or_else(|| "-".to_owned());
-        let size = entry
-            .size
-            .map_or_else(String::new, |size| format!(" {size} bytes"));
-        lines.push(format!(
-            "{} {status} {} {}{size}",
-            entry.method, entry.kind, entry.url
-        ));
-        let text = entry.body.take().filter(|_| body);
-        let mut json = to_json(&entry)?;
-        if let (Some(text), Some(fields)) = (text, json.as_object_mut()) {
-            let parsed = serde_json::from_str(&text).ok().filter(|_| !entry.base64);
-            lines.push(format!("{}\n", text.trim_end()));
-            fields.insert("body".to_owned(), parsed.unwrap_or(Value::String(text)));
-        }
-        list.push(json);
-    }
-    Ok(Output {
-        text: lines.join("\n").trim_end().to_owned(),
-        json: Value::Array(list),
-    })
-}
-
-/// The newest reports that `keep` keeps, one line each; `none` says there were none.
-fn reports(folder: &Path, keep: impl Fn(&Reported) -> bool, none: &str) -> Result<Output> {
-    let path = folder.join(CONSOLE);
-    let entries: Vec<Reported> = files::read(&path).map_err(|error| Failure::io(&path, error))?;
-    let entries = newest(entries.into_iter().filter(keep).collect());
-    let lines: Vec<String> = entries
-        .iter()
-        .map(|entry| {
-            let url = entry
-                .url
-                .as_ref()
-                .map_or_else(String::new, |url| format!(" {url}"));
-            format!("{} {}: {}{url}", entry.level, entry.source, entry.text)
-        })
-        .collect();
+/// The newest reports that `keep` keeps by level and source, one line each; `none` says there
+/// were none.
+fn reports(folder: &Path, keep: impl Fn(&str, &str) -> bool, none: &str) -> Result<Output> {
+    let kept = |entry: &Entry| keep(field(entry, "level"), field(entry, "source"));
+    let entries = read(&folder.join(CONSOLE), kept)?;
+    let line = |entry: &Entry| {
+        let url = entry.get("url").and_then(Value::as_str);
+        let url = url.map_or_else(String::new, |url| format!(" {url}"));
+        let [level, source, text] = ["level", "source", "text"].map(|key| field(entry, key));
+        format!("{level} {source}: {text}{url}")
+    };
+    let lines: Vec<String> = entries.iter().map(line).collect();
     let text = if lines.is_empty() {
         format!("{none} reported while commands acted on the page")
     } else {
         lines.join("\n")
     };
+    let json = Value::Array(entries.into_iter().map(Value::Object).collect());
+    Ok(Output { text, json })
+}
+
+/// Appends `entry` as one line, first moving the file aside once it passed [`ROTATE_BYTES`].
+fn append(path: &Path, entry: &Value) -> std::io::Result<()> {
+    if fs::metadata(path).is_ok_and(|file| file.len() > ROTATE_BYTES) {
+        fs::rename(path, aside(path))?;
+    }
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let mut line = serde_json::to_vec(entry)?;
+    line.push(b'\n');
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(&line)
+}
+
+/// The newest [`SHOWN`] entries that `keep` keeps, from the file and the one moved aside,
+/// oldest first. A line that does not read, such as one still being written, is skipped.
+fn read(path: &Path, keep: impl Fn(&Entry) -> bool) -> Result<Vec<Entry>> {
+    let mut entries = Vec::new();
+    for file in [aside(path), path.to_owned()] {
+        let text = match fs::read_to_string(&file) {
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            text => text.map_err(|error| Failure::io(path, error))?,
+        };
+        let lines = text
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok());
+        entries.extend(lines.filter(&keep));
+    }
+    Ok(entries.split_off(entries.len().saturating_sub(SHOWN)))
+}
+
+/// Removes the file and the one moved aside.
+fn clear(path: &Path) -> Result<Output> {
+    for file in [aside(path), path.to_owned()] {
+        if let Err(error) = fs::remove_file(&file)
+            && error.kind() != ErrorKind::NotFound
+        {
+            return Err(Failure::io(path, error));
+        }
+    }
+    let text = "cleared the captured requests".to_owned();
     Ok(Output {
         text,
-        json: to_json(&entries)?,
+        json: json!({"cleared": true}),
     })
 }
 
-fn newest<T>(mut entries: Vec<T>) -> Vec<T> {
-    entries.drain(..entries.len().saturating_sub(SHOWN));
-    entries
-}
-
-fn to_json(value: &impl Serialize) -> Result<Value> {
-    serde_json::to_value(value).map_err(|error| Failure::new(Code::Io, error.to_string()))
+fn aside(path: &Path) -> PathBuf {
+    path.with_extension("old.jsonl")
 }
