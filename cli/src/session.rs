@@ -8,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
@@ -64,7 +65,7 @@ impl Store {
         let path = self.path(name)?;
         fs::create_dir_all(&self.dir).map_err(|error| io_failure(&self.dir, error))?;
         let text = serde_json::to_string(record).map_err(|error| io_failure(&path, error))?;
-        let partial = path.with_extension("json.partial");
+        let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
         fs::write(&partial, text).map_err(|error| io_failure(&partial, error))?;
         fs::rename(&partial, &path).map_err(|error| io_failure(&path, error))
     }
@@ -124,10 +125,16 @@ impl Store {
 
     /// Stops the session's browser and removes its record and any profile it made. Returns
     /// whether there was a session to close.
+    ///
+    /// `Browser.close` comes first because it lets Chromium write cookies and storage to
+    /// the profile. Signals alone stop the network service before it flushes them.
     pub(crate) fn close(&self, name: &str) -> Result<bool> {
         let Some(record) = self.load(name)? else {
             return Ok(false);
         };
+        if let Ok(mut connection) = Connection::open(&record.ws_url) {
+            connection.call("Browser.close", json!({}), None).ok();
+        }
         launch::stop_group(record.pid);
         self.forget(name, &record)?;
         Ok(true)
@@ -225,5 +232,43 @@ mod tests {
         for name in ["", "../x", "a/b", "a.json", &"x".repeat(65)] {
             assert_eq!(store.load(name).unwrap_err().code, Code::Usage, "{name}");
         }
+    }
+
+    #[test]
+    fn closing_keeps_cookies_set_just_before_it() {
+        let Some(chrome) = std::env::var_os("STOPHIUM_CHROME") else {
+            panic!("set STOPHIUM_CHROME to a stophium or Chromium binary to run browser tests");
+        };
+        let (store, dir) = store();
+        let options = crate::launch::Options {
+            identity: crate::identity::Identity {
+                chrome: chrome.into(),
+                ..crate::identity::Identity::default()
+            },
+            user_data_dir: Some(dir.join("profile")),
+            ..crate::launch::Options::default()
+        };
+        let cookie = serde_json::json!({"cookies": [{
+            "name": "kept", "value": "1", "domain": "example.com", "path": "/",
+            "expires": 4_102_444_800_i64,
+        }]});
+        let (_, mut connection, _) = store.open("cookies", &options).unwrap();
+        connection.call("Storage.setCookies", cookie, None).unwrap();
+        assert!(store.close("cookies").unwrap());
+        let (_, mut reopened, started) = store.open("cookies", &options).unwrap();
+        assert!(started);
+        let cookies = reopened
+            .call("Storage.getCookies", serde_json::json!({}), None)
+            .unwrap();
+        assert!(
+            cookies["cookies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["name"] == "kept"),
+            "{cookies}"
+        );
+        store.close("cookies").unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
