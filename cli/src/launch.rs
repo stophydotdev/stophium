@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
+use crate::block;
 use crate::identity::{Identity, random_seed};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -24,6 +25,8 @@ pub(crate) struct Options {
     pub(crate) headed: bool,
     pub(crate) proxy: Option<String>,
     pub(crate) user_data_dir: Option<PathBuf>,
+    /// The compiled `--block` engine file.
+    pub(crate) block: Option<PathBuf>,
 }
 
 /// A running browser. Dropping it stops Chromium and removes a profile it created.
@@ -213,6 +216,7 @@ fn arguments(options: &Options, profile: &Path) -> Vec<String> {
     if let Some(proxy) = &options.proxy {
         args.push(format!("--proxy-server={proxy}"));
     }
+    args.extend(options.block.as_deref().map(block::switch));
     args.extend(options.identity.switches());
     args.push("about:blank".to_owned());
     args
@@ -300,6 +304,7 @@ mod tests {
                 ..Identity::default()
             },
             proxy: Some("http://127.0.0.1:8080".to_owned()),
+            block: Some("/c/engines/ab.dat".into()),
             ..Options::default()
         };
         let args = arguments(&options, Path::new("/tmp/profile"));
@@ -308,6 +313,7 @@ mod tests {
             "--user-data-dir=/tmp/profile",
             "--headless",
             "--proxy-server=http://127.0.0.1:8080",
+            "--stophium-block=/c/engines/ab.dat",
             "--stophium-seed=7",
         ] {
             assert!(args.iter().any(|arg| arg == expected), "missing {expected}");

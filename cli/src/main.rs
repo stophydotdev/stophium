@@ -1,10 +1,15 @@
 //! The `stophium` command line.
 
+mod block;
+mod block_check;
+mod cache;
 mod cdp;
 mod commands;
 mod failure;
+mod http;
 mod identity;
 mod launch;
+mod lists;
 mod page;
 mod session;
 mod tab;
@@ -53,13 +58,29 @@ enum Commands {
     /// Start the browser and print its DevTools address for Playwright, Puppeteer or any CDP client.
     Serve(Launch),
     /// Print the binary, switches and environment for Playwright's own `launch()`, as JSON.
-    Args(Identity),
+    Args {
+        #[command(flatten)]
+        identity: Identity,
+        #[command(flatten)]
+        block: block::Flags,
+    },
+    /// List the filter lists `--block` uses and their age, or update them.
+    Lists {
+        #[command(subcommand)]
+        action: Option<lists::Action>,
+    },
+    #[command(subcommand, hide = true)]
+    Block(block_check::Command),
     #[command(flatten)]
     Session(SessionCommand),
 }
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "parsed once per run, so its size costs nothing"
+)]
 enum SessionCommand {
     /// Open a page in the session's tab, starting the session's browser if needed.
     Open {
@@ -119,6 +140,8 @@ enum TabAction {
 struct Launch {
     #[command(flatten)]
     identity: Identity,
+    #[command(flatten)]
+    block: block::Flags,
     /// Show a window instead of running headless.
     #[arg(long)]
     headed: bool,
@@ -131,13 +154,14 @@ struct Launch {
 }
 
 impl Launch {
-    fn options(self) -> launch::Options {
-        launch::Options {
+    fn options(self) -> Result<launch::Options, Failure> {
+        Ok(launch::Options {
+            block: block::engine(&self.block)?,
             identity: self.identity,
             headed: self.headed,
             proxy: self.proxy,
             user_data_dir: self.user_data_dir,
-        }
+        })
     }
 }
 
@@ -171,8 +195,13 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let json = cli.json;
     let result = match cli.command {
-        Commands::Serve(launch) => serve_browser(&launch.options()),
-        Commands::Args(identity) => print_args(&identity),
+        Commands::Serve(launch) => launch
+            .options()
+            .map_err(|failure| failure.to_string())
+            .and_then(|options| serve_browser(&options)),
+        Commands::Args { identity, block } => print_args(&identity, &block),
+        Commands::Lists { action } => return report(&lists::run(action), json),
+        Commands::Block(command) => return report(&block_check::run(command), json),
         Commands::Session(command) => return run_session(command, cli.session, cli.tab, json),
     };
     match result {
@@ -184,8 +213,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs a session command and prints its result, or its failure: to stdout as JSON with
-/// `--json`, else to stderr as text.
+/// Runs a session command and prints what it returns.
 fn run_session(
     command: SessionCommand,
     session: String,
@@ -200,8 +228,14 @@ fn run_session(
         };
         session_command(command, &context)
     });
+    report(&outcome, json)
+}
+
+/// Prints a command's result, or its failure: to stdout as JSON with `--json`, else to
+/// stderr as text.
+fn report(outcome: &Result<Output, Failure>, json: bool) -> ExitCode {
     let mut stdout = io::stdout().lock();
-    let printed = match &outcome {
+    let printed = match outcome {
         Ok(output) if json => writeln!(stdout, "{}", output.json),
         Ok(output) => writeln!(stdout, "{}", output.text),
         Err(failure) if json => writeln!(stdout, "{}", failure.json()),
@@ -216,7 +250,7 @@ fn run_session(
 
 fn session_command(command: SessionCommand, context: &Context) -> Result<Output, Failure> {
     match command {
-        SessionCommand::Open { url, launch } => commands::open(context, &url, &launch.options()),
+        SessionCommand::Open { url, launch } => commands::open(context, &url, &launch.options()?),
         SessionCommand::Back => commands::travel(context, Move::Back),
         SessionCommand::Forward => commands::travel(context, Move::Forward),
         SessionCommand::Reload => commands::travel(context, Move::Reload),
@@ -233,10 +267,13 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
     }
 }
 
-fn print_args(identity: &Identity) -> Result<(), String> {
+fn print_args(identity: &Identity, block: &block::Flags) -> Result<(), String> {
+    let engine = block::engine(block).map_err(|failure| failure.to_string())?;
+    let mut args = identity.switches();
+    args.extend(engine.as_deref().map(block::switch));
     let launch = LaunchArgs {
         executable_path: identity.chrome.clone(),
-        args: identity.switches(),
+        args,
         env: identity.env().into_iter().collect(),
         ignore_default_args: PLAYWRIGHT_TELLS,
     };
