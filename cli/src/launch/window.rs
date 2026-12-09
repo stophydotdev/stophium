@@ -1,5 +1,5 @@
-//! The window a headless browser opens: maximized on the persona's screen, or on the most
-//! common desktop screen when no persona gives one.
+//! The window a headless browser opens: maximized on the device's screen, or on the most
+//! common desktop screen when no device gives one.
 
 use std::fs;
 use std::path::Path;
@@ -32,10 +32,10 @@ const COMMON: Screen = Screen {
     pixel_ratio: 1.0,
 };
 
-/// The persona fields this reads. Chromium itself validates the record and reports what is
+/// The device record fields this reads. Chromium itself validates the record and reports what is
 /// wrong with it, so a record this cannot read falls back to [`COMMON`] silently.
 #[derive(Deserialize)]
-struct Persona {
+struct Device {
     screen: Option<Captured>,
 }
 
@@ -52,12 +52,12 @@ struct Captured {
 }
 
 impl Screen {
-    /// The screen the persona at `persona` was captured on, or [`COMMON`].
-    pub(super) fn of(persona: Option<&Path>) -> Self {
-        persona
+    /// The screen the device at `device` was captured on, or [`COMMON`].
+    pub(super) fn of(device: Option<&Path>) -> Self {
+        device
             .and_then(|path| fs::read_to_string(path).ok())
-            .and_then(|text| serde_json::from_str::<Persona>(&text).ok())
-            .and_then(|persona| persona.screen)
+            .and_then(|text| serde_json::from_str::<Device>(&text).ok())
+            .and_then(|device| device.screen)
             .and_then(Self::captured)
             .unwrap_or(COMMON)
     }
@@ -112,9 +112,9 @@ impl Screen {
 mod tests {
     use super::Screen;
 
-    fn persona(json: &str) -> Screen {
+    fn device(json: &str) -> Screen {
         let path = std::env::temp_dir().join(format!(
-            "stophium-persona-{:016x}.json",
+            "stophium-device-{:016x}.json",
             crate::identity::random_seed()
         ));
         std::fs::write(&path, json).unwrap();
@@ -124,8 +124,8 @@ mod tests {
     }
 
     #[test]
-    fn the_window_fills_the_personas_available_area() {
-        let windows = persona(
+    fn the_window_fills_the_devices_available_area() {
+        let windows = device(
             r#"{"id": "w", "screen": {"width": 1536, "height": 864, "availWidth": 1536,
                 "availHeight": 816, "availLeft": 0, "availTop": 0, "devicePixelRatio": 1.25}}"#,
         );
@@ -138,7 +138,7 @@ mod tests {
             ]
         );
         let mac =
-            persona(r#"{"id": "m", "screen": {"width": 1440, "height": 900, "availTop": 25}}"#);
+            device(r#"{"id": "m", "screen": {"width": 1440, "height": 900, "availTop": 25}}"#);
         assert_eq!(
             mac.switches()[1..],
             ["--window-size=1440,875", "--window-position=0,25"]
@@ -153,7 +153,7 @@ mod tests {
             "--window-position=0,0",
         ];
         assert_eq!(Screen::of(None).switches(), common);
-        assert_eq!(persona(r#"{"id": "x"}"#).switches(), common);
-        assert_eq!(persona("not json").switches(), common);
+        assert_eq!(device(r#"{"id": "x"}"#).switches(), common);
+        assert_eq!(device("not json").switches(), common);
     }
 }

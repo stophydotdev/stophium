@@ -163,6 +163,7 @@ struct Started {
 }
 
 fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started, String> {
+    let device = options.identity.device()?;
     let (profile, owns_profile) = match &options.user_data_dir {
         Some(dir) => (dir.clone(), false),
         None => (
@@ -175,7 +176,7 @@ fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started
     let chrome = &options.identity.chrome;
     let mut command = Command::new(chrome);
     command
-        .args(arguments(options, &profile))
+        .args(arguments(options, &profile, device.as_deref()))
         .envs(options.identity.env())
         .process_group(0);
     if matches!(output, Output::Quiet) {
@@ -212,7 +213,7 @@ fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started
     }
 }
 
-fn arguments(options: &Options, profile: &Path) -> Vec<String> {
+fn arguments(options: &Options, profile: &Path, device: Option<&Path>) -> Vec<String> {
     let mut args = vec![
         "--remote-debugging-port=0".to_owned(),
         format!("--user-data-dir={}", profile.display()),
@@ -221,12 +222,12 @@ fn arguments(options: &Options, profile: &Path) -> Vec<String> {
     ];
     if !options.headed {
         args.push("--headless".to_owned());
-        args.extend(Screen::of(options.identity.persona.as_deref()).switches());
+        args.extend(Screen::of(device).switches());
     }
     if let Some(proxy) = &options.proxy {
         args.push(format!("--proxy-server={proxy}"));
     }
-    args.extend(options.identity.switches());
+    args.extend(options.identity.switches(device));
     args.push("about:blank".to_owned());
     args
 }
@@ -315,7 +316,7 @@ mod tests {
             proxy: Some("http://127.0.0.1:8080".to_owned()),
             ..Options::default()
         };
-        let args = arguments(&options, Path::new("/tmp/profile"));
+        let args = arguments(&options, Path::new("/tmp/profile"), None);
         for expected in [
             "--remote-debugging-port=0",
             "--user-data-dir=/tmp/profile",
@@ -335,7 +336,7 @@ mod tests {
             headed: true,
             ..Options::default()
         };
-        let args = arguments(&options, Path::new("/tmp/profile"));
+        let args = arguments(&options, Path::new("/tmp/profile"), None);
         assert!(!args.iter().any(|arg| arg == "--headless"));
         assert!(!args.iter().any(|arg| arg.starts_with("--window-size")));
     }
