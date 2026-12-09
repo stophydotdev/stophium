@@ -41,14 +41,15 @@ const NETWORK: &str = "network.jsonl";
 const CONSOLE: &str = "console.jsonl";
 const REQUEST: &str = "request";
 
+/// One recorded entry, as its JSON line holds it.
+type Entry = Map<String, Value>;
+
 /// Commands that read what commands recorded.
 #[derive(Subcommand)]
 pub(crate) enum ReportCommand {
     /// Read the requests that `--capture` recorded.
-    Network {
-        #[command(subcommand)]
-        what: NetworkCommand,
-    },
+    #[command(subcommand)]
+    Network(NetworkCommand),
     /// Print what the page reported while commands acted on it: network errors,
     /// interventions, violations and deprecations. The page's own console calls are not here
     /// yet: reading them unseen needs a buffer inside Chromium, which comes later.
@@ -89,11 +90,11 @@ pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
             let errors = |level: &str, from: &str| level == "error" && from != "network";
             return reports(&folder, errors, "no errors");
         }
-        ReportCommand::Network { what } => match what {
-            NetworkCommand::Requests { clear: true, .. } => return clear(&folder.join(NETWORK)),
-            NetworkCommand::Requests { pattern, .. } => (pattern, false),
-            NetworkCommand::Responses { pattern, body } => (pattern, body),
-        },
+        ReportCommand::Network(NetworkCommand::Requests { clear: true, .. }) => {
+            return clear(&folder.join(NETWORK));
+        }
+        ReportCommand::Network(NetworkCommand::Requests { pattern, .. }) => (pattern, false),
+        ReportCommand::Network(NetworkCommand::Responses { pattern, body }) => (pattern, body),
     };
     let wanted = |url: &str| pattern.as_deref().is_none_or(|glob| matches(glob, url));
     let entries = read(&folder.join(NETWORK), |entry| wanted(field(entry, "url")))?;
@@ -181,16 +182,16 @@ fn matches(pattern: &str, url: &str) -> bool {
 }
 
 /// The text of `key` in `entry`, or nothing.
-fn field<'e>(entry: &'e Map<String, Value>, key: &str) -> &'e str {
+fn field<'e>(entry: &'e Entry, key: &str) -> &'e str {
     entry.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
 /// The newest reports that `keep` keeps by level and source, one line each; `none` says there
 /// were none.
 fn reports(folder: &Path, keep: impl Fn(&str, &str) -> bool, none: &str) -> Result<Output> {
-    let kept = |entry: &Map<String, Value>| keep(field(entry, "level"), field(entry, "source"));
+    let kept = |entry: &Entry| keep(field(entry, "level"), field(entry, "source"));
     let entries = read(&folder.join(CONSOLE), kept)?;
-    let line = |entry: &Map<String, Value>| {
+    let line = |entry: &Entry| {
         let url = entry.get("url").and_then(Value::as_str);
         let url = url.map_or_else(String::new, |url| format!(" {url}"));
         let (level, source) = (field(entry, "level"), field(entry, "source"));
@@ -225,10 +226,7 @@ fn append(path: &Path, entry: &Value) -> std::io::Result<()> {
 
 /// The newest [`SHOWN`] entries that `keep` keeps, from the file and the one moved aside,
 /// oldest first. A line that does not read, such as one still being written, is skipped.
-fn read(
-    path: &Path,
-    keep: impl Fn(&Map<String, Value>) -> bool,
-) -> Result<Vec<Map<String, Value>>> {
+fn read(path: &Path, keep: impl Fn(&Entry) -> bool) -> Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for file in [aside(path), path.to_owned()] {
         let text = match fs::read_to_string(&file) {
@@ -246,11 +244,10 @@ fn read(
 /// Removes the file and the one moved aside.
 fn clear(path: &Path) -> Result<Output> {
     for file in [aside(path), path.to_owned()] {
-        match fs::remove_file(&file) {
-            Err(error) if error.kind() != ErrorKind::NotFound => {
-                return Err(Failure::io(path, error));
-            }
-            Ok(()) | Err(_) => {}
+        if let Err(error) = fs::remove_file(&file)
+            && error.kind() != ErrorKind::NotFound
+        {
+            return Err(Failure::io(path, error));
         }
     }
     let text = "cleared the captured requests".to_owned();
