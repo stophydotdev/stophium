@@ -11,7 +11,6 @@ mod guard;
 #[cfg(test)]
 mod tests;
 
-use std::cell::RefCell;
 use std::fmt;
 
 use serde_json::{Value, json};
@@ -21,7 +20,7 @@ use crate::commands::{Context, Output};
 use crate::failure::Result;
 use crate::session::Record;
 use crate::tab;
-use guard::Guard;
+pub(crate) use guard::Kept;
 
 /// A dialog the guard answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,41 +40,17 @@ struct Seen {
     planned: Option<Answer>,
 }
 
-/// The guard a long-lived `batch` or `mcp` keeps from one command to the next.
-#[derive(Default)]
-pub(crate) struct Kept(RefCell<Option<Guard>>);
-
-impl Kept {
-    /// What the guard answered since the last command, once it watches the record's browser
-    /// and takes the record's plan for this command. A guard for another browser, or one that
-    /// stopped, is replaced.
-    fn begin(&self, record: Record) -> Vec<Answered> {
-        let mut kept = self.0.borrow_mut();
-        if let Some(stale) = kept.take_if(|guard| !guard.watches(&record.ws_url)) {
-            stale.stop();
-        }
-        if kept.is_none() {
-            *kept = Guard::start(record.ws_url, record.carried.dialog.clone());
-        }
-        let plan = record.carried.dialog;
-        kept.as_ref().map_or_default(|guard| guard.swap(plan))
-    }
-
-    /// What the guard answered during the command. The plan was for the command only.
-    fn end(&self) -> Vec<Answered> {
-        self.0
-            .borrow()
-            .as_ref()
-            .map_or_default(|guard| guard.swap(None))
-    }
-}
-
-impl Drop for Kept {
-    fn drop(&mut self) {
-        if let Some(guard) = self.0.get_mut().take() {
-            guard.stop();
-        }
-    }
+/// What the kept guard answered since the last command, once it watches the record's browser
+/// and takes the record's plan for this command.
+fn begin(kept: &Kept, record: Record) -> Vec<Answered> {
+    let (url, plan) = (record.ws_url, record.carried.dialog);
+    let first = plan.clone();
+    let answered = kept.on(
+        &url,
+        || guard::start(&url, first),
+        |guard| guard.shared().swap(plan),
+    );
+    answered.unwrap_or_default()
 }
 
 /// Runs `command` with a guard answering dialogs in the session's browser, and lists in its
@@ -86,15 +61,19 @@ pub(crate) fn guarded(
 ) -> Result<Output> {
     let before = context.record().ok().flatten();
     let (outcome, answered) = if let Some(held) = &context.held {
-        let mut answered = before.map_or_default(|before| held.guard.begin(before));
+        let mut answered = before.map_or_default(|before| begin(&held.guard, before));
         let outcome = command();
-        answered.extend(held.guard.end());
+        let during = held.guard.with(|guard| guard.shared().swap(None));
+        answered.extend(during.unwrap_or_default());
         held.detach();
         (outcome, answered)
     } else {
-        let guard = before.and_then(|before| Guard::start(before.ws_url, before.carried.dialog));
+        let guard = before.and_then(|before| guard::start(&before.ws_url, before.carried.dialog));
         let outcome = command();
-        (outcome, guard.map_or_else(Vec::new, Guard::stop))
+        (
+            outcome,
+            guard.map_or_default(|guard| guard.stop().swap(None)),
+        )
     };
     let used = answered
         .iter()

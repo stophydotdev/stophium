@@ -28,7 +28,6 @@ use crate::flow::FlowCommand;
 use crate::wait;
 use files::{CONSOLE, Captured, NETWORK, REQUEST, Reported, SHOWN};
 pub(crate) use recorder::Kept;
-use recorder::Recorder;
 
 /// Commands that read what commands recorded.
 #[derive(Subcommand)]
@@ -121,18 +120,22 @@ pub(crate) fn recorded(
     let patterns = context.capture.clone();
     let settle = !patterns.is_empty();
     if let Some(held) = &context.held {
-        held.recorder.begin(record.ws_url, folder, patterns);
+        let url = &record.ws_url;
+        let more = patterns.clone();
+        let start = || recorder::start(url, folder, patterns);
+        held.recorder
+            .on(url, start, |recorder| recorder.shared().add(more));
         let outcome = command();
         if settle {
-            held.recorder.settle();
+            held.recorder.with(recorder::settle);
         }
         return outcome;
     }
-    let recorder = Recorder::start(record.ws_url, folder, patterns);
+    let recorder = recorder::start(&record.ws_url, folder, patterns);
     let outcome = command();
     if let Some(recorder) = recorder {
         if settle {
-            recorder.settle();
+            recorder::settle(&recorder);
         }
         recorder.stop();
     }

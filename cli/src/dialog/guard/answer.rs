@@ -2,16 +2,16 @@
 
 use serde_json::{Value, json};
 
-use super::Watcher;
-use crate::cdp::Event;
+use super::Dialogs;
+use crate::cdp::{Connection, Event};
 use crate::dialog::{Answered, Seen};
 
-impl Watcher {
+impl Dialogs {
     /// Accepts `alert` and `beforeunload`; answers `confirm` and `prompt` with the plan, once,
     /// or dismisses them. When Chromium refuses the answer, as when another client answered
     /// first, the plan is kept for the next dialog. A command asking what the guard answered
     /// waits while it answers, so a dialog that held the command is listed with it.
-    pub(super) fn answer(&mut self, event: &Event) {
+    pub(super) fn answer(&mut self, connection: &mut Connection, event: &Event) {
         let Some((session, tab)) = event
             .session
             .as_deref()
@@ -39,8 +39,7 @@ impl Watcher {
             .and_then(|chosen| chosen.text.clone())
             .unwrap_or_else(|| text("defaultPrompt"));
         let reply = json!({"accept": accepted, "promptText": typed});
-        let handled = self
-            .connection
+        let handled = connection
             .call("Page.handleJavaScriptDialog", reply, Some(session))
             .is_ok();
         let mut state = self.shared.lock();

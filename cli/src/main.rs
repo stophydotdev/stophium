@@ -69,6 +69,7 @@ mod totp;
 mod tunnel;
 mod vault;
 mod wait;
+mod watch;
 
 use std::io::{self, Write};
 use std::path::PathBuf;

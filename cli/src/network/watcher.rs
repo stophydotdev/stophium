@@ -1,4 +1,4 @@
-//! What the recorder's thread does with each event Chromium sends it.
+//! What the recorder's watch does in each tab and with each event.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,19 +11,16 @@ use serde_json::{Map, Value, json};
 use super::files::{self, CONSOLE, Captured, NETWORK, REQUEST, Reported};
 use super::recorder::Shared;
 use crate::cdp::{Connection, Event};
-use crate::failure::{Code, Result};
+use crate::failure::Result;
 use crate::tab;
+use crate::watch::{Handler, Tab};
 
-const ATTACHED: &str = "Target.attachedToTarget";
 /// How long a tab may take to turn a domain on. One held by a dialog is left unrecorded.
 const ENABLE_WAIT: Duration = Duration::from_secs(1);
-/// How long a read waits for an event before the thread checks whether it should stop.
-const POLL: Duration = Duration::from_millis(1);
 
-/// The recorder's connection, the tab behind each of its sessions, and the requests that have
-/// not finished.
-pub(super) struct Watcher {
-    connection: Connection,
+/// The recorder's side of the watch: the tab behind each of its sessions, and the requests
+/// that have not finished.
+pub(super) struct Recording {
     shared: Arc<Shared>,
     folder: PathBuf,
     tabs: HashMap<String, String>,
@@ -49,79 +46,52 @@ struct Body {
     base64: bool,
 }
 
-impl Watcher {
-    /// Attaches to every tab now open, with `Network` and `Log` on, and to each that opens
-    /// later. Chromium reports the open ones before it answers `Target.setAutoAttach`.
-    pub(super) fn start(ws_url: &str, folder: PathBuf, shared: Arc<Shared>) -> Result<Self> {
-        let mut connection = Connection::open(ws_url)?;
+impl Handler for Recording {
+    /// A stopping recorder goes on with what Chromium already sent, for this long at most.
+    const DRAIN: Duration = Duration::from_millis(100);
+
+    /// Turns on `Network`, then `Log`, in the tab.
+    fn attach(&mut self, connection: &mut Connection, tab: &Tab, _open: bool) {
+        let short = tab::short(&tab.id).to_owned();
+        self.tabs.insert(tab.session.clone(), short);
+        let network = turn_on(connection, &tab.session, "Network.enable");
+        network
+            .and_then(|_| turn_on(connection, &tab.session, "Log.enable"))
+            .ok();
+    }
+
+    fn event(&mut self, connection: &mut Connection, event: &Event) {
+        match event.method.as_str() {
+            "Target.detachedFromTarget" => self.detached(event),
+            "Network.requestWillBeSent" => self.sent(event),
+            "Network.responseReceived" => self.responded(&event.params),
+            "Network.loadingFinished" | "Network.loadingFailed" => self.ended(connection, event),
+            "Log.entryAdded" => self.logged(event),
+            _ => {}
+        }
+    }
+}
+
+/// Calls `enable` in the tab, waiting at most [`ENABLE_WAIT`].
+fn turn_on(connection: &mut Connection, session: &str, enable: &str) -> Result<Value> {
+    let id = connection.send(enable, json!({}), Some(session))?;
+    connection.reply(id, enable, ENABLE_WAIT)
+}
+
+impl Recording {
+    /// Writes to `folder` from now on. `Log.enable` repeats what a tab logged before, which no
+    /// command of this recorder saw, so entries from before now are dropped.
+    pub(super) fn new(folder: PathBuf, shared: Arc<Shared>) -> Self {
         let since = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0.0, |now| now.as_secs_f64() * 1000.0);
-        let pages = json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true,
-            "filter": [{"type": "page"}]});
-        connection.call("Target.setAutoAttach", pages, None)?;
-        let mut watcher = Self {
-            connection,
+        Self {
             shared,
             folder,
             tabs: HashMap::new(),
             pending: HashMap::new(),
             since,
-        };
-        let attached = |event: &Event| event.method == ATTACHED;
-        while let Ok(event) = watcher
-            .connection
-            .wait_for(attached, Duration::ZERO, "tabs")
-        {
-            watcher.enable(&event);
         }
-        Ok(watcher)
-    }
-
-    /// Handles the next event: `Ok(false)` when none came in time, an error once the browser
-    /// has gone.
-    pub(super) fn step(&mut self) -> Result<bool> {
-        match self.connection.wait_for(|_| true, POLL, "network") {
-            Ok(event) => {
-                self.handle(&event);
-                Ok(true)
-            }
-            Err(failure) if failure.code == Code::Timeout => Ok(false),
-            Err(failure) => Err(failure),
-        }
-    }
-
-    fn handle(&mut self, event: &Event) {
-        match event.method.as_str() {
-            ATTACHED => self.enable(event),
-            "Target.detachedFromTarget" => self.detached(event),
-            "Network.requestWillBeSent" => self.sent(event),
-            "Network.responseReceived" => self.responded(&event.params),
-            "Network.loadingFinished" | "Network.loadingFailed" => self.ended(event),
-            "Log.entryAdded" => self.logged(event),
-            _ => {}
-        }
-    }
-
-    fn enable(&mut self, event: &Event) {
-        let (Some(session), Some(tab)) = (
-            text(&event.params, "/sessionId"),
-            text(&event.params, "/targetInfo/targetId"),
-        ) else {
-            return;
-        };
-        self.tabs
-            .insert(session.to_owned(), tab::short(tab).to_owned());
-        let network = self.turn_on(session, "Network.enable");
-        network
-            .and_then(|_| self.turn_on(session, "Log.enable"))
-            .ok();
-    }
-
-    /// Calls `enable` in the tab, waiting at most [`ENABLE_WAIT`].
-    fn turn_on(&mut self, session: &str, enable: &str) -> Result<Value> {
-        let id = self.connection.send(enable, json!({}), Some(session))?;
-        self.connection.reply(id, enable, ENABLE_WAIT)
     }
 
     /// Forgets the requests of a tab that closed, so commands no longer wait for them.
@@ -186,7 +156,7 @@ impl Watcher {
     /// Writes a request that finished or failed: to the console file when it failed, and
     /// with its body to the network file when it matched. A request canceled before an error
     /// status came, as by a navigation, did not fail.
-    fn ended(&mut self, event: &Event) {
+    fn ended(&mut self, connection: &mut Connection, event: &Event) {
         let params = &event.params;
         let Some((id, mut pending)) =
             text(params, "/requestId").and_then(|id| Some((id, self.pending.remove(id)?)))
@@ -219,22 +189,10 @@ impl Watcher {
             return;
         }
         if entry.status.is_some() {
-            self.read_body(event.session.as_deref(), id, entry);
+            read_body(connection, event.session.as_deref(), id, entry);
         }
         files::append(&self.folder.join(NETWORK), &pending.entry).ok();
         self.settled(1);
-    }
-
-    /// Keeps the response's body in `entry`, cut to [`files::BODY_BYTES`], when Chromium kept it.
-    fn read_body(&mut self, session: Option<&str>, id: &str, entry: &mut Captured) {
-        let asked = json!({"requestId": id});
-        let body = self
-            .connection
-            .call_as::<Body>("Network.getResponseBody", asked, session);
-        if let Ok(Body { body, base64 }) = body {
-            let (kept, truncated) = files::cut(body);
-            (entry.body, entry.base64, entry.truncated) = (Some(kept), base64, truncated);
-        }
     }
 
     fn logged(&mut self, event: &Event) {
@@ -275,6 +233,16 @@ impl Watcher {
             state.open = state.open.saturating_sub(matched);
             state.stirred = Some(Instant::now());
         }
+    }
+}
+
+/// Keeps the response's body in `entry`, cut to [`files::BODY_BYTES`], when Chromium kept it.
+fn read_body(connection: &mut Connection, session: Option<&str>, id: &str, entry: &mut Captured) {
+    let asked = json!({"requestId": id});
+    let body = connection.call_as::<Body>("Network.getResponseBody", asked, session);
+    if let Ok(Body { body, base64 }) = body {
+        let (kept, truncated) = files::cut(body);
+        (entry.body, entry.base64, entry.truncated) = (Some(kept), base64, truncated);
     }
 }
 
