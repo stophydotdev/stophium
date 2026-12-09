@@ -158,10 +158,7 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
     assert_eq!(record.carried.dialog, None, "a planned answer is used once");
 
     let next = testing::data_url("<title>next</title>");
-    let left = guarded(&session.context, || {
-        commands::open(&session.context, &next, &options())
-    });
-    let left = left.unwrap();
+    let left = commands::open(&session.context, &next, &options()).unwrap();
     assert_eq!(left.json["title"], "next");
     assert_eq!(left.json["dialogs"][0]["type"], "beforeunload");
 }

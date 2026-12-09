@@ -63,7 +63,7 @@ A CSS selector works wherever a ref does.
 
 ## Dialogs
 
-Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer first: `dialog accept [text]` or `dialog dismiss`, then the action that opens it.
+Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer first: `dialog accept [text]` or `dialog dismiss`, then the action that opens it. This holds in every tab and popup. A dialog that opens between commands, as from a timer, is dismissed unread by the next command, which says so.
 
 ## Batch
 

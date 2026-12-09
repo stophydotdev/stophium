@@ -17,18 +17,23 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    /// Starts a browser on `html`, served as a `data:` URL.
-    pub(crate) fn open(html: &str) -> Self {
+    /// A session whose browser the first `open` starts.
+    pub(crate) fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("stophium-test-{:016x}", random_seed()));
-        let session = Self {
+        Self {
             context: Context {
                 store: Store::at(dir.join("sessions")),
                 session: "test".to_owned(),
                 tab: None,
             },
             dir,
-        };
-        commands::open(&session.context, &data_url(html), &options()).unwrap();
+        }
+    }
+
+    /// Starts a browser on `html`, served as a `data:` URL.
+    pub(crate) fn open(html: &str) -> Self {
+        let session = Self::new();
+        session.goto(html);
         session
     }
 

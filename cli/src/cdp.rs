@@ -68,6 +68,18 @@ impl Connection {
         params: Value,
         session: Option<&str>,
     ) -> Result<Value> {
+        let id = self.send(method, params, session)?;
+        self.reply(id, method, COMMAND_TIMEOUT)
+    }
+
+    /// Sends a command without waiting. Its answer is dropped unless [`Connection::reply`]
+    /// waits for it next.
+    pub(crate) fn send(
+        &mut self,
+        method: &str,
+        params: Value,
+        session: Option<&str>,
+    ) -> Result<u64> {
         self.next_id += 1;
         let id = self.next_id;
         let mut command = Map::new();
@@ -80,7 +92,13 @@ impl Connection {
         self.socket
             .send(Message::text(Value::Object(command).to_string()))
             .map_err(|error| Failure::new(Code::Connection, error.to_string()))?;
-        let deadline = Instant::now() + COMMAND_TIMEOUT;
+        Ok(id)
+    }
+
+    /// The result of the command [`Connection::send`] numbered `id`, or a `timeout` failure
+    /// once `limit` passes.
+    pub(crate) fn reply(&mut self, id: u64, method: &str, limit: Duration) -> Result<Value> {
+        let deadline = Instant::now() + limit;
         let outcome = until(|| {
             let incoming = self.next(deadline, method)?;
             Ok(self.answer_to(id, incoming))
