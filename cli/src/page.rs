@@ -8,13 +8,14 @@ use serde_json::{Value, json};
 
 use crate::cdp::{Connection, Event};
 use crate::failure::{Code, Failure, Result};
-use crate::tab::{Attached, field};
+use crate::tab::{self, Attached, field};
 
 /// How long a navigation may take to reach its load event.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Opens `url` in the tab and waits for that document's load event.
 pub(crate) fn goto(connection: &mut Connection, tab: &Attached, url: &str) -> Result<()> {
+    tab::watch_lifecycle(connection, tab)?;
     let navigated = connection.call("Page.navigate", json!({"url": url}), Some(&tab.session))?;
     if let Some(error) = navigated
         .get("errorText")
