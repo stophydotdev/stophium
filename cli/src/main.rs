@@ -166,13 +166,24 @@ enum Commands {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let json = cli.json;
-    let result = match cli.command {
-        Commands::Serve(launch) => launch
-            .options()
-            .map_err(|failure| failure.to_string())
-            .and_then(|options| serve_browser(&options)),
+    let Cli {
+        command,
+        session,
+        context: within,
+        tab,
+        json,
+        capture,
+    } = Cli::parse();
+    let context = || -> Result<Context, Failure> {
+        Ok(Context {
+            within,
+            tab,
+            capture,
+            ..Context::new(Store::from_env()?, &session)
+        })
+    };
+    let result = match command {
+        Commands::Serve(launch) => serve_browser(launch),
         Commands::Args { identity, block } => args::print(&identity, &block),
         Commands::Lists { action } => return print(&lists::run(action), json),
         Commands::Block(command) => return print(&block_check::run(command), json),
@@ -181,45 +192,19 @@ fn main() -> ExitCode {
         Commands::Recorder(job) => {
             stop_on_signals().and_then(|stop| recording::recorder(&job, &stop))
         }
-        Commands::Mcp { launch, allow } => return mcp::main(launch, allow, cli.session),
-        Commands::Batch { file } => {
-            return batch::main(
-                file.as_deref(),
-                context(cli.session, cli.context, cli.tab, cli.capture),
-                json,
-            );
-        }
+        Commands::Mcp { launch, allow } => mcp::main(launch, allow, session),
+        Commands::Batch { file } => return batch::main(file.as_deref(), context(), json),
         Commands::Skills { action } => return print(&skills::run(&action), json),
         Commands::Session(command) => {
-            let context = context(cli.session, cli.context, cli.tab, cli.capture);
-            return print(
-                &context.and_then(|context| allow::run(command, &context)),
-                json,
-            );
+            let ran = context().and_then(|context| allow::run(command, &context));
+            return print(&ran, json);
         }
     };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            writeln!(io::stderr().lock(), "stophium: {message}").ok();
-            ExitCode::FAILURE
-        }
+    if let Err(message) = result {
+        writeln!(io::stderr().lock(), "stophium: {message}").ok();
+        return ExitCode::FAILURE;
     }
-}
-
-/// The context of one command of the command line.
-fn context(
-    session: String,
-    within: Option<String>,
-    tab: Option<String>,
-    capture: Vec<String>,
-) -> Result<Context, Failure> {
-    Ok(Context {
-        within,
-        tab,
-        capture,
-        ..Context::new(Store::from_env()?, session)
-    })
+    ExitCode::SUCCESS
 }
 
 /// Prints a command's result, or its failure: to stdout as JSON with `--json`, else to stderr
@@ -242,19 +227,20 @@ fn print(outcome: &Result<Output, Failure>, json: bool) -> ExitCode {
 /// A flag that is set once the process is told to stop.
 fn stop_on_signals() -> Result<Arc<AtomicBool>, String> {
     let stop = Arc::new(AtomicBool::new(false));
-    for signal in signal_hook::consts::TERM_SIGNALS
-        .iter()
-        .chain([&signal_hook::consts::SIGHUP])
-    {
+    let signals = signal_hook::consts::TERM_SIGNALS.iter();
+    for signal in signals.chain([&signal_hook::consts::SIGHUP]) {
         signal_hook::flag::register(*signal, Arc::clone(&stop))
             .map_err(|error| format!("signal handler: {error}"))?;
     }
     Ok(stop)
 }
 
-fn serve_browser(options: &launch::Options) -> Result<(), String> {
+/// Starts the browser and prints its DevTools address, then waits for it to exit or for a
+/// signal to stop it.
+fn serve_browser(launch: Launch) -> Result<(), String> {
+    let options = launch.options().map_err(|failure| failure.to_string())?;
     let stop = stop_on_signals()?;
-    let mut browser = launch::launch(options, &stop)?;
+    let mut browser = launch::launch(&options, &stop)?;
     if options.shared_cache.is_some() && browser.shared_cache.is_none() {
         writeln!(io::stderr().lock(), "stophium: {}", launch::CACHE_BUSY).ok();
     }

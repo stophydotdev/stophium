@@ -10,17 +10,13 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::cdp::Connection;
-use crate::challenge;
-use crate::contexts;
-use crate::dialog;
 use crate::failure::{Code, Failure, Result};
 use crate::held::Held;
 use crate::launch::Options;
 use crate::limit::Budget;
-use crate::network;
-use crate::page;
 use crate::session::{Record, Store};
-use crate::tab::{self, Tab};
+use crate::tab::{self, Attached, Tab};
+use crate::{challenge, contexts, dialog, network, page};
 pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
 /// What a command prints: text for people and agents, JSON with `--json`.
@@ -28,6 +24,13 @@ pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 pub(crate) struct Output {
     pub(crate) text: String,
     pub(crate) json: Value,
+}
+
+impl Output {
+    pub(crate) fn new(text: impl Into<String>, json: Value) -> Self {
+        let text = text.into();
+        Self { text, json }
+    }
 }
 
 /// Which session, browser context and tab a command works on.
@@ -107,17 +110,12 @@ pub(crate) fn open(
         Some(_) => None,
         None => Some(context.store.open(&context.session, options)?.0),
     };
-    let mut output = dialog::guarded(context, || {
-        network::recorded(context, || {
-            let (mut record, mut connection, chosen) = current(context)?;
-            let attached = tab::attach(&mut connection, &chosen)?;
-            tab::focus(&mut connection, &attached)?;
-            let response = page::goto(&mut connection, &attached, url)?;
-            let landed = challenge::landed(&mut connection, &attached, response, wait);
-            let opened = remember(context, &mut record, &mut connection, &chosen.id)?;
-            challenge::mention(opened, landed)
-        })
-    })?;
+    let go = |connection: &mut Connection, tab: &Attached| {
+        tab::focus(connection, tab)?;
+        page::goto(connection, tab, url)
+    };
+    let load = || land(context, wait, go);
+    let mut output = dialog::guarded(context, || network::recorded(context, load))?;
     if let Some(fields) = output.json.as_object_mut() {
         fields.insert("started".to_owned(), fresh.is_some().into());
     }
@@ -130,28 +128,33 @@ pub(crate) fn open(
 /// Moves the tab through its history or reloads it, then waits up to `wait` for a bot
 /// challenge on the page to clear by itself.
 pub(crate) fn travel(context: &Context, way: Move, wait: Duration) -> Result<Output> {
+    land(context, wait, |connection, tab| match way {
+        Move::Back => page::history(connection, tab, -1),
+        Move::Forward => page::history(connection, tab, 1),
+        Move::Reload => page::reload(connection, tab),
+    })
+}
+
+/// Loads a page in the command's tab with `go`, waits up to `wait` for a bot challenge on it
+/// to clear by itself, and describes the tab.
+fn land(
+    context: &Context,
+    wait: Duration,
+    go: impl FnOnce(&mut Connection, &Attached) -> Result<Option<Value>>,
+) -> Result<Output> {
     let (mut record, mut connection, chosen) = current(context)?;
     let attached = tab::attach(&mut connection, &chosen)?;
-    let response = match way {
-        Move::Back => page::history(&mut connection, &attached, -1)?,
-        Move::Forward => page::history(&mut connection, &attached, 1)?,
-        Move::Reload => page::reload(&mut connection, &attached)?,
-    };
+    let response = go(&mut connection, &attached)?;
     let landed = challenge::landed(&mut connection, &attached, response, wait);
-    challenge::mention(
-        remember(context, &mut record, &mut connection, &chosen.id)?,
-        landed,
-    )
+    let output = remember(context, &mut record, &mut connection, &chosen.id)?;
+    challenge::mention(output, landed)
 }
 
 /// The tab's address or title, read from Chromium's tab list without touching the page.
 pub(crate) fn get(context: &Context, title: bool) -> Result<Output> {
     let (mut record, _, chosen) = current(context)?;
     let value = if title { &chosen.title } else { &chosen.url };
-    let output = Output {
-        text: value.clone(),
-        json: json!({"tab": chosen.short_id(), "value": value}),
-    };
+    let output = Output::new(value, json!({"tab": chosen.short_id(), "value": value}));
     record.tab = Some(chosen.id);
     context.save(&record)?;
     Ok(output)
@@ -164,23 +167,22 @@ pub(crate) fn screenshot(context: &Context, path: &Path, full: bool) -> Result<O
     fs::write(path, &png).map_err(|error| Failure::io(path, error))?;
     record.tab = Some(chosen.id.clone());
     context.save(&record)?;
-    Ok(Output {
-        text: format!("{} ({} bytes)", path.display(), png.len()),
-        json: json!({"tab": chosen.short_id(), "path": path, "bytes": png.len()}),
-    })
+    let (tab, bytes) = (chosen.short_id(), png.len());
+    let text = format!("{} ({bytes} bytes)", path.display());
+    let json = json!({"tab": tab, "path": path, "bytes": bytes});
+    Ok(Output::new(text, json))
 }
 
 pub(crate) fn close(context: &Context) -> Result<Output> {
-    let closed = context.store.close(&context.session)?;
+    let session = &context.session;
+    let closed = context.store.close(session)?;
     let text = if closed {
-        format!("closed session `{}`", context.session)
+        format!("closed session `{session}`")
     } else {
-        format!("session `{}` was not running", context.session)
+        format!("session `{session}` was not running")
     };
-    Ok(Output {
-        text,
-        json: json!({"session": context.session, "closed": closed}),
-    })
+    let json = json!({"session": session, "closed": closed});
+    Ok(Output::new(text, json))
 }
 
 pub(crate) fn sessions(store: &Store) -> Result<Output> {
@@ -190,20 +192,15 @@ pub(crate) fn sessions(store: &Store) -> Result<Output> {
             running.push(name);
         }
     }
-    Ok(Output {
-        text: running.join("\n"),
-        json: json!(running),
-    })
+    Ok(Output::new(running.join("\n"), json!(running)))
 }
 
 /// The session's running browser, or `no_session`.
 pub(crate) fn running(context: &Context) -> Result<(Record, Connection)> {
-    context.browser()?.ok_or_else(|| {
-        Failure::new(
-            Code::NoSession,
-            format!("session `{}` is not running", context.session),
-        )
-    })
+    let session = &context.session;
+    let message = || format!("session `{session}` is not running");
+    let running = context.browser()?;
+    running.ok_or_else(|| Failure::new(Code::NoSession, message()))
 }
 
 /// The session's browser and the tab this command works on.
@@ -223,84 +220,56 @@ pub(crate) fn remember(
 ) -> Result<Output> {
     record.tab = Some(id.to_owned());
     context.save(record)?;
-    let now = tab::list(connection)?
-        .into_iter()
-        .find(|tab| tab.id == id)
-        .ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the tab closed"))?;
-    Ok(Output {
-        text: format!("{}  {}  {}", now.short_id(), now.title, now.url),
-        json: now.json(),
-    })
+    let tabs = tab::list(connection)?;
+    let now = tabs.into_iter().find(|tab| tab.id == id);
+    let now = now.ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the tab closed"))?;
+    let text = format!("{}  {}  {}", now.short_id(), now.title, now.url);
+    Ok(Output::new(text, now.json()))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::time::Duration;
 
-    use super::{Context, Move, close, close_tab, get, new_tab, open, screenshot, tabs, travel};
+    use super::{Move, close, close_tab, get, new_tab, open, screenshot, tabs, travel};
     use crate::failure::Code;
-    use crate::identity::{Identity, random_seed};
-    use crate::launch::Options;
-    use crate::session::Store;
-
-    fn context(dir: &Path) -> Context {
-        Context::new(Store::at(dir.join("sessions")), "test")
-    }
-
-    fn options() -> Options {
-        let chrome = std::env::var_os("STOPHIUM_CHROME")
-            .expect("set STOPHIUM_CHROME to a stophium or Chromium binary to run browser tests");
-        Options {
-            identity: Identity {
-                chrome: Some(chrome.into()),
-                ..Identity::default()
-            },
-            ..Options::default()
-        }
-    }
+    use crate::testing::{Session, options};
 
     #[test]
     fn a_session_outlives_each_command_until_it_is_closed() {
-        let dir = std::env::temp_dir().join(format!("stophium-cmd-{:016x}", random_seed()));
-        let context = context(&dir);
+        let session = Session::new();
+        let context = &session.context;
         let one = "data:text/html,<title>one</title>";
         let two = "data:text/html,<title>two</title><p style='height:3000px'>tall</p>";
 
-        let first = open(&context, one, &options(), Duration::ZERO).unwrap();
+        let first = open(context, one, &options(), Duration::ZERO).unwrap();
         assert_eq!(first.json["started"], true);
-        let again = open(&context, two, &options(), Duration::ZERO).unwrap();
+        let again = open(context, two, &options(), Duration::ZERO).unwrap();
         assert_eq!(again.json["started"], false);
         assert_eq!(again.json["tab"], first.json["tab"]);
-        let back = travel(&context, Move::Back, Duration::ZERO).unwrap();
+        let back = travel(context, Move::Back, Duration::ZERO).unwrap();
         assert_eq!(back.json["title"], "one");
-        let forward = travel(&context, Move::Forward, Duration::ZERO).unwrap();
+        let forward = travel(context, Move::Forward, Duration::ZERO).unwrap();
         assert_eq!(forward.json["title"], "two");
-        assert_eq!(get(&context, true).unwrap().text, "two");
+        assert_eq!(get(context, true).unwrap().text, "two");
 
-        let shot = dir.join("full.png");
-        screenshot(&context, &shot, true).unwrap();
+        let shot = session.dir.join("full.png");
+        screenshot(context, &shot, true).unwrap();
         let png = std::fs::read(&shot).unwrap();
         let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
         assert!(height >= 3000, "full page is {height}px tall");
 
-        let added = new_tab(&context, Some(one)).unwrap();
-        let listed = tabs(&context).unwrap().json;
-        assert_eq!(listed.as_array().unwrap().len(), 2);
-        assert!(
-            listed
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|tab| { tab["tab"] == added.json["tab"] && tab["selected"] == true })
-        );
-        close_tab(&context).unwrap();
-        assert_eq!(get(&context, true).unwrap().text, "two");
+        let added = new_tab(context, Some(one)).unwrap().json;
+        let listed = tabs(context).unwrap().json;
+        let listed = listed.as_array().unwrap();
+        let selected = listed.iter().find(|tab| tab["selected"] == true).unwrap();
+        assert_eq!((listed.len(), &selected["tab"]), (2, &added["tab"]));
+        close_tab(context).unwrap();
+        assert_eq!(get(context, true).unwrap().text, "two");
 
         let profile = context.store.load("test").unwrap().unwrap().profile;
-        assert_eq!(close(&context).unwrap().json["closed"], true);
+        assert_eq!(close(context).unwrap().json["closed"], true);
         assert!(!profile.exists(), "the session's own profile is removed");
-        assert_eq!(get(&context, false).unwrap_err().code, Code::NoSession);
-        std::fs::remove_dir_all(dir).ok();
+        assert_eq!(get(context, false).unwrap_err().code, Code::NoSession);
     }
 }

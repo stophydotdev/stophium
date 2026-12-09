@@ -3,17 +3,14 @@
 //! goes away. The dialog guard and the network recorder are watches. A plain command runs its
 //! watches beside it; a long-lived `batch` or `mcp` keeps them in [`Kept`] for all its commands.
 
-mod kept;
-
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-
-pub(crate) use kept::Kept;
 
 use crate::cdp::{Connection, Event};
 use crate::failure::{Code, Result};
@@ -58,10 +55,9 @@ pub(crate) struct Tab {
 impl Tab {
     fn of(event: &Event) -> Option<Self> {
         let text = |pointer| event.params.pointer(pointer).and_then(Value::as_str);
-        Some(Self {
-            session: text("/sessionId")?.to_owned(),
-            id: text("/targetInfo/targetId")?.to_owned(),
-        })
+        let session = text("/sessionId")?.to_owned();
+        let id = text("/targetInfo/targetId")?.to_owned();
+        Some(Self { session, id })
     }
 }
 
@@ -80,18 +76,22 @@ impl<S> Watch<S> {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready, attached) = mpsc::channel();
         let (url, stopping) = (ws_url.to_owned(), Arc::clone(&stop));
-        let worker = thread::spawn(move || run(&url, handler, &stopping, &ready));
-        if attached.recv_timeout(READY_WAIT) == Ok(true) {
-            let ws_url = ws_url.to_owned();
-            return Some(Self {
-                ws_url,
-                shared,
-                stop,
-                worker,
-            });
+        let worker = thread::spawn(move || {
+            let watching = Watching::attach(&url, handler);
+            ready.send(watching.is_ok()).ok();
+            watching.map(|mut watching| watching.watch(&stopping)).ok();
+        });
+        if attached.recv_timeout(READY_WAIT) != Ok(true) {
+            stop.store(true, Ordering::SeqCst);
+            return None;
         }
-        stop.store(true, Ordering::SeqCst);
-        None
+        let ws_url = ws_url.to_owned();
+        Some(Self {
+            ws_url,
+            shared,
+            stop,
+            worker,
+        })
     }
 
     pub(crate) fn shared(&self) -> &S {
@@ -103,10 +103,6 @@ impl<S> Watch<S> {
         !self.worker.is_finished()
     }
 
-    fn watches(&self, ws_url: &str) -> bool {
-        self.ws_url == ws_url && self.running()
-    }
-
     /// Stops the watch once it has handled what Chromium sent, and returns what it shared.
     pub(crate) fn stop(self) -> Arc<S> {
         self.stop.store(true, Ordering::SeqCst);
@@ -115,39 +111,34 @@ impl<S> Watch<S> {
     }
 }
 
-/// Attaches to every tab, says on `ready` whether it could, then watches until `stop` is set.
-fn run(ws_url: &str, handler: impl Handler, stop: &AtomicBool, ready: &Sender<bool>) {
-    let Ok(mut thread) = Thread::attach(ws_url, handler) else {
-        ready.send(false).ok();
-        return;
-    };
-    ready.send(true).ok();
-    thread.watch(stop);
-}
-
 /// The watch's own thread: its connection and its handler.
-struct Thread<H> {
+struct Watching<H> {
     connection: Connection,
     handler: H,
 }
 
-impl<H: Handler> Thread<H> {
+impl<H: Handler> Watching<H> {
     /// Attaches to every tab now open and to each that opens later. Chromium reports the open
     /// ones before it answers `Target.setAutoAttach`.
     fn attach(ws_url: &str, handler: H) -> Result<Self> {
-        let mut connection = Connection::open(ws_url)?;
-        let pages = json!({"autoAttach": true, "waitForDebuggerOnStart": H::HOLD,
-            "flatten": true, "filter": [{"type": "page"}]});
-        connection.call("Target.setAutoAttach", pages, None)?;
-        let mut thread = Self {
+        let connection = Connection::open(ws_url)?;
+        let mut watching = Self {
             connection,
             handler,
         };
-        while let Ok(event) = thread.connection.wait_for(attached, Duration::ZERO, "tabs") {
-            thread.handle(&event, true);
+        let pages = json!({"autoAttach": true, "waitForDebuggerOnStart": H::HOLD,
+            "flatten": true, "filter": [{"type": "page"}]});
+        watching
+            .connection
+            .call("Target.setAutoAttach", pages, None)?;
+        while let Ok(event) = watching
+            .connection
+            .wait_for(attached, Duration::ZERO, "tabs")
+        {
+            watching.handle(&event, true);
         }
-        thread.handler.ready(&mut thread.connection);
-        Ok(thread)
+        watching.handler.ready(&mut watching.connection);
+        Ok(watching)
     }
 
     /// Handles each event until `stop` is set, then releases the tabs; returns at once when
@@ -205,4 +196,48 @@ pub(crate) fn attach(connection: &mut Connection, id: &str) -> Result<String> {
     let target = json!({"targetId": id, "flatten": true});
     let attached = connection.call("Target.attachToTarget", target, None)?;
     field(&attached, "/sessionId", "Target.attachToTarget")
+}
+
+/// The watch a long-lived `batch` or `mcp` keeps for all its commands, stopped when dropped.
+pub(crate) struct Kept<S>(RefCell<Option<Watch<S>>>);
+
+impl<S> Default for Kept<S> {
+    fn default() -> Self {
+        Self(RefCell::new(None))
+    }
+}
+
+impl<S> Kept<S> {
+    /// Runs `using` on the kept watch once it watches the browser at `ws_url`: one that
+    /// stopped, or watches another browser, is stopped and replaced by what `start` starts.
+    /// `None` when that could not attach.
+    pub(crate) fn on<T>(
+        &self,
+        ws_url: &str,
+        start: impl FnOnce() -> Option<Watch<S>>,
+        using: impl FnOnce(&Watch<S>) -> T,
+    ) -> Option<T> {
+        let mut kept = self.0.borrow_mut();
+        let stale = |watch: &mut Watch<S>| watch.ws_url != ws_url || !watch.running();
+        if let Some(stale) = kept.take_if(stale) {
+            stale.stop();
+        }
+        if kept.is_none() {
+            *kept = start();
+        }
+        kept.as_ref().map(using)
+    }
+
+    /// Runs `using` on the kept watch, if there is one.
+    pub(crate) fn with<T>(&self, using: impl FnOnce(&Watch<S>) -> T) -> Option<T> {
+        self.0.borrow().as_ref().map(using)
+    }
+}
+
+impl<S> Drop for Kept<S> {
+    fn drop(&mut self) {
+        if let Some(watch) = self.0.get_mut().take() {
+            watch.stop();
+        }
+    }
 }

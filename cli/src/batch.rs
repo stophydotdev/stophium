@@ -39,16 +39,15 @@ impl Line {
             let message = error.to_string();
             let message = message.split("\n\nFor more information").next();
             let message = message.unwrap_or_default().trim_end();
-            Failure::new(
-                Code::Usage,
-                message.strip_prefix("error: ").unwrap_or(message),
-            )
+            let message = message.strip_prefix("error: ").unwrap_or(message);
+            Failure::new(Code::Usage, message)
         })
     }
 }
 
 /// What a batch did: the output of each command that succeeded, in order, then the failure
 /// that stopped it.
+#[derive(Default)]
 pub(crate) struct Ran {
     pub(crate) outputs: Vec<Output>,
     pub(crate) failure: Option<Failure>,
@@ -57,9 +56,10 @@ pub(crate) struct Ran {
 impl Ran {
     /// A batch that stopped before any command ran.
     pub(crate) fn refused(failure: Failure) -> Self {
+        let failure = Some(failure);
         Self {
-            outputs: Vec::new(),
-            failure: Some(failure),
+            failure,
+            ..Self::default()
         }
     }
 
@@ -74,26 +74,20 @@ impl Ran {
 
 /// Reads every command before running any, so a mistake in one leaves the page untouched.
 pub(crate) fn parse(commands: &[Vec<String>]) -> Result<Vec<Line>> {
-    commands
-        .iter()
-        .zip(1..)
-        .map(|(argv, number)| {
-            Line::parse(argv).map_err(|failure| Failure {
-                message: format!("command {number}: {}", failure.message),
-                ..failure
-            })
+    let parse = |(argv, number): (&Vec<String>, usize)| {
+        Line::parse(argv).map_err(|failure| Failure {
+            message: format!("command {number}: {}", failure.message),
+            ..failure
         })
-        .collect()
+    };
+    commands.iter().zip(1..).map(parse).collect()
 }
 
 /// Runs `lines` in order on the context's session, each in its own `--context` and `--tab` or
 /// else the context's, keeping one connection and one dialog guard for all of them: the
 /// context's, or else its own.
 pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
-    let mut ran = Ran {
-        outputs: Vec::new(),
-        failure: None,
-    };
+    let mut ran = Ran::default();
     let held = context.held.as_ref().map_or_else(Rc::default, Rc::clone);
     for line in lines {
         let context = Context {
@@ -106,8 +100,10 @@ pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
         match allow::run(line.command, &context) {
             Ok(output) => ran.outputs.push(output),
             Err(failure) => {
-                ran.failure = Some(failure);
-                break;
+                return Ran {
+                    failure: Some(failure),
+                    ..ran
+                };
             }
         }
     }
@@ -123,7 +119,15 @@ pub(crate) fn main(file: Option<&Path>, context: Result<Context>, json: bool) ->
     let printed = if json {
         writeln!(stdout, "{}", ran.json())
     } else {
-        print_texts(&mut stdout, &ran)
+        let texts = ran.outputs.iter();
+        let failure = ran
+            .failure
+            .iter()
+            .map(|failure| writeln!(io::stderr().lock(), "{failure}"));
+        texts
+            .map(|output| writeln!(stdout, "{}", output.text))
+            .chain(failure)
+            .collect()
     };
     if printed.is_ok() && ran.failure.is_none() {
         ExitCode::SUCCESS
@@ -132,30 +136,16 @@ pub(crate) fn main(file: Option<&Path>, context: Result<Context>, json: bool) ->
     }
 }
 
-fn print_texts(stdout: &mut impl Write, ran: &Ran) -> io::Result<()> {
-    for output in &ran.outputs {
-        writeln!(stdout, "{}", output.text)?;
-    }
-    if let Some(failure) = &ran.failure {
-        writeln!(io::stderr().lock(), "{failure}")?;
-    }
-    Ok(())
-}
-
 fn read(file: Option<&Path>) -> Result<Vec<Vec<String>>> {
     let text = match file {
-        Some(path) => fs::read_to_string(path),
-        None => io::read_to_string(io::stdin()),
-    };
-    let text = text.map_err(|error| {
-        let source = file.map_or_else(|| "stdin".to_owned(), |path| path.display().to_string());
-        Failure::new(Code::Io, format!("{source}: {error}"))
-    })?;
+        Some(path) => fs::read_to_string(path).map_err(|error| Failure::io(path, error)),
+        None => {
+            io::read_to_string(io::stdin()).map_err(|error| Failure::io("stdin".as_ref(), error))
+        }
+    }?;
     serde_json::from_str(&text).map_err(|error| {
-        Failure::new(
-            Code::Usage,
-            format!("batch takes a JSON array of commands, each an array of strings: {error}"),
-        )
+        let about = "batch takes a JSON array of commands, each an array of strings";
+        Failure::new(Code::Usage, format!("{about}: {error}"))
     })
 }
 

@@ -5,130 +5,72 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-/// What kind of thing went wrong. Agents branch on these, so names never change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Code {
-    Usage,
-    Launch,
-    Connection,
-    Protocol,
-    Navigation,
-    Timeout,
-    NoSession,
-    NoTab,
-    NoContext,
-    Io,
-    StaleRef,
-    NotFound,
-    Hidden,
-    Disabled,
-    Covered,
-    NotEditable,
-    Denied,
-    Limit,
-    NotRecording,
-    Challenged,
-    Proxy,
-    Lists,
-    NoKey,
-    WrongKey,
-    NoAuth,
-    Login,
+/// Declares [`Code`] from one table: each variant, its name after `stophium.`, and its hint.
+macro_rules! codes {
+    ($($code:ident $name:literal $next:literal)*) => {
+        /// What kind of thing went wrong. Agents branch on these, so names never change.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum Code {
+            $($code,)*
+        }
+
+        impl Code {
+            fn name(self) -> &'static str {
+                match self {
+                    $(Self::$code => concat!("stophium.", $name),)*
+                }
+            }
+
+            fn next(self) -> &'static str {
+                match self {
+                    $(Self::$code => $next,)*
+                }
+            }
+        }
+    };
 }
 
-impl Code {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Usage => "stophium.usage",
-            Self::Launch => "stophium.launch",
-            Self::Connection => "stophium.connection",
-            Self::Protocol => "stophium.protocol",
-            Self::Navigation => "stophium.navigation",
-            Self::Timeout => "stophium.timeout",
-            Self::NoSession => "stophium.no_session",
-            Self::NoTab => "stophium.no_tab",
-            Self::NoContext => "stophium.no_context",
-            Self::Io => "stophium.io",
-            Self::StaleRef => "stophium.stale_ref",
-            Self::NotFound => "stophium.not_found",
-            Self::Hidden => "stophium.hidden",
-            Self::Disabled => "stophium.disabled",
-            Self::Covered => "stophium.covered",
-            Self::NotEditable => "stophium.not_editable",
-            Self::Denied => "stophium.denied",
-            Self::Limit => "stophium.limit",
-            Self::NotRecording => "stophium.not_recording",
-            Self::Challenged => "stophium.challenged",
-            Self::Proxy => "stophium.proxy",
-            Self::Lists => "stophium.lists",
-            Self::NoKey => "stophium.no_key",
-            Self::WrongKey => "stophium.wrong_key",
-            Self::NoAuth => "stophium.no_auth",
-            Self::Login => "stophium.login",
-        }
-    }
-
-    fn next(self) -> &'static str {
-        match self {
-            Self::Usage => "Fix the command; `stophium <command> --help` lists its options.",
-            Self::Launch => "Check that STOPHIUM_CHROME or --chrome names the browser binary.",
-            Self::Connection => {
-                "The session's browser is gone. `stophium open <url>` starts a new one."
-            }
-            Self::Protocol => "Check the tab with `stophium tab list`, then retry once.",
-            Self::Navigation => "Check the address, the network and the proxy.",
-            Self::Timeout => {
-                "It may still finish. Check `stophium get url` before you repeat the action."
-            }
-            Self::NoSession => "Start one with `stophium open <url>`.",
-            Self::NoTab => "Pick a tab from `stophium tab list`.",
-            Self::NoContext => {
-                "Make it with `stophium context new <name>`; `stophium context list` lists them."
-            }
-            Self::Io => "Check the path and its permissions.",
-            Self::StaleRef => "Take a new `stophium snapshot` and use its refs.",
-            Self::NotFound => {
-                "Take a new `stophium snapshot`, then check the selector against it or act on the element's ref."
-            }
-            Self::Hidden => {
-                "Scroll to it or open what holds it, then check with `stophium is visible <ref>`."
-            }
-            Self::Disabled => "Do what enables it first, such as filling the fields it needs.",
-            Self::Covered => {
-                "Close what covers it, such as a dialog or a cookie banner, then retry."
-            }
-            Self::NotEditable => {
-                "Pick an element that takes this action; `stophium snapshot` shows each one's role."
-            }
-            Self::Denied => {
-                "Do not retry. Only the user can start a session with the `--allow` this needs."
-            }
-            Self::Limit => {
-                "The page needs more than the session's `--limit` allows. Open a lighter page; only the user can raise the limit."
-            }
-            Self::NotRecording => {
-                "Start one with `stophium record start` or `stophium trace start`."
-            }
-            Self::Challenged => {
-                "Retry later, or `stophium close` and open it again with another `--os`, \
-                 `--device` or `--proxy`. Never try to solve the challenge."
-            }
-            Self::Proxy => {
-                "Check the proxy address and login. --no-geo skips the exit lookup; then set --timezone, --locale and --webrtc-ip yourself."
-            }
-            Self::Lists => "Check the network and HTTPS_PROXY, then run `stophium lists update`.",
-            Self::NoKey => {
-                "Unlock the OS keychain, or set STOPHIUM_KEY to 64 hex characters (`openssl rand -hex 32`)."
-            }
-            Self::WrongKey => {
-                "The file was sealed with another key. Set STOPHIUM_KEY to that key, or save the file again."
-            }
-            Self::NoAuth => "List saved logins with `stophium auth list`.",
-            Self::Login => {
-                "Look at the page with `stophium screenshot`. Name the fields with --username-selector, --password-selector or --submit-selector."
-            }
-        }
-    }
+codes! {
+    Usage "usage" "Fix the command; `stophium <command> --help` lists its options."
+    Launch "launch" "Check that STOPHIUM_CHROME or --chrome names the browser binary."
+    Connection "connection"
+        "The session's browser is gone. `stophium open <url>` starts a new one."
+    Protocol "protocol" "Check the tab with `stophium tab list`, then retry once."
+    Navigation "navigation" "Check the address, the network and the proxy."
+    Timeout "timeout"
+        "It may still finish. Check `stophium get url` before you repeat the action."
+    NoSession "no_session" "Start one with `stophium open <url>`."
+    NoTab "no_tab" "Pick a tab from `stophium tab list`."
+    NoContext "no_context"
+        "Make it with `stophium context new <name>`; `stophium context list` lists them."
+    Io "io" "Check the path and its permissions."
+    StaleRef "stale_ref" "Take a new `stophium snapshot` and use its refs."
+    NotFound "not_found"
+        "Take a new `stophium snapshot`, then check the selector against it or act on the element's ref."
+    Hidden "hidden"
+        "Scroll to it or open what holds it, then check with `stophium is visible <ref>`."
+    Disabled "disabled" "Do what enables it first, such as filling the fields it needs."
+    Covered "covered" "Close what covers it, such as a dialog or a cookie banner, then retry."
+    NotEditable "not_editable"
+        "Pick an element that takes this action; `stophium snapshot` shows each one's role."
+    Denied "denied"
+        "Do not retry. Only the user can start a session with the `--allow` this needs."
+    Limit "limit"
+        "The page needs more than the session's `--limit` allows. Open a lighter page; only the user can raise the limit."
+    NotRecording "not_recording"
+        "Start one with `stophium record start` or `stophium trace start`."
+    Challenged "challenged"
+        "Retry later, or `stophium close` and open it again with another `--os`, `--device` or `--proxy`. Never try to solve the challenge."
+    Proxy "proxy"
+        "Check the proxy address and login. --no-geo skips the exit lookup; then set --timezone, --locale and --webrtc-ip yourself."
+    Lists "lists" "Check the network and HTTPS_PROXY, then run `stophium lists update`."
+    NoKey "no_key"
+        "Unlock the OS keychain, or set STOPHIUM_KEY to 64 hex characters (`openssl rand -hex 32`)."
+    WrongKey "wrong_key"
+        "The file was sealed with another key. Set STOPHIUM_KEY to that key, or save the file again."
+    NoAuth "no_auth" "List saved logins with `stophium auth list`."
+    Login "login"
+        "Look at the page with `stophium screenshot`. Name the fields with --username-selector, --password-selector or --submit-selector."
 }
 
 /// Whether the browser may have acted before the failure.
@@ -179,13 +121,18 @@ impl Failure {
         }
     }
 
+    /// How `ran` reads in JSON and in text.
+    fn ran(&self) -> (&'static str, &'static str) {
+        match self.ran {
+            Ran::No => ("no", "no action ran"),
+            Ran::Maybe => ("maybe", "the action may have run"),
+            Ran::Yes => ("yes", "the action ran"),
+        }
+    }
+
     pub(crate) fn json(&self) -> Value {
-        let mut error = json!({
-            "code": self.code.name(),
-            "ran": match self.ran { Ran::No => "no", Ran::Maybe => "maybe", Ran::Yes => "yes" },
-            "message": self.message,
-            "next": self.code.next(),
-        });
+        let (code, ran, next) = (self.code.name(), self.ran().0, self.code.next());
+        let mut error = json!({"code": code, "ran": ran, "message": self.message, "next": next});
         if let (Some(fields), Some(Value::Object(extra))) = (error.as_object_mut(), &self.extra) {
             fields.extend(extra.clone());
         }
@@ -195,18 +142,8 @@ impl Failure {
 
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let ran = match self.ran {
-            Ran::No => "no action ran",
-            Ran::Maybe => "the action may have run",
-            Ran::Yes => "the action ran",
-        };
-        write!(
-            f,
-            "{}: {} ({ran})\nnext: {}",
-            self.code.name(),
-            self.message,
-            self.code.next()
-        )
+        let (code, ran, next) = (self.code.name(), self.ran().1, self.code.next());
+        write!(f, "{code}: {} ({ran})\nnext: {next}", self.message)
     }
 }
 
@@ -219,20 +156,12 @@ mod tests {
     #[test]
     fn a_failure_says_its_code_whether_it_ran_and_what_next() {
         let failure = Failure::maybe_ran(Code::Timeout, "load https://example.com");
-        assert_eq!(
-            failure.to_string(),
-            "stophium.timeout: load https://example.com (the action may have run)\n\
-             next: It may still finish. Check `stophium get url` before you repeat the action."
-        );
-        assert_eq!(
-            failure.json()["error"],
-            json!({
-                "code": "stophium.timeout",
-                "ran": "maybe",
-                "message": "load https://example.com",
-                "next": "It may still finish. Check `stophium get url` before you repeat the action.",
-            })
-        );
+        let next = "It may still finish. Check `stophium get url` before you repeat the action.";
+        let text = "stophium.timeout: load https://example.com (the action may have run)";
+        assert_eq!(failure.to_string(), format!("{text}\nnext: {next}"));
+        let error = json!({"code": "stophium.timeout", "ran": "maybe",
+            "message": "load https://example.com", "next": next});
+        assert_eq!(failure.json()["error"], error);
         assert_eq!(
             Failure::new(Code::NoSession, "x").json()["error"]["ran"],
             "no"

@@ -9,7 +9,6 @@ mod tools;
 
 use std::fs;
 use std::io::{self, BufRead, Write};
-use std::process::ExitCode;
 use std::rc::Rc;
 
 use base64::Engine as _;
@@ -18,14 +17,13 @@ use serde_json::{Value, json};
 
 use crate::allow::{self, Allow};
 use crate::batch::{self, Line, Ran};
-use crate::challenge;
 use crate::commands::Context;
 use crate::failure::{Code, Failure, Result};
 use crate::held::Held;
 use crate::identity::random_seed;
 use crate::session::Store;
-use crate::{Launch, SessionCommand, dialog};
-use argv::Args;
+use crate::{Launch, SessionCommand, challenge};
+use tools::Tool;
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const INSTRUCTIONS: &str = "Drives one stealth Chromium session. Call `open` first: it returns \
@@ -46,29 +44,26 @@ pub(crate) struct Server {
     held: Rc<Held>,
 }
 
+/// A JSON-RPC result, or an error's code and message.
 type Reply = std::result::Result<Value, (i64, String)>;
 
 /// Serves MCP on stdin and stdout until stdin closes.
-pub(crate) fn main(launch: Launch, allow: Allow, session: String) -> ExitCode {
-    let store = Store::from_env().map_err(|failure| failure.to_string());
-    let outcome = store.and_then(|store| {
-        let server = Server {
-            store,
-            session,
-            launch,
-            allow,
-            held: Rc::default(),
-        };
-        serve(&server, io::stdin().lock(), io::stdout().lock())
-            .map_err(|error| format!("stdio: {error}"))
-    });
-    match outcome {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            writeln!(io::stderr().lock(), "stophium: {message}").ok();
-            ExitCode::FAILURE
-        }
-    }
+pub(crate) fn main(
+    launch: Launch,
+    allow: Allow,
+    session: String,
+) -> std::result::Result<(), String> {
+    let store = Store::from_env().map_err(|failure| failure.to_string())?;
+    let held = Rc::default();
+    let server = Server {
+        store,
+        session,
+        launch,
+        allow,
+        held,
+    };
+    let (input, output) = (io::stdin().lock(), io::stdout().lock());
+    serve(&server, input, output).map_err(|error| format!("stdio: {error}"))
 }
 
 /// Answers each request on `input` with one line on `output`, in order.
@@ -107,18 +102,16 @@ impl Server {
             })),
             "ping" => Ok(json!({})),
             "tools/list" => {
-                let tools: Vec<Value> = tools::table().iter().map(tools::schema).collect();
-                Ok(json!({ "tools": tools }))
+                Ok(json!({"tools": tools::table().iter().map(Tool::schema).collect::<Vec<_>>()}))
             }
             "tools/call" => self.call(message.get("params").unwrap_or(&Value::Null)),
             _ => Err((-32601, format!("no method `{method}`"))),
         };
-        Some(match reply {
-            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-            Err((code, reason)) => {
-                json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": reason}})
-            }
-        })
+        let (key, value) = match reply {
+            Ok(result) => ("result", result),
+            Err((code, reason)) => ("error", json!({"code": code, "message": reason})),
+        };
+        Some(json!({"jsonrpc": "2.0", "id": id, key: value}))
     }
 
     /// A tool's result: the command's JSON as text, or with `isError` the failure's.
@@ -127,15 +120,13 @@ impl Server {
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let Some(tool) = tools::find(name) else {
-            return Err((-32602, format!("no tool `{name}`")));
-        };
-        let args = Args(params.get("arguments").unwrap_or(&Value::Null));
+        let tool = tools::find(name).ok_or_else(|| (-32602, format!("no tool `{name}`")))?;
+        let args = params.get("arguments").unwrap_or(&Value::Null);
         let (content, failed) = if name == "batch" {
-            let ran = self.batch(&args).unwrap_or_else(Ran::refused);
+            let ran = self.batch(args).unwrap_or_else(Ran::refused);
             (vec![text(&ran.json())], ran.failure.is_some())
         } else {
-            match self.run(&tool, &args) {
+            match self.run(&tool, args) {
                 Ok(content) => (content, false),
                 Err(failure) => (vec![text(&failure.json())], true),
             }
@@ -143,62 +134,52 @@ impl Server {
         Ok(json!({"content": content, "isError": failed}))
     }
 
-    fn run(&self, tool: &Value, args: &Args<'_>) -> Result<Vec<Value>> {
-        let name = tools::field(tool, "name").as_str().unwrap_or_default();
-        if name == "open" {
+    fn run(&self, tool: &Tool, args: &Value) -> Result<Vec<Value>> {
+        let tab = match tool.name.as_str() {
+            "contexts" => None,
+            "open" => argv::text(args, "tab")?,
+            _ => Some(argv::required(args, "tab")?),
+        };
+        if tool.name == "screenshot" {
+            return screenshot(tool, args, &self.context(tab, args, Vec::new())?);
+        }
+        let (command, capture) = if tool.name == "open" {
             let open = SessionCommand::Open {
-                url: args.required("url")?,
+                url: argv::required(args, "url")?,
                 launch: Box::new(self.launch.clone()),
                 allow: self.allow.clone(),
                 challenge: challenge::Wait::default(),
                 state: None,
             };
-            let context = self.context(args.text("tab")?, args, args.texts("capture")?)?;
-            let output = allow::run(open, &context)?;
-            return Ok(vec![text(&output.json)]);
-        }
-        let tab = if name == "contexts" {
-            None
+            (open, argv::texts(args, "capture")?)
         } else {
-            Some(args.required("tab")?)
+            let line = Line::parse(&argv::argv(tool, args, None)?)?;
+            (line.command, line.capture)
         };
-        let words = argv::argv(tool, args)?;
-        if name == "screenshot" {
-            return screenshot(words, &self.context(tab, args, Vec::new())?);
-        }
-        let line = Line::parse(&words.into_vec())?;
-        let output = allow::run(line.command, &self.context(tab, args, line.capture)?)?;
+        let output = allow::run(command, &self.context(tab, args, capture)?)?;
         Ok(vec![text(&output.json)])
     }
 
     /// Runs the batch's commands, each on `tab` unless it names its own. Pages open only
     /// through the `open` tool, which keeps the server's launch flags and capabilities.
-    fn batch(&self, args: &Args<'_>) -> Result<Ran> {
-        let context = self.context(Some(args.required("tab")?), args, Vec::new())?;
-        let commands = args.0.get("commands").cloned().unwrap_or_default();
-        let commands: Vec<Vec<String>> = serde_json::from_value(commands)
-            .map_err(|_| Failure::new(Code::Usage, "`commands` must be an array of argv arrays"))?;
-        let lines = batch::parse(&commands)?;
+    fn batch(&self, args: &Value) -> Result<Ran> {
+        let context = self.context(Some(argv::required(args, "tab")?), args, Vec::new())?;
+        let commands = args.get("commands").cloned().unwrap_or_default();
+        let usage = |_| Failure::new(Code::Usage, "`commands` must be an array of argv arrays");
+        let lines = batch::parse(&serde_json::from_value::<Vec<_>>(commands).map_err(usage)?)?;
         if lines
             .iter()
             .any(|line| matches!(line.command, SessionCommand::Open { .. }))
         {
-            return Err(Failure::new(
-                Code::Usage,
-                "open pages with the open tool, not in a batch",
-            ));
+            let opens = "open pages with the open tool, not in a batch";
+            return Err(Failure::new(Code::Usage, opens));
         }
         Ok(batch::run(&context, lines))
     }
 
-    fn context(
-        &self,
-        tab: Option<String>,
-        args: &Args<'_>,
-        capture: Vec<String>,
-    ) -> Result<Context> {
+    fn context(&self, tab: Option<String>, args: &Value, capture: Vec<String>) -> Result<Context> {
         Ok(Context {
-            within: args.text("context")?,
+            within: argv::text(args, "context")?,
             tab,
             held: Some(Rc::clone(&self.held)),
             capture,
@@ -209,12 +190,11 @@ impl Server {
 
 /// Saves the PNG where the server chooses, so it needs no `files` capability, and returns it
 /// as image content beside the command's JSON.
-fn screenshot(words: argv::Argv, context: &Context) -> Result<Vec<Value>> {
+fn screenshot(tool: &Tool, args: &Value, context: &Context) -> Result<Vec<Value>> {
     let dir = std::env::temp_dir();
     let path = format!("{}/stophium-mcp-{:016x}.png", dir.display(), random_seed());
-    let line = Line::parse(&words.value(Some(path.clone())).into_vec())?;
-    let output = dialog::guarded(context, || crate::session_command(line.command, context));
-    let output = context.budget.finish(output);
+    let line = Line::parse(&argv::argv(tool, args, Some(path.clone()))?)?;
+    let output = allow::guarded(line.command, context);
     let png = fs::read(&path);
     fs::remove_file(&path).ok();
     let mut output = output?;
