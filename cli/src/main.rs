@@ -21,7 +21,6 @@ mod download;
 mod element;
 mod engines;
 mod eval;
-mod exit;
 mod failure;
 #[cfg(test)]
 mod fakes;
@@ -30,7 +29,6 @@ mod form;
 mod frame;
 mod held;
 mod home;
-mod http;
 mod identity;
 mod import;
 mod input;
@@ -47,13 +45,11 @@ mod marks;
 mod mcp;
 mod network;
 mod page;
-mod peer;
 mod poll;
 mod proxy;
 mod read;
 mod recording;
 mod reference;
-mod relay;
 mod sealed;
 mod session;
 mod skills;
@@ -66,7 +62,6 @@ mod target;
 #[cfg(test)]
 mod testing;
 mod totp;
-mod tunnel;
 mod vault;
 mod wait;
 mod watch;
@@ -190,7 +185,7 @@ fn main() -> ExitCode {
         Commands::Lists { action } => return print(&lists::run(action), json),
         Commands::Block(command) => return print(&block_check::run(command), json),
         Commands::Install(install) => install.run(),
-        Commands::Relay => relay::run().map_err(|error| error.to_string()),
+        Commands::Relay => proxy::relay().map_err(|error| error.to_string()),
         Commands::Recorder(job) => {
             stop_on_signals().and_then(|stop| recording::recorder(&job, &stop))
         }

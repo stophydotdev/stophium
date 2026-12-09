@@ -4,10 +4,9 @@ use std::path::PathBuf;
 
 use super::Options;
 use crate::block;
-use crate::exit::Lookup;
 use crate::failure::{Code, Failure};
 use crate::identity::Identity;
-use crate::proxy::Upstream;
+use crate::proxy::{Lookup, Upstream};
 
 /// The flags that start a browser: `serve`, `mcp` and `open` take them.
 #[derive(clap::Args, Clone, Default)]

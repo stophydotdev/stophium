@@ -11,10 +11,7 @@ use base64::engine::general_purpose::STANDARD;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use rustix::process::geteuid;
 
-use crate::exit::Lookup;
-use crate::proxy::Upstream;
-use crate::relay::{pipe, read_target, serve};
-use crate::tunnel::read_array;
+use crate::proxy::{Lookup, Upstream, pipe, read_array, read_target, serve};
 
 /// The login every fake proxy wants.
 pub(crate) const USER: &str = "user";

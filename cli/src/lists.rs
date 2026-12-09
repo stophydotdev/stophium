@@ -12,7 +12,7 @@ use ureq::{Agent, Proxy};
 use crate::block::Blocked;
 use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
-use crate::{home, http};
+use crate::{home, proxy};
 
 /// A list is a few megabytes; a slow link still gets a full minute.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
@@ -96,7 +96,7 @@ pub(crate) fn text(root: &Path, list: &List) -> Result<String> {
 }
 
 fn agent() -> Agent {
-    http::agent(Proxy::try_from_env(), DOWNLOAD_TIMEOUT)
+    proxy::agent(Proxy::try_from_env(), DOWNLOAD_TIMEOUT)
 }
 
 /// Downloads a list to `path` and returns its size. An answer that is not a filter list, such
@@ -160,7 +160,7 @@ mod tests {
 
     use super::{download, words};
     use crate::failure::Code;
-    use crate::http;
+    use crate::proxy;
 
     /// Answers each request with `body` and hands over the request's head.
     fn serve(body: &'static str) -> (String, mpsc::Receiver<String>) {
@@ -185,7 +185,7 @@ mod tests {
         let path = dir.join("lists/easylist.txt");
         let list = "[Adblock Plus 2.0]\n! Title: Fixture\n||ads.example^\n";
         let (url, heads) = serve(list);
-        let agent = http::agent(None, Duration::from_secs(5));
+        let agent = proxy::agent(None, Duration::from_secs(5));
         assert_eq!(download(&agent, &url, &path).unwrap(), list.len());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
         let request = heads.recv().unwrap().to_ascii_lowercase();

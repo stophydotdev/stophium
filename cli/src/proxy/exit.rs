@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::Upstream;
 use crate::failure::{Code, Failure, Result};
 use crate::identity::Identity;
-use crate::proxy::Upstream;
 
 /// `GeoJS` answers with the IANA time zone and ISO country of the address that asks. It is
 /// free, needs no key, sets no rate limit and serves only HTTPS, so the proxy can neither
@@ -113,7 +113,7 @@ impl Lookup {
         let client = proxy
             .client()
             .map_err(|error| Failure::new(Code::Usage, error))?;
-        let body = crate::http::agent(Some(client), Duration::from_secs(20))
+        let body = super::agent(Some(client), Duration::from_secs(20))
             .get(&self.endpoint)
             .call()
             .and_then(|mut reply| reply.body_mut().read_to_string())

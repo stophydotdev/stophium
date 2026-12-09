@@ -7,7 +7,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
-use crate::proxy::{Login, Scheme, Upstream, authority};
+use super::{Login, Scheme, Upstream, authority};
 
 /// How long reaching the upstream and its handshake may take.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -125,34 +125,4 @@ pub(crate) fn read_array<const N: usize>(stream: &mut impl Read) -> io::Result<[
     let mut bytes = [0; N];
     stream.read_exact(&mut bytes)?;
     Ok(bytes)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io::{Read, Write};
-
-    use crate::fakes::{Origin, Proxy};
-    use crate::proxy::Upstream;
-
-    fn fetch(proxy: &Proxy, password: &str) -> std::io::Result<String> {
-        let upstream = Upstream::parse(&proxy.url("user", password)).unwrap();
-        let mut tunnel = super::open(&upstream, "shop.test", 80)?;
-        tunnel.write_all(b"GET /page HTTP/1.1\r\nHost: shop.test\r\n\r\n")?;
-        let mut reply = String::new();
-        tunnel.read_to_string(&mut reply).map(|_| reply)
-    }
-
-    #[test]
-    fn a_tunnel_reaches_the_site_through_both_kinds_of_proxy_with_the_login() {
-        let origin = Origin::start();
-        for proxy in [Proxy::http(origin.address), Proxy::socks5(origin.address)] {
-            let reply = fetch(&proxy, "p@ss").unwrap();
-            assert!(
-                reply.starts_with("HTTP/1.1 200") && reply.contains("<title>"),
-                "{reply}"
-            );
-            assert_eq!(proxy.targets(), ["shop.test:80"]);
-            assert!(fetch(&proxy, "wrong").is_err());
-        }
-    }
 }

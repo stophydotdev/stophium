@@ -1,11 +1,26 @@
-//! Reading `--proxy`: the scheme, the server and an optional login.
+//! `--proxy`: reading the scheme, the server and an optional login; matching the browser to
+//! the proxy's exit; and the relay that lets Chromium use a proxy that needs a login.
+
+mod exit;
+mod relay;
+mod tunnel;
 
 use std::borrow::Cow;
 use std::fmt;
 use std::net::Ipv6Addr;
+use std::time::Duration;
 
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
+use ureq::config::AutoHeaderValue;
+use ureq::{Agent, Proxy};
+
+pub(crate) use exit::Lookup;
+pub(crate) use relay::{Relay, run as relay};
+#[cfg(test)]
+pub(crate) use relay::{pipe, read_target, serve};
+#[cfg(test)]
+pub(crate) use tunnel::read_array;
 
 /// How stophium talks to the upstream proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -82,7 +97,7 @@ impl Upstream {
     }
 
     /// The same proxy for stophium's own requests, letting the proxy resolve names.
-    pub(crate) fn client(&self) -> Result<ureq::Proxy, String> {
+    pub(crate) fn client(&self) -> Result<Proxy, String> {
         let protocol = match self.scheme {
             Scheme::Http => ureq::ProxyProtocol::Http,
             Scheme::Socks5 => ureq::ProxyProtocol::Socks5h,
@@ -91,13 +106,26 @@ impl Upstream {
         let host = bracketed
             .rsplit_once(':')
             .map_or(bracketed.as_str(), |(host, _)| host);
-        let mut builder = ureq::Proxy::builder(protocol).host(host).port(self.port);
+        let mut builder = Proxy::builder(protocol).host(host).port(self.port);
         if let Some(login) = &self.login {
             builder = builder.username(&login.user).password(&login.password);
         }
         let builder = builder.resolve_target(false).build();
         builder.map_err(|error| format!("--proxy: {error}"))
     }
+}
+
+/// An agent that sends only what each request needs: no `User-Agent`, `Accept` or
+/// `Accept-Encoding`, and no cookies. With `proxy`, every request goes through it.
+pub(crate) fn agent(proxy: Option<Proxy>, timeout: Duration) -> Agent {
+    Agent::config_builder()
+        .proxy(proxy)
+        .user_agent(AutoHeaderValue::None)
+        .accept(AutoHeaderValue::None)
+        .accept_encoding(AutoHeaderValue::None)
+        .timeout_global(Some(timeout))
+        .build()
+        .new_agent()
 }
 
 fn parse_login(text: &str) -> Result<Login, &'static str> {
