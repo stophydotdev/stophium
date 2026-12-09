@@ -1,10 +1,12 @@
 //! The page's HTML as Markdown: a simple converter behind one function, so a better one can replace it.
 
-mod lines;
-mod tokens;
+mod html;
+#[cfg(test)]
+mod tests;
 
-use lines::{Lines, Mark};
-use tokens::{Attrs, Token, attr, tokenize};
+use std::mem;
+
+use html::Token;
 
 const SKIPPED: [&str; 10] = [
     "head", "script", "style", "noscript", "template", "svg", "iframe", "canvas", "title", "select",
@@ -14,271 +16,309 @@ const BLOCKS: [&str; 15] = [
     "figure", "dl", "dt", "dd",
 ];
 
+/// Nesting past this writes no more indentation or quote marks, and no more inline marks open.
+const MAX_DEPTH: usize = 16;
+
 /// `html` as Markdown text: headings, paragraphs, links, lists, emphasis, code and images,
 /// without scripts, styles or other markup.
 pub(crate) fn markdown(html: &str) -> String {
     let mut converter = Converter::default();
-    for token in &tokenize(html) {
+    for token in html::tokenize(html) {
         converter.token(token);
     }
-    converter.finish()
+    if let Some(code) = converter.code.take() {
+        converter.code_block(&code);
+    }
+    converter.end_line(false);
+    converter.done
 }
 
+/// Inline markup around text, up to the tag that closes it. A link that held no text is
+/// written as its address.
+struct Span {
+    tag: String,
+    open: &'static str,
+    close: String,
+    href: Option<String>,
+    /// Its opening mark is on the current line.
+    opened: bool,
+    /// Text was written inside it.
+    used: bool,
+}
+
+/// Lines in progress. Spaces, blank lines, list markers, heading hashes and inline marks are
+/// written only once text follows them, so an empty element leaves nothing behind.
 #[derive(Default)]
 struct Converter {
-    lines: Lines,
-    skip: Option<Skip>,
+    done: String,
+    line: String,
+    head: String,
+    /// A blank line goes before the next one, quoted this deep.
+    blank: Option<usize>,
+    marker: Option<String>,
+    heading: usize,
+    quote: usize,
+    /// Each open list, with the last number of an ordered one.
+    lists: Vec<Option<usize>>,
+    spans: Vec<Span>,
+    space: bool,
+    cell: bool,
+    /// The element being skipped, and how many of its kind are open.
+    skip: Option<(String, usize)>,
+    /// The text of the `<pre>` being read.
     code: Option<String>,
 }
 
-struct Skip {
-    name: String,
-    depth: usize,
-}
-
-impl Skip {
-    fn start(token: &Token) -> Option<Self> {
-        match token {
-            Token::Open { name, .. } if SKIPPED.contains(&name.as_str()) => Some(Self {
-                name: name.clone(),
-                depth: 1,
-            }),
-            Token::Open { .. } | Token::Close(_) | Token::Text(_) => None,
-        }
-    }
-
-    fn advance(&mut self, token: &Token) {
-        match token {
-            Token::Open { name, .. } if *name == self.name => self.depth += 1,
-            Token::Open { name, .. } if self.name == "head" && name == "body" => self.depth = 0,
-            Token::Close(name) if *name == self.name => self.depth = self.depth.saturating_sub(1),
-            Token::Open { .. } | Token::Close(_) | Token::Text(_) => {}
-        }
-    }
-}
-
 impl Converter {
-    fn finish(mut self) -> String {
-        if let Some(code) = self.code.take() {
-            self.lines.code_block(&code);
-        }
-        self.lines.finish()
-    }
-
-    fn token(&mut self, token: &Token) {
-        if self.skipping(token) {
+    fn token(&mut self, token: Token) {
+        if let Some((name, depth)) = self.skip.take() {
+            let depth = match &token {
+                Token::Open(open, _) if *open == name => depth + 1,
+                Token::Open(open, _) if name == "head" && open == "body" => 0,
+                Token::Close(close) if *close == name => depth - 1,
+                Token::Open(..) | Token::Close(_) | Token::Text(_) => depth,
+            };
+            self.skip = (depth > 0).then_some((name, depth));
             return;
         }
-        if let Some(code) = self.code.take() {
-            return self.collect_code(code, token);
+        if let Token::Open(name, _) = &token
+            && SKIPPED.contains(&name.as_str())
+        {
+            self.skip = Some((name.clone(), 1));
+            return;
         }
-        match token {
-            Token::Text(text) => self.lines.text(text),
-            Token::Open { name, attrs } => self.open(name, attrs),
-            Token::Close(name) => self.close(name),
-        }
-    }
-
-    fn skipping(&mut self, token: &Token) -> bool {
-        let Some(skip) = &mut self.skip else {
-            self.skip = Skip::start(token);
-            return self.skip.is_some();
+        let Some(mut code) = self.code.take() else {
+            return match token {
+                Token::Text(text) => self.text(&text),
+                Token::Open(name, attrs) => self.open(&name, &attrs),
+                Token::Close(name) => self.close(&name),
+            };
         };
-        skip.advance(token);
-        if skip.depth == 0 {
-            self.skip = None;
-        }
-        true
-    }
-
-    fn collect_code(&mut self, mut code: String, token: &Token) {
         match token {
-            Token::Text(text) => code.push_str(text),
-            Token::Open { name, .. } if name == "br" => code.push('\n'),
-            Token::Close(name) if name == "pre" => return self.lines.code_block(&code),
-            Token::Open { .. } | Token::Close(_) => {}
+            Token::Text(text) => code.push_str(&text),
+            Token::Open(name, _) if name == "br" => code.push('\n'),
+            Token::Close(name) if name == "pre" => return self.code_block(&code),
+            Token::Open(..) | Token::Close(_) => (),
         }
         self.code = Some(code);
     }
 
-    fn open(&mut self, name: &str, attrs: &Attrs) {
-        let lines = &mut self.lines;
+    fn open(&mut self, name: &str, attrs: &[(String, String)]) {
+        let attr = |key: &str| {
+            let found = attrs.iter().find(|(attr, _)| attr == key);
+            found.map_or("", |(_, value)| value.trim())
+        };
+        let (href, src) = (attr("href"), attr("src"));
+        let script = href.get(..11);
+        let script = script.is_some_and(|scheme| scheme.eq_ignore_ascii_case("javascript:"));
+        let alt = attr("alt").split_whitespace().collect::<Vec<_>>().join(" ");
         match name {
-            "ul" => lines.open_list(false),
-            "ol" => lines.open_list(true),
-            "li" => lines.open_item(),
-            "blockquote" => lines.open_quote(),
+            "ul" | "ol" => {
+                self.end_line(self.lists.is_empty());
+                self.lists.push((name == "ol").then_some(0));
+            }
+            "li" => self.item(),
+            "blockquote" => {
+                self.end_line(true);
+                self.quote += 1;
+            }
             "pre" => self.code = Some(String::new()),
-            "hr" => lines.rule(),
-            "br" => lines.line_break(),
-            "tr" => lines.end_line(false),
-            "td" | "th" => lines.cell(),
-            "strong" | "b" => lines.open_span(name, Mark::Strong),
-            "em" | "i" => lines.open_span(name, Mark::Emphasis),
-            "code" => lines.open_span(name, Mark::Code),
-            "a" => open_link(lines, attrs),
-            "img" => image(lines, attrs),
-            _ => match heading_level(name) {
-                Some(level) => lines.open_heading(level),
-                None => block(lines, name),
-            },
+            "hr" => {
+                self.end_line(true);
+                self.whole_line("---");
+                self.end_line(true);
+            }
+            "br" => self.end_line(self.line.is_empty()),
+            "tr" => self.end_line(false),
+            "td" | "th" => self.cell = true,
+            "strong" | "b" => self.open_span(name, "**", None),
+            "em" | "i" => self.open_span(name, "_", None),
+            "code" => self.open_span(name, "`", None),
+            "a" if !href.is_empty() && !script => self.open_span(name, "[", Some(href)),
+            "img" if !alt.is_empty() && !src.is_empty() => self.word(&format!("![{alt}]({src})")),
+            _ => self.heading(name, true),
         }
+    }
+
+    /// Starts a list item: numbered in an ordered list, else bulleted.
+    fn item(&mut self) {
+        self.end_line(false);
+        let marker = match self.lists.last_mut() {
+            Some(Some(count)) => {
+                *count += 1;
+                format!("{count}. ")
+            }
+            Some(None) | None => "- ".to_owned(),
+        };
+        self.marker = Some(marker);
     }
 
     fn close(&mut self, name: &str) {
-        let lines = &mut self.lines;
         match name {
-            "ul" | "ol" => lines.close_list(),
-            "li" => lines.close_item(),
-            "blockquote" => lines.close_quote(),
-            "tr" => lines.end_line(false),
-            "strong" | "b" | "em" | "i" | "code" | "a" => lines.close_span(name),
-            _ => match heading_level(name) {
-                Some(_) => lines.close_heading(),
-                None => block(lines, name),
-            },
+            "ul" | "ol" => {
+                self.end_line(false);
+                self.marker = None;
+                self.lists.pop();
+                self.end_line(self.lists.is_empty());
+            }
+            "li" => {
+                self.end_line(false);
+                self.marker = None;
+                self.blank = None;
+            }
+            "blockquote" => {
+                self.end_line(true);
+                self.quote = self.quote.saturating_sub(1);
+                self.end_line(true);
+            }
+            "tr" => self.end_line(false),
+            "strong" | "b" | "em" | "i" | "code" | "a" => {
+                let at = self.spans.iter().rposition(|span| span.tag == name);
+                let closed = self.spans.split_off(at.unwrap_or(self.spans.len()));
+                closed
+                    .into_iter()
+                    .rev()
+                    .for_each(|span| self.end_span(span));
+            }
+            _ => self.heading(name, false),
         }
     }
-}
 
-fn heading_level(name: &str) -> Option<usize> {
-    let level = name.strip_prefix('h')?.parse().ok()?;
-    (1..=6).contains(&level).then_some(level)
-}
-
-fn block(lines: &mut Lines, name: &str) {
-    if BLOCKS.contains(&name) {
-        lines.end_line(true);
-    }
-}
-
-fn open_link(lines: &mut Lines, attrs: &Attrs) {
-    let href = attr(attrs, "href").trim();
-    let script = href
-        .get(..11)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("javascript:"));
-    if !href.is_empty() && !script {
-        lines.open_span("a", Mark::Link(href.to_owned()));
-    }
-}
-
-fn image(lines: &mut Lines, attrs: &Attrs) {
-    let alt = attr(attrs, "alt")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let src = attr(attrs, "src").trim();
-    if !alt.is_empty() && !src.is_empty() {
-        lines.word(&format!("![{alt}]({src})"));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::markdown;
-
-    #[test]
-    fn converts_a_realistic_page() {
-        let html = r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>Example &amp; Co</title>
-  <style>body > p { color: red }</style>
-  <script>if (a < b && c > d) { document.write("<p>no</p>"); }</script>
-</head>
-<body>
-  <!-- not shown -->
-  <nav><a href="/">Home</a> <a href='/docs'>Docs</a></nav>
-  <h1>Welcome &amp; hello</h1>
-  <p>Some <strong>bold</strong> and <em>italic</em> text with a
-     <a href="https://example.com/?a=1&amp;b=2">link</a>, Z&#252;rich &#x263A; &quot;quoted&quot;.</p>
-  <ul>
-    <li>One
-      <ul><li>Nested</li></ul>
-    </li>
-    <li>Two <code>code</code></li>
-  </ul>
-  <ol><li>First</li><li>Second</li></ol>
-  <pre>fn main() {
-    println!("hi");
-}
-</pre>
-  <img src="/logo.png" alt="Logo"><img src="/pixel.gif">
-  <table><tr><td>a</td><td>b</td><td>c</td></tr></table>
-</body>
-</html>"#;
-        let expected = r#"[Home](/) [Docs](/docs)
-
-# Welcome & hello
-
-Some **bold** and _italic_ text with a [link](https://example.com/?a=1&b=2), Zürich ☺ "quoted".
-
-- One
-  - Nested
-- Two `code`
-
-1. First
-2. Second
-
-```
-fn main() {
-    println!("hi");
-}
-```
-
-![Logo](/logo.png)
-
-a | b | c
-"#;
-        assert_eq!(markdown(html), expected);
+    /// Opens or closes a heading, or ends the line at a block's edge.
+    fn heading(&mut self, name: &str, open: bool) {
+        let level = name
+            .strip_prefix('h')
+            .and_then(|level| level.parse().ok())
+            .filter(|level| (1..=6).contains(level));
+        if level.is_some() || BLOCKS.contains(&name) {
+            self.end_line(true);
+        }
+        self.heading = match level {
+            Some(level) if open => level,
+            Some(_) => 0,
+            None => self.heading,
+        };
     }
 
-    #[test]
-    fn keeps_the_text_of_messy_html() {
-        let html = "<P>One<p CLASS=x data-y='z'>Two <B>bold</B><UL><LI>a<LI class=b>b</UL> 1 < 2 and <3 \
-                    <a href=/x>link <i>open";
-        let expected = "One\n\nTwo **bold**\n\n- a\n- b\n\n1 < 2 and <3 [link _open_](/x)\n";
-        assert_eq!(markdown(html), expected);
-        assert_eq!(markdown("1 <2 <b <a href=\"x"), "1 <2 <b <a href=\"x\n");
+    /// Opens inline markup around the text that follows, up to the tag that closes it: `mark`
+    /// on both sides, or a link to `href`.
+    fn open_span(&mut self, tag: &str, mark: &'static str, href: Option<&str>) {
+        let close = href.map_or_else(|| mark.to_owned(), |href| format!("]({href})"));
+        if self.spans.len() < MAX_DEPTH {
+            self.spans.push(Span {
+                tag: tag.to_owned(),
+                open: mark,
+                close,
+                href: href.map(str::to_owned),
+                opened: false,
+                used: false,
+            });
+        }
     }
 
-    #[test]
-    fn collapses_whitespace_and_limits_blank_lines() {
-        let html = "<p>  a \n\t b  </p>\n\n\n<div><div><p>c</p></div></div><br><br><br>\
-                    <p>d&nbsp;&nbsp;e&nbsp;</p><blockquote><p>q1</p><p>q2</p></blockquote>\
-                    <hr><hr>x";
-        let expected = "a b\n\nc\n\nd e\n\n> q1\n>\n> q2\n\n---\n\n---\n\nx\n";
-        let output = markdown(html);
-        assert_eq!(output, expected);
-        assert_eq!(markdown(" <p> </p><!-- gone -->\n"), "");
+    fn end_span(&mut self, span: Span) {
+        if span.opened {
+            self.line.push_str(&span.close);
+        } else if let Some(href) = span.href.filter(|_| !span.used) {
+            self.space = true;
+            self.word(&href);
+            self.space = true;
+        }
     }
 
-    #[test]
-    fn drops_empty_marks_and_script_links() {
-        let html = r#"<p><a href="javascript:void(0)">act</a></p><p><b></b><i> </i>x</p>
-            <p><a href="/a"></a></p><p><a href="/b"><img src="i.png"></a></p>
-            <p><a href="/c"><img src="c.png" alt="pic"></a></p>
-            <p><a href="/d"><div>One</div><div>Two</div></a></p><p>go<a href="/e"></a>now</p>"#;
-        let expected =
-            "act\n\nx\n\n/a\n\n/b\n\n[![pic](c.png)](/c)\n\n[One](/d)\n\n[Two](/d)\n\ngo /e now\n";
-        assert_eq!(markdown(html), expected);
+    /// Text with its whitespace collapsed to single spaces.
+    fn text(&mut self, text: &str) {
+        self.space |= text.starts_with(char::is_whitespace);
+        for (index, word) in text.split_whitespace().enumerate() {
+            self.space |= index > 0;
+            self.word(word);
+        }
+        self.space |= text.ends_with(char::is_whitespace);
     }
 
-    #[test]
-    fn decodes_known_entities_and_keeps_the_rest() {
-        let html =
-            "<p>&amp; &lt;b&gt; &#39;x&#39; &apos;y&apos; &copy; &#xZZ; &unknown &amp;lt;</p>";
-        assert_eq!(
-            markdown(html),
-            "& <b> 'x' 'y' &copy; &#xZZ; &unknown &lt;\n"
+    /// One unbroken piece of text, after the space or cell gap that precedes it.
+    fn word(&mut self, word: &str) {
+        if self.line.is_empty() {
+            self.begin_line();
+        } else if self.cell {
+            self.line.push_str(" | ");
+        } else if self.space {
+            self.line.push(' ');
+        }
+        (self.space, self.cell) = (false, false);
+        for span in self.spans.iter_mut().filter(|span| !span.opened) {
+            self.line.push_str(span.open);
+            (span.opened, span.used) = (true, true);
+        }
+        self.line.push_str(word);
+    }
+
+    /// Ends the line. With `blank`, the next line follows a blank one.
+    fn end_line(&mut self, blank: bool) {
+        (self.space, self.cell) = (false, false);
+        if blank && self.marker.is_none() {
+            self.blank = Some(self.blank.map_or(self.quote, |depth| depth.min(self.quote)));
+        }
+        if self.line.is_empty() {
+            return;
+        }
+        for span in self.spans.iter_mut().rev().filter(|span| span.opened) {
+            self.line.push_str(&span.close);
+            span.opened = false;
+        }
+        self.emit();
+    }
+
+    /// A fenced block. Its lines keep their whitespace; a leading newline is dropped like a browser does.
+    fn code_block(&mut self, code: &str) {
+        let code = code.strip_prefix('\n').unwrap_or(code).trim_end();
+        if code.is_empty() {
+            return;
+        }
+        let fence = if code.contains("```") { "~~~" } else { "```" };
+        self.end_line(true);
+        self.whole_line(fence);
+        code.lines().for_each(|line| self.whole_line(line));
+        self.whole_line(fence);
+        self.end_line(true);
+    }
+
+    fn begin_line(&mut self) {
+        let quote = |depth: usize| "> ".repeat(depth.min(MAX_DEPTH));
+        if let Some(depth) = self.blank.take()
+            && !self.done.is_empty()
+        {
+            self.done.push_str(quote(depth).trim_end());
+            self.done.push('\n');
+        }
+        let marker = self.marker.take();
+        let indent = self
+            .lists
+            .len()
+            .saturating_sub(usize::from(marker.is_some()));
+        let level = mem::take(&mut self.heading);
+        let hashes = if level > 0 {
+            format!("{} ", "#".repeat(level))
+        } else {
+            String::new()
+        };
+        self.head = format!(
+            "{}{}{}{hashes}",
+            quote(self.quote),
+            "  ".repeat(indent.min(MAX_DEPTH)),
+            marker.unwrap_or_default()
         );
     }
 
-    #[test]
-    fn indents_code_inside_lists_and_quotes() {
-        let html = "<ul><li>a<pre>x\n  y</pre></li></ul><blockquote><pre>z</pre></blockquote>";
-        let expected = "- a\n\n  ```\n  x\n    y\n  ```\n\n> ```\n> z\n> ```\n";
-        assert_eq!(markdown(html), expected);
+    fn whole_line(&mut self, text: &str) {
+        self.begin_line();
+        self.line.push_str(text);
+        self.emit();
+    }
+
+    fn emit(&mut self) {
+        let line = format!("{}{}", self.head, mem::take(&mut self.line));
+        self.done.push_str(line.trim_end());
+        self.done.push('\n');
     }
 }
