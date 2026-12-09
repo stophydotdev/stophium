@@ -271,7 +271,7 @@ fn found(context: &Context, wanted: &Wanted<'_>, action: &Action) -> Result<Outp
         let (mut element, matches) = find::find(frame, wanted)?;
         let reference = Ref {
             node: element.node,
-            document: frame.letters()?,
+            document: frame.tag()?,
         };
         element.name = format!("{reference} {}", element.name);
         let details = perform(frame, hand, &element, action)?;

@@ -100,7 +100,15 @@ pub(crate) fn marked(context: &Context, path: &Path, full: bool) -> Result<Outpu
         Point { x: 0.0, y: 0.0 }
     };
     let mut placed = Vec::new();
+    let mut reached = None;
     for labelled in &refs {
+        let document = labelled.reference.document;
+        if reached != Some(document) {
+            reached = scope.frame.reach(document)?.then_some(document);
+        }
+        if reached != Some(document) {
+            continue;
+        }
         let mark = place(&mut scope.frame, labelled, placed.len() + 1, shift)?;
         if let Some(mark) = mark.filter(|mark| full || in_view(mark, view)) {
             placed.push((mark, labelled));

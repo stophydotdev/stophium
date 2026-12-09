@@ -1,5 +1,3 @@
-use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
 use std::thread;
 
 use clap::Parser;
@@ -62,58 +60,41 @@ const OUTER: &str = "<iframe id=near srcdoc=\"<button onclick='this.textContent 
     <iframe id=far src=http://localhost:PORT/inner></iframe>";
 const INNER: &str = "<button onclick=\"this.textContent = 'far clicked'\">far</button>";
 
-/// Serves [`OUTER`] at `/` and [`INNER`] at `/inner` on a free port. Each connection gets
-/// a thread, as Chromium opens some it never sends a request on.
-fn serve() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            thread::spawn(move || answer(&stream, port));
-        }
-    });
-    port
-}
-
-fn answer(stream: &TcpStream, port: u16) {
-    let mut request = String::new();
-    BufReader::new(stream).read_line(&mut request).ok();
-    let page = if request.starts_with("GET /inner") {
+fn pages(path: &str, port: u16) -> String {
+    if path.starts_with("/inner") {
         INNER.to_owned()
     } else {
         OUTER.replace("PORT", &port.to_string())
-    };
-    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close";
-    let reply = format!("{head}\r\nContent-Length: {}\r\n\r\n{page}", page.len());
-    let mut writer = stream;
-    writer.write_all(reply.as_bytes()).ok();
+    }
 }
 
 #[test]
 fn frames_are_read_and_clicked_in_process_and_out() {
     let session = Session::open("");
-    let url = format!("http://127.0.0.1:{}/", serve());
+    let url = format!("http://127.0.0.1:{}/", testing::serve(pages));
     commands::open(&session.context, &url, &options()).unwrap();
     let frames = snapshot(&session);
     let far = frames
         .lines()
-        .nth(2)
+        .filter(|line| line.ends_with("Iframe"))
+        .nth(1)
         .and_then(|line| line.split(' ').next())
         .unwrap();
-    assert!(
-        frames.lines().nth(2).unwrap().ends_with("Iframe"),
-        "{frames}"
-    );
-    for (frame, name) in [("#near", "near"), (far, "far")] {
+    for (frame, name, other) in [("#near", "near", "far"), (far, "far", "near")] {
         flow(&session, &["frame", frame]).unwrap();
         let text = snapshot(&session);
         assert!(text.contains(&format!("button \"{name}\"")), "{text}");
+        assert!(!text.contains(&format!("button \"{other}")), "{text}");
         let button = text.lines().find(|line| line.contains("button")).unwrap();
         click(&session, button.split(' ').next().unwrap());
         assert!(snapshot(&session).contains(&format!("{name} clicked")));
         flow(&session, &["frame", "main"]).unwrap();
     }
-    assert!(!snapshot(&session).contains("button \""));
+    let main = snapshot(&session);
+    assert!(
+        main.contains("button \"near clicked\"") && main.contains("button \"far clicked\""),
+        "the main frame shows both iframes' content: {main}"
+    );
     flow(&session, &["frame", "#near"]).unwrap();
     session.eval("setTimeout(() => frameElement.remove()); 0");
     thread::sleep(std::time::Duration::from_millis(300));

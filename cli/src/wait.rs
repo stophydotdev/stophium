@@ -114,7 +114,10 @@ fn visible(frame: &mut Frame, target: &Target, deadline: Instant) -> Result<Stri
 fn shown(frame: &mut Frame, text: &str, deadline: Instant) -> Result<String> {
     let wanted = squash(text);
     until(deadline, &format!("the text {text:?}"), || {
-        let tree = frame.call("Accessibility.getFullAXTree", json!({"frameId": frame.id}))?;
+        let tree = frame.call(
+            "Accessibility.getFullAXTree",
+            json!({"frameId": frame.place.id}),
+        )?;
         let words: String = tree
             .get("nodes")
             .and_then(Value::as_array)

@@ -1,6 +1,10 @@
-//! A real session for browser tests, closed and removed when it is dropped.
+//! A real session for browser tests, closed and removed when it is dropped, and a local web
+//! server for pages that need real addresses.
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::thread;
 
 use serde_json::{Value, json};
 
@@ -52,7 +56,7 @@ impl Session {
         let world = frame
             .call(
                 "Page.createIsolatedWorld",
-                json!({"frameId": frame.id, "worldName": "test"}),
+                json!({"frameId": frame.place.id, "worldName": "test"}),
             )
             .unwrap()["executionContextId"]
             .clone();
@@ -91,4 +95,31 @@ pub(crate) fn options() -> Options {
         },
         ..Options::default()
     }
+}
+
+/// What [`serve`] answers: the HTML for a request path, given the server's port.
+pub(crate) type Pages = fn(&str, u16) -> String;
+
+/// Serves `pages` on a free port of 127.0.0.1 for the rest of the test run. Pages reach it
+/// as `localhost` too, another site, whose iframes Chromium runs in a process of their own.
+/// Each connection gets a thread, as Chromium opens some it never sends a request on.
+pub(crate) fn serve(pages: Pages) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            thread::spawn(move || answer(&stream, port, pages));
+        }
+    });
+    port
+}
+
+fn answer(stream: &TcpStream, port: u16, pages: Pages) {
+    let mut request = String::new();
+    BufReader::new(stream).read_line(&mut request).ok();
+    let page = pages(request.split(' ').nth(1).unwrap_or("/"), port);
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close";
+    let reply = format!("{head}\r\nContent-Length: {}\r\n\r\n{page}", page.len());
+    let mut writer = stream;
+    writer.write_all(reply.as_bytes()).ok();
 }

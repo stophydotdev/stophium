@@ -49,7 +49,10 @@ pub(crate) struct Wanted<'w> {
 
 /// The first element in page order that matches, and how many matched.
 pub(crate) fn find(frame: &mut Frame, wanted: &Wanted<'_>) -> Result<(Element, usize)> {
-    let tree = frame.call("Accessibility.getFullAXTree", json!({"frameId": frame.id}))?;
+    let tree = frame.call(
+        "Accessibility.getFullAXTree",
+        json!({"frameId": frame.place.id}),
+    )?;
     let nodes: Vec<&Value> = tree
         .get("nodes")
         .and_then(Value::as_array)

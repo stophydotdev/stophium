@@ -69,20 +69,13 @@ fn choose_frame(context: &Context, target: &str) -> Result<Output> {
     }
     let mut scope = Scope::open(context)?;
     let element = target::find(&mut scope.frame, &Target::parse(target)?)?;
-    let described = scope
-        .frame
-        .call("DOM.describeNode", json!({"backendNodeId": element.node}))?;
-    let id = described
-        .pointer("/node/frameId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            Failure::new(
-                Code::NotEditable,
-                format!("{} is not an iframe", element.name),
-            )
-        })?
-        .to_owned();
-    scope.frame.enter(&id)?;
+    if !scope.frame.enter_owned(element.node)? {
+        return Err(Failure::new(
+            Code::NotEditable,
+            format!("{} is not an iframe", element.name),
+        ));
+    }
+    let id = scope.frame.place.id.clone();
     let url = scope
         .frame
         .info()?

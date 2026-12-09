@@ -13,7 +13,7 @@
   },
   {
     "name": "snapshot",
-    "description": "Read the page as text, with a ref such as @e12kqv on each element you can act on. Take a new snapshot after anything that changes the page: a navigation makes every earlier ref stale.",
+    "description": "Read the page as text, iframes included, with a ref such as @e12kqv on each element you can act on. Take a new snapshot after anything that changes the page: a navigation makes every earlier ref stale.",
     "inputSchema": {
       "type": "object",
       "properties": {

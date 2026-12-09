@@ -14,14 +14,16 @@ use super::{Connection, Link, until};
 use crate::failure::{Code, Failure, Result};
 
 impl Connection {
-    /// The isolated world this connection made last in the frame, gone with its document.
-    pub(crate) fn world(&self, frame: &str) -> Option<i64> {
-        self.link.borrow().worlds.get(frame).copied()
+    /// The isolated world this connection made last in the frame, reached through the session
+    /// on `target`. It is gone with the frame's document.
+    pub(crate) fn world(&self, target: &str, frame: &str) -> Option<i64> {
+        let key = (target.to_owned(), frame.to_owned());
+        self.link.borrow().worlds.get(&key).copied()
     }
 
-    pub(crate) fn keep_world(&mut self, frame: &str, world: i64) {
+    pub(crate) fn keep_world(&mut self, target: &str, frame: &str, world: i64) {
         let worlds = &mut self.link.borrow_mut().worlds;
-        worlds.insert(frame.to_owned(), world);
+        worlds.insert((target.to_owned(), frame.to_owned()), world);
     }
 
     /// Reads and drops what Chromium sent before now, so a command on a kept connection sees

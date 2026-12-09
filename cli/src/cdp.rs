@@ -41,8 +41,10 @@ struct Link {
     /// The session this connection attached to each target, by target id, until Chromium
     /// detaches it.
     sessions: HashMap<String, String>,
-    /// The isolated world it made last in each frame, by frame id.
-    worlds: HashMap<String, i64>,
+    /// The isolated world it made last in each frame, by the target whose session reaches the
+    /// frame and the frame's id. A frame that moves to another process is reached through
+    /// another target, where the same context id means another world.
+    worlds: HashMap<(String, String), i64>,
 }
 
 impl Connection {

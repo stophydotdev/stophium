@@ -47,8 +47,9 @@ pub(crate) struct Element {
     pub(crate) name: String,
 }
 
-/// The element `target` names in the frame. A ref must be from the frame's current document
-/// and still on the page; a selector takes the first match in document order.
+/// The element `target` names. A ref moves the frame to the frame it belongs to, anywhere in
+/// the tab, and must be from that frame's current document and still on the page. A selector
+/// takes the first match in the frame, in document order.
 pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
     match target {
         Target::Ref(reference) => {
@@ -56,7 +57,7 @@ pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
                 node: reference.node,
                 name: reference.to_string(),
             };
-            if frame.letters()? != reference.document {
+            if !frame.reach(reference.document)? {
                 return Err(Failure::new(
                     Code::StaleRef,
                     format!("{reference} is from an earlier page"),
