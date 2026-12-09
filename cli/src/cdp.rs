@@ -1,8 +1,11 @@
 //! One DevTools WebSocket: commands out, responses and events back, all on the caller's thread.
 
+mod early;
 mod incoming;
+mod inline;
 mod kept;
 mod pipeline;
+mod sessions;
 mod watching;
 
 use std::cell::RefCell;
@@ -13,7 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
@@ -22,6 +25,7 @@ use crate::failure::{Code, Failure, Result};
 use crate::limit::Budget;
 use incoming::{Incoming, Outcome};
 pub(crate) use incoming::{field, text};
+pub(crate) use inline::{Inline, Outbox};
 pub(crate) use pipeline::Call;
 
 /// How long a DevTools command may take before it fails.
@@ -49,6 +53,10 @@ struct Link {
     worlds: Vec<World>,
     /// The command this connection works for, while one does.
     budget: Option<Rc<Budget>>,
+    /// What handles each message as soon as it is read, for a plain command's dialog guard.
+    inline: Option<Box<dyn Inline>>,
+    /// Calls sent before the command asks for them.
+    early: Vec<early::Early>,
 }
 
 /// An event Chromium sent, with the session it belongs to.
@@ -83,6 +91,8 @@ impl Connection {
             sessions: HashMap::new(),
             worlds: Vec::new(),
             budget: None,
+            inline: None,
+            early: Vec::new(),
         };
         Ok(Self {
             link: Rc::new(RefCell::new(link)),
@@ -103,6 +113,9 @@ impl Connection {
         session: Option<&str>,
     ) -> Result<T> {
         let link = &mut *self.link.borrow_mut();
+        if let Some(early) = link.take_early(method, &params, session) {
+            return early;
+        }
         let id = link.send(method, params, session)?;
         link.reply_as(id, method, COMMAND_TIMEOUT)
     }
@@ -128,49 +141,16 @@ impl Connection {
     ) -> Result<Event> {
         self.link.borrow_mut().wait_for(wanted, timeout, what)
     }
-
-    /// A session on the target: the one this connection attached before, while Chromium keeps
-    /// it, else a new one. Under a byte cap it turns on the network events the cap counts,
-    /// which changes nothing a page can observe.
-    pub(crate) fn attach(&mut self, target: &str) -> Result<String> {
-        if let Some(session) = self.link.borrow().sessions.get(target) {
-            return Ok(session.clone());
-        }
-        let params = json!({"targetId": target, "flatten": true});
-        let attached = self.call("Target.attachToTarget", params, None);
-        self.attached(target, attached)
-    }
-
-    /// [`Connection::attach`], with `call` sent to the browser at the same time, so both take
-    /// one round trip. Returns `call`'s result, and the session or why the attach failed.
-    pub(crate) fn attach_with(
-        &mut self,
-        target: &str,
-        (method, params): (&str, Value),
-    ) -> Result<(Value, Result<String>)> {
-        if self.link.borrow().sessions.contains_key(target) {
-            let answer = self.call(method, params, None)?;
-            return Ok((answer, self.attach(target)));
-        }
-        let attach = json!({"targetId": target, "flatten": true});
-        let calls = [(method, params), ("Target.attachToTarget", attach)];
-        let [answer, attached] = self.together(calls, None)?;
-        Ok((answer?, self.attached(target, attached)))
-    }
-
-    /// The session in an answer to `Target.attachToTarget`, kept for `target`.
-    fn attached(&mut self, target: &str, attached: Result<Value>) -> Result<String> {
-        let session = field(&attached?, "/sessionId", "Target.attachToTarget")?;
-        (self.link.borrow_mut().sessions).insert(target.to_owned(), session.clone());
-        if self.metering() {
-            self.call("Network.enable", json!({}), Some(&session))?;
-        }
-        Ok(session)
-    }
 }
 
 impl Link {
     fn send(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64> {
+        self.spoil_early(method, session);
+        self.write(method, params, session)
+    }
+
+    /// Sends a command, leaving the calls sent early as they are.
+    fn write(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64> {
         self.next_id += 1;
         let mut command = Map::new();
         command.insert("id".to_owned(), self.next_id.into());
@@ -286,7 +266,8 @@ impl Link {
             Err(error) => return Err(Failure::maybe_ran(Code::Connection, error.to_string())),
         };
         let Incoming::Event(event) = &incoming else {
-            return Ok(Some(incoming));
+            let incoming = self.keep_early(incoming);
+            return Ok(Some(self.inline(incoming)));
         };
         if self.metered(event) {
             return Ok(Some(Incoming::Other));
@@ -295,8 +276,10 @@ impl Link {
             let gone = event.params.get("sessionId").and_then(Value::as_str);
             self.sessions
                 .retain(|_, session| Some(session.as_str()) != gone);
+            let gone = gone.map(str::to_owned);
+            self.forget_early(gone.as_deref());
         }
-        Ok(Some(incoming))
+        Ok(Some(self.inline(incoming)))
     }
 }
 

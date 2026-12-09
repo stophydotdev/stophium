@@ -1,6 +1,7 @@
 //! `wait`: for a time, an element, text, an address or a load state, one per call.
 
 use std::iter;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use clap::{ArgGroup, ValueEnum};
@@ -14,7 +15,7 @@ use crate::poll;
 use crate::snapshot;
 use crate::tab;
 use crate::target::{self, Target};
-use crate::{element, eval};
+use crate::{dialog, element, eval};
 
 const POLL: Duration = Duration::from_millis(150);
 
@@ -67,10 +68,7 @@ pub(crate) enum Load {
 pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     let deadline = Instant::now() + Duration::from_millis(wait.timeout);
     let (what, detail) = if let Some(ms) = wait.ms {
-        if let Some(record) = context.store.load(&context.session)? {
-            context.budget.begin(&record);
-        }
-        context.budget.sleep(Duration::from_millis(ms))?;
+        pause(context, Duration::from_millis(ms))?;
         (format!("waited {ms}ms"), json!({"ms": ms}))
     } else if let Some(load) = wait.load {
         let detail = json!({"load": format!("{load:?}").to_lowercase()});
@@ -85,6 +83,22 @@ pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
         json: json!({"waited": what, "detail": detail}),
         text: what,
     })
+}
+
+/// Waits for `time`, reading the session's browser meanwhile when the command's dialog guard
+/// runs on the command's connection, so it answers dialogs as they open.
+fn pause(context: &Context, time: Duration) -> Result<()> {
+    let record = context.store.load(&context.session)?;
+    if let Some(record) = &record {
+        context.budget.begin(record);
+    }
+    match record.and_then(|record| dialog::guarding(&record.ws_url)) {
+        Some(mut connection) => {
+            connection.spend(Rc::clone(&context.budget));
+            connection.read_until(time, "wait", || false)
+        }
+        None => context.budget.sleep(time),
+    }
 }
 
 /// Waits until the element `--ref` names is visible, `--fn` is truthy, or else until the page

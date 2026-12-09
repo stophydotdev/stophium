@@ -71,7 +71,7 @@ impl Frame {
         let quoted = Value::String(selector.to_owned());
         let values: Vec<Value> = arguments
             .iter()
-            .map(|given| given["value"].clone())
+            .map(|given| given.get("value").cloned().unwrap_or_default())
             .collect();
         let expression = format!(
             "(() => {{ let found; try {{ found = document.querySelector({quoted}); }} catch {{ return 'invalid'; }} return found ? [({function}).apply(found, {})] : null; }})()",

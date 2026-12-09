@@ -18,7 +18,7 @@ use crate::commands::{Context, Output};
 use crate::failure::Result;
 use crate::session::Record;
 use crate::tab::short;
-pub(crate) use guard::Kept;
+pub(crate) use guard::{Kept, guarding, running};
 
 /// What the guard found in a tab, by the tab's id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,12 +53,11 @@ pub(crate) fn guarded(
         held.detach();
         (outcome, found)
     } else {
-        let guard = before.and_then(|before| guard::start(&before.ws_url, before.carried.dialog));
+        if let Some(before) = before {
+            guard::wait(before.carried.dialog);
+        }
         let outcome = command();
-        (
-            outcome,
-            guard.map_or_default(|guard| guard.stop().swap(None)),
-        )
+        (outcome, guard::finish())
     };
     let used = found.iter().find_map(|found| match found {
         Found::Dialog { planned, .. } => planned.as_ref(),

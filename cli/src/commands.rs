@@ -85,7 +85,7 @@ impl Context {
     pub(crate) fn session_browser(&self) -> Result<Option<(Record, Connection)>> {
         let running = match &self.held {
             Some(held) => held.running(&self.store, &self.session),
-            None => self.store.running(&self.session),
+            None => dialog::running(&self.store, &self.session),
         };
         crate::watch::ready();
         running
