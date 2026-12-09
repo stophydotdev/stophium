@@ -12,7 +12,7 @@ mod helper;
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{BufRead, BufReader, ErrorKind, Read};
+use std::io::{BufRead, BufReader, ErrorKind};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -37,16 +37,12 @@ const FINISH_WAIT: Duration = Duration::from_secs(120);
 #[derive(Subcommand)]
 pub(crate) enum RecordingCommand {
     /// Record the tab as a video: `record start`, then `record stop`.
-    Record {
-        #[command(subcommand)]
-        action: RecordAction,
-    },
+    #[command(subcommand)]
+    Record(RecordAction),
     /// Trace the browser's performance and network for Chrome's Performance panel or Perfetto:
     /// `trace start`, then `trace stop`.
-    Trace {
-        #[command(subcommand)]
-        action: TraceAction,
-    },
+    #[command(subcommand)]
+    Trace(TraceAction),
 }
 
 #[derive(Subcommand)]
@@ -90,36 +86,21 @@ impl RecordingCommand {
     /// session allows `files`.
     pub(crate) fn path(&self) -> Option<&Path> {
         match self {
-            Self::Record {
-                action: RecordAction::Start { path },
-            }
-            | Self::Trace {
-                action: TraceAction::Stop { path },
-            } => Some(path),
-            Self::Record {
-                action: RecordAction::Stop,
-            }
-            | Self::Trace {
-                action: TraceAction::Start { .. },
-            } => None,
+            Self::Record(RecordAction::Start { path })
+            | Self::Trace(TraceAction::Stop { path }) => Some(path),
+            Self::Record(RecordAction::Stop) | Self::Trace(TraceAction::Start { .. }) => None,
         }
     }
 }
 
 pub(crate) fn run(context: &Context, command: RecordingCommand) -> Result<Output> {
     match command {
-        RecordingCommand::Record {
-            action: RecordAction::Start { path },
-        } => start_video(context, &path),
-        RecordingCommand::Trace {
-            action: TraceAction::Start { categories },
-        } => start_trace(context, categories),
-        RecordingCommand::Record {
-            action: RecordAction::Stop,
-        } => stop_video(context),
-        RecordingCommand::Trace {
-            action: TraceAction::Stop { path },
-        } => stop_trace(context, &path),
+        RecordingCommand::Record(RecordAction::Start { path }) => start_video(context, &path),
+        RecordingCommand::Record(RecordAction::Stop) => stop_video(context),
+        RecordingCommand::Trace(TraceAction::Start { categories }) => {
+            start_trace(context, categories)
+        }
+        RecordingCommand::Trace(TraceAction::Stop { path }) => stop_trace(context, &path),
     }
 }
 
@@ -148,11 +129,11 @@ fn start_trace(context: &Context, categories: Option<String>) -> Result<Output> 
     let mut words = vec!["--ws-url", &record.ws_url];
     words.extend(categories.as_deref());
     let pid = start(context, "trace", &words, &staged)?;
-    let (text, json) = (
-        format!("tracing the browser (pid {pid})"),
-        json!({"pid": pid}),
-    );
-    Ok(Output { text, json })
+    let text = format!("tracing the browser (pid {pid})");
+    Ok(Output {
+        text,
+        json: json!({"pid": pid}),
+    })
 }
 
 fn stop_video(context: &Context) -> Result<Output> {
@@ -263,19 +244,14 @@ fn start(context: &Context, kind: &str, words: &[&str], path: &Path) -> Result<i
         BufReader::new(stdout).read_line(&mut answer).ok();
     }
     if answer.trim() != "ready" {
-        let mut why = String::new();
-        if let Some(mut stderr) = child.stderr.take() {
-            stderr.read_to_string(&mut why).ok();
-        }
-        child.wait().ok();
+        let stderr = child.wait_with_output().ok().map(|output| output.stderr);
+        let why = String::from_utf8_lossy(stderr.as_deref().unwrap_or_default());
         let why = why.trim().trim_start_matches("stophium: ");
         return Err(Failure::new(Code::Protocol, why));
     }
     let pid = i32::try_from(child.id()).map_err(|error| launch(format!("pid: {error}")))?;
-    let (file, path) = (
-        context.store.beside(&context.session, kind)?,
-        path.to_owned(),
-    );
+    let file = context.store.beside(&context.session, kind)?;
+    let path = path.to_owned();
     let text = serde_json::to_string(&Running { pid, path });
     let text = text.map_err(|error| Failure::io(&file, error))?;
     fs::write(&file, text).map_err(|error| Failure::io(&file, error))?;

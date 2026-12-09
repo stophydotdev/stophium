@@ -7,6 +7,7 @@
 //! and Perfetto open. Tracing belongs to the DevTools connection that started it, which is why a
 //! recorder holds one.
 
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -101,13 +102,11 @@ pub(super) fn video(ws_url: &str, tab: &str, video: &Path, stop: &AtomicBool) ->
     fs::create_dir(&dir).map_err(|error| Failure::io(&dir, error))?;
     let mut connection = Connection::open(ws_url)?;
     let session = connection.attach(tab)?;
-    connection.call(
-        "Page.startScreencast",
-        json!({"format": "jpeg"}),
-        Some(&session),
-    )?;
+    let jpeg = json!({"format": "jpeg"});
+    connection.call("Page.startScreencast", jpeg, Some(&session))?;
     let (mut times, mut bytes) = (Vec::new(), 0);
     let wanted = ["Page.screencastFrame", "Target.detachedFromTarget"];
+    let wanted = |event: &Event| wanted.contains(&event.method.as_str());
     let frame = |link: &mut Connection, event: &Event| {
         if event.method != "Page.screencastFrame" {
             return false;
@@ -121,13 +120,7 @@ pub(super) fn video(ws_url: &str, tab: &str, video: &Path, stop: &AtomicBool) ->
         }
         bytes < MAX_BYTES
     };
-    record(
-        &mut connection,
-        stop,
-        |event| wanted.contains(&event.method.as_str()),
-        frame,
-    )
-    .ok();
+    record(&mut connection, stop, wanted, frame).ok();
     let ended = SystemTime::now().duration_since(UNIX_EPOCH);
     let list = concat_list(&times, ended.map_or(0.0, |ended| ended.as_secs_f64()));
     fs::write(dir.join(LIST), list).map_err(|error| Failure::io(&dir, error))?;
@@ -156,20 +149,15 @@ pub(super) fn trace(
     loop {
         let read = json!({"handle": handle, "size": CHUNK});
         let chunk = connection.call("IO.read", read, None)?;
-        let data = chunk
-            .get("data")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        file.write_all(data.as_bytes())
+        file.write_all(field(&chunk, "/data", "IO.read")?.as_bytes())
             .map_err(|error| Failure::io(path, error))?;
         if chunk.get("eof") != Some(&Value::Bool(false)) {
             break;
         }
     }
     file.flush().map_err(|error| Failure::io(path, error))?;
-    connection
-        .call("IO.close", json!({"handle": handle}), None)
-        .ok();
+    let close = json!({"handle": handle});
+    connection.call("IO.close", close, None).ok();
     Ok(())
 }
 
@@ -230,25 +218,13 @@ fn encode(video: &Path, dir: &Path, empty: bool) -> Result<()> {
     if empty {
         return fs::remove_dir_all(dir).map_err(|error| Failure::io(dir, error));
     }
-    let codec: &[&str] = if video
-        .extension()
-        .is_some_and(|extension| extension == "mp4")
-    {
-        &["-preset", "veryfast"]
-    } else {
-        &["-deadline", "realtime", "-cpu-used", "8"]
+    let codec: &[&str] = match video.extension().and_then(OsStr::to_str) {
+        Some("mp4") => &["-preset", "veryfast"],
+        _ => &["-deadline", "realtime", "-cpu-used", "8"],
     };
     let made = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-loglevel",
-            "error",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-        ])
+        .args(["-y", "-loglevel", "error"])
+        .args(["-f", "concat", "-safe", "0", "-i"])
         .arg(dir.join(LIST))
         .args(["-fps_mode", "vfr", "-pix_fmt", "yuv420p"])
         .args(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"])
