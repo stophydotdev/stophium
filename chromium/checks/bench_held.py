@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Times read commands one by one, in a batch and over MCP, in stophium and in agent-browser.
+"""Times commands one by one, in a batch and over MCP, in stophium and in agent-browser.
 
 Each tool opens one local page in its own session, then each round times `get text #out`,
-`snapshot -i` and `get title` three ways: a process per command, `batch` (the time of a batch
-of N commands less a batch of one, over N - 1), and an MCP server answering N tool calls in a
-row. The tools take turns each round. Every reply is checked against the page, so a sample
-is a command that did its work.
+`snapshot -i`, `get title`, `click`, `fill` and `press` three ways: a process per command,
+`batch` (the time of a batch of N commands less a batch of one, over N - 1), and an MCP server
+answering N tool calls in a row. The tools take turns each round. Every reply is checked against
+the page, so a sample is a command that did its work.
 
   STOPHIUM_CHROME=/usr/lib/chromium/chromium chromium/checks/bench_held.py \\
     --stophium target/release/stophium --baseline /path/to/older/stophium \\
@@ -31,6 +31,9 @@ COMMANDS = {
     "get text": (["get", "text", "#out"], "Hello Ada"),
     "snapshot -i": (["snapshot", "-i"], "Go"),
     "get title": (["get", "title"], "Form"),
+    "click": (["click", "#go"], ""),
+    "fill": (["fill", "#name", "Ada"], ""),
+    "press": (["press", "Tab"], ""),
 }
 
 
@@ -98,7 +101,10 @@ class Stophium(Tool):
         tab = json.loads(server.call("open", {"url": url}))["tab"]
         calls = {"get text": ("get", {"tab": tab, "what": "text", "ref": "#out"}),
                  "snapshot -i": ("snapshot", {"tab": tab, "interactive": True}),
-                 "get title": ("get", {"tab": tab, "what": "title"})}
+                 "get title": ("get", {"tab": tab, "what": "title"}),
+                 "click": ("act", {"tab": tab, "action": "click", "ref": "#go"}),
+                 "fill": ("act", {"tab": tab, "action": "fill", "ref": "#name", "text": "Ada"}),
+                 "press": ("act", {"tab": tab, "action": "press", "key": "Tab"})}
         return server, calls
 
 
@@ -113,7 +119,10 @@ class AgentBrowser(Tool):
         server.call("agent_browser_open", {"url": url, **session})
         calls = {"get text": ("agent_browser_get_text", {"selector": "#out", **session}),
                  "snapshot -i": ("agent_browser_snapshot", {"interactive": True, **session}),
-                 "get title": ("agent_browser_get_title", session)}
+                 "get title": ("agent_browser_get_title", session),
+                 "click": ("agent_browser_click", {"selector": "#go", **session}),
+                 "fill": ("agent_browser_fill", {"selector": "#name", "text": "Ada", **session}),
+                 "press": ("agent_browser_press", {"key": "Tab", **session})}
         return server, calls
 
 
