@@ -27,6 +27,7 @@ pub(crate) enum Code {
     Limit,
     NotRecording,
     Challenged,
+    Proxy,
 }
 
 impl Code {
@@ -52,6 +53,7 @@ impl Code {
             Self::Limit => "stophium.limit",
             Self::NotRecording => "stophium.not_recording",
             Self::Challenged => "stophium.challenged",
+            Self::Proxy => "stophium.proxy",
         }
     }
 
@@ -99,6 +101,9 @@ impl Code {
             Self::Challenged => {
                 "Retry later, or `stophium close` and open it again with another `--os`, \
                  `--device` or `--proxy`. Never try to solve the challenge."
+            }
+            Self::Proxy => {
+                "Check the proxy address and login. --no-geo skips the exit lookup; then set --timezone, --locale and --webrtc-ip yourself."
             }
         }
     }

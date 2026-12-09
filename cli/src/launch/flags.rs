@@ -3,10 +3,12 @@
 use std::path::PathBuf;
 
 use super::Options;
-use crate::failure::Failure;
+use crate::exit::Lookup;
+use crate::failure::{Code, Failure};
 use crate::identity::Identity;
 use crate::input::Pace;
 use crate::limit::Limits;
+use crate::proxy::Upstream;
 
 /// The flags that start a browser: `serve`, `mcp` and `open` take them.
 #[derive(clap::Args, Clone, Default)]
@@ -16,9 +18,13 @@ pub(crate) struct Launch {
     /// Show a window instead of running headless.
     #[arg(long)]
     pub(crate) headed: bool,
-    /// Proxy server, such as http://host:port. Send credentials from your CDP client.
+    /// Proxy server: http://user:pass@host:port or socks5://user:pass@host:port, login
+    /// optional. The time zone, locale and WebRTC address follow its exit unless set.
     #[arg(long)]
     pub(crate) proxy: Option<String>,
+    /// Skip the exit lookup that matches the time zone, locale and WebRTC address to --proxy.
+    #[arg(long)]
+    pub(crate) no_geo: bool,
     /// Keep the profile in this folder. A fresh profile is made and removed otherwise.
     #[arg(long)]
     pub(crate) user_data_dir: Option<PathBuf>,
@@ -40,16 +46,23 @@ pub(crate) enum Cache {
 }
 
 impl Launch {
-    /// The launch options these flags ask for.
+    /// The launch options these flags ask for, after one lookup of the proxy's exit unless
+    /// `--no-geo`.
     pub(crate) fn options(self) -> Result<Options, Failure> {
         let shared_cache = match self.cache {
             Cache::Own => None,
             Cache::Shared => Some(crate::session::home()?.join("http-cache")),
         };
+        let proxy = self.proxy.as_deref().map(Upstream::parse).transpose();
+        let proxy = proxy.map_err(|error| Failure::new(Code::Usage, error))?;
+        let mut identity = self.identity;
+        if let Some(proxy) = proxy.as_ref().filter(|_| !self.no_geo) {
+            Lookup::geojs().match_identity(proxy, &mut identity)?;
+        }
         Ok(Options {
-            identity: self.identity,
+            identity,
             headed: self.headed,
-            proxy: self.proxy,
+            proxy,
             user_data_dir: self.user_data_dir,
             allowed: Vec::new(),
             pace: Pace::Human,

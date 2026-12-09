@@ -2,6 +2,7 @@ use std::path::Path;
 
 use super::{Options, arguments, endpoint_from};
 use crate::identity::Identity;
+use crate::proxy::Upstream;
 
 #[test]
 fn endpoint_needs_a_port_and_a_browser_path() {
@@ -21,7 +22,7 @@ fn serve_adds_its_own_switches_around_the_identity() {
             seed: Some(7),
             ..Identity::default()
         },
-        proxy: Some("http://127.0.0.1:8080".to_owned()),
+        proxy: Some(Upstream::parse("http://user:pass@127.0.0.1:8080").unwrap()),
         ..Options::default()
     };
     let args = arguments(&options, Path::new("/tmp/profile"), None, None);

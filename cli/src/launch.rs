@@ -21,6 +21,8 @@ use crate::allow::Capability;
 use crate::identity::{Identity, random_seed};
 use crate::input::Pace;
 use crate::limit::Limits;
+use crate::proxy::Upstream;
+use crate::relay::Relay;
 pub(crate) use cache::{CACHE_BUSY, mention_cache, wait_free};
 pub(crate) use flags::Launch;
 use window::Screen;
@@ -37,7 +39,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub(crate) struct Options {
     pub(crate) identity: Identity,
     pub(crate) headed: bool,
-    pub(crate) proxy: Option<String>,
+    pub(crate) proxy: Option<Upstream>,
     pub(crate) user_data_dir: Option<PathBuf>,
     /// Kept in the session's record; the browser itself never sees it.
     pub(crate) allowed: Vec<Capability>,
@@ -191,6 +193,19 @@ fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started
     };
     let ready_file = profile.join("DevToolsActivePort");
     fs::remove_file(&ready_file).ok();
+    let relay = options
+        .proxy
+        .as_ref()
+        .filter(|proxy| proxy.login.is_some())
+        .map(Relay::start)
+        .transpose()?;
+    let options = &Options {
+        proxy: relay
+            .as_ref()
+            .map(Relay::local)
+            .or_else(|| options.proxy.clone()),
+        ..options.clone()
+    };
     let taken = match &options.shared_cache {
         Some(dir) => cache::take(dir)?,
         None => None,
@@ -220,7 +235,8 @@ fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started
             return Err(format!("{}: {error}", chrome.display()));
         }
     };
-    match wait_for_endpoint(&mut child, &ready_file, stop) {
+    let followed = relay.map_or(Ok(()), |relay| relay.follow(child.id()));
+    match followed.and_then(|()| wait_for_endpoint(&mut child, &ready_file, stop)) {
         Ok(ws_url) => Ok(Started {
             child,
             profile,
@@ -261,7 +277,7 @@ fn arguments(
         args.extend(Screen::of(device).switches());
     }
     if let Some(proxy) = &options.proxy {
-        args.push(format!("--proxy-server={proxy}"));
+        args.push(format!("--proxy-server={}", proxy.server()));
     }
     args.extend(options.identity.switches(device));
     args.push("about:blank".to_owned());

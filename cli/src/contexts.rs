@@ -42,7 +42,7 @@ fn new(context: &Context, name: &str, proxy: Option<&str>) -> Result<Output> {
     if proxy.is_some_and(has_login) {
         return Err(Failure::new(
             Code::Usage,
-            "a proxy login per context comes once the session proxy relay (#28) merges: \
+            "a context's proxy cannot carry a login yet, only the session's `--proxy` can: \
              give the context a proxy without a user and password",
         ));
     }

@@ -5,6 +5,7 @@ mod allow;
 mod args;
 mod batch;
 mod browser;
+mod cache;
 mod capture;
 mod carried;
 mod cdp;
@@ -15,10 +16,14 @@ mod dialog;
 mod dispatch;
 mod download;
 mod element;
+mod exit;
 mod failure;
+#[cfg(test)]
+mod fakes;
 mod flow;
 mod frame;
 mod held;
+mod http;
 mod identity;
 mod input;
 mod install;
@@ -29,9 +34,12 @@ mod marks;
 mod mcp;
 mod network;
 mod page;
+mod peer;
+mod proxy;
 mod read;
 mod recording;
 mod reference;
+mod relay;
 mod session;
 mod skills;
 mod snapshot;
@@ -39,6 +47,7 @@ mod tab;
 mod target;
 #[cfg(test)]
 mod testing;
+mod tunnel;
 mod wait;
 
 use std::io::{self, Write};
@@ -114,6 +123,10 @@ enum Commands {
     },
     /// Download the stophium browser this CLI needs, unless it is installed, and print its path.
     Install(install::Install),
+    /// Relays a launch's connections through a proxy that needs a login. `open` and `serve`
+    /// start it.
+    #[command(hide = true)]
+    Relay,
     #[command(flatten)]
     Recorder(recording::Recorder),
     #[command(flatten)]
@@ -126,10 +139,11 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Commands::Serve(launch) => launch
             .options()
-            .map_err(|failure| failure.message)
+            .map_err(|failure| failure.to_string())
             .and_then(|options| serve_browser(&options)),
         Commands::Args(identity) => args::print(&identity),
         Commands::Install(install) => install.run(),
+        Commands::Relay => relay::run().map_err(|error| error.to_string()),
         Commands::Recorder(job) => {
             stop_on_signals().and_then(|stop| recording::recorder(&job, &stop))
         }
