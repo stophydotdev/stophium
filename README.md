@@ -45,9 +45,17 @@ from playwright.sync_api import sync_playwright
 import stophium
 
 with sync_playwright() as p:
-    browser = p.chromium.connect_over_cdp(stophium.serve(persona="windows-laptop"))
+    browser = stophium.launch(p, persona="windows-laptop", block=["ads", "trackers"])
     page = browser.new_page()
     page.goto("https://example.com")
+```
+
+```ts
+import { launch } from "stophium";
+
+const browser = await launch({ persona: "windows-laptop", block: ["ads", "trackers"] });
+const page = await browser.newPage();
+await page.goto("https://example.com");
 ```
 
 ## "So what's the catch?"
