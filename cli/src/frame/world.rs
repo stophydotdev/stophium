@@ -59,6 +59,42 @@ impl Frame {
         })
     }
 
+    /// Calls `function` with the first element `selector` matches in the frame's document as
+    /// `this`, in its isolated world, as [`Frame::query`] and then [`Frame::call_on`] would,
+    /// in one call: `arguments` are `{"value": ...}` ones. `None` when no element matches.
+    pub(crate) fn call_on_first(
+        &mut self,
+        selector: &str,
+        function: &str,
+        arguments: &[Value],
+    ) -> Result<Option<Value>> {
+        let quoted = Value::String(selector.to_owned());
+        let values: Vec<Value> = arguments
+            .iter()
+            .map(|given| given["value"].clone())
+            .collect();
+        let expression = format!(
+            "(() => {{ let found; try {{ found = document.querySelector({quoted}); }} catch {{ return 'invalid'; }} return found ? [({function}).apply(found, {})] : null; }})()",
+            Value::Array(values)
+        );
+        let reply = self.in_world(|frame, world| {
+            let params = json!({"expression": expression, "contextId": world, "silent": true,
+                "returnByValue": true, "awaitPromise": true});
+            frame.call("Runtime.evaluate", params)
+        })?;
+        if let Some(thrown) = thrown(&reply) {
+            return Err(Failure::maybe_ran(Code::Protocol, thrown));
+        }
+        match reply.pointer("/result/value") {
+            Some(Value::Array(found)) => Ok(Some(found.first().cloned().unwrap_or_default())),
+            Some(Value::String(invalid)) if invalid == "invalid" => {
+                let message = format!("`{selector}` is not a valid CSS selector");
+                Err(Failure::new(Code::Usage, message))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// The backend node id of the first element `selector` matches in the frame's document,
     /// in document order, found from its isolated world; `None` when none does. Fails with
     /// `usage` for a selector that is not valid CSS.

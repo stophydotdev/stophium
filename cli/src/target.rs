@@ -74,13 +74,16 @@ pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
             return Ok(element);
         }
     };
-    let node = frame.query(selector)?;
-    let node = node
-        .ok_or_else(|| Failure::new(Code::NotFound, format!("no element matches `{selector}`")))?;
+    let node = frame.query(selector)?.ok_or_else(|| unmatched(selector))?;
     Ok(Element {
         node,
         name: selector.clone(),
     })
+}
+
+/// The failure for a selector that matches no element.
+pub(crate) fn unmatched(selector: &str) -> Failure {
+    Failure::new(Code::NotFound, format!("no element matches `{selector}`"))
 }
 
 /// A failed `DOM.querySelector` or `DOM.querySelectorAll`: a usage failure when `selector` is
