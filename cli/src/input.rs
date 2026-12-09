@@ -1,6 +1,7 @@
 //! Real input: trusted mouse and keyboard events, paced like a person's. [`pace`] holds the
-//! numbers to tune.
+//! numbers to tune; [`keyboard`] holds the keyboard's half of the hand.
 
+mod keyboard;
 mod keys;
 mod pace;
 
@@ -11,14 +12,29 @@ use serde_json::{Value, json};
 
 use crate::failure::Result;
 use crate::frame::Frame;
-use keys::{Key, SHIFT, combo};
-use pace::Rng;
+use pace::{MAX_NOTCHES, NOTCH, Rng};
+
+/// The force sent while a button is down. A mouse senses no pressure, so Pointer Events
+/// report 0.5 for it while a button is pressed; CDP's own default reports 0.
+const PRESSED_FORCE: f64 = 0.5;
 
 /// A point in the frame's viewport, in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Point {
     pub(crate) x: f64,
     pub(crate) y: f64,
+}
+
+/// Where a pointer lands in an element, as a share of the way from its middle to each edge,
+/// from -1 to 1. People aim for the middle and land around it, never twice on the same pixel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Aim {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+}
+
+impl Aim {
+    pub(crate) const MIDDLE: Self = Self { x: 0.0, y: 0.0 };
 }
 
 /// A mouse button.
@@ -57,6 +73,8 @@ pub(crate) struct Hand {
     pub(crate) mouse: Point,
     /// The button held down, which stays held between commands until `mouse up`.
     pub(crate) held: Option<Button>,
+    /// Device pixels per CSS pixel. A real pointer only ever lands on whole device pixels.
+    scale: f64,
     rng: Rng,
 }
 
@@ -65,6 +83,7 @@ impl Hand {
     /// somewhere in the frame when no command moved it on this tab.
     pub(crate) fn new(frame: &mut Frame, last: Option<(Point, Option<Button>)>) -> Result<Self> {
         let mut rng = Rng::new();
+        let scale = pixel_ratio(frame)?;
         let (mouse, held) = if let Some(last) = last {
             last
         } else {
@@ -75,22 +94,38 @@ impl Hand {
             };
             (frame.in_tab(start)?, None)
         };
-        Ok(Self { mouse, held, rng })
+        Ok(Self {
+            mouse: on_pixel(mouse, scale),
+            held,
+            scale,
+            rng,
+        })
     }
 
     /// Moves the mouse to `to` along a curved path.
     pub(crate) fn move_to(&mut self, frame: &mut Frame, to: Point) -> Result<()> {
         for (point, pause) in pace::path(self.mouse, to, &mut self.rng) {
+            let point = on_pixel(point, self.scale);
             thread::sleep(pause);
-            let button = self.held.map_or("none", Button::name);
-            let buttons = self.held.map_or(0, Button::bit);
-            mouse_event(
-                frame,
-                json!({"type": "mouseMoved", "x": point.x, "y": point.y, "button": button, "buttons": buttons}),
-            )?;
+            let event = json!({
+                "type": "mouseMoved",
+                "x": point.x,
+                "y": point.y,
+                "button": self.held.map_or("none", Button::name),
+                "buttons": self.held.map_or(0, Button::bit),
+            });
+            mouse_event(frame, pressing(event, self.held))?;
             self.mouse = point;
         }
         Ok(())
+    }
+
+    /// Where in an element the next press lands.
+    pub(crate) fn aim(&mut self) -> Aim {
+        Aim {
+            x: self.rng.scatter(),
+            y: self.rng.scatter(),
+        }
     }
 
     /// Rests a moment, then clicks where the mouse is `count` times: twice is a double click.
@@ -123,112 +158,85 @@ impl Hand {
     }
 
     fn button_event(&self, kind: &str, button: Button, count: u8) -> Value {
-        json!({
+        let event = json!({
             "type": kind,
             "x": self.mouse.x,
             "y": self.mouse.y,
             "button": button.name(),
             "buttons": self.held.map_or(0, Button::bit),
             "clickCount": count,
-        })
+        });
+        pressing(event, self.held)
     }
 
-    /// Turns the wheel where the mouse is, in notches of at most 100 pixels.
+    /// Turns the wheel where the mouse is by the whole number of notches nearest each delta:
+    /// at least one for a delta that is not zero, and at most [`MAX_NOTCHES`].
     pub(crate) fn wheel(&mut self, frame: &mut Frame, delta_x: f64, delta_y: f64) -> Result<()> {
-        let notches = (1..=50_u32)
-            .find(|notches| f64::from(*notches) * 100.0 >= delta_x.abs().max(delta_y.abs()))
-            .unwrap_or(50);
-        for _ in 0..notches {
+        let (across, down) = (notches(delta_x), notches(delta_y));
+        let mut turned = 0.0;
+        while turned < across.abs().max(down.abs()) {
             let (x, y) = (self.mouse.x, self.mouse.y);
-            let (step_x, step_y) = (delta_x / f64::from(notches), delta_y / f64::from(notches));
+            let (step_x, step_y) = (notch(across, turned), notch(down, turned));
             mouse_event(
                 frame,
                 json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": step_x, "deltaY": step_y}),
             )?;
+            turned += 1.0;
             thread::sleep(self.rng.pause(30.0, 90.0));
-        }
-        Ok(())
-    }
-
-    /// Types `text` into the focused element one key at a time, with Shift for capitals and
-    /// symbols. `\n` presses Enter; characters a US keyboard lacks are inserted as an input
-    /// method would.
-    pub(crate) fn type_text(&mut self, frame: &mut Frame, text: &str) -> Result<()> {
-        let shift: Vec<Key> = Key::named("Shift").into_iter().collect();
-        for character in text.chars() {
-            match Key::typing(character) {
-                Some((key, true)) => self.chord(frame, &shift, &key)?,
-                Some((key, false)) => self.chord(frame, &[], &key)?,
-                None if character == '\n' => self.press(frame, "Enter")?,
-                None => self.insert(frame, &character.to_string())?,
-            }
-            let (low, high) = gap_after(character);
-            thread::sleep(self.rng.pause(low, high));
-        }
-        Ok(())
-    }
-
-    /// Presses a key with the modifiers written before it, such as `Enter` or `Control+a`.
-    pub(crate) fn press(&mut self, frame: &mut Frame, keys: &str) -> Result<()> {
-        let (modifiers, key) = combo(keys)?;
-        self.chord(frame, &modifiers, &key)
-    }
-
-    /// Selects everything in the focused field, whatever the platform's shortcut for it is.
-    pub(crate) fn select_all(&mut self, frame: &mut Frame) -> Result<()> {
-        let (modifiers, key) = combo("Control+a")?;
-        let mask = modifiers
-            .iter()
-            .map(Key::modifier_bit)
-            .fold(0, |mask, bit| mask | bit);
-        let mut down = key_event("rawKeyDown", &key, mask);
-        if let Some(fields) = down.as_object_mut() {
-            fields.insert("commands".to_owned(), json!(["selectAll"]));
-        }
-        frame.top_call("Input.dispatchKeyEvent", down)?;
-        thread::sleep(self.rng.pause(20.0, 70.0));
-        frame.top_call("Input.dispatchKeyEvent", key_event("keyUp", &key, mask))?;
-        Ok(())
-    }
-
-    /// Inserts `text` at the cursor in one step, as pasting does: one `input` event and no
-    /// key events.
-    pub(crate) fn insert(&mut self, frame: &mut Frame, text: &str) -> Result<()> {
-        thread::sleep(self.rng.pause(30.0, 90.0));
-        frame.top_call("Input.insertText", json!({"text": text}))?;
-        Ok(())
-    }
-
-    fn chord(&mut self, frame: &mut Frame, modifiers: &[Key], key: &Key) -> Result<()> {
-        let mut mask = 0;
-        for modifier in modifiers {
-            mask |= modifier.modifier_bit();
-            frame.top_call(
-                "Input.dispatchKeyEvent",
-                key_event("rawKeyDown", modifier, mask),
-            )?;
-            thread::sleep(self.rng.pause(20.0, 60.0));
-        }
-        let types_text = !key.text.is_empty() && mask & !SHIFT == 0;
-        let kind = if types_text { "keyDown" } else { "rawKeyDown" };
-        frame.top_call("Input.dispatchKeyEvent", key_event(kind, key, mask))?;
-        thread::sleep(self.rng.pause(20.0, 70.0));
-        frame.top_call("Input.dispatchKeyEvent", key_event("keyUp", key, mask))?;
-        for modifier in modifiers.iter().rev() {
-            mask &= !modifier.modifier_bit();
-            frame.top_call("Input.dispatchKeyEvent", key_event("keyUp", modifier, mask))?;
         }
         Ok(())
     }
 }
 
-/// The pause after typing `character`, in milliseconds: longer between words.
-fn gap_after(character: char) -> (f64, f64) {
-    if character == ' ' {
-        (60.0, 220.0)
-    } else {
-        (35.0, 140.0)
+/// `event` with the force of a button held down, when one is.
+fn pressing(mut event: Value, held: Option<Button>) -> Value {
+    if let (Some(_), Some(fields)) = (held, event.as_object_mut()) {
+        fields.insert("force".to_owned(), PRESSED_FORCE.into());
     }
+    event
+}
+
+/// How many notches of the wheel come closest to `delta` pixels, signed.
+fn notches(delta: f64) -> f64 {
+    if delta == 0.0 {
+        return 0.0;
+    }
+    (delta.abs() / NOTCH)
+        .round()
+        .clamp(1.0, MAX_NOTCHES)
+        .copysign(delta)
+}
+
+/// The pixels the notch after `turned` others scrolls, on the way to `notches` notches.
+fn notch(notches: f64, turned: f64) -> f64 {
+    if turned < notches.abs() {
+        NOTCH.copysign(notches)
+    } else {
+        0.0
+    }
+}
+
+/// `point` moved to the nearest whole device pixel.
+fn on_pixel(point: Point, scale: f64) -> Point {
+    Point {
+        x: (point.x * scale).round() / scale,
+        y: (point.y * scale).round() / scale,
+    }
+}
+
+/// Device pixels per CSS pixel in the tab, to two places as device scale factors are; 1 when
+/// Chromium does not say.
+fn pixel_ratio(frame: &mut Frame) -> Result<f64> {
+    let metrics = frame.top_call("Page.getLayoutMetrics", json!({}))?;
+    let width = |name: &str| {
+        metrics
+            .pointer(&format!("/{name}/clientWidth"))
+            .and_then(Value::as_f64)
+            .filter(|width| *width > 0.0)
+    };
+    Ok(width("visualViewport")
+        .zip(width("cssVisualViewport"))
+        .map_or(1.0, |(device, css)| (device / css * 100.0).round() / 100.0))
 }
 
 fn mouse_event(frame: &mut Frame, event: Value) -> Result<()> {
@@ -236,21 +244,18 @@ fn mouse_event(frame: &mut Frame, event: Value) -> Result<()> {
     Ok(())
 }
 
-/// One `Input.dispatchKeyEvent` for `key` with the `modifiers` mask held.
-fn key_event(kind: &str, key: &Key, modifiers: u8) -> Value {
-    let text = if kind == "keyDown" {
-        key.text.as_str()
-    } else {
-        ""
-    };
-    json!({
-        "type": kind,
-        "key": key.name,
-        "code": key.code,
-        "windowsVirtualKeyCode": key.virtual_code,
-        "modifiers": modifiers,
-        "location": u8::from(key.modifier_bit() != 0),
-        "text": text,
-        "unmodifiedText": text,
-    })
+#[cfg(test)]
+mod tests {
+    use super::{Point, notches, on_pixel};
+
+    #[test]
+    fn the_wheel_turns_whole_notches_and_the_pointer_lands_on_pixels() {
+        assert_eq!(
+            [0.0, 30.0, 250.0, -300.0, 99_999.0].map(notches),
+            [0.0, 1.0, 3.0, -3.0, 50.0]
+        );
+        let point = Point { x: 100.3, y: 50.55 };
+        assert_eq!(on_pixel(point, 1.0), Point { x: 100.0, y: 51.0 });
+        assert_eq!(on_pixel(point, 1.25), Point { x: 100.0, y: 50.4 });
+    }
 }

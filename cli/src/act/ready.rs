@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::scroll;
 use crate::element::{self, Rect};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::{Frame, Viewport};
-use crate::input::Point;
+use crate::input::{Aim, Hand, Point};
 use crate::target::{Element, lost};
 
 /// How long an action waits for its element before it fails with what blocked it. Tests
@@ -44,11 +45,16 @@ pub(crate) enum Use {
 }
 
 /// Waits until the element can be used this way. For [`Use::Hover`] and [`Use::Press`], scrolls
-/// it into view and returns where the pointer should go.
-pub(crate) fn ready(frame: &mut Frame, element: &Element, purpose: Use) -> Result<Option<Point>> {
+/// it into view with the wheel and returns where the pointer should go.
+pub(crate) fn ready(
+    frame: &mut Frame,
+    hand: &mut Hand,
+    element: &Element,
+    purpose: Use,
+) -> Result<Option<Point>> {
     let deadline = Instant::now() + TIMEOUT;
     loop {
-        match attempt(frame, element, purpose)? {
+        match attempt(frame, hand, element, purpose)? {
             Ok(point) => return Ok(point),
             Err(blocked) if Instant::now() >= deadline => return Err(blocked),
             Err(_) => thread::sleep(RETRY),
@@ -56,9 +62,20 @@ pub(crate) fn ready(frame: &mut Frame, element: &Element, purpose: Use) -> Resul
     }
 }
 
+/// Where the pointer can press the element now, without waiting; `None` when something
+/// stops it.
+pub(crate) fn reachable(
+    frame: &mut Frame,
+    hand: &mut Hand,
+    element: &Element,
+) -> Result<Option<Point>> {
+    Ok(attempt(frame, hand, element, Use::Press)?.ok().flatten())
+}
+
 /// One check: the point when the element is ready, else the failure that names what blocks it.
 fn attempt(
     frame: &mut Frame,
+    hand: &mut Hand,
     element: &Element,
     purpose: Use,
 ) -> Result<std::result::Result<Option<Point>, Failure>> {
@@ -91,6 +108,7 @@ fn attempt(
     if matches!(purpose, Use::Type | Use::Choose) {
         return Ok(Ok(None));
     }
+    scroll::into_view(frame, hand, element)?;
     frame
         .call(
             "DOM.scrollIntoViewIfNeeded",
@@ -106,13 +124,19 @@ fn attempt(
         )));
     };
     let viewport = frame.viewport()?;
-    let Some(point) = visible_middle(viewport, rect) else {
+    let (Some(aimed), Some(middle)) = (
+        visible_point(viewport, rect, hand.aim()),
+        visible_point(viewport, rect, Aim::MIDDLE),
+    ) else {
         return Ok(Err(Failure::new(
             Code::Hidden,
             format!("{name} is outside the viewport"),
         )));
     };
-    Ok(hit(frame, element, point, viewport)?.map_or(Ok(Some(point)), Err))
+    if hit(frame, element, aimed, viewport)?.is_none() {
+        return Ok(Ok(Some(aimed)));
+    }
+    Ok(hit(frame, element, middle, viewport)?.map_or(Ok(Some(middle)), Err))
 }
 
 /// Checks again, just before the press, that a pointer at `point` still reaches the element:
@@ -122,13 +146,20 @@ pub(crate) fn confirm(frame: &mut Frame, element: &Element, point: Point) -> Res
     hit(frame, element, point, viewport)?.map_or(Ok(()), Err)
 }
 
-/// The middle of the part of `rect` inside the viewport, or `None` when no part is.
-fn visible_middle(viewport: Viewport, rect: Rect) -> Option<Point> {
+/// The point `aim` picks in the part of `rect` inside the viewport, or `None` when no part
+/// is. It stays within the middle 80% of that part and at most 32 pixels from its middle, as
+/// people press near a control's label even on a wide one.
+fn visible_point(viewport: Viewport, rect: Rect, aim: Aim) -> Option<Point> {
     let (left, right) = (rect.x.max(0.0), (rect.x + rect.width).min(viewport.width));
     let (top, bottom) = (rect.y.max(0.0), (rect.y + rect.height).min(viewport.height));
+    let reach = |low: f64, high: f64| ((high - low) * 0.4).min(32.0);
     (left < right && top < bottom).then(|| Point {
-        x: f64::midpoint(left, right),
-        y: f64::midpoint(top, bottom),
+        x: aim
+            .x
+            .mul_add(reach(left, right), f64::midpoint(left, right)),
+        y: aim
+            .y
+            .mul_add(reach(top, bottom), f64::midpoint(top, bottom)),
     })
 }
 

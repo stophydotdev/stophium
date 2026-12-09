@@ -62,6 +62,9 @@ pub(super) struct Key {
     pub(super) code: String,
     pub(super) virtual_code: u16,
     pub(super) text: String,
+    /// Editing commands Chromium runs as the key goes down. A browser's own key bindings run
+    /// them for a real key, and CDP input skips those bindings.
+    pub(super) commands: &'static [&'static str],
 }
 
 impl Key {
@@ -79,6 +82,7 @@ impl Key {
             code: code.to_owned(),
             virtual_code,
             text: text.to_owned(),
+            commands: &[],
         })
     }
 
@@ -103,6 +107,7 @@ impl Key {
             code,
             virtual_code,
             text: character.to_string(),
+            commands: &[],
         };
         Some((key, shifted))
     }

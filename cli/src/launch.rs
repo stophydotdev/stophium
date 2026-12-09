@@ -1,5 +1,7 @@
 //! Starting Chromium with a stophium identity and finding its DevTools address.
 
+mod window;
+
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -13,6 +15,7 @@ use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
 use crate::allow::Capability;
 use crate::identity::{Identity, random_seed};
+use window::Screen;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const READY_POLL: Duration = Duration::from_millis(50);
@@ -212,6 +215,7 @@ fn arguments(options: &Options, profile: &Path) -> Vec<String> {
     ];
     if !options.headed {
         args.push("--headless".to_owned());
+        args.extend(Screen::of(options.identity.persona.as_deref()).switches());
     }
     if let Some(proxy) = &options.proxy {
         args.push(format!("--proxy-server={proxy}"));
@@ -310,6 +314,7 @@ mod tests {
             "--remote-debugging-port=0",
             "--user-data-dir=/tmp/profile",
             "--headless",
+            "--window-size=1920,1032",
             "--proxy-server=http://127.0.0.1:8080",
             "--stophium-seed=7",
         ] {
@@ -319,12 +324,13 @@ mod tests {
     }
 
     #[test]
-    fn headed_drops_headless() {
+    fn headed_drops_headless_and_its_window() {
         let options = Options {
             headed: true,
             ..Options::default()
         };
         let args = arguments(&options, Path::new("/tmp/profile"));
         assert!(!args.iter().any(|arg| arg == "--headless"));
+        assert!(!args.iter().any(|arg| arg.starts_with("--window-size")));
     }
 }

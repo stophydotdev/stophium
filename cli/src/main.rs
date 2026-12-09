@@ -128,7 +128,8 @@ enum SessionCommand {
     Screenshot {
         #[arg(default_value = "screenshot.png")]
         path: PathBuf,
-        /// The whole page, not just the visible part.
+        /// The whole page, not just the visible part. Chromium resizes the page to capture it,
+        /// which fires `resize` events the page can see.
         #[arg(long)]
         full: bool,
         /// Draw a numbered box on each element with a ref, and print which number is which.

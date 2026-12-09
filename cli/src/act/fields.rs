@@ -52,7 +52,7 @@ pub(super) fn select(
     element: &Element,
     values: &[String],
 ) -> Result<Value> {
-    ready(frame, element, Use::Choose)?;
+    ready(frame, hand, element, Use::Choose)?;
     let choices = options(frame, element)?;
     let wanted = values
         .iter()

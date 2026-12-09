@@ -43,6 +43,7 @@ pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Ou
     let mut output = dialog::guarded(context, || {
         let (mut record, mut connection, chosen) = current(context)?;
         let attached = tab::attach(&mut connection, &chosen)?;
+        tab::focus(&mut connection, &attached)?;
         page::goto(&mut connection, &attached, url)?;
         remember(context, &mut record, &mut connection, &chosen.id)
     })?;
@@ -122,8 +123,9 @@ pub(crate) fn tabs(context: &Context) -> Result<Output> {
 pub(crate) fn new_tab(context: &Context, url: Option<&str>) -> Result<Output> {
     let (mut record, mut connection) = running(context)?;
     let created = tab::create(&mut connection, "about:blank")?;
+    let attached = tab::attach(&mut connection, &created)?;
+    tab::focus(&mut connection, &attached)?;
     if let Some(url) = url {
-        let attached = tab::attach(&mut connection, &created)?;
         page::goto(&mut connection, &attached, url)?;
     }
     remember(context, &mut record, &mut connection, &created.id)
@@ -132,7 +134,8 @@ pub(crate) fn new_tab(context: &Context, url: Option<&str>) -> Result<Output> {
 pub(crate) fn select_tab(context: &Context, wanted: &str) -> Result<Output> {
     let (mut record, mut connection) = running(context)?;
     let chosen = tab::pick(&tab::list(&mut connection)?, Some(wanted), None)?;
-    tab::focus(&mut connection, &chosen)?;
+    let attached = tab::attach(&mut connection, &chosen)?;
+    tab::focus(&mut connection, &attached)?;
     remember(context, &mut record, &mut connection, &chosen.id)
 }
 
