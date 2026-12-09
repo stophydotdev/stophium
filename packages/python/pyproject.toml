@@ -29,9 +29,6 @@ ignore = [
   "D213",   # conflicts with D212: the summary starts on the first line
 ]
 
-[tool.ruff.lint.pylint]
-max-args = 9 # keyword-only identity options are the API
-
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [
   "D",       # test names describe the behaviour

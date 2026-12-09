@@ -8,25 +8,9 @@ use adblock::Engine;
 use adblock::request::Request;
 use serde_json::json;
 
-use crate::block::{self, Flags};
+use crate::block::{Flags, engine_at};
 use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
-
-/// The resource types a request can have, named as in filter rules.
-const TYPES: [&str; 12] = [
-    "document",
-    "subdocument",
-    "stylesheet",
-    "script",
-    "image",
-    "font",
-    "media",
-    "object",
-    "xhr",
-    "websocket",
-    "ping",
-    "other",
-];
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
@@ -34,7 +18,10 @@ pub(crate) enum Command {
     Check {
         url: String,
         /// The request's resource type.
-        #[arg(long = "type", default_value = "other", value_parser = TYPES)]
+        #[arg(long = "type", default_value = "other", value_parser = [
+            "document", "subdocument", "stylesheet", "script", "image", "font", "media", "object",
+            "xhr", "websocket", "ping", "other",
+        ])]
         kind: String,
         /// The page that makes the request. Left out, the request counts as third-party.
         #[arg(long)]
@@ -59,12 +46,9 @@ pub(crate) fn run(command: Command) -> Result<Output> {
         source_url,
         flags,
     } = command;
-    let engine = block::engine_with_rule_text(&flags)?.ok_or_else(|| {
-        Failure::new(
-            Code::Usage,
-            "nothing to check against: pass --block, --rules or --rules-file",
-        )
-    })?;
+    let nothing = "nothing to check against: pass --block, --rules or --rules-file";
+    let engine = engine_at(&crate::home::cache()?, &flags, true)?;
+    let engine = engine.ok_or_else(|| Failure::new(Code::Usage, nothing))?;
     let bytes = fs::read(&engine).map_err(|error| Failure::io(&engine, error))?;
     let verdict = verdict(&bytes, &url, source_url.as_deref().unwrap_or(""), &kind)?;
     let decision = if verdict.blocked {
@@ -72,13 +56,12 @@ pub(crate) fn run(command: Command) -> Result<Output> {
     } else {
         "allowed"
     };
-    let rule = verdict
-        .exception
-        .as_ref()
-        .filter(|_| !verdict.blocked)
-        .or(verdict.filter.as_ref());
+    let exception = verdict.exception.as_ref().filter(|_| !verdict.blocked);
     Ok(Output {
-        text: rule.map_or_else(|| decision.to_owned(), |rule| format!("{decision}  {rule}")),
+        text: match exception.or(verdict.filter.as_ref()) {
+            Some(rule) => format!("{decision}  {rule}"),
+            None => decision.to_owned(),
+        },
         json: json!({
             "url": url,
             "type": kind,

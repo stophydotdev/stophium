@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 use ureq::{Agent, Proxy};
 
+use crate::block::Blocked;
 use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
 use crate::{home, http};
@@ -19,31 +20,33 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 /// Far above any list we fetch, so a runaway answer cannot fill the disk.
 const MAX_LIST_BYTES: u64 = 64 * 1024 * 1024;
 
-/// A filter list in Adblock Plus syntax, published at a fixed address.
-#[derive(Debug, PartialEq, Eq)]
+/// A filter list in Adblock Plus syntax, published at a fixed address, and the `--block`
+/// preset it backs.
 pub(crate) struct List {
     pub(crate) name: &'static str,
     url: &'static str,
+    pub(crate) blocks: Blocked,
 }
 
-pub(crate) const EASYLIST: List = List {
-    name: "easylist",
-    url: "https://easylist.to/easylist/easylist.txt",
-};
-
-pub(crate) const EASYPRIVACY: List = List {
-    name: "easyprivacy",
-    url: "https://easylist.to/easylist/easyprivacy.txt",
-};
-
-/// Cookie banners, popups, newsletters and social widgets. It already includes the
-/// `EasyList` Cookie List.
-pub(crate) const ANNOYANCES: List = List {
-    name: "fanboy-annoyance",
-    url: "https://easylist.to/easylist/fanboy-annoyance.txt",
-};
-
-const ALL: [&List; 3] = [&EASYLIST, &EASYPRIVACY, &ANNOYANCES];
+/// Every list, in the order engines compile them. `fanboy-annoyance` covers cookie banners,
+/// popups, newsletters and social widgets, and already includes the `EasyList` Cookie List.
+pub(crate) const ALL: [List; 3] = [
+    List {
+        name: "easylist",
+        url: "https://easylist.to/easylist/easylist.txt",
+        blocks: Blocked::Ads,
+    },
+    List {
+        name: "easyprivacy",
+        url: "https://easylist.to/easylist/easyprivacy.txt",
+        blocks: Blocked::Trackers,
+    },
+    List {
+        name: "fanboy-annoyance",
+        url: "https://easylist.to/easylist/fanboy-annoyance.txt",
+        blocks: Blocked::Annoyances,
+    },
+];
 
 /// `stophium lists`: what is cached and how old it is, or `update` to download them again.
 #[derive(clap::Subcommand, Clone, Copy)]
@@ -57,40 +60,22 @@ pub(crate) enum Action {
 
 pub(crate) fn run(action: Option<Action>) -> Result<Output> {
     let root = home::cache()?;
-    match action {
-        None | Some(Action::List) => Ok(ages(&root)),
-        Some(Action::Update) => update(&root, &agent()),
-    }
-}
-
-/// The list's text from the cache under `root`, downloaded first when it is not there yet.
-pub(crate) fn text(root: &Path, list: &List) -> Result<String> {
-    let path = path(root, list);
-    match fs::read_to_string(&path) {
-        Ok(text) => Ok(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            download(&agent(), list.url, &path)?;
-            fs::read_to_string(&path).map_err(|unreadable| Failure::io(&path, unreadable))
+    let (mut lines, mut entries) = (Vec::new(), Vec::new());
+    for list in &ALL {
+        let path = path(&root, list);
+        let age = age(&path);
+        let seconds = age.map(|age| age.as_secs());
+        if let Some(Action::Update) = action {
+            let bytes = download(&agent(), list.url, &path)?;
+            let was = age.map_or_else(|| "new".to_owned(), |age| format!("was {}", words(age)));
+            lines.push(format!("{:<18} {bytes:>9} bytes  {was}", list.name));
+            entries.push(json!({"list": list.name, "url": list.url, "bytes": bytes,
+                "previous_age_seconds": seconds}));
+        } else {
+            let shown = age.map_or_else(|| "not downloaded".to_owned(), words);
+            lines.push(format!("{:<18} {shown}", list.name));
+            entries.push(json!({"list": list.name, "url": list.url, "age_seconds": seconds}));
         }
-        Err(error) => Err(Failure::io(&path, error)),
-    }
-}
-
-fn update(root: &Path, agent: &Agent) -> Result<Output> {
-    let mut lines = Vec::new();
-    let mut entries = Vec::new();
-    for list in ALL {
-        let path = path(root, list);
-        let before = age(&path);
-        let bytes = download(agent, list.url, &path)?;
-        let was = before.map_or_else(|| "new".to_owned(), |age| format!("was {}", words(age)));
-        lines.push(format!("{:<18} {:>9} bytes  {was}", list.name, bytes));
-        entries.push(json!({
-            "list": list.name,
-            "url": list.url,
-            "bytes": bytes,
-            "previous_age_seconds": before.map(|age| age.as_secs()),
-        }));
     }
     Ok(Output {
         text: lines.join("\n"),
@@ -98,21 +83,15 @@ fn update(root: &Path, agent: &Agent) -> Result<Output> {
     })
 }
 
-fn ages(root: &Path) -> Output {
-    let (lines, entries): (Vec<String>, Vec<Value>) = ALL
-        .iter()
-        .map(|list| {
-            let age = age(&path(root, list));
-            let shown = age.map_or_else(|| "not downloaded".to_owned(), words);
-            (
-                format!("{:<18} {shown}", list.name),
-                json!({"list": list.name, "url": list.url, "age_seconds": age.map(|age| age.as_secs())}),
-            )
-        })
-        .unzip();
-    Output {
-        text: lines.join("\n"),
-        json: Value::Array(entries),
+/// The list's text from the cache under `root`, downloaded first when it is not there yet.
+pub(crate) fn text(root: &Path, list: &List) -> Result<String> {
+    let path = path(root, list);
+    match fs::read_to_string(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            download(&agent(), list.url, &path)?;
+            fs::read_to_string(&path).map_err(|unreadable| Failure::io(&path, unreadable))
+        }
+        read => read.map_err(|error| Failure::io(&path, error)),
     }
 }
 
@@ -120,21 +99,14 @@ fn agent() -> Agent {
     http::agent(Proxy::try_from_env(), DOWNLOAD_TIMEOUT)
 }
 
-/// Downloads a list to `path` through a temporary file, so a reader never sees half of it, and
-/// returns its size. An answer that is not a filter list, such as a captive portal's page, is
-/// refused.
+/// Downloads a list to `path` and returns its size. An answer that is not a filter list, such
+/// as a captive portal's page, is refused.
 fn download(agent: &Agent, url: &str, path: &Path) -> Result<usize> {
     let failed =
         |error: &dyn std::fmt::Display| Failure::new(Code::Lists, format!("{url}: {error}"));
-    let text = agent
-        .get(url)
-        .call()
-        .map_err(|error| failed(&error))?
-        .body_mut()
-        .with_config()
-        .limit(MAX_LIST_BYTES)
-        .read_to_string()
-        .map_err(|error| failed(&error))?;
+    let mut answer = agent.get(url).call().map_err(|error| failed(&error))?;
+    let body = answer.body_mut().with_config().limit(MAX_LIST_BYTES);
+    let text = body.read_to_string().map_err(|error| failed(&error))?;
     let is_list = text.trim_start().starts_with("[Adblock")
         || text
             .lines()
@@ -162,9 +134,7 @@ fn path(root: &Path, list: &List) -> PathBuf {
 }
 
 fn age(path: &Path) -> Option<Duration> {
-    let modified = fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .ok()?;
+    let modified = fs::metadata(path).and_then(|file| file.modified()).ok()?;
     Some(
         SystemTime::now()
             .duration_since(modified)
@@ -184,41 +154,26 @@ fn words(age: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
-    use std::net::{TcpListener, TcpStream};
-    use std::thread;
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::sync::mpsc;
     use std::time::Duration;
 
     use super::{download, words};
     use crate::failure::Code;
     use crate::http;
 
-    /// Reads a request's head, up to the blank line.
-    fn head(stream: &mut TcpStream) -> String {
-        let mut request = Vec::new();
-        let mut byte = [0; 1];
-        while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
-            request.push(byte[0]);
-        }
-        String::from_utf8(request).unwrap()
-    }
-
-    /// Serves one answer with `body` and returns its address and the request it received.
-    fn serve_once(body: &'static str) -> (String, thread::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let handle = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let request = head(&mut stream);
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-            request
+    /// Answers each request with `body` and hands over the request's head.
+    fn serve(body: &'static str) -> (String, mpsc::Receiver<String>) {
+        let (sender, heads) = mpsc::channel();
+        let address = crate::testing::listen(move |stream| {
+            let lines = BufReader::new(&stream).lines().map_while(Result::ok);
+            let head: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+            let length = body.len();
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{body}");
+            (&stream).write_all(reply.as_bytes()).ok();
+            sender.send(head.join("\n")).ok();
         });
-        (format!("http://{address}/list.txt"), handle)
+        (format!("http://{address}/list.txt"), heads)
     }
 
     #[test]
@@ -229,22 +184,18 @@ mod tests {
         ));
         let path = dir.join("lists/easylist.txt");
         let list = "[Adblock Plus 2.0]\n! Title: Fixture\n||ads.example^\n";
-        let (url, server) = serve_once(list);
+        let (url, heads) = serve(list);
         let agent = http::agent(None, Duration::from_secs(5));
         assert_eq!(download(&agent, &url, &path).unwrap(), list.len());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
-        let request = server.join().unwrap().to_ascii_lowercase();
-        assert!(
-            request.starts_with("get /list.txt http/1.1\r\n"),
-            "{request}"
-        );
+        let request = heads.recv().unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("get /list.txt http/1.1\n"), "{request}");
         for header in ["user-agent", "accept", "cookie"] {
             assert!(!request.contains(&format!("\n{header}")), "{request}");
         }
 
-        let (portal, answered) = serve_once("<html>sign in to the wifi</html>");
+        let (portal, _) = serve("<html>sign in to the wifi</html>");
         let refused = download(&agent, &portal, &path).unwrap_err();
-        answered.join().unwrap();
         assert_eq!(refused.code, Code::Lists);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
         std::fs::remove_dir_all(dir).unwrap();

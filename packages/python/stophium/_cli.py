@@ -13,22 +13,13 @@ if TYPE_CHECKING:
 BINARY = "stophium.exe" if os.name == "nt" else "stophium"
 
 
-def bundled_cli() -> Path | None:
-    """Return the CLI a platform wheel installed into this environment's scripts folder.
-
-    A ``pip install --user`` puts it in the user scripts folder instead.
-    """
-    for scheme in (sysconfig.get_default_scheme(), sysconfig.get_preferred_scheme("user")):
-        path = Path(sysconfig.get_path("scripts", scheme)) / BINARY
-        if path.is_file():
-            return path
-    return None
-
-
 def cli_path(environ: Mapping[str, str]) -> str:
-    """Return ``STOPHIUM_BIN``, else the bundled CLI, else ``stophium`` on ``PATH``."""
-    explicit = environ.get("STOPHIUM_BIN")
-    if explicit:
-        return explicit
-    bundled = bundled_cli()
-    return str(bundled) if bundled else "stophium"
+    """Return ``STOPHIUM_BIN``, else the bundled CLI, else ``stophium`` on ``PATH``.
+
+    A platform wheel installs the CLI into this environment's scripts folder, or into the user
+    scripts folder after a ``pip install --user``.
+    """
+    schemes = (sysconfig.get_default_scheme(), sysconfig.get_preferred_scheme("user"))
+    bundled = (Path(sysconfig.get_path("scripts", scheme)) / BINARY for scheme in schemes)
+    found = next((str(path) for path in bundled if path.is_file()), "stophium")
+    return environ.get("STOPHIUM_BIN") or found

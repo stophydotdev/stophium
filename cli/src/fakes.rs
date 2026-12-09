@@ -101,13 +101,8 @@ impl Proxy {
     /// The `--proxy` address with this login, percent-encoded.
     pub(crate) fn url(&self, user: &str, password: &str) -> String {
         let encode = |part| utf8_percent_encode(part, NON_ALPHANUMERIC).to_string();
-        format!(
-            "{}://{}:{}@{}",
-            self.scheme,
-            encode(user),
-            encode(password),
-            self.address
-        )
+        let (user, password) = (encode(user), encode(password));
+        format!("{}://{user}:{password}@{}", self.scheme, self.address)
     }
 
     /// Each tunnel target a client with the right login asked for, oldest first.
@@ -133,10 +128,8 @@ pub(crate) fn relay_for(upstream: &str, user: u32) -> String {
 
 /// Exit lookups at the fake origin's `/geo.json`, reached through the proxy as `geo.test`.
 pub(crate) fn fake_lookup(cache: Option<PathBuf>) -> Lookup {
-    Lookup {
-        endpoint: "http://geo.test/geo.json".to_owned(),
-        cache,
-    }
+    let endpoint = "http://geo.test/geo.json".to_owned();
+    Lookup { endpoint, cache }
 }
 
 fn listen(log: Log, handle: impl Fn(TcpStream, &Log) + Send + Sync + 'static) -> SocketAddr {
@@ -170,9 +163,7 @@ fn http_handshake(client: &mut TcpStream) -> Option<String> {
     } else {
         "407 Proxy Authentication Required"
     };
-    client
-        .write_all(format!("HTTP/1.1 {reply}\r\n\r\n").as_bytes())
-        .ok()?;
+    write!(client, "HTTP/1.1 {reply}\r\n\r\n").ok()?;
     accepted.then_some(target)
 }
 

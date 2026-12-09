@@ -1,6 +1,6 @@
-//! The `cookies` command: print, set and clear the session's cookies through DevTools.
+//! The `cookies` command: print, set and clear the cookies of the command's browser context
+//! through DevTools.
 
-use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
@@ -11,10 +11,11 @@ use crate::cdp::Connection;
 use crate::commands::{Context, Output, current};
 use crate::cookie_input;
 use crate::failure::{Code, Failure, Result};
+use crate::session::Record;
 use crate::storage::origin_of;
 
 /// A cookie as DevTools reports and accepts it, and as state files keep it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Cookie {
     pub(crate) name: String,
@@ -40,17 +41,11 @@ pub(crate) struct Cookie {
 
 impl Cookie {
     pub(crate) fn new(name: &str, value: &str) -> Self {
+        let (name, value) = (name.to_owned(), value.to_owned());
         Self {
-            name: name.to_owned(),
-            value: value.to_owned(),
-            url: None,
-            domain: None,
-            path: None,
-            expires: None,
-            http_only: false,
-            secure: false,
-            same_site: None,
-            partition_key: None,
+            name,
+            value,
+            ..Self::default()
         }
     }
 }
@@ -94,93 +89,97 @@ pub(crate) struct Set {
 }
 
 pub(crate) fn run(context: &Context, action: Option<Action>) -> Result<Output> {
-    let (_, mut connection, chosen) = current(context)?;
-    match action.unwrap_or(Action::Get) {
+    let (record, mut connection, chosen) = current(context)?;
+    let within = within(context, &record);
+    let (text, json) = match action.unwrap_or(Action::Get) {
         Action::Get => {
-            let cookies = all(&mut connection)?;
-            let text = cookies
-                .iter()
-                .map(|cookie| {
-                    let domain = cookie.domain.as_deref().unwrap_or_default();
-                    let path = cookie.path.as_deref().unwrap_or_default();
-                    format!("{}={}  {domain}{path}", cookie.name, cookie.value)
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            Ok(Output {
-                text,
-                json: json!(cookies),
-            })
+            let cookies = all(&mut connection, within)?;
+            let line = |cookie: &Cookie| {
+                let domain = cookie.domain.as_deref().unwrap_or_default();
+                let path = cookie.path.as_deref().unwrap_or_default();
+                format!("{}={}  {domain}{path}", cookie.name, cookie.value)
+            };
+            let lines: Vec<String> = cookies.iter().map(line).collect();
+            (lines.join("\n"), json!(cookies))
         }
         Action::Set(set) => {
-            let cookies = to_set(&set, &chosen.url)?;
-            put(&mut connection, &cookies)?;
+            let cookies = to_set(set, &chosen.url)?;
+            put(&mut connection, within, &cookies)?;
             let names: Vec<&str> = cookies.iter().map(|cookie| cookie.name.as_str()).collect();
-            Ok(Output {
-                text: format!("set {} cookies: {}", names.len(), names.join(", ")),
-                json: json!({"set": names}),
-            })
+            let text = format!("set {} cookies: {}", names.len(), names.join(", "));
+            (text, json!({"set": names}))
         }
         Action::Clear => {
-            connection.call("Storage.clearCookies", json!({}), None)?;
-            Ok(Output {
-                text: "cleared every cookie".to_owned(),
-                json: json!({"cleared": true}),
-            })
+            call(&mut connection, "clearCookies", within, json!({}))?;
+            ("cleared every cookie".to_owned(), json!({"cleared": true}))
         }
-    }
-}
-
-/// Every cookie in the browser's default context.
-pub(crate) fn all(connection: &mut Connection) -> Result<Vec<Cookie>> {
-    let reply = connection.call("Storage.getCookies", json!({}), None)?;
-    serde_json::from_value(reply.get("cookies").cloned().unwrap_or_default())
-        .map_err(|error| Failure::new(Code::Protocol, format!("Storage.getCookies: {error}")))
-}
-
-pub(crate) fn put(connection: &mut Connection, cookies: &[Cookie]) -> Result<()> {
-    connection.call("Storage.setCookies", json!({"cookies": cookies}), None)?;
-    Ok(())
-}
-
-/// The cookies `set` describes. Cookies from a header or cURL take the attribute flags; a
-/// JSON cookie keeps its own and only takes the address when it has neither address nor domain.
-fn to_set(set: &Set, tab_url: &str) -> Result<Vec<Cookie>> {
-    let (mut cookies, from_json, curl_url) = if let Some(file) = &set.curl {
-        let text = read_input(file)?;
-        let parsed = cookie_input::parse(&text)
-            .map_err(|error| Failure::new(Code::Usage, format!("{}: {error}", file.display())))?;
-        let from_json = text.trim_start().starts_with(['[', '{']);
-        (parsed.cookies, from_json, parsed.url)
-    } else {
-        let (Some(name), Some(value)) = (&set.name, &set.value) else {
-            return Err(Failure::new(
-                Code::Usage,
-                "give a name and value, or --curl",
-            ));
-        };
-        (vec![Cookie::new(name, value)], false, None)
     };
-    let url =
-        match (&set.domain, set.url.clone().or(curl_url)) {
-            (Some(_), _) => None,
-            (None, Some(url)) => Some(url),
-            (None, None) => Some(origin_of(tab_url).map(|_| tab_url.to_owned()).ok_or_else(
-                || {
-                    Failure::new(
-                        Code::Usage,
-                        "the tab shows no web page: give --url or --domain",
-                    )
-                },
-            )?),
-        };
+    Ok(Output { text, json })
+}
+
+/// The browser context a command's cookies live in: its `--context`, else `None` for the
+/// default one, which DevTools' `Storage` methods reach only when the id is left out.
+pub(crate) fn within<'a>(context: &Context, record: &'a Record) -> Option<&'a str> {
+    context.within.as_ref().and(record.context_id.as_deref())
+}
+
+/// Every cookie in the browser context `within`, the default one for `None`.
+pub(crate) fn all(connection: &mut Connection, within: Option<&str>) -> Result<Vec<Cookie>> {
+    let reply = call(connection, "getCookies", within, json!({}))?;
+    let cookies = reply.get("cookies").cloned().unwrap_or_default();
+    let failed = |error: serde_json::Error| format!("Storage.getCookies: {error}");
+    serde_json::from_value(cookies).map_err(|error| Failure::new(Code::Protocol, failed(error)))
+}
+
+pub(crate) fn put(connection: &mut Connection, within: Option<&str>, all: &[Cookie]) -> Result<()> {
+    call(connection, "setCookies", within, json!({"cookies": all})).map(drop)
+}
+
+/// Calls `Storage.<method>` in the browser context `within`.
+fn call(
+    connection: &mut Connection,
+    method: &str,
+    within: Option<&str>,
+    params: Value,
+) -> Result<Value> {
+    let mut params = params;
+    if let (Some(id), Some(fields)) = (within, params.as_object_mut()) {
+        fields.insert("browserContextId".to_owned(), id.into());
+    }
+    connection.call(&format!("Storage.{method}"), params, None)
+}
+
+/// The cookies `set` describes. Cookies from a header or cURL take the attribute flags; a JSON
+/// cookie keeps its own and only takes the address when it has neither address nor domain.
+fn to_set(set: Set, tab_url: &str) -> Result<Vec<Cookie>> {
+    let usage = |message: String| Failure::new(Code::Usage, message);
+    let (mut cookies, json, curl_url) = match (&set.curl, set.name, set.value) {
+        (Some(file), _, _) => {
+            let text = read(file)?;
+            let parsed = cookie_input::parse(&text);
+            let (cookies, url) =
+                parsed.map_err(|error| usage(format!("{}: {error}", file.display())))?;
+            (cookies, text.trim_start().starts_with(['[', '{']), url)
+        }
+        (None, Some(name), Some(value)) => (vec![Cookie::new(&name, &value)], false, None),
+        _ => return Err(usage("give a name and value, or --curl".to_owned())),
+    };
+    let url = match (&set.domain, set.url.or(curl_url)) {
+        (Some(_), _) => None,
+        (None, Some(url)) => Some(url),
+        (None, None) if origin_of(tab_url).is_some() => Some(tab_url.to_owned()),
+        (None, None) => {
+            let message = "the tab shows no web page: give --url or --domain";
+            return Err(usage(message.to_owned()));
+        }
+    };
     for cookie in &mut cookies {
         if cookie.url.is_none() && cookie.domain.is_none() {
             cookie.url.clone_from(&url);
             cookie.domain.clone_from(&set.domain);
             cookie.path.get_or_insert_with(|| set.path.clone());
         }
-        if !from_json {
+        if !json {
             cookie.http_only = set.http_only;
             cookie.secure = set.secure;
             cookie.same_site.clone_from(&set.same_site);
@@ -190,12 +189,13 @@ fn to_set(set: &Set, tab_url: &str) -> Result<Vec<Cookie>> {
     Ok(cookies)
 }
 
-fn read_input(file: &Path) -> Result<String> {
-    let failed = |error: io::Error| Failure::io(file, error);
-    if file == Path::new("-") {
-        let mut text = String::new();
-        io::stdin().read_to_string(&mut text).map_err(failed)?;
-        return Ok(text);
-    }
-    fs::read_to_string(file).map_err(failed)
+/// The text of `file`, or of stdin for `-`.
+fn read(file: &Path) -> Result<String> {
+    let mut text = String::new();
+    let read = if file == Path::new("-") {
+        io::stdin().read_to_string(&mut text)
+    } else {
+        std::fs::File::open(file).and_then(|mut opened| opened.read_to_string(&mut text))
+    };
+    read.map(|_| text).map_err(|error| Failure::io(file, error))
 }

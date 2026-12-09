@@ -1,10 +1,6 @@
 import { createRequire } from "node:module";
 
-const releasePlatforms: Partial<Record<NodeJS.Platform, string>> = {
-  darwin: "macos",
-  linux: "linux",
-  win32: "windows",
-};
+const releasePlatforms: Partial<Record<NodeJS.Platform, string>> = { darwin: "macos", linux: "linux", win32: "windows" };
 
 /** Where to look for the CLI. Both default to this process and this package. */
 export interface CliLookup {
@@ -18,11 +14,10 @@ export interface CliLookup {
  * optional dependency.
  */
 export function bundledCli(from: string = import.meta.url): string | undefined {
-  const os = releasePlatforms[process.platform];
-  if (os === undefined) return undefined;
   const binary = process.platform === "win32" ? "stophium.exe" : "stophium";
   try {
-    return createRequire(from).resolve(`@stophium/cli-${os}-${process.arch}/bin/${binary}`);
+    const os = releasePlatforms[process.platform];
+    return os && createRequire(from).resolve(`@stophium/cli-${os}-${process.arch}/bin/${binary}`);
   } catch {
     return undefined;
   }
