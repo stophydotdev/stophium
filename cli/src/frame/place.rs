@@ -19,7 +19,7 @@ pub(crate) struct Place {
     pub(crate) target: String,
     pub(crate) id: String,
     /// A frame below its session's root frame, whose document is not the session's own.
-    pub(super) inner: bool,
+    pub(crate) inner: bool,
     /// The `<iframe>` holding each process's root frame on the way from the tab, outermost
     /// first. Empty for a frame in the tab's own process.
     pub(crate) hops: Vec<Hop>,
@@ -34,28 +34,11 @@ pub(crate) struct Hop {
     pub(crate) owner: u64,
 }
 
-impl Place {
-    pub(super) fn main(session: String, id: String) -> Self {
-        Self {
-            session,
-            target: id.clone(),
-            id,
-            inner: false,
-            hops: Vec::new(),
-        }
-    }
-}
-
 impl Frame {
     /// Moves to the frame with `id`, anywhere in the tab.
     pub(crate) fn enter(&mut self, id: &str) -> Result<()> {
-        if self.seek(|frame| text(frame, "id") == Some(id))? {
-            return Ok(());
-        }
-        Err(Failure::new(
-            Code::NotFound,
-            "the chosen frame is no longer on the page; `stophium frame main` goes back to the page",
-        ))
+        let found = seek(self, |frame| text(frame, "id") == Some(id))?;
+        found.then_some(()).ok_or_else(gone)
     }
 
     /// Moves into the frame that the `<iframe>` element `owner`, in the current frame, holds.
@@ -86,113 +69,30 @@ impl Frame {
             return Ok(true);
         }
         if let Tag::Main(_) = tag {
-            let main = self.tab.clone();
-            self.go(main);
+            self.go(self.tab.clone());
             return Ok(self.tag()? == tag);
         }
-        self.seek(|frame| {
+        seek(self, |frame| {
             let loader = text(frame, "loaderId");
             frame.get("parentId").is_some()
                 && loader.is_some_and(|loader| Tag::of(loader, false) == tag)
         })
     }
 
-    /// Moves to the first frame in the tab whose `Page.getFrameTree` entry `wanted` accepts,
-    /// looking through each process's frames before the processes their iframes run in.
-    /// False when none does.
-    fn seek(&mut self, wanted: impl Fn(&Value) -> bool) -> Result<bool> {
-        let remote = self.remote_frames()?;
-        let mut roots = VecDeque::from([self.tab.clone()]);
-        let mut found = None;
-        while found.is_none()
-            && let Some(root) = roots.pop_front()
-        {
-            let (place, children) = self.search(&root, &wanted, &remote)?;
-            found = place;
-            roots.extend(children);
-        }
-        Ok(found.map(|place| self.go(place)).is_some())
-    }
-
-    /// The frame `wanted` accepts in the process `root` is the root frame of; else the root
-    /// frames of the processes its iframes run in, from `remote`.
-    fn search(
-        &mut self,
-        root: &Place,
-        wanted: impl Fn(&Value) -> bool,
-        remote: &[(String, String)],
-    ) -> Result<(Option<Place>, Vec<Place>)> {
-        let tree = self
-            .connection
-            .call("Page.getFrameTree", json!({}), Some(&root.session))?;
-        let mut frames = Vec::new();
-        flatten(tree.get("frameTree"), &mut frames);
-        let found = frames.iter().find(|frame| wanted(frame));
-        if let Some(id) = found.and_then(|frame| text(frame, "id")) {
-            let place = Place {
-                id: id.to_owned(),
-                inner: id != root.id,
-                ..root.clone()
-            };
-            return Ok((Some(place), Vec::new()));
-        }
-        let ids: Vec<&str> = frames
-            .iter()
-            .filter_map(|frame| text(frame, "id"))
-            .collect();
-        let children = remote
-            .iter()
-            .filter(|(_, parent)| ids.contains(&parent.as_str()))
-            .filter_map(|(child, _)| self.attach_child(root, child).ok())
-            .collect();
-        Ok((None, children))
-    }
-
-    /// Every frame in the browser that runs in a process of its own, by id, with the id of
-    /// the frame its `<iframe>` is in.
-    fn remote_frames(&mut self) -> Result<Vec<(String, String)>> {
-        let targets = self.connection.call("Target.getTargets", json!({}), None)?;
-        let infos = targets.get("targetInfos").and_then(Value::as_array);
-        Ok(infos
-            .into_iter()
-            .flatten()
-            .filter(|target| text(target, "type") == Some("iframe"))
-            .filter_map(|target| {
-                let id = text(target, "targetId")?.to_owned();
-                Some((id, text(target, "parentFrameId")?.to_owned()))
-            })
-            .collect())
-    }
-
-    /// The frame `id`, which runs in a process of its own, from the process of `parent`.
-    fn attach_child(&mut self, parent: &Place, id: &str) -> Result<Place> {
-        let owner = self.connection.call(
-            "DOM.getFrameOwner",
-            json!({"frameId": id}),
-            Some(&parent.session),
-        )?;
-        let owner = owner
-            .get("backendNodeId")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| Failure::new(Code::Protocol, "DOM.getFrameOwner returned no node"))?;
-        self.attach(parent, id, owner)
-    }
-
     /// The frame `id`, which runs in a process of its own and is held by the `<iframe>`
     /// `owner` in `parent`'s process, through a session on it.
     fn attach(&mut self, parent: &Place, id: &str, owner: u64) -> Result<Place> {
         let session = self.connection.attach(id)?;
-        let mut hops = parent.hops.clone();
-        hops.push(Hop {
+        let hop = Hop {
             session: parent.session.clone(),
             owner,
-        });
+        };
         Ok(Place {
             session,
             target: id.to_owned(),
             id: id.to_owned(),
             inner: false,
-            hops,
+            hops: [parent.hops.as_slice(), &[hop]].concat(),
         })
     }
 
@@ -200,9 +100,8 @@ impl Frame {
     /// viewport.
     pub(crate) fn in_tab(&mut self, point: Point) -> Result<Point> {
         let hops = self.place.hops.clone();
-        hops.iter()
-            .rev()
-            .try_fold(point, |point, hop| self.through(hop, point))
+        let mut hops = hops.iter().rev();
+        hops.try_fold(point, |point, hop| self.through(hop, point))
     }
 
     /// `point`, given in the viewport of the frame `hop`'s `<iframe>` holds, in the viewport
@@ -213,11 +112,7 @@ impl Frame {
             json!({"backendNodeId": hop.owner}),
             Some(&hop.session),
         )?;
-        let corner = |index: usize| {
-            model
-                .pointer(&format!("/model/content/{index}"))
-                .and_then(Value::as_f64)
-        };
+        let corner = |index: usize| model.pointer(&format!("/model/content/{index}"))?.as_f64();
         let (Some(left), Some(top)) = (corner(0), corner(1)) else {
             return Err(Failure::new(
                 Code::Hidden,
@@ -231,18 +126,74 @@ impl Frame {
     }
 }
 
-/// Every frame in a `Page.getFrameTree` node and below it, parents first.
-pub(super) fn flatten<'t>(node: Option<&'t Value>, frames: &mut Vec<&'t Value>) {
-    let Some(node) = node else {
-        return;
-    };
-    frames.extend(node.get("frame"));
-    let children = node.get("childFrames").and_then(Value::as_array);
-    for child in children.into_iter().flatten() {
-        flatten(Some(child), frames);
+/// Moves `frame` to the first frame in the tab whose `Page.getFrameTree` entry `wanted`
+/// accepts, looking through each process's frames before the processes their iframes run in.
+/// False when none does.
+fn seek(frame: &mut Frame, wanted: impl Fn(&Value) -> bool) -> Result<bool> {
+    let targets = frame
+        .connection
+        .call("Target.getTargets", json!({}), None)?;
+    let targets = targets.get("targetInfos").and_then(Value::as_array);
+    let remote: Vec<(&str, &str)> = targets
+        .into_iter()
+        .flatten()
+        .filter(|target| text(target, "type") == Some("iframe"))
+        .filter_map(|target| Some((text(target, "targetId")?, text(target, "parentFrameId")?)))
+        .collect();
+    let mut roots = VecDeque::from([frame.tab.clone()]);
+    while let Some(root) = roots.pop_front() {
+        let session = Some(root.session.as_str());
+        let tree = frame
+            .connection
+            .call("Page.getFrameTree", json!({}), session)?;
+        let entries = tree.get("frameTree").map_or_default(flatten);
+        let found = entries.iter().find(|entry| wanted(entry));
+        if let Some(id) = found.and_then(|entry| text(entry, "id")) {
+            let inner = id != root.id;
+            frame.go(Place {
+                id: id.to_owned(),
+                inner,
+                ..root
+            });
+            return Ok(true);
+        }
+        let ids: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| text(entry, "id"))
+            .collect();
+        for (child, _) in remote.iter().filter(|(_, parent)| ids.contains(parent)) {
+            roots.extend(hop(frame, &root, child));
+        }
     }
+    Ok(false)
 }
 
-fn text<'v>(value: &'v Value, name: &str) -> Option<&'v str> {
+/// The root frame of the process the frame `child` runs in, through a session on it, held by
+/// an `<iframe>` in `parent`'s process; `None` when it cannot be reached.
+fn hop(frame: &mut Frame, parent: &Place, child: &str) -> Option<Place> {
+    let session = Some(parent.session.as_str());
+    let owner = frame
+        .connection
+        .call("DOM.getFrameOwner", json!({"frameId": child}), session);
+    let owner = owner.ok()?.get("backendNodeId")?.as_u64()?;
+    frame.attach(parent, child, owner).ok()
+}
+
+/// The failure for a chosen frame that left the page.
+pub(super) fn gone() -> Failure {
+    Failure::new(
+        Code::NotFound,
+        "the chosen frame is no longer on the page; `stophium frame main` goes back to the page",
+    )
+}
+
+/// Every frame in a `Page.getFrameTree` node and below it, parents first.
+pub(super) fn flatten(node: &Value) -> Vec<&Value> {
+    let children = node.get("childFrames").and_then(Value::as_array);
+    let children = children.into_iter().flatten().flat_map(flatten);
+    node.get("frame").into_iter().chain(children).collect()
+}
+
+pub(super) fn text<'v>(value: &'v Value, name: &str) -> Option<&'v str> {
     value.get(name)?.as_str()
 }

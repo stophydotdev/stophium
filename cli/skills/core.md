@@ -51,6 +51,7 @@ A CSS selector works wherever a ref does.
 - `content --markdown` prints the page as Markdown.
 - `challenge` prints the bot challenge the tab shows, such as `cloudflare (turnstile)`, or `none`. `open`, `back`, `forward` and `reload` check every page they load.
 - `screenshot [path] [--full] [--marks]`. `--marks` numbers each ref in the image. `--full` resizes the page for a moment, which the page can see; leave it out on sites that watch for bots.
+- `eval <js>` runs JavaScript in the page and prints the value of its last expression, awaiting a promise. The page can see what it does, so prefer `get` and `snapshot`. It needs a session the user started with `--allow eval`.
 
 ## Acting
 

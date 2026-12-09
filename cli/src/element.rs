@@ -1,6 +1,6 @@
 //! What the accessibility tree and layout say about one element, read without page script.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::failure::{Code, Result};
 use crate::frame::Frame;
@@ -32,19 +32,15 @@ pub(crate) struct State {
     /// The border box; `None` when it has none, as with `display: none`.
     pub(crate) rect: Option<Rect>,
     pub(crate) role: String,
-    ignored_because: Vec<String>,
-    properties: Vec<(String, Value)>,
+    unrendered: bool,
+    properties: Map<String, Value>,
 }
 
 impl State {
     /// Rendered with a box of some size. `visibility: hidden`, `display: none` and closed
     /// `<details>` content are not; `opacity: 0` is, as in Playwright.
     pub(crate) fn visible(&self) -> bool {
-        let unrendered = self
-            .ignored_because
-            .iter()
-            .any(|reason| reason == "notRendered" || reason == "notVisible");
-        !unrendered && self.rect.is_some_and(|rect| !rect.is_empty())
+        !self.unrendered && self.rect.is_some_and(|rect| !rect.is_empty())
     }
 
     /// Disabled by its own attribute, a disabled `<fieldset>` or `aria-disabled`.
@@ -59,28 +55,22 @@ impl State {
 
     /// `true`, `false` or `mixed` for elements that can be checked; `None` for the rest.
     pub(crate) fn checkable(&self) -> Option<&str> {
-        self.property("checked").and_then(Value::as_str)
+        self.properties.get("checked")?.as_str()
     }
 
     /// Holds text a user can type into: a text field, a textarea or `contenteditable`.
     pub(crate) fn editable(&self) -> bool {
-        self.property("editable").is_some()
+        self.properties.contains_key("editable")
     }
 
     pub(crate) fn readonly(&self) -> bool {
         self.is("readonly")
     }
 
-    fn property(&self, name: &str) -> Option<&Value> {
-        self.properties
-            .iter()
-            .find(|(property, _)| property == name)
-            .map(|(_, value)| value)
-    }
-
     fn is(&self, name: &str) -> bool {
-        self.property(name)
-            .is_some_and(|value| value == &json!(true) || value == &json!("true"))
+        self.properties
+            .get(name)
+            .is_some_and(|value| *value == true || *value == "true")
     }
 }
 
@@ -96,25 +86,43 @@ const NATIVE: &str = "function () {
 /// element the tree leaves out, which then reports no states, `checked` and `disabled` come
 /// from the element itself, read in an isolated world.
 pub(crate) fn state(frame: &mut Frame, element: &Element) -> Result<State> {
-    let tree = frame
-        .call(
-            "Accessibility.getPartialAXTree",
-            json!({"backendNodeId": element.node, "fetchRelatives": false}),
-        )
-        .map_err(|failure| lost(element, failure))?;
-    let node = tree.pointer("/nodes/0").cloned().unwrap_or(Value::Null);
-    let mut properties = named(&node, "properties");
+    let tree = frame.call(
+        "Accessibility.getPartialAXTree",
+        json!({"backendNodeId": element.node, "fetchRelatives": false}),
+    );
+    let node = tree
+        .map_err(|failure| lost(element, failure))?
+        .pointer("/nodes/0")
+        .cloned()
+        .unwrap_or_default();
+    let named = |list: &str| -> Map<String, Value> {
+        let entries = node
+            .get(list)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        let pair = |entry: &Value| {
+            Some((
+                entry.get("name")?.as_str()?.to_owned(),
+                entry.pointer("/value/value").cloned().unwrap_or_default(),
+            ))
+        };
+        entries.filter_map(pair).collect()
+    };
+    let mut properties = named("properties");
     if node.get("ignored") == Some(&Value::Bool(true)) {
         let native = frame
             .call_on(element.node, NATIVE, &[])
             .map_err(|failure| lost(element, failure))?;
-        properties.extend(
-            ["checked", "disabled"]
-                .into_iter()
-                .filter_map(|name| Some((name.to_owned(), native.get(name)?.clone())))
-                .filter(|(_, value)| !value.is_null()),
-        );
+        let found = ["checked", "disabled"].map(|name| {
+            (
+                name.to_owned(),
+                native.get(name).cloned().unwrap_or_default(),
+            )
+        });
+        properties.extend(found.into_iter().filter(|(_, value)| !value.is_null()));
     }
+    let ignored = named("ignoredReasons");
     Ok(State {
         rect: border(frame, element)?,
         role: node
@@ -122,29 +130,9 @@ pub(crate) fn state(frame: &mut Frame, element: &Element) -> Result<State> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
-        ignored_because: named(&node, "ignoredReasons")
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect(),
+        unrendered: ignored.contains_key("notRendered") || ignored.contains_key("notVisible"),
         properties,
     })
-}
-
-/// The `name` and `value` of each entry in one of an accessibility node's lists.
-fn named(node: &Value, list: &str) -> Vec<(String, Value)> {
-    let entries = node.get(list).and_then(Value::as_array);
-    entries
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.get("name")?.as_str()?.to_owned();
-            let value = entry
-                .pointer("/value/value")
-                .cloned()
-                .unwrap_or(Value::Null);
-            Some((name, value))
-        })
-        .collect()
 }
 
 /// The element's border box, or `None` when it has no box.
@@ -168,24 +156,22 @@ pub(crate) fn border(frame: &mut Frame, element: &Element) -> Result<Option<Rect
 }
 
 /// The rectangle around a quad of four corner points.
-pub(crate) fn bounds(quad: &[f64]) -> Option<Rect> {
+fn bounds(quad: &[f64]) -> Option<Rect> {
     if quad.len() != 8 {
         return None;
     }
-    let (x, width) = span(quad.iter().step_by(2));
-    let (y, height) = span(quad.iter().skip(1).step_by(2));
+    let span = |start| {
+        let values = quad.iter().skip(start).step_by(2).copied();
+        let low = values.clone().fold(f64::INFINITY, f64::min);
+        (low, values.fold(f64::NEG_INFINITY, f64::max) - low)
+    };
+    let ((x, width), (y, height)) = (span(0), span(1));
     Some(Rect {
         x,
         y,
         width,
         height,
     })
-}
-
-fn span<'q>(values: impl Iterator<Item = &'q f64> + Clone) -> (f64, f64) {
-    let low = values.clone().copied().fold(f64::INFINITY, f64::min);
-    let high = values.copied().fold(f64::NEG_INFINITY, f64::max);
-    (low, high - low)
 }
 
 #[cfg(test)]

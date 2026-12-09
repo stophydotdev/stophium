@@ -96,6 +96,9 @@ pub(crate) enum SessionCommand {
     Flow(flow::FlowCommand),
     #[command(flatten)]
     Capture(capture::CaptureCommand),
+    /// Run JavaScript in the page and print its value. Needs a session started with
+    /// `--allow eval`; the page can see what the script does.
+    Eval(crate::eval::Eval),
     #[command(flatten)]
     Report(network::ReportCommand),
     #[command(flatten)]
@@ -179,6 +182,7 @@ pub(crate) fn session_command(
         SessionCommand::Act(command) => act::run(context, command),
         SessionCommand::Flow(command) => flow::run(context, command),
         SessionCommand::Capture(command) => capture::run(context, command),
+        SessionCommand::Eval(eval) => crate::eval::run(context, eval),
         SessionCommand::Report(command) => network::run(context, command),
         SessionCommand::Recording(command) => recording::run(context, command),
     }

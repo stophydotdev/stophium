@@ -1,68 +1,77 @@
-use super::{Options, Rendered, take};
+use super::{MAX_CHARS, Rendered, take};
+use crate::batch::{self, Ran};
+use crate::commands::Context;
 use crate::element;
 use crate::failure::Code;
 use crate::reference::Ref;
 use crate::target::{self, Target};
 use crate::testing::Session;
 
-/// The snapshot's element lines with every ref written `@ref`.
-fn body(snapshot: &Rendered) -> String {
-    snapshot
+/// The snapshot's lines below the page line, with every ref written `@ref`.
+pub(crate) fn body(snapshot: &Rendered) -> String {
+    let hide = |word: &str| {
+        if word.parse::<Ref>().is_ok() {
+            "@ref".to_owned()
+        } else {
+            word.to_owned()
+        }
+    };
+    let lines = snapshot
         .text
         .lines()
         .skip(1)
-        .map(|line| line.split(' ').map(hide_ref).collect::<Vec<_>>().join(" "))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .map(|line| line.split(' ').map(hide).collect::<Vec<_>>().join(" "));
+    lines.collect::<Vec<_>>().join("\n")
 }
 
-fn hide_ref(word: &str) -> &str {
-    if word.parse::<Ref>().is_ok() {
-        "@ref"
-    } else {
-        word
-    }
+pub(crate) fn named(snapshot: &Rendered, name: &str) -> Ref {
+    let found = snapshot.refs.iter().find(|labelled| labelled.name == name);
+    found
+        .unwrap_or_else(|| panic!("no ref named {name} in\n{}", snapshot.text))
+        .reference
 }
 
-fn find(snapshot: &Rendered, name: &str) -> Target {
-    let Some(labelled) = snapshot.refs.iter().find(|labelled| labelled.name == name) else {
-        panic!("no ref named {name} in\n{}", snapshot.text);
-    };
-    Target::Ref(labelled.reference)
+pub(crate) fn snapshot(session: &Session) -> Rendered {
+    take(&mut session.scope().frame, false, MAX_CHARS).unwrap()
+}
+
+/// Runs command lines on `context` one after another, as `batch` does.
+pub(crate) fn run(context: &Context, lines: &[&[&str]]) -> Ran {
+    let lines: Vec<Vec<String>> = lines
+        .iter()
+        .map(|line| line.iter().map(|word| (*word).to_owned()).collect())
+        .collect();
+    batch::run(context, batch::parse(&lines).unwrap())
 }
 
 #[test]
 fn a_form_reads_as_compact_text() {
     let session = Session::open(concat!(
-        "<title>Sign in</title><h1>Sign in</h1>",
-        "<p>Welcome <b>back</b>, friend.</p>",
+        "<title>Sign in</title><h1>Sign in</h1><p>Welcome <b>back</b>, friend.</p>",
         "<form><label>Email <input value=ada@example.com required></label>",
         "<label><input type=checkbox checked> Remember me</label>",
         "<select><option>One<option selected>Two</select>",
         "<button disabled>Continue</button> | <a href=/help>Help</a></form>",
     ));
-    let snapshot = take(&mut session.scope().frame, Options::default()).unwrap();
+    let snapshot = snapshot(&session);
     assert!(
         snapshot.text.starts_with("page \"Sign in\" data:"),
         "{}",
         snapshot.text
     );
-    assert_eq!(
-        body(&snapshot),
-        [
-            "# Sign in",
-            "Welcome back, friend.",
-            "form",
-            "  @ref textbox \"Email\" = \"ada@example.com\" required",
-            "  @ref checkbox \"Remember me\" checked",
-            "  @ref combobox = \"Two\" collapsed",
-            "    option \"One\"",
-            "    option \"Two\" selected",
-            "  @ref button \"Continue\" disabled",
-            "  @ref link \"Help\"",
-        ]
-        .join("\n")
-    );
+    let expected = [
+        "# Sign in",
+        "Welcome back, friend.",
+        "form",
+        "  @ref textbox \"Email\" = \"ada@example.com\" required",
+        "  @ref checkbox \"Remember me\" checked",
+        "  @ref combobox = \"Two\" collapsed",
+        "    option \"One\"",
+        "    option \"Two\" selected",
+        "  @ref button \"Continue\" disabled",
+        "  @ref link \"Help\"",
+    ];
+    assert_eq!(body(&snapshot), expected.join("\n"));
     assert_eq!(snapshot.refs.len(), 5);
 }
 
@@ -70,64 +79,53 @@ fn a_form_reads_as_compact_text() {
 fn stale_refs_fail_instead_of_reaching_another_element() {
     let session = Session::open("<button>Keep</button><button>Drop</button><button>Hide</button>");
     let mut frame = session.scope().frame;
-    let snapshot = take(&mut frame, Options::default()).unwrap();
-    session.eval(
-        "const [, drop, hide] = document.querySelectorAll('button'); drop.remove(); hide.hidden = true",
-    );
-    let dropped = target::find(&mut frame, &find(&snapshot, "Drop")).unwrap_err();
-    assert_eq!(dropped.code, Code::StaleRef);
+    let before = snapshot(&session);
+    session.eval("const [, drop, hide] = document.querySelectorAll('button'); drop.remove(); hide.hidden = true");
+    let dropped = target::find(&mut frame, &Target::Ref(named(&before, "Drop"))).unwrap_err();
     assert!(
-        dropped.message.ends_with("is no longer on the page"),
+        dropped.code == Code::StaleRef && dropped.message.ends_with("is no longer on the page"),
         "{dropped}"
     );
-    let hidden = target::find(&mut frame, &find(&snapshot, "Hide")).unwrap();
+    let hidden = target::find(&mut frame, &Target::Ref(named(&before, "Hide"))).unwrap();
     assert!(!element::state(&mut frame, &hidden).unwrap().visible());
 
     session.goto("<button>Keep</button><button>Other</button>");
-    let mut after = session.scope().frame;
-    let navigated = target::find(&mut after, &find(&snapshot, "Keep")).unwrap_err();
-    assert_eq!(navigated.code, Code::StaleRef);
+    let navigated = target::find(
+        &mut session.scope().frame,
+        &Target::Ref(named(&before, "Keep")),
+    )
+    .unwrap_err();
     assert!(
-        navigated.message.ends_with("is from an earlier page"),
+        navigated.code == Code::StaleRef && navigated.message.ends_with("is from an earlier page"),
         "{navigated}"
     );
 }
 
 #[test]
 fn interactive_only_lists_refs_flat_and_the_cap_reports_the_cut() {
-    let links = (1..=300)
+    let links: Vec<String> = (1..=300)
         .map(|n| format!("<li>item {n} <a href=/{n}>open {n}</a>"))
-        .collect::<Vec<_>>()
-        .concat();
-    let session = Session::open(&format!("<h1>List</h1><nav><ul>{links}</ul></nav>"));
+        .collect();
+    let session = Session::open(&format!(
+        "<h1>List</h1><nav><ul>{}</ul></nav>",
+        links.concat()
+    ));
     let mut frame = session.scope().frame;
-    let full = take(&mut frame, Options::default()).unwrap();
+    let full = take(&mut frame, false, MAX_CHARS).unwrap();
     assert_eq!(full.text.lines().count(), 1 + 602);
     assert_eq!(full.text.lines().nth(2), Some("navigation"));
     assert_eq!(full.text.lines().nth(3), Some("  item 1"));
 
-    let flat = Options {
-        interactive: true,
-        ..Options::default()
-    };
-    let interactive = take(&mut frame, flat).unwrap();
+    let interactive = take(&mut frame, true, MAX_CHARS).unwrap();
     assert_eq!(interactive.refs.len(), 300);
-    assert!(
-        interactive
-            .text
-            .lines()
-            .skip(1)
-            .all(|line| line.starts_with("@e"))
-    );
+    let flat = interactive
+        .text
+        .lines()
+        .skip(1)
+        .all(|line| line.starts_with("@e"));
+    assert!(flat, "{}", interactive.text);
 
-    let capped = take(
-        &mut frame,
-        Options {
-            max_chars: 500,
-            ..flat
-        },
-    )
-    .unwrap();
+    let capped = take(&mut frame, true, 500).unwrap();
     let kept: usize = capped
         .text
         .lines()

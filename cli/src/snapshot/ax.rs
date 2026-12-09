@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::lines::{ElementState, Line};
+use super::Line;
 use crate::reference::Ref;
 
 pub(super) const TEXT_CHARS: usize = 300;
@@ -11,20 +11,15 @@ pub(super) const NAME_CHARS: usize = 150;
 const VALUE_CHARS: usize = 100;
 pub(super) const URL_CHARS: usize = 200;
 
+/// Properties shown as a state of their own name when they are `true`.
+const FLAGS: [&str; 9] = [
+    "checked", "pressed", "expanded", "selected", "disabled", "focused", "required", "readonly",
+    "invalid",
+];
+
 #[derive(Deserialize)]
 pub(super) struct FullTree {
     pub(super) nodes: Vec<AxNode>,
-}
-
-impl FullTree {
-    /// The backend node ids of the `<iframe>`s the page shows.
-    pub(super) fn iframes(&self) -> Vec<u64> {
-        self.nodes
-            .iter()
-            .filter(|node| !node.ignored && node.role() == "Iframe")
-            .filter_map(|node| node.backend_dom_node_id)
-            .collect()
-    }
 }
 
 #[derive(Deserialize)]
@@ -59,10 +54,8 @@ struct AxProperty {
 
 impl AxNode {
     pub(super) fn role(&self) -> &str {
-        self.role
-            .as_ref()
-            .and_then(|role| role.value.as_str())
-            .unwrap_or_default()
+        let role = self.role.as_ref().and_then(|role| role.value.as_str());
+        role.unwrap_or_default()
     }
 
     /// The text of a `StaticText` node as the page wrote it, with its spaces.
@@ -70,55 +63,53 @@ impl AxNode {
         self.name.as_ref().map_or_default(|name| text(&name.value))
     }
 
+    pub(super) fn name(&self) -> String {
+        squash(&self.raw_text())
+    }
+
     /// The `title` or `aria-describedby` text of the node itself.
     pub(super) fn description(&self) -> String {
-        self.description
-            .as_ref()
-            .map_or_default(|description| squash(&text(&description.value)))
+        let description = self.description.as_ref();
+        description.map_or_default(|description| squash(&text(&description.value)))
     }
 
     pub(super) fn has_value(&self) -> bool {
         self.value.is_some()
     }
 
-    pub(super) fn name(&self) -> String {
-        self.name
-            .as_ref()
-            .map_or_default(|name| squash(&text(&name.value)))
-    }
-
     pub(super) fn property(&self, name: &str) -> Option<&Value> {
-        self.properties
+        let found = self
+            .properties
             .iter()
-            .find(|property| property.name == name)
-            .map(|property| &property.value.value)
+            .find(|property| property.name == name);
+        found.map(|property| &property.value.value)
     }
 
-    pub(super) fn is(&self, name: &str) -> bool {
-        self.property(name)
-            .is_some_and(|value| word(value) == "true")
+    pub(super) fn focusable(&self) -> bool {
+        self.property("focusable")
+            .is_some_and(|value| text(value) == "true")
+    }
+
+    /// The node's line, with a ref when an agent can act on it.
+    pub(super) fn line(&self, reference: Option<Ref>, depth: usize) -> Line {
+        let role = match self.role() {
+            "generic" if self.property("editable").is_some() => "textbox",
+            role => role,
+        };
+        let value = self.value.as_ref();
+        let value = value.map(|value| clip(&squash(&text(&value.value)), VALUE_CHARS));
+        Line {
+            depth,
+            reference,
+            role: role.to_owned(),
+            name: clip(&self.name(), NAME_CHARS),
+            value: value.filter(|value| !value.is_empty()),
+            states: self.properties.iter().filter_map(state).collect(),
+        }
     }
 }
 
-pub(super) fn line(node: &AxNode, reference: Option<Ref>, depth: usize) -> Line {
-    let role = match node.role() {
-        "generic" if node.property("editable").is_some() => "textbox",
-        role => role,
-    };
-    Line {
-        depth,
-        reference,
-        role: role.to_owned(),
-        name: clip(&node.name(), NAME_CHARS),
-        value: node
-            .value
-            .as_ref()
-            .map(|value| clip(&squash(&text(&value.value)), VALUE_CHARS))
-            .filter(|value| !value.is_empty()),
-        states: node.properties.iter().filter_map(state).collect(),
-    }
-}
-
+/// A `text` line of `words`.
 pub(super) fn text_line(words: String, depth: usize) -> Line {
     Line {
         depth,
@@ -130,22 +121,15 @@ pub(super) fn text_line(words: String, depth: usize) -> Line {
     }
 }
 
-fn state(property: &AxProperty) -> Option<ElementState> {
+fn state(property: &AxProperty) -> Option<String> {
     let value = &property.value.value;
-    Some(match (property.name.as_str(), word(value)) {
-        ("checked", "true") => ElementState::Checked,
-        ("checked", "false") => ElementState::Unchecked,
-        ("checked" | "pressed", "mixed") => ElementState::Mixed,
-        ("pressed", "true") => ElementState::Pressed,
-        ("expanded", "true") => ElementState::Expanded,
-        ("expanded", "false") => ElementState::Collapsed,
-        ("selected", "true") => ElementState::Selected,
-        ("disabled", "true") => ElementState::Disabled,
-        ("focused", "true") => ElementState::Focused,
-        ("required", "true") => ElementState::Required,
-        ("readonly", "true") => ElementState::Readonly,
-        ("invalid", "true") => ElementState::Invalid,
-        ("level", _) => ElementState::Level(u32::try_from(value.as_u64()?).ok()?),
+    let name = property.name.as_str();
+    Some(match (name, text(value).as_str()) {
+        ("level", _) => format!("level={}", u32::try_from(value.as_u64()?).ok()?),
+        ("checked", "false") => "unchecked".to_owned(),
+        ("expanded", "false") => "collapsed".to_owned(),
+        ("checked" | "pressed", "mixed") => "mixed".to_owned(),
+        (_, "true") if FLAGS.contains(&name) => name.to_owned(),
         _ => return None,
     })
 }
@@ -156,52 +140,32 @@ pub(super) fn said(words: &str, inside: &str) -> bool {
     !words.is_empty() && inside.contains(&words)
 }
 
+/// A string, number or boolean as text; anything else as nothing.
 fn text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
-        Value::Number(number) => number.to_string(),
-        Value::Bool(flag) => flag.to_string(),
+        Value::Number(_) | Value::Bool(_) => value.to_string(),
         Value::Null | Value::Array(_) | Value::Object(_) => String::new(),
-    }
-}
-
-fn word(value: &Value) -> &str {
-    match value {
-        Value::String(text) => text,
-        Value::Bool(true) => "true",
-        Value::Bool(false) => "false",
-        Value::Null | Value::Number(_) | Value::Array(_) | Value::Object(_) => "",
     }
 }
 
 /// Collapses whitespace runs to one space, as HTML shows text, and drops invisible
 /// formatting characters such as bidi marks.
 pub(super) fn squash(text: &str) -> String {
-    text.split_whitespace()
-        .map(|word| word.replace(invisible, ""))
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn invisible(letter: char) -> bool {
-    letter.is_control()
-        || matches!(
-            letter,
-            '\u{ad}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'..='\u{2064}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{feff}'
-        )
+    let invisible = |letter: char| {
+        letter.is_control()
+            || matches!(letter, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+    };
+    let words = text
+        .split_whitespace()
+        .map(|word| word.replace(invisible, ""));
+    let words: Vec<String> = words.filter(|word| !word.is_empty()).collect();
+    words.join(" ")
 }
 
 pub(super) fn clip(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_owned();
     }
-    let mut clipped: String = text.chars().take(max_chars).collect();
-    clipped.push('…');
-    clipped
+    text.chars().take(max_chars).chain(['…']).collect()
 }

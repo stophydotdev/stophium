@@ -48,96 +48,77 @@ pub(crate) struct Element {
 }
 
 /// The element `target` names. A ref moves the frame to the frame it belongs to, anywhere in
-/// the tab, and must be from that frame's current document and still on the page. A selector
-/// takes the first match in the frame, in document order.
+/// the tab, and must be from that frame's current document and still on the page: a removed
+/// element can live on detached, and the DOM domain answers for it as for any other, so the
+/// element itself says whether it is connected, from an isolated world. A selector takes the
+/// first match in the frame, in document order.
 pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
-    match target {
+    let selector = match target {
+        Target::Css(selector) => selector,
         Target::Ref(reference) => {
             let element = Element {
                 node: reference.node,
                 name: reference.to_string(),
             };
             if !frame.reach(reference.document)? {
-                return Err(Failure::new(
-                    Code::StaleRef,
-                    format!("{reference} is from an earlier page"),
-                ));
+                let stale = format!("{reference} is from an earlier page");
+                return Err(Failure::new(Code::StaleRef, stale));
             }
-            if !connected(frame, &element)? {
-                return Err(gone(&element));
+            let connected = frame.call_on(
+                element.node,
+                "function () { return this.isConnected; }",
+                &[],
+            );
+            if connected.map_err(|failure| lost(&element, failure))? != true {
+                let gone = format!("{reference} is no longer on the page");
+                return Err(Failure::new(Code::StaleRef, gone));
             }
-            Ok(element)
+            return Ok(element);
         }
-        Target::Css(selector) => select(frame, selector),
-    }
-}
-
-fn select(frame: &mut Frame, selector: &str) -> Result<Element> {
+    };
     let root = frame.document()?;
-    let found = frame
-        .call(
-            "DOM.querySelector",
-            json!({"nodeId": root, "selector": selector}),
-        )
-        .map_err(|failure| {
-            if failure.message.contains("while querying") {
-                Failure::new(
-                    Code::Usage,
-                    format!("`{selector}` is not a valid CSS selector"),
-                )
-            } else {
-                failure
-            }
-        })?;
+    let found = frame.call(
+        "DOM.querySelector",
+        json!({"nodeId": root, "selector": selector}),
+    );
+    let found = found.map_err(|failure| {
+        if failure.message.contains("while querying") {
+            Failure::new(
+                Code::Usage,
+                format!("`{selector}` is not a valid CSS selector"),
+            )
+        } else {
+            failure
+        }
+    })?;
     let node_id = found
         .get("nodeId")
         .and_then(Value::as_i64)
-        .filter(|id| *id != 0)
+        .filter(|id| *id != 0);
+    let node_id = node_id
         .ok_or_else(|| Failure::new(Code::NotFound, format!("no element matches `{selector}`")))?;
     let described = frame.call("DOM.describeNode", json!({"nodeId": node_id}))?;
     let node = described
         .pointer("/node/backendNodeId")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| {
-            Failure::new(Code::Protocol, "DOM.describeNode returned no backendNodeId")
-        })?;
+        .and_then(Value::as_u64);
+    let node = node.ok_or_else(|| {
+        Failure::new(Code::Protocol, "DOM.describeNode returned no backendNodeId")
+    })?;
     Ok(Element {
         node,
-        name: selector.to_owned(),
+        name: selector.clone(),
     })
-}
-
-/// Whether the element is still in its document. A removed element can live on detached,
-/// and Chromium's DOM domain answers for it as for any other, so this asks the element itself
-/// from an isolated world.
-fn connected(frame: &mut Frame, element: &Element) -> Result<bool> {
-    let connected = frame
-        .call_on(
-            element.node,
-            "function () { return this.isConnected; }",
-            &[],
-        )
-        .map_err(|failure| lost(element, failure))?;
-    Ok(connected == Value::Bool(true))
-}
-
-/// The failure for an element that left the page.
-pub(crate) fn gone(element: &Element) -> Failure {
-    Failure::new(
-        Code::StaleRef,
-        format!("{} is no longer on the page", element.name),
-    )
 }
 
 /// Turns Chromium's errors about a node into what they mean for the element: it left the
 /// page, or it has no box.
 pub(crate) fn lost(element: &Element, failure: Failure) -> Failure {
-    let message = failure.message.as_str();
-    let (code, reason) = if failure.code != Code::Protocol {
-        return failure;
-    } else if message.contains("No node") || message.contains("detached") {
+    let says = |words: [&str; 2]| {
+        failure.code == Code::Protocol && words.iter().any(|word| failure.message.contains(word))
+    };
+    let (code, reason) = if says(["No node", "detached"]) {
         (Code::StaleRef, "is no longer on the page")
-    } else if message.contains("box model") || message.contains("layout object") {
+    } else if says(["box model", "layout object"]) {
         (Code::Hidden, "is hidden: it has no box on the page")
     } else {
         return failure;
@@ -162,7 +143,10 @@ mod tests {
             Target::parse("#login > button").unwrap(),
             Target::Css("#login > button".to_owned())
         );
-        assert_eq!(Target::parse("@e42").unwrap_err().code, Code::Usage);
-        assert_eq!(Target::parse(" ").unwrap_err().code, Code::Usage);
+        assert!(
+            ["@e42", " "]
+                .iter()
+                .all(|bad| Target::parse(bad).is_err_and(|failure| failure.code == Code::Usage))
+        );
     }
 }

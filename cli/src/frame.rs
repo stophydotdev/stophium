@@ -4,8 +4,8 @@
 mod place;
 #[cfg(test)]
 mod tests;
-mod world;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::cdp::Connection;
@@ -25,15 +25,20 @@ pub(crate) struct Frame {
     pub(crate) place: Place,
     /// The tab's main frame.
     tab: Place,
+    /// The isolated world made, or found still alive, in this frame by this command.
     world: Option<i64>,
 }
 
 /// The part of the page in view: how far it is scrolled, and its size, in CSS pixels.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub(crate) struct Viewport {
+    #[serde(rename = "pageX")]
     pub(crate) left: f64,
+    #[serde(rename = "pageY")]
     pub(crate) top: f64,
+    #[serde(rename = "clientWidth")]
     pub(crate) width: f64,
+    #[serde(rename = "clientHeight")]
     pub(crate) height: f64,
 }
 
@@ -49,7 +54,13 @@ impl Scope {
     pub(crate) fn open(context: &Context) -> Result<Self> {
         let (record, mut connection, tab) = current(context)?;
         let attached = tab::attach(&mut connection, &tab)?;
-        let main = Place::main(attached.session, attached.frame);
+        let main = Place {
+            session: attached.session,
+            target: attached.frame.clone(),
+            id: attached.frame,
+            inner: false,
+            hops: Vec::new(),
+        };
         let mut frame = Frame {
             connection,
             place: main.clone(),
@@ -81,19 +92,10 @@ impl Frame {
     /// The frame's entry in `Page.getFrameTree`: its id, URL and `loaderId`.
     pub(crate) fn info(&mut self) -> Result<Value> {
         let tree = self.call("Page.getFrameTree", json!({}))?;
-        let mut frames = Vec::new();
-        place::flatten(tree.get("frameTree"), &mut frames);
-        let id = Some(self.place.id.as_str());
-        frames
-            .into_iter()
-            .find(|frame| frame.get("id").and_then(Value::as_str) == id)
-            .cloned()
-            .ok_or_else(|| {
-                Failure::new(
-                    Code::NotFound,
-                    "the chosen frame is no longer on the page; `stophium frame main` goes back to the page",
-                )
-            })
+        let frames = tree.get("frameTree").map_or_default(place::flatten);
+        let mut frames = frames.into_iter();
+        let found = frames.find(|frame| place::text(frame, "id") == Some(&self.place.id));
+        found.cloned().ok_or_else(place::gone)
     }
 
     pub(crate) fn call(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -130,53 +132,103 @@ impl Frame {
         self.viewport_in(&session)
     }
 
-    /// The part of the tab's page in view, in CSS pixels.
-    pub(crate) fn top_viewport(&mut self) -> Result<Viewport> {
-        let session = self.tab.session.clone();
-        self.viewport_in(&session)
-    }
-
     /// The viewport of the root frame of the process `session` reaches.
     pub(crate) fn viewport_in(&mut self, session: &str) -> Result<Viewport> {
-        let metrics = self
-            .connection
-            .call("Page.getLayoutMetrics", json!({}), Some(session))?;
-        let size = |name| {
-            metrics
-                .pointer(&format!("/cssLayoutViewport/{name}"))?
-                .as_f64()
-        };
-        let missing = || Failure::new(Code::Protocol, "Page.getLayoutMetrics returned no viewport");
-        Ok(Viewport {
-            left: size("pageX").ok_or_else(missing)?,
-            top: size("pageY").ok_or_else(missing)?,
-            width: size("clientWidth").ok_or_else(missing)?,
-            height: size("clientHeight").ok_or_else(missing)?,
-        })
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Metrics {
+            css_layout_viewport: Viewport,
+        }
+        let metrics: Metrics =
+            self.connection
+                .call_as("Page.getLayoutMetrics", json!({}), Some(session))?;
+        Ok(metrics.css_layout_viewport)
     }
 
     /// The DOM node id of the frame's document, for `DOM.querySelector` and the like.
     pub(crate) fn document(&mut self) -> Result<i64> {
         let document = self.call("DOM.getDocument", json!({"depth": 0}))?;
-        let root = document.pointer("/root/nodeId").and_then(Value::as_i64);
-        if !self.place.inner {
-            return root
-                .ok_or_else(|| Failure::new(Code::Protocol, "DOM.getDocument returned no root"));
+        let mut root = document.pointer("/root/nodeId").cloned();
+        if self.place.inner {
+            let owner = self.call("DOM.getFrameOwner", json!({"frameId": self.place.id}))?;
+            let owner = json!({"backendNodeId": owner.get("backendNodeId")});
+            let described = self.call("DOM.describeNode", owner)?;
+            let content = described.pointer("/node/contentDocument/backendNodeId");
+            let content = json!({"backendNodeIds": [content]});
+            let pushed = self.call("DOM.pushNodesByBackendIdsToFrontend", content)?;
+            root = pushed.pointer("/nodeIds/0").cloned();
         }
-        let owner = self.call("DOM.getFrameOwner", json!({"frameId": self.place.id}))?;
-        let owner = json!({"backendNodeId": owner.get("backendNodeId")});
-        let described = self.call("DOM.describeNode", owner)?;
-        let content = described
-            .pointer("/node/contentDocument/backendNodeId")
-            .cloned();
-        let pushed = self.call(
-            "DOM.pushNodesByBackendIdsToFrontend",
-            json!({"backendNodeIds": [content]}),
-        )?;
-        pushed
-            .pointer("/nodeIds/0")
-            .and_then(Value::as_i64)
-            .filter(|id| *id != 0)
-            .ok_or_else(|| Failure::new(Code::Protocol, "the frame has no document"))
+        let root = root.and_then(|root| root.as_i64()).filter(|id| *id != 0);
+        root.ok_or_else(|| Failure::new(Code::Protocol, "the frame has no document"))
     }
+
+    /// Calls `function` with the element as `this` in the frame's isolated world, and returns
+    /// the JSON value it gives back. `arguments` are `Runtime.CallArgument`s: `{"value": ...}`,
+    /// or `{"objectId": ...}` from [`Frame::object`]. Objects live as long as the DevTools
+    /// session and the document.
+    pub(crate) fn call_on(
+        &mut self,
+        node: u64,
+        function: &str,
+        arguments: &[Value],
+    ) -> Result<Value> {
+        let object = self.object(node)?;
+        let reply = self.call(
+            "Runtime.callFunctionOn",
+            json!({"objectId": object, "functionDeclaration": function, "arguments": arguments, "returnByValue": true, "awaitPromise": true}),
+        )?;
+        if let Some(thrown) = thrown(&reply) {
+            return Err(Failure::maybe_ran(Code::Protocol, thrown));
+        }
+        Ok(reply.pointer("/result/value").cloned().unwrap_or_default())
+    }
+
+    /// The element as an object in the frame's isolated world, which the page's own scripts
+    /// cannot see. Chromium makes a new world for every `Page.createIsolatedWorld`, even under
+    /// a name it was given before, and each lives as long as its document, so a connection
+    /// kept across commands reuses the world it made in a frame; once the frame shows another
+    /// document, the element is resolved again in a new world.
+    pub(crate) fn object(&mut self, node: u64) -> Result<String> {
+        let (target, id) = (&self.place.target, &self.place.id);
+        let kept = self.world.is_none();
+        let reused = self.world.or_else(|| self.connection.world(target, id));
+        let resolved = reused.map(|world| self.resolve(node, world));
+        if let Some(resolved) = resolved.filter(|resolved| resolved.is_ok() || !kept) {
+            return resolved;
+        }
+        let created = self.call(
+            "Page.createIsolatedWorld",
+            json!({"frameId": self.place.id, "worldName": ""}),
+        )?;
+        let world = created.get("executionContextId").and_then(Value::as_i64);
+        let world = world.ok_or_else(|| {
+            Failure::new(
+                Code::Protocol,
+                "Page.createIsolatedWorld returned no context",
+            )
+        })?;
+        let place = &self.place;
+        self.connection.keep_world(&place.target, &place.id, world);
+        self.resolve(node, world)
+    }
+
+    fn resolve(&mut self, node: u64, world: i64) -> Result<String> {
+        self.world = Some(world);
+        let params = json!({"backendNodeId": node, "executionContextId": world});
+        field(
+            &self.call("DOM.resolveNode", params)?,
+            "/object/objectId",
+            "DOM.resolveNode",
+        )
+    }
+}
+
+/// The first line of what a script threw, from a `Runtime` reply; `None` when it threw nothing.
+pub(crate) fn thrown(reply: &Value) -> Option<String> {
+    let exception = reply.get("exceptionDetails")?;
+    let said = ["/exception/description", "/exception/value", "/text"]
+        .iter()
+        .find_map(|at| exception.pointer(at)?.as_str());
+    let first = said.and_then(|text| text.lines().next());
+    Some(first.unwrap_or("script threw").to_owned())
 }
