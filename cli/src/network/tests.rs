@@ -4,11 +4,12 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::matches;
+use super::recorder::cut;
+use super::{append, matches, read};
 use crate::allow;
 use crate::batch::Line;
 use crate::cdp::Connection;
-use crate::commands::{Context, Output};
+use crate::commands::Output;
 use crate::failure::Result;
 use crate::held::Held;
 use crate::tab;
@@ -32,31 +33,40 @@ fn shop(path: &str, _: u16) -> String {
 /// Runs `argv` as the command line would, on `held` when given.
 fn run(session: &Session, held: Option<&Rc<Held>>, argv: &[&str]) -> Result<Output> {
     let argv: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
-    let line = Line::parse(&argv)?;
-    let context = Context {
-        held: held.map(Rc::clone),
-        capture: line.capture,
-        ..session.command()
-    };
+    let (line, mut context) = (Line::parse(&argv)?, session.command());
+    (context.held, context.capture) = (held.map(Rc::clone), line.capture);
     allow::run(line.command, &context)
 }
 
-fn urls(listed: &Value) -> Vec<String> {
-    let entries = listed.as_array().unwrap().iter();
-    let path = |entry: &Value| {
-        entry["url"]
-            .as_str()
-            .unwrap()
-            .rsplit('/')
-            .next()
-            .unwrap()
-            .to_owned()
-    };
-    entries.map(path).collect()
+/// The last part of each listed address.
+fn urls(listed: &Value) -> Vec<&str> {
+    let entries = listed.as_array().unwrap();
+    let urls = entries.iter().filter_map(|entry| entry["url"].as_str());
+    urls.filter_map(|url| url.rsplit('/').next()).collect()
 }
 
 #[test]
-fn patterns_match_any_run_of_characters() {
+fn files_keep_whole_entries_bodies_are_cut_and_patterns_match_any_run() {
+    let seed = crate::identity::random_seed();
+    let dir = std::env::temp_dir().join(format!("stophium-files-{seed:016x}"));
+    let path = dir.join("console.jsonl");
+    append(&path, &json!({"text": "one"})).unwrap();
+    append(&path, &json!({"text": "two"})).unwrap();
+    std::fs::write(dir.join("console.old.jsonl"), "{\"half\n").unwrap();
+    let entries = read(&path, |_| true).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| &entry["text"])
+            .collect::<Vec<_>>(),
+        ["one", "two"]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+
+    assert_eq!(cut("short"), ("short", false));
+    let long = format!("a{}", "é".repeat(5 << 19));
+    assert_eq!(cut(&long).0.len(), (5 << 20) - 1);
+
     assert!(matches("*/api/*", "http://127.0.0.1:8000/api/items"));
     assert!(matches(
         "**/api/**",
@@ -68,23 +78,17 @@ fn patterns_match_any_run_of_characters() {
 #[test]
 fn captured_requests_keep_their_bodies_and_failures_are_errors() {
     let session = Session::new();
+    let cli = |argv: &[&str]| run(&session, None, argv).unwrap();
     let url = format!("http://127.0.0.1:{}/", testing::serve(shop));
-    run(&session, None, &["open", &url, "--capture", "*/api/*"]).unwrap();
-    let clicked = run(&session, None, &["click", "button", "--capture", "*/api/*"]).unwrap();
+    cli(&["open", &url, "--capture", "*/api/*"]);
+    let clicked = cli(&["click", "button", "--capture", "*/api/*"]);
     assert_eq!(clicked.json["action"], "clicked");
 
-    let requests = run(&session, None, &["network", "requests"]).unwrap();
-    assert_eq!(
-        urls(&requests.json),
-        ["missing", "items"],
-        "{}",
-        requests.text
-    );
-    assert_eq!(requests.json[0]["status"], 404);
-    assert_eq!(requests.json[1]["type"], "Fetch");
-    assert!(requests.json[1].get("body").is_none());
-    let responses = ["network", "responses", "--match", "*/items", "--body"];
-    let responses = run(&session, None, &responses).unwrap();
+    let listed = cli(&["network", "requests"]);
+    assert_eq!(urls(&listed.json), ["missing", "items"], "{}", listed.text);
+    let (missing, items) = (&listed.json[0], &listed.json[1]);
+    assert!(missing["status"] == 404 && items["type"] == "Fetch" && items.get("body").is_none());
+    let responses = cli(&["network", "responses", "--match", "*/items", "--body"]);
     assert_eq!(responses.json[0]["body"], json!({"items": [1, 2]}));
     assert!(
         responses.text.contains(r#"{"items":[1,2]}"#),
@@ -92,49 +96,33 @@ fn captured_requests_keep_their_bodies_and_failures_are_errors() {
         responses.text
     );
 
-    run(&session, None, &["wait", "10"]).unwrap();
-    let errors = run(&session, None, &["errors"]).unwrap();
+    cli(&["wait", "10"]);
+    let errors = cli(&["errors"]);
     assert_eq!(errors.json.as_array().unwrap().len(), 1, "{}", errors.text);
-    assert_eq!(errors.json[0]["text"], "GET 404");
+    let failed = errors.json[0]["url"].as_str().unwrap();
+    assert!(errors.json[0]["text"] == "GET 404" && failed.ends_with("/api/missing"));
+    let console = cli(&["console"]).text;
+    let once = console.matches("status of 404").count() == 1;
     assert!(
-        errors.json[0]["url"]
-            .as_str()
-            .unwrap()
-            .ends_with("/api/missing")
-    );
-    let console = run(&session, None, &["console"]).unwrap();
-    let missing = console.text.matches("status of 404").count();
-    assert_eq!(
-        missing, 1,
-        "once, though later commands repeat the log: {}",
-        console.text
+        once,
+        "once, though later commands repeat the log: {console}"
     );
 
-    run(&session, None, &["network", "requests", "--clear"]).unwrap();
-    let cleared = run(&session, None, &["network", "requests"]).unwrap();
-    assert_eq!(cleared.json, json!([]));
+    cli(&["network", "requests", "--clear"]);
+    assert_eq!(cli(&["network", "requests"]).json, json!([]));
 }
 
 #[test]
 fn a_held_connection_records_between_commands() {
     let session = Session::new();
     let held = Rc::new(Held::default());
+    let cli = |argv: &[&str]| run(&session, Some(&held), argv).unwrap();
     let url = format!("http://127.0.0.1:{}/", testing::serve(shop));
-    run(
-        &session,
-        Some(&held),
-        &["open", &url, "--capture", "*/api/*"],
-    )
-    .unwrap();
-    run(&session, Some(&held), &["click", "a"]).unwrap();
+    cli(&["open", &url, "--capture", "*/api/*"]);
+    cli(&["click", "a"]);
     thread::sleep(Duration::from_millis(1500));
-    let requests = run(&session, Some(&held), &["network", "requests"]).unwrap();
-    assert_eq!(
-        urls(&requests.json),
-        ["missing", "later"],
-        "{}",
-        requests.text
-    );
+    let listed = cli(&["network", "requests"]);
+    assert_eq!(urls(&listed.json), ["missing", "later"], "{}", listed.text);
 }
 
 /// The two common tells of a DevTools client: a getter on an error's stack, and
@@ -155,18 +143,12 @@ probe();
 #[test]
 fn the_page_cannot_tell_it_is_recorded() {
     let session = Session::new();
-    let page = testing::data_url(PROBE);
-    run(&session, None, &["open", &page, "--capture", "*"]).unwrap();
-    run(&session, None, &["click", "button", "--capture", "*"]).unwrap();
     let held = Rc::new(Held::default());
-    run(
-        &session,
-        Some(&held),
-        &["click", "button", "--capture", "*"],
-    )
-    .unwrap();
-    let hits = run(&session, None, &["get", "text", "#hits"]).unwrap();
-    assert_eq!(hits.text, "0");
+    let cli = |kept, argv: &[&str]| run(&session, kept, argv).unwrap();
+    cli(None, &["open", &testing::data_url(PROBE), "--capture", "*"]);
+    cli(None, &["click", "button", "--capture", "*"]);
+    cli(Some(&held), &["click", "button", "--capture", "*"]);
+    assert_eq!(cli(None, &["get", "text", "#hits"]).text, "0");
 
     let record = session.context.store.load("test").unwrap().unwrap();
     let mut client = Connection::open(&record.ws_url).unwrap();
@@ -175,10 +157,10 @@ fn the_page_cannot_tell_it_is_recorded() {
     client
         .call("Runtime.enable", json!({}), Some(&attached))
         .unwrap();
-    run(&session, None, &["click", "button"]).unwrap();
-    let seen = run(&session, None, &["get", "text", "#hits"]).unwrap();
+    cli(None, &["click", "button"]);
+    let seen = cli(None, &["get", "text", "#hits"]).text;
     assert_ne!(
-        seen.text, "0",
+        seen, "0",
         "Runtime.enable trips the probe, so the probe works"
     );
 }
