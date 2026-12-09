@@ -191,12 +191,16 @@ pub(crate) fn read(path: &Path) -> Result<Option<Record>> {
     }
 }
 
-/// Writes the record through a temporary file, so a reader never sees half of it.
+/// Writes the record through a temporary file, so a reader never sees half of it. A record the
+/// file holds already is left as it is, as most commands change nothing in it.
 pub(crate) fn write(path: &Path, record: &Record) -> Result<()> {
+    let text = serde_json::to_string(record).map_err(|error| Failure::io(path, error))?;
+    if fs::read(path).is_ok_and(|held| held == text.as_bytes()) {
+        return Ok(());
+    }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|error| Failure::io(dir, error))?;
     }
-    let text = serde_json::to_string(record).map_err(|error| Failure::io(path, error))?;
     let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
     fs::write(&partial, text).map_err(|error| Failure::io(&partial, error))?;
     fs::rename(&partial, path).map_err(|error| Failure::io(path, error))
