@@ -7,6 +7,7 @@ Chromium at the tag in `VERSION`, with our C++ in `src/` and our changes in `pat
 - `VERSION`: the Chromium tag every patch applies to.
 - `args.gn`: release build flags. They include Google Chrome's H.264 and AAC codecs, because plain Chromium lacks them and pages can tell.
 - `src/`: our own C++. `build.sh` copies it to `src/stophium/` in the Chromium tree. New behaviour lives here, so the patches stay small and survive each Chromium major.
+  `src/block/` is also a Rust crate in the CLI's workspace: `build.sh build` compiles it with Chromium's own Rust toolchain into `libstophium_block`, beside `chrome`, so the browser reads the engine files the CLI writes with the same adblock version.
 - `patches/`: one fingerprint surface per patch, applied in the order `series` lists. `0001` makes Chromium report what Google Chrome reports, `01xx` persona (hardware, screen, GPU strings, storage quota), `02xx` headless, `03xx` readback noise, `04xx` fonts, `05xx` OS identity and voices, `06xx` WebRTC and proxy timing, `07xx` CDP input, `08xx` WebGL and WebGPU profile.
 
 - `personas/`: the persona schema and `capture.html`, the page that captures a record on a real device.
