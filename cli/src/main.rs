@@ -1,11 +1,14 @@
 //! The `stophium` command line.
 
+mod act;
+mod carried;
 mod cdp;
 mod commands;
 mod element;
 mod failure;
 mod frame;
 mod identity;
+mod input;
 mod launch;
 mod page;
 mod read;
@@ -105,6 +108,8 @@ enum SessionCommand {
     Sessions,
     #[command(flatten)]
     Read(read::ReadCommand),
+    #[command(flatten)]
+    Act(act::ActCommand),
 }
 
 #[derive(Subcommand)]
@@ -246,6 +251,7 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
         SessionCommand::Close => commands::close(context),
         SessionCommand::Sessions => commands::sessions(&context.store),
         SessionCommand::Read(command) => read::run(context, command),
+        SessionCommand::Act(command) => act::run(context, command),
     }
 }
 

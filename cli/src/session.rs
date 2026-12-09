@@ -10,12 +10,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::carried::Carried;
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
 use crate::launch::{self, Detached, Options};
 
 /// What a later command needs to reach a session's browser and clean up after it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Record {
     pub(crate) pid: i32,
     pub(crate) ws_url: String,
@@ -24,6 +25,8 @@ pub(crate) struct Record {
     /// The tab the last command used, which commands without `--tab` use again.
     #[serde(default)]
     pub(crate) tab: Option<String>,
+    #[serde(default)]
+    pub(crate) carried: Carried,
 }
 
 /// The folder that holds one file per session.
@@ -117,6 +120,7 @@ impl Store {
             profile,
             owns_profile,
             tab: None,
+            carried: Carried::default(),
         };
         let connection = Connection::open(&record.ws_url)?;
         self.save(name, &record)?;
@@ -178,6 +182,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{Record, Store};
+    use crate::carried::Carried;
     use crate::failure::Code;
 
     fn store() -> (Store, PathBuf) {
@@ -197,6 +202,7 @@ mod tests {
             profile: PathBuf::from("/nonexistent/profile"),
             owns_profile: false,
             tab: Some("ABC".to_owned()),
+            carried: Carried::default(),
         };
         assert_eq!(store.load("shop").unwrap(), None);
         store.save("shop", &record).unwrap();
@@ -219,6 +225,7 @@ mod tests {
             profile: dir.join("profile"),
             owns_profile: false,
             tab: None,
+            carried: Carried::default(),
         };
         store.save("old", &record).unwrap();
         assert!(store.running("old").unwrap().is_none());

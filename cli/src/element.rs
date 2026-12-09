@@ -26,6 +26,7 @@ impl Rect {
 pub(crate) struct State {
     /// The border box; `None` when it has none, as with `display: none`.
     pub(crate) rect: Option<Rect>,
+    pub(crate) role: String,
     ignored_because: Vec<String>,
     properties: Vec<(String, Value)>,
 }
@@ -49,6 +50,20 @@ impl State {
     /// A checkbox, radio, switch or `aria-checked` element that is ticked.
     pub(crate) fn checked(&self) -> bool {
         self.is("checked")
+    }
+
+    /// `true`, `false` or `mixed` for elements that can be checked; `None` for the rest.
+    pub(crate) fn checkable(&self) -> Option<&str> {
+        self.property("checked").and_then(Value::as_str)
+    }
+
+    /// Holds text a user can type into: a text field, a textarea or `contenteditable`.
+    pub(crate) fn editable(&self) -> bool {
+        self.property("editable").is_some()
+    }
+
+    pub(crate) fn readonly(&self) -> bool {
+        self.is("readonly")
     }
 
     fn property(&self, name: &str) -> Option<&Value> {
@@ -97,6 +112,11 @@ pub(crate) fn state(frame: &mut Frame, element: &Element) -> Result<State> {
     }
     Ok(State {
         rect: border(frame, element)?,
+        role: node
+            .pointer("/role/value")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
         ignored_because: named(&node, "ignoredReasons")
             .into_iter()
             .map(|(name, _)| name)
