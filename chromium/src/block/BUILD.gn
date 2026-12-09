@@ -1,0 +1,14 @@
+source_set("block") {
+  sources = [
+    "block.cc",
+    "block.h",
+  ]
+  deps = [
+    "//base",
+    "//mojo/public/cpp/bindings",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//url",
+  ]
+}
