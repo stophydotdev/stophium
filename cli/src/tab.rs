@@ -40,13 +40,9 @@ pub(crate) fn short(id: &str) -> &str {
     id.get(..SHORT_ID).unwrap_or(id)
 }
 
-/// Every open tab, in Chromium's order.
-pub(crate) fn list(connection: &mut Connection) -> Result<Vec<Tab>> {
-    list_in(connection, None)
-}
-
-/// The open tabs in the browser context `id`, or in every context for `None`.
-pub(crate) fn list_in(connection: &mut Connection, id: Option<&str>) -> Result<Vec<Tab>> {
+/// The open tabs in the browser context `id`, or in every context for `None`, in Chromium's
+/// order.
+pub(crate) fn list(connection: &mut Connection, id: Option<&str>) -> Result<Vec<Tab>> {
     #[derive(Deserialize)]
     struct Targets {
         #[serde(rename = "targetInfos")]
@@ -107,7 +103,7 @@ pub(crate) fn create(connection: &mut Connection, url: &str, within: Option<&str
     };
     let created = connection.call("Target.createTarget", params, None)?;
     let id = field(&created, "/targetId", "Target.createTarget")?;
-    let tab = list(connection)?.into_iter().find(|tab| tab.id == id);
+    let tab = list(connection, None)?.into_iter().find(|tab| tab.id == id);
     tab.ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the new tab closed at once"))
 }
 
@@ -118,7 +114,7 @@ pub(crate) fn close(connection: &mut Connection, tab: &Tab) -> Result<()> {
     let what = format!("close tab {}", tab.short_id());
     let every = Duration::from_millis(20);
     poll::wait(Duration::from_secs(5), every, &what, || {
-        let open = list(connection)?.iter().any(|open| open.id == tab.id);
+        let open = list(connection, None)?.iter().any(|open| open.id == tab.id);
         Ok((!open).then_some(()))
     })
 }

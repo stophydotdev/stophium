@@ -148,7 +148,7 @@ fn the_page_cannot_tell_it_is_recorded() {
 
     let record = session.context.store.load("test").unwrap().unwrap();
     let mut client = Connection::open(&record.ws_url).unwrap();
-    let first = tab::list(&mut client).unwrap().remove(0);
+    let first = tab::list(&mut client, None).unwrap().remove(0);
     let attached = client.attach(&first.id).unwrap();
     client
         .call("Runtime.enable", json!({}), Some(&attached))

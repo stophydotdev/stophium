@@ -178,7 +178,7 @@ impl<H: Handler> Watching<H> {
         while released && let Ok(event) = self.connection.wait_for(attached, Duration::ZERO, "tabs")
         {
             let held = field(&event.params, "/targetInfo/targetId", ATTACHED);
-            held.and_then(|id| attach(&mut self.connection, &id))
+            held.and_then(|id| self.connection.attach(&id))
                 .and_then(|session| self.connection.call(RUN, json!({}), Some(&session)))
                 .ok();
         }
@@ -187,13 +187,6 @@ impl<H: Handler> Watching<H> {
 
 fn attached(event: &Event) -> bool {
     event.method == ATTACHED
-}
-
-/// A new session on the tab `id`, outside auto-attach.
-pub(crate) fn attach(connection: &mut Connection, id: &str) -> Result<String> {
-    let target = json!({"targetId": id, "flatten": true});
-    let attached = connection.call("Target.attachToTarget", target, None)?;
-    field(&attached, "/sessionId", "Target.attachToTarget")
 }
 
 /// The watch a long-lived `batch` or `mcp` keeps for all its commands, stopped when dropped.

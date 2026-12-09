@@ -108,7 +108,7 @@ pub(crate) fn capture(
 ) -> Result<State> {
     let cookies = cookies::all(connection, within)?;
     let mut origins: Vec<Origin> = Vec::new();
-    for shown in tab::list_in(connection, record.context_id.as_deref())? {
+    for shown in tab::list(connection, record.context_id.as_deref())? {
         let new = |origin: &String| origins.iter().all(|known| known.origin != *origin);
         let Some(origin) = origin_of(&shown.url).filter(new) else {
             continue;

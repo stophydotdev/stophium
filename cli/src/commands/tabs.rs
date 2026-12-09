@@ -9,7 +9,7 @@ use crate::tab;
 
 pub(crate) fn tabs(context: &Context) -> Result<Output> {
     let (record, mut connection) = running(context)?;
-    let tabs = tab::list_in(&mut connection, record.context_id.as_deref())?;
+    let tabs = tab::list(&mut connection, record.context_id.as_deref())?;
     let selected = tab::pick(&tabs, None, record.tab.as_deref()).map(|tab| tab.id);
     let (mut text, mut json) = (Vec::new(), Vec::new());
     for tab in &tabs {
@@ -35,7 +35,7 @@ pub(crate) fn new_tab(context: &Context, url: Option<&str>) -> Result<Output> {
 
 pub(crate) fn select_tab(context: &Context, wanted: &str) -> Result<Output> {
     let (mut record, mut connection) = running(context)?;
-    let tabs = tab::list_in(&mut connection, record.context_id.as_deref())?;
+    let tabs = tab::list(&mut connection, record.context_id.as_deref())?;
     let chosen = tab::pick(&tabs, Some(wanted), None)?;
     let attached = tab::attach(&mut connection, &chosen)?;
     tab::focus(&mut connection, &attached)?;

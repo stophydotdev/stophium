@@ -94,7 +94,7 @@ pub(crate) fn close(context: &Context, name: &str) -> Result<Output> {
 
 fn list(context: &Context) -> Result<Output> {
     let (session, mut connection) = session(context)?;
-    let tabs = tab::list(&mut connection)?;
+    let tabs = tab::list(&mut connection, None)?;
     let (mut lines, mut entries) = (Vec::new(), Vec::new());
     for name in session::names(&context.store.contexts(&context.session)?)? {
         let Ok(Record {

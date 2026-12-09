@@ -186,7 +186,7 @@ impl Dialogs {
                 json!({"windowId": window.get("windowId"), "bounds": {"windowState": state}});
             connection.call("Browser.setWindowBounds", bounds, None)?;
         }
-        let session = watch::attach(connection, id)?;
+        let session = connection.attach(id)?;
         let id = id.to_owned();
         self.arm(
             connection,
