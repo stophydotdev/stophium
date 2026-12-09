@@ -4,8 +4,10 @@ mod act;
 mod carried;
 mod cdp;
 mod commands;
+mod dialog;
 mod element;
 mod failure;
+mod flow;
 mod frame;
 mod identity;
 mod input;
@@ -19,6 +21,7 @@ mod tab;
 mod target;
 #[cfg(test)]
 mod testing;
+mod wait;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -110,6 +113,8 @@ enum SessionCommand {
     Read(read::ReadCommand),
     #[command(flatten)]
     Act(act::ActCommand),
+    #[command(flatten)]
+    Flow(flow::FlowCommand),
 }
 
 #[derive(Subcommand)]
@@ -215,7 +220,7 @@ fn run_session(
             session,
             tab,
         };
-        session_command(command, &context)
+        dialog::guarded(&context, || session_command(command, &context))
     });
     let mut stdout = io::stdout().lock();
     let printed = match &outcome {
@@ -252,6 +257,7 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
         SessionCommand::Sessions => commands::sessions(&context.store),
         SessionCommand::Read(command) => read::run(context, command),
         SessionCommand::Act(command) => act::run(context, command),
+        SessionCommand::Flow(command) => flow::run(context, command),
     }
 }
 

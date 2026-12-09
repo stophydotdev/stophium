@@ -24,6 +24,7 @@ pub(super) fn drag(
     let onto = target::find(frame, target)?;
     let start = point(frame, &from, Use::Press)?;
     let end = in_view(frame, &onto)?;
+    let (start, end) = (frame.in_tab(start)?, frame.in_tab(end)?);
     hand.move_to(frame, start)?;
     hand.down(frame, Button::Left, 1)?;
     let nudge = Point {

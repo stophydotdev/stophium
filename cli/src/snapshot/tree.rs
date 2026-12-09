@@ -12,8 +12,9 @@ use super::lines::{Line, Page};
 use crate::failure::{Code, Failure, Result};
 use crate::reference::{Letters, Ref};
 
-/// Roles an agent acts on. Each gets a ref.
+/// Roles an agent acts on. Each gets a ref; an `Iframe`'s ref is what `stophium frame` takes.
 const CONTROLS: &[&str] = &[
+    "Iframe",
     "button",
     "checkbox",
     "combobox",

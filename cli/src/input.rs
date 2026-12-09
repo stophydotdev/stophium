@@ -73,7 +73,7 @@ impl Hand {
                 x: viewport.width.min(2_000.0) * rng.between(0.3, 0.7),
                 y: viewport.height.min(2_000.0) * rng.between(0.5, 0.9),
             };
-            (start, None)
+            (frame.in_tab(start)?, None)
         };
         Ok(Self { mouse, held, rng })
     }
@@ -185,9 +185,9 @@ impl Hand {
         if let Some(fields) = down.as_object_mut() {
             fields.insert("commands".to_owned(), json!(["selectAll"]));
         }
-        frame.call("Input.dispatchKeyEvent", down)?;
+        frame.top_call("Input.dispatchKeyEvent", down)?;
         thread::sleep(self.rng.pause(20.0, 70.0));
-        frame.call("Input.dispatchKeyEvent", key_event("keyUp", &key, mask))?;
+        frame.top_call("Input.dispatchKeyEvent", key_event("keyUp", &key, mask))?;
         Ok(())
     }
 
@@ -195,7 +195,7 @@ impl Hand {
     /// key events.
     pub(crate) fn insert(&mut self, frame: &mut Frame, text: &str) -> Result<()> {
         thread::sleep(self.rng.pause(30.0, 90.0));
-        frame.call("Input.insertText", json!({"text": text}))?;
+        frame.top_call("Input.insertText", json!({"text": text}))?;
         Ok(())
     }
 
@@ -203,7 +203,7 @@ impl Hand {
         let mut mask = 0;
         for modifier in modifiers {
             mask |= modifier.modifier_bit();
-            frame.call(
+            frame.top_call(
                 "Input.dispatchKeyEvent",
                 key_event("rawKeyDown", modifier, mask),
             )?;
@@ -211,12 +211,12 @@ impl Hand {
         }
         let types_text = !key.text.is_empty() && mask & !SHIFT == 0;
         let kind = if types_text { "keyDown" } else { "rawKeyDown" };
-        frame.call("Input.dispatchKeyEvent", key_event(kind, key, mask))?;
+        frame.top_call("Input.dispatchKeyEvent", key_event(kind, key, mask))?;
         thread::sleep(self.rng.pause(20.0, 70.0));
-        frame.call("Input.dispatchKeyEvent", key_event("keyUp", key, mask))?;
+        frame.top_call("Input.dispatchKeyEvent", key_event("keyUp", key, mask))?;
         for modifier in modifiers.iter().rev() {
             mask &= !modifier.modifier_bit();
-            frame.call("Input.dispatchKeyEvent", key_event("keyUp", modifier, mask))?;
+            frame.top_call("Input.dispatchKeyEvent", key_event("keyUp", modifier, mask))?;
         }
         Ok(())
     }
@@ -232,7 +232,7 @@ fn gap_after(character: char) -> (f64, f64) {
 }
 
 fn mouse_event(frame: &mut Frame, event: Value) -> Result<()> {
-    frame.call("Input.dispatchMouseEvent", event)?;
+    frame.top_call("Input.dispatchMouseEvent", event)?;
     Ok(())
 }
 
