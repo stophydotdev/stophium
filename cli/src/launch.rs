@@ -106,18 +106,26 @@ pub(crate) fn launch_detached(options: &Options) -> Result<Detached, String> {
     })
 }
 
-/// Stops a browser that [`launch_detached`] started, possibly in another process: asks its
-/// group to shut down, then forces it after the grace period.
+/// Stops a browser that [`launch_detached`] started, possibly in another process. The
+/// caller has already asked it to close, so this first waits for it to exit on its own,
+/// then asks its group with a signal, then forces it, each after the grace period.
 pub(crate) fn stop_group(pid: i32) {
     let Some(group) = Pid::from_raw(pid) else {
         return;
     };
-    signal_group(group, Signal::TERM);
-    let started = Instant::now();
-    while alive(group) && started.elapsed() < SHUTDOWN_GRACE {
-        thread::sleep(READY_POLL);
+    for signal in [None, Some(Signal::TERM), Some(Signal::KILL)] {
+        if let Some(signal) = signal {
+            signal_group(group, signal);
+        }
+        let started = Instant::now();
+        while alive(group) && started.elapsed() < SHUTDOWN_GRACE {
+            thread::sleep(READY_POLL);
+        }
+        if !alive(group) {
+            signal_group(group, Signal::KILL);
+            return;
+        }
     }
-    signal_group(group, Signal::KILL);
 }
 
 /// A process that exited but was not yet reaped by its parent counts as gone.

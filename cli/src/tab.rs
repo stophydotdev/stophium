@@ -1,5 +1,8 @@
 //! Tabs: listing them, picking one by a short id, and attaching to it.
 
+use std::thread;
+use std::time::{Duration, Instant};
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -8,6 +11,9 @@ use crate::failure::{Code, Failure, Result};
 
 /// How many characters of a tab's id the CLI prints. Any unique prefix selects the tab.
 const SHORT_ID: usize = 8;
+
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+const CLOSE_POLL: Duration = Duration::from_millis(20);
 
 /// A tab as Chromium lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -95,8 +101,20 @@ pub(crate) fn create(connection: &mut Connection, url: &str) -> Result<Tab> {
         .ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the new tab closed at once"))
 }
 
+/// Closes the tab and returns once Chromium no longer lists it: `Target.closeTarget` answers
+/// before the tab is gone.
 pub(crate) fn close(connection: &mut Connection, tab: &Tab) -> Result<()> {
     connection.call("Target.closeTarget", json!({"targetId": tab.id}), None)?;
+    let started = Instant::now();
+    while list(connection)?.iter().any(|open| open.id == tab.id) {
+        if started.elapsed() > CLOSE_TIMEOUT {
+            return Err(Failure::maybe_ran(
+                Code::Timeout,
+                format!("close tab {}", tab.short_id()),
+            ));
+        }
+        thread::sleep(CLOSE_POLL);
+    }
     Ok(())
 }
 
