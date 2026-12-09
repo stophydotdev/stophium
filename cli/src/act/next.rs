@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::find::{control, element, text, tree};
+use super::find::{control, element};
 use super::perform::{Action, perform};
 use crate::commands::Output;
 use crate::failure::Result;
 use crate::frame::Frame;
 use crate::input::Hand;
-use crate::{page, poll};
+use crate::{page, poll, snapshot};
 
 const POLL: Duration = Duration::from_millis(150);
 /// A page that has changed is settled once it holds still this long.
@@ -47,8 +47,8 @@ pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
         json: json!({
             "action": "clicked",
             "target": element.name,
-            "role": text(&control, "/role/value"),
-            "name": text(&control, "/name/value").trim(),
+            "role": control.role(),
+            "name": control.raw_text().trim(),
             "ref": reference.to_string(),
             "changed": changed,
             "url": url,
@@ -59,9 +59,9 @@ pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
 /// The page's document and what it says, without the focus that the click moves.
 fn signature(frame: &mut Frame) -> Result<(String, u64)> {
     let mut hasher = DefaultHasher::new();
-    for node in tree(frame)? {
-        text(&node, "/role/value").hash(&mut hasher);
-        text(&node, "/name/value").hash(&mut hasher);
+    for node in snapshot::full_tree(frame)?.nodes {
+        node.role().hash(&mut hasher);
+        node.raw_text().hash(&mut hasher);
     }
     Ok((frame.loader()?, hasher.finish()))
 }

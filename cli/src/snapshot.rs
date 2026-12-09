@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::reference::{Ref, Tag};
-use ax::{AxNode, FullTree, NAME_CHARS, URL_CHARS, clip};
+pub(crate) use ax::AxNode;
+use ax::{FullTree, NAME_CHARS, URL_CHARS, clip};
 
 /// How many times a snapshot is read again when the page navigates while it is read.
 const ATTEMPTS: usize = 3;
@@ -117,7 +118,8 @@ pub(crate) fn words(frame: &mut Frame) -> Result<String> {
     Ok(words.map(AxNode::raw_text).collect::<Vec<_>>().join(" "))
 }
 
-fn full_tree(frame: &mut Frame) -> Result<FullTree> {
+/// The frame's accessibility tree, its nodes in page order.
+pub(crate) fn full_tree(frame: &mut Frame) -> Result<FullTree> {
     let params = json!({"frameId": frame.place.id});
     let session = Some(frame.place.session.as_str());
     frame

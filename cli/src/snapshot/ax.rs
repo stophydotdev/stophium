@@ -18,16 +18,17 @@ const FLAGS: [&str; 9] = [
 ];
 
 #[derive(Deserialize)]
-pub(super) struct FullTree {
-    pub(super) nodes: Vec<AxNode>,
+pub(crate) struct FullTree {
+    pub(crate) nodes: Vec<AxNode>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct AxNode {
-    pub(super) node_id: String,
+pub(crate) struct AxNode {
+    pub(crate) node_id: String,
+    pub(crate) parent_id: Option<String>,
     #[serde(default)]
-    pub(super) ignored: bool,
+    pub(crate) ignored: bool,
     role: Option<AxValue>,
     name: Option<AxValue>,
     description: Option<AxValue>,
@@ -37,29 +38,43 @@ pub(super) struct AxNode {
     #[serde(default)]
     pub(super) child_ids: Vec<String>,
     #[serde(rename = "backendDOMNodeId")]
-    pub(super) backend_dom_node_id: Option<u64>,
+    pub(crate) backend_dom_node_id: Option<u64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct AxValue {
     #[serde(default)]
     value: Value,
+    /// Where each part of a name comes from.
+    #[serde(default)]
+    sources: Vec<AxSource>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AxSource {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    attribute: String,
+    value: Option<AxValue>,
+    attribute_value: Option<AxValue>,
+}
+
+#[derive(Clone, Deserialize)]
 struct AxProperty {
     name: String,
     value: AxValue,
 }
 
 impl AxNode {
-    pub(super) fn role(&self) -> &str {
+    pub(crate) fn role(&self) -> &str {
         let role = self.role.as_ref().and_then(|role| role.value.as_str());
         role.unwrap_or_default()
     }
 
     /// The text of a `StaticText` node as the page wrote it, with its spaces.
-    pub(super) fn raw_text(&self) -> String {
+    pub(crate) fn raw_text(&self) -> String {
         self.name.as_ref().map_or_default(|name| text(&name.value))
     }
 
@@ -77,12 +92,30 @@ impl AxNode {
         self.value.is_some()
     }
 
-    pub(super) fn property(&self, name: &str) -> Option<&Value> {
+    pub(crate) fn property(&self, name: &str) -> Option<&Value> {
         let found = self
             .properties
             .iter()
             .find(|property| property.name == name);
         found.map(|property| &property.value.value)
+    }
+
+    /// Each part of the node's accessible name: its source's type and attribute, and its text.
+    pub(crate) fn name_sources(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        let sources = self.name.iter().flat_map(|name| &name.sources);
+        sources.filter_map(|source| {
+            let values = [&source.value, &source.attribute_value]
+                .into_iter()
+                .flatten();
+            let value = values
+                .map(|value| &value.value)
+                .find(|value| !value.is_null())?;
+            Some((
+                source.kind.as_str(),
+                source.attribute.as_str(),
+                value.as_str()?,
+            ))
+        })
     }
 
     pub(super) fn focusable(&self) -> bool {
