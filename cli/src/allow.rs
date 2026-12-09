@@ -55,7 +55,7 @@ pub(crate) struct Allow {
 /// Runs a session command once the session allows what it needs: see [`guarded`]. `open`
 /// places its own dialog guard and network recorder, after it starts the browser.
 pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> {
-    if let Some(capability) = needed(&command) {
+    for capability in needed(&command) {
         check(&command, context, capability)?;
     }
     if matches!(command, SessionCommand::Open { .. }) {
@@ -99,8 +99,8 @@ fn check(command: &SessionCommand, context: &Context, capability: Capability) ->
     Err(Failure::new(Code::Denied, message))
 }
 
-/// The capability `command` needs, if any.
-fn needed(command: &SessionCommand) -> Option<Capability> {
+/// The capabilities `command` needs, in the order they are checked.
+fn needed(command: &SessionCommand) -> Vec<Capability> {
     let paths: Vec<&Path> = if let SessionCommand::Screenshot { path, .. }
     | SessionCommand::Capture(CaptureCommand::Pdf { path }) = command
     {
@@ -109,6 +109,12 @@ fn needed(command: &SessionCommand) -> Option<Capability> {
         paths.iter().map(PathBuf::as_path).collect()
     } else if let SessionCommand::Recording(command) = command {
         command.path().into_iter().collect()
+    } else if let SessionCommand::Eval(eval) = command {
+        let file = eval.file.as_deref().filter(|path| !inside(path));
+        return [Some(Capability::Eval), file.map(|_| Capability::Files)]
+            .into_iter()
+            .flatten()
+            .collect();
     } else if let SessionCommand::Open { url, .. }
     | SessionCommand::Tab {
         action: Some(TabAction::New { url: Some(url) }),
@@ -116,12 +122,16 @@ fn needed(command: &SessionCommand) -> Option<Capability> {
     {
         let url = url.trim_start().to_ascii_lowercase();
         let url = url.strip_prefix("view-source:").unwrap_or(&url);
-        return url.starts_with("file:").then_some(Capability::Files);
+        return url
+            .starts_with("file:")
+            .then_some(Capability::Files)
+            .into_iter()
+            .collect();
     } else {
-        return None;
+        return Vec::new();
     };
     let outside = paths.iter().any(|path| !inside(path));
-    outside.then_some(Capability::Files)
+    outside.then_some(Capability::Files).into_iter().collect()
 }
 
 /// Whether `path` stays inside the working directory once `..` and symlinks resolve. Parts
@@ -169,15 +179,14 @@ mod tests {
         let free = "record start,record start out/a.mp4,record stop,trace start";
         assert!(
             free.split(',')
-                .all(|words| needed(&command(words)).is_none())
+                .all(|words| needed(&command(words)).is_empty())
         );
         let files = "record start ../a.webm,trace stop /tmp/t.json,tab new view-source:FILE:///a";
         let files = files.split(',').map(|words| needed(&command(words)));
-        assert!(
-            files
-                .into_iter()
-                .all(|needs| needs == Some(Capability::Files))
-        );
+        assert!(files.into_iter().all(|needs| needs == [Capability::Files]));
+        let (eval, file) = (Capability::Eval, Capability::Files);
+        assert_eq!(needed(&command("eval --file a.js")), [eval]);
+        assert_eq!(needed(&command("eval --file ../a.js")), [eval, file]);
     }
 
     #[test]

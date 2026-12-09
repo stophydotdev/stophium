@@ -3,11 +3,10 @@
 //! frame's session as it is, which pages cannot tell from no DevTools at all.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::allow::Capability;
 use crate::commands::{Context, Output};
 use crate::failure::{Code, Failure, Ran, Result};
 use crate::frame::{Frame, Scope, thrown};
@@ -21,23 +20,15 @@ pub(crate) struct Eval {
     script: Option<String>,
     /// Read the script from this file. Outside the working directory it needs `--allow files`.
     #[arg(long, value_name = "PATH")]
-    file: Option<PathBuf>,
+    pub(crate) file: Option<PathBuf>,
 }
 
-/// Runs the script in the main world of the frame commands work in, once the session allows
-/// `eval`, and `files` too for a script file outside the working directory. A script that
-/// throws, or a promise that rejects, fails with what it threw; it ran.
+/// Runs the script in the main world of the frame commands work in. [`crate::allow`] checks
+/// first that the session allows `eval`, and `files` too for a script file outside the
+/// working directory. A script that throws, or a promise that rejects, fails with what it
+/// threw; it ran.
 pub(crate) fn run(context: &Context, eval: Eval) -> Result<Output> {
     let mut scope = Scope::open(context)?;
-    let outside = eval.file.as_deref().is_some_and(|path| !inside(path));
-    let needed = [Some(Capability::Eval), outside.then_some(Capability::Files)];
-    let mut needed = needed.into_iter().flatten();
-    if let Some(missing) = needed.find(|needed| !scope.record.allowed.contains(needed)) {
-        let session = &context.session;
-        let missing = format!("{missing:?}").to_lowercase();
-        let denied = format!("session `{session}` was started without `--allow {missing}`");
-        return Err(Failure::new(Code::Denied, denied));
-    }
     let script = match eval.file {
         Some(path) => fs::read_to_string(&path).map_err(|error| Failure::io(&path, error))?,
         None => eval.script.unwrap_or_default(),
@@ -72,13 +63,6 @@ pub(crate) fn run(context: &Context, eval: Eval) -> Result<Output> {
             .map_or_else(|| value.to_string(), str::to_owned),
         json: json!({ "value": value }),
     })
-}
-
-/// Whether `path` is a file inside the working directory once `..` and symlinks resolve.
-fn inside(path: &Path) -> bool {
-    let root = std::env::current_dir().and_then(fs::canonicalize);
-    let real = fs::canonicalize(path);
-    real.is_ok_and(|real| root.is_ok_and(|root| real.starts_with(root)))
 }
 
 /// The main world of a frame that shares its session with the frame above it, where
