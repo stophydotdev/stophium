@@ -32,6 +32,9 @@ pub(crate) struct Frame {
     world: Option<i64>,
     /// The elements resolved in that world, by backend node id, as remote object ids.
     objects: HashMap<u64, String>,
+    /// The loader id of the frame's document as the frame's last call read it, until another
+    /// call goes: the isolated world the next element is resolved in is looked up by it.
+    document: Option<String>,
 }
 
 /// What a page command works on: the session's record, its tab and the frame in that tab.
@@ -60,6 +63,7 @@ impl Scope {
             tab: main,
             world: None,
             objects: HashMap::new(),
+            document: None,
         };
         if let Some(chosen) = record.carried.frames.get(&tab.id) {
             frame.enter(chosen)?;
@@ -81,6 +85,7 @@ impl Frame {
             self.place = place;
             self.world = None;
             self.objects.clear();
+            self.document = None;
         }
     }
 
@@ -94,6 +99,7 @@ impl Frame {
     }
 
     pub(crate) fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.document = None;
         self.connection
             .call(method, params, Some(&self.place.session))
     }
@@ -101,6 +107,7 @@ impl Frame {
     /// Calls the tab's own session: input goes there, so the page's layers decide what the
     /// pointer reaches, as for a person.
     pub(crate) fn top_call(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.document = None;
         self.connection
             .call(method, params, Some(&self.tab.session))
     }
@@ -108,18 +115,22 @@ impl Frame {
     /// Sends a command to the tab's own session without waiting for its answer; the session's
     /// later commands run after it.
     pub(crate) fn top_send(&mut self, method: &str, params: Value) -> Result<()> {
+        self.document = None;
         let session = Some(self.tab.session.as_str());
         self.connection.send(method, params, session).map(drop)
     }
 
     /// Makes every call in the tab's own session for about the time of one, in order.
     pub(crate) fn top_calls(&mut self, calls: Vec<Call>) -> Result<()> {
+        self.document = None;
         self.connection.pipeline(calls, Some(&self.tab.session))
     }
 
     /// The id of the frame's current document. Every navigation to a new document changes it.
     pub(crate) fn loader(&mut self) -> Result<String> {
-        field(&self.info()?, "/loaderId", "Page.getFrameTree")
+        let loader = field(&self.info()?, "/loaderId", "Page.getFrameTree")?;
+        self.document = Some(loader.clone());
+        Ok(loader)
     }
 
     /// The tag refs to the frame's current document carry.
@@ -157,6 +168,7 @@ impl Frame {
         &mut self,
         calls: [(&str, Value); N],
     ) -> Result<[Result<Value>; N]> {
+        self.document = None;
         self.connection.together(calls, Some(&self.place.session))
     }
 
@@ -222,7 +234,10 @@ impl Frame {
         if let Some(world) = self.world {
             return self.resolve(node, world);
         }
-        let loader = self.loader()?;
+        let loader = match self.document.take() {
+            Some(loader) => loader,
+            None => self.loader()?,
+        };
         let (target, frame) = (self.place.target.clone(), self.place.id.clone());
         if let Some(world) = self.connection.world(&target, &frame, &loader)
             && let Ok(object) = self.resolve(node, world)
