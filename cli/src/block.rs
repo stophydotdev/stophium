@@ -2,23 +2,18 @@
 //! file, which the browser loads through `--stophium-block`.
 
 use std::fs;
-use std::hash::{DefaultHasher, Hasher};
-use std::io;
 use std::path::{Path, PathBuf};
 
-use adblock::Engine;
-use adblock::lists::{FilterSet, ParseOptions, parse_filter};
+use adblock::lists::{ParseOptions, parse_filter};
 
 use crate::cache;
+use crate::engines::{self, Sources};
 use crate::failure::{Code, Failure, Result};
-use crate::lists::{self, List, io_failure, write_atomically};
+use crate::lists::{self, List, io_failure};
 
 /// The `adblock` crate version the engine files are written with. A test checks it against
 /// `Cargo.lock`, and it is part of every engine file's name.
 pub(crate) const ADBLOCK_VERSION: &str = "0.13.6";
-
-/// Keeps each rule's text in the engine, so `stophium block check` can say which rule matched.
-const KEEP_RULE_TEXT: bool = true;
 
 /// What `fast` stands for.
 const FAST: [Blocked; 6] = [
@@ -105,7 +100,7 @@ pub(crate) struct Flags {
     pub(crate) block: Vec<Blocked>,
     /// Also block with this filter line in Adblock Plus syntax, such as `||ads.example^`.
     /// Repeatable.
-    #[arg(long = "rules", value_name = "LINE")]
+    #[arg(long = "rules", value_name = "LINE", allow_hyphen_values = true)]
     pub(crate) rules: Vec<String>,
     /// Also block with the filter lines in this file. Repeatable.
     #[arg(long, value_name = "PATH")]
@@ -116,43 +111,43 @@ pub(crate) struct Flags {
 ///
 /// The browser side depends on this file format: the bytes `adblock::Engine::serialize()`
 /// returns in the `adblock` crate [`ADBLOCK_VERSION`] (adblock-rust, default features), for an
-/// engine built by `Engine::new_with_filter_set` from a `FilterSet::new(true)`. Load it with
-/// `Engine::deserialize` from the same crate version: the format checks its own version and
-/// checksum, and may change between minor versions. The file never changes once written, and
-/// `stophium lists update` deletes it, so the browser reads it once at startup.
+/// engine built by `Engine::new_with_filter_set` from a `FilterSet::new(false)`, so it holds no
+/// rule text. Load it with `Engine::deserialize` from the same crate version: the format checks
+/// its own version and checksum, and may change between minor versions. The file never changes
+/// once written, and a later launch removes it once the lists it came from have changed, so the
+/// browser reads it once at startup.
 pub(crate) fn switch(engine: &Path) -> String {
     format!("--stophium-block={}", engine.display())
 }
 
-/// The compiled engine file for `flags` in the cache, or `None` when they block nothing.
+/// The compiled engine file for `flags` in the cache, or `None` when they block nothing. This is
+/// the file the browser loads, without rule text.
 pub(crate) fn engine(flags: &Flags) -> Result<Option<PathBuf>> {
-    engine_at(&cache::root()?, flags)
+    engine_at(&cache::root()?, flags, false)
 }
 
-/// Compiles once per content: the file is named by a hash of the crate version and every list
-/// and rule it holds, so changed lists or rules make a new file and unchanged ones reuse the old.
-fn engine_at(root: &Path, flags: &Flags) -> Result<Option<PathBuf>> {
+/// The same engine with each rule's text kept, so `stophium block check` can name the rule that
+/// matched. It is a separate, larger file that the browser never loads.
+pub(crate) fn engine_with_rule_text(flags: &Flags) -> Result<Option<PathBuf>> {
+    engine_at(&cache::root()?, flags, true)
+}
+
+/// The engine file under `root`, whose lists are downloaded first when they are not cached yet.
+pub(crate) fn engine_at(
+    root: &Path,
+    flags: &Flags,
+    keep_rule_text: bool,
+) -> Result<Option<PathBuf>> {
     let sources = sources(root, flags)?;
     if sources.is_empty() {
         return Ok(None);
     }
-    let mut hasher = DefaultHasher::new();
-    hasher.write(ADBLOCK_VERSION.as_bytes());
-    hasher.write_u8(u8::from(KEEP_RULE_TEXT));
-    for source in &sources {
-        hasher.write(source.as_bytes());
-        hasher.write_u8(0);
-    }
-    let path = engines(root).join(format!("{:016x}.dat", hasher.finish()));
-    if !path.exists() {
-        write_atomically(&path, &compile(sources))?;
-    }
-    Ok(Some(path))
+    engines::compiled(root, sources, keep_rule_text).map(Some)
 }
 
-/// The texts compiled into the engine: each list once, then one text of rules for the
-/// resource types, `--rules` and `--rules-file`.
-fn sources(root: &Path, flags: &Flags) -> Result<Vec<String>> {
+/// What the engine compiles: each list once, then one text of rules for the resource types,
+/// `--rules` and `--rules-file`.
+fn sources(root: &Path, flags: &Flags) -> Result<Sources> {
     let mut blocked: Vec<Blocked> = flags
         .block
         .iter()
@@ -166,10 +161,10 @@ fn sources(root: &Path, flags: &Flags) -> Result<Vec<String>> {
         .collect();
     blocked.sort_unstable();
     blocked.dedup();
-    let mut sources = blocked
+    let lists = blocked
         .iter()
         .filter_map(|blocked| blocked.list())
-        .map(|list| lists::text(root, list))
+        .map(|list| Ok((list.name, lists::text(root, list)?)))
         .collect::<Result<Vec<_>>>()?;
     let mut rules: Vec<String> = blocked
         .iter()
@@ -184,38 +179,17 @@ fn sources(root: &Path, flags: &Flags) -> Result<Vec<String>> {
     for path in &flags.rules_file {
         rules.push(fs::read_to_string(path).map_err(|error| io_failure(path, &error))?);
     }
-    if !rules.is_empty() {
-        sources.push(rules.join("\n"));
-    }
-    Ok(sources)
-}
-
-fn compile(sources: Vec<String>) -> Vec<u8> {
-    let mut set = FilterSet::new(KEEP_RULE_TEXT);
-    for source in sources {
-        set.add_filter_list(source, ParseOptions::default());
-    }
-    Engine::new_with_filter_set(set).serialize()
-}
-
-fn engines(root: &Path) -> PathBuf {
-    root.join("engines")
-}
-
-/// Removes every compiled engine under `root`, once the lists they came from are replaced.
-pub(crate) fn forget_engines(root: &Path) -> Result<()> {
-    let dir = engines(root);
-    match fs::remove_dir_all(&dir) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_failure(&dir, &error)),
-        Ok(()) | Err(_) => Ok(()),
-    }
+    Ok(Sources {
+        lists,
+        rules: (!rules.is_empty()).then(|| rules.join("\n")),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
-    use super::{ADBLOCK_VERSION, Blocked, Flags, engine_at, forget_engines, switch};
+    use super::{ADBLOCK_VERSION, Blocked, Flags, engine_at, switch};
     use crate::block_check::verdict;
     use crate::failure::Code;
 
@@ -249,21 +223,19 @@ mod tests {
             rules: vec!["||tracker.example^$script".to_owned()],
             ..Flags::default()
         };
-        let engine = engine_at(&root, &flags).unwrap().unwrap();
+        let engine = engine_at(&root, &flags, false).unwrap().unwrap();
         assert!(blocks(&engine, "https://ads.example/banner.js", "script"));
         assert!(!blocks(&engine, "https://ads.example/allowed.js", "script"));
         assert!(blocks(&engine, "https://site.example/logo.png", "image"));
         assert!(!blocks(&engine, "https://site.example/app.js", "script"));
         assert!(blocks(&engine, "https://tracker.example/t.js", "script"));
-        assert_eq!(engine_at(&root, &flags).unwrap().unwrap(), engine);
+        assert_eq!(engine_at(&root, &flags, false).unwrap().unwrap(), engine);
 
         let more = Flags {
             block: vec![Blocked::Ads, Blocked::Images, Blocked::Fonts],
             ..flags
         };
-        assert_ne!(engine_at(&root, &more).unwrap().unwrap(), engine);
-        forget_engines(&root).unwrap();
-        assert!(!engine.exists());
+        assert_ne!(engine_at(&root, &more, false).unwrap().unwrap(), engine);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -281,12 +253,12 @@ mod tests {
             block: vec![Blocked::Fast],
             ..Flags::default()
         };
-        let engine = engine_at(&root, &fast).unwrap().unwrap();
+        let engine = engine_at(&root, &fast, false).unwrap().unwrap();
         for kind in ["image", "font", "media"] {
             assert!(blocks(&engine, "https://site.example/x", kind), "{kind}");
         }
         assert!(!blocks(&engine, "https://site.example/x", "stylesheet"));
-        assert_eq!(engine_at(&root, &Flags::default()).unwrap(), None);
+        assert_eq!(engine_at(&root, &Flags::default(), false).unwrap(), None);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -297,7 +269,10 @@ mod tests {
             ..Flags::default()
         };
         let root = root();
-        assert_eq!(engine_at(&root, &flags).unwrap_err().code, Code::Usage);
+        assert_eq!(
+            engine_at(&root, &flags, false).unwrap_err().code,
+            Code::Usage
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

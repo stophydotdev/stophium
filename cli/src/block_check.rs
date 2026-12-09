@@ -1,5 +1,6 @@
-//! `stophium block check`: loads the compiled engine file, as the browser will, and says
-//! whether it blocks one request.
+//! `stophium block check`: loads an engine compiled from the same lists and rules as the
+//! browser's, with each rule's text kept, and says whether it blocks one request and by which
+//! rule.
 
 use std::fs;
 
@@ -48,7 +49,7 @@ pub(crate) enum Command {
 #[derive(Debug)]
 pub(crate) struct Verdict {
     pub(crate) blocked: bool,
-    filter: Option<String>,
+    pub(crate) filter: Option<String>,
     exception: Option<String>,
 }
 
@@ -59,7 +60,7 @@ pub(crate) fn run(command: Command) -> Result<Output> {
         source_url,
         flags,
     } = command;
-    let engine = block::engine(&flags)?.ok_or_else(|| {
+    let engine = block::engine_with_rule_text(&flags)?.ok_or_else(|| {
         Failure::new(
             Code::Usage,
             "nothing to check against: pass --block, --rules or --rules-file",
