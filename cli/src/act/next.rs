@@ -1,6 +1,5 @@
-//! `next-page`: finding the control that shows more of a list, clicking it as `click` does, and
-//! waiting for the page to settle. The control comes from the accessibility tree; the only script
-//! is one read of the page's own `rel=next` address, in the isolated world.
+//! `next-page`: clicking the control that shows more of a list as `click` does, and waiting for
+//! the page to settle.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -8,14 +7,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::find::{element, sources, text, tree};
+use super::find::{control, element, text, tree};
 use super::perform::{Action, perform};
 use crate::commands::Output;
-use crate::failure::{Code, Failure, Result};
+use crate::failure::Result;
 use crate::frame::Frame;
 use crate::input::Hand;
 use crate::poll;
-use crate::target::{self, Target};
 
 const POLL: Duration = Duration::from_millis(150);
 /// A page that has changed is settled once it holds still this long.
@@ -24,27 +22,14 @@ const QUIET: Duration = Duration::from_millis(600);
 const NOTICE: Duration = Duration::from_millis(2_000);
 const LIMIT: Duration = Duration::from_secs(15);
 
-/// The address the page itself gives for its next page, from an `<a>` or a `<link>`.
-const REL_NEXT: &str = "function () {
-  return this.ownerDocument.querySelector('a[rel~=next][href], link[rel~=next][href]')?.href ?? null;
-}";
-
-/// What a control that shows more calls itself, apart from an arrow before or after it.
-const NAMES: &[&str] = &["next", "next page", "load more", "show more"];
-const FORWARD: &[char] = &['›', '»', '→', '>'];
-
 pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
     let control = control(frame)?;
     let (element, reference) = element(frame, &control)?;
     let before = signature(frame)?;
     perform(frame, hand, &element, &Action::Click)?;
     let changed = settle(frame, &before)?;
-    let url = frame
-        .info()?
-        .get("url")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let url = url.unwrap_or_default();
+    let info = frame.info()?;
+    let url = info.get("url").and_then(Value::as_str).unwrap_or_default();
     let after = if changed {
         format!("the page changed, now at {url}")
     } else {
@@ -62,60 +47,6 @@ pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
             "url": url,
         }),
     })
-}
-
-/// The first control, in this order: the link to the page's `rel=next` address; a link or
-/// button named like a next control; one with an `aria-label` that says next. Disabled and
-/// hidden ones do not count.
-fn control(frame: &mut Frame) -> Result<Value> {
-    let nodes = tree(frame)?;
-    let controls: Vec<&Value> = nodes
-        .iter()
-        .filter(|node| {
-            node.get("ignored") != Some(&Value::Bool(true))
-                && matches!(text(node, "/role/value"), "link" | "button")
-                && node.get("backendDOMNodeId").is_some()
-                && property(node, "disabled") != Some(&Value::Bool(true))
-        })
-        .collect();
-    let root = target::find(frame, &Target::Css("html".to_owned()))?;
-    let rel = frame.call_on(root.node, REL_NEXT, &[])?;
-    let found = (controls.iter())
-        .find(|node| rel.is_string() && property(node, "url") == Some(&rel))
-        .or_else(|| {
-            controls
-                .iter()
-                .find(|node| is_next(text(node, "/name/value")))
-        })
-        .or_else(|| controls.iter().find(|node| labelled_next(node)));
-    let none = "no control for the next page: no rel=next link, no link or button named Next, \
-                Load more or Show more, and none labelled with next";
-    found
-        .map(|node| (*node).clone())
-        .ok_or_else(|| Failure::new(Code::NotFound, none))
-}
-
-fn labelled_next(node: &Value) -> bool {
-    sources(node).any(|(_, attribute, label)| {
-        attribute == "aria-label" && label.to_lowercase().contains("next")
-    })
-}
-
-/// Whether a name is `Next`, `Next page`, `Load more` or `Show more`, with or without an arrow
-/// beside it, or is only an arrow.
-fn is_next(name: &str) -> bool {
-    let words = name
-        .trim_matches(|character: char| character.is_whitespace() || FORWARD.contains(&character))
-        .to_lowercase();
-    NAMES.contains(&words.as_str()) || (words.is_empty() && !name.trim().is_empty())
-}
-
-fn property<'v>(node: &'v Value, name: &str) -> Option<&'v Value> {
-    let properties = node.get("properties")?.as_array()?;
-    let property = properties
-        .iter()
-        .find(|property| text(property, "/name") == name)?;
-    property.pointer("/value/value")
 }
 
 /// The page's document and what it says, without the focus that the click moves.
@@ -148,7 +79,6 @@ fn settle(frame: &mut Frame, before: &(String, u64)) -> Result<bool> {
 mod tests {
     use std::time::Duration;
 
-    use super::is_next;
     use crate::act::tests::run;
     use crate::commands::open;
     use crate::failure::Code;
@@ -172,24 +102,6 @@ mod tests {
             (true, _) => format!("<button onclick=\"location.href='{to}'\">Next ›</button>"),
         };
         format!("<meta charset=utf-8><title>page {page}</title><h1>page {page}</h1>{more}")
-    }
-
-    #[test]
-    fn names_that_say_next_match_with_or_without_an_arrow() {
-        for name in [
-            "Next",
-            "Next ›",
-            "next page »",
-            "›",
-            "→",
-            "Load more",
-            "Show more",
-        ] {
-            assert!(is_next(name), "{name}");
-        }
-        for name in ["", "Previous", "‹ Prev", "Next steps", "Nextdoor"] {
-            assert!(!is_next(name), "{name}");
-        }
     }
 
     #[test]
