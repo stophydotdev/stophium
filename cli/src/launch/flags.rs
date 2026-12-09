@@ -7,8 +7,6 @@ use crate::block;
 use crate::exit::Lookup;
 use crate::failure::{Code, Failure};
 use crate::identity::Identity;
-use crate::input::Pace;
-use crate::limit::Limits;
 use crate::proxy::Upstream;
 
 /// The flags that start a browser: `serve`, `mcp` and `open` take them.
@@ -68,10 +66,8 @@ impl Launch {
             headed: self.headed,
             proxy,
             user_data_dir: self.user_data_dir,
-            allowed: Vec::new(),
-            pace: Pace::Human,
-            limits: Limits::default(),
             shared_cache,
+            ..Options::default()
         })
     }
 }

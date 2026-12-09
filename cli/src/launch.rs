@@ -2,13 +2,12 @@
 
 mod cache;
 mod flags;
-mod library;
 #[cfg(test)]
 mod tests;
 mod window;
 
 use std::fs;
-use std::io;
+use std::mem::ManuallyDrop;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -18,17 +17,14 @@ use std::time::Duration;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
 use crate::allow::Capability;
-use crate::block;
 use crate::identity::{Identity, random_seed};
 use crate::input::Pace;
 use crate::limit::Limits;
-use crate::poll;
 use crate::proxy::Upstream;
 use crate::relay::Relay;
+use crate::{block, poll};
 pub(crate) use cache::{CACHE_BUSY, mention_cache, wait_free};
 pub(crate) use flags::Launch;
-pub(crate) use library::can_block;
-use window::Screen;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often a wait for Chromium to start, to exit or to let go of its profile checks again.
@@ -73,45 +69,28 @@ impl Browser {
     }
 }
 
+/// Asks Chromium and its helper processes to shut down, then forces them after a grace
+/// period. Chromium runs in its own process group, so signalling the group reaches the
+/// network service and renderers, which would otherwise outlive a killed browser process and
+/// keep writing to the profile. A group that already exited is the goal, so delivery errors
+/// are ignored.
 impl Drop for Browser {
     fn drop(&mut self) {
-        self.stop();
+        let group = Pid::from_child(&self.child);
+        kill_process_group(group, Signal::TERM).ok();
+        poll::until(SHUTDOWN_GRACE, POLL, || (!self.running()).then_some(()));
+        kill_process_group(group, Signal::KILL).ok();
+        self.child.wait().ok();
         if self.owns_profile {
             remove_profile(&self.profile);
         }
     }
 }
 
-impl Browser {
-    /// Asks Chromium and its helper processes to shut down, then forces them after a grace
-    /// period. Chromium runs in its own process group, so signalling the group reaches the
-    /// network service and renderers, which would otherwise outlive a killed browser
-    /// process and keep writing to the profile.
-    fn stop(&mut self) {
-        let group = Pid::from_child(&self.child);
-        signal_group(group, Signal::TERM);
-        poll::until(SHUTDOWN_GRACE, POLL, || (!self.running()).then_some(()));
-        signal_group(group, Signal::KILL);
-        self.child.wait().ok();
-    }
-}
-
-/// A group that already exited is the goal, so delivery errors are ignored.
-fn signal_group(group: Pid, signal: Signal) {
-    kill_process_group(group, signal).ok();
-}
-
 /// Starts Chromium and returns once its DevTools endpoint is listening, or with an error once
 /// `stop` is set.
 pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, String> {
-    let started = start(options, Output::Inherit, stop)?;
-    Ok(Browser {
-        child: started.child,
-        profile: started.profile,
-        owns_profile: started.owns_profile,
-        ws_url: started.ws_url,
-        shared_cache: started.shared_cache,
-    })
+    start(options, false, stop)
 }
 
 /// A browser that keeps running after this process exits, for a named session.
@@ -127,14 +106,15 @@ pub(crate) struct Detached {
 /// Starts Chromium in its own process group with no terminal output, so it outlives the
 /// command that started it. [`stop_group`] ends it.
 pub(crate) fn launch_detached(options: &Options) -> Result<Detached, String> {
-    let started = start(options, Output::Quiet, &AtomicBool::new(false))?;
-    let pid = i32::try_from(started.child.id()).map_err(|error| format!("pid: {error}"))?;
+    let browser = start(options, true, &AtomicBool::new(false))?;
+    let pid = i32::try_from(browser.child.id()).map_err(|error| format!("pid: {error}"))?;
+    let browser = ManuallyDrop::new(browser);
     Ok(Detached {
         pid,
-        profile: started.profile,
-        owns_profile: started.owns_profile,
-        ws_url: started.ws_url,
-        shared_cache: started.shared_cache,
+        profile: browser.profile.clone(),
+        owns_profile: browser.owns_profile,
+        ws_url: browser.ws_url.clone(),
+        shared_cache: browser.shared_cache.clone(),
     })
 }
 
@@ -147,10 +127,10 @@ pub(crate) fn stop_group(pid: i32) {
     };
     for signal in [None, Some(Signal::TERM), Some(Signal::KILL)] {
         if let Some(signal) = signal {
-            signal_group(group, signal);
+            kill_process_group(group, signal).ok();
         }
         if poll::until(SHUTDOWN_GRACE, POLL, || (!alive(group)).then_some(())).is_some() {
-            signal_group(group, Signal::KILL);
+            kill_process_group(group, Signal::KILL).ok();
             return;
         }
     }
@@ -158,104 +138,90 @@ pub(crate) fn stop_group(pid: i32) {
 
 /// A process that exited but was not yet reaped by its parent counts as gone.
 pub(crate) fn alive(pid: Pid) -> bool {
+    let zombie = |stat: String| {
+        let state = stat.rsplit_once(')').map(|(_, rest)| rest.trim_start());
+        state.is_some_and(|state| state.starts_with('Z'))
+    };
     test_kill_process(pid).is_ok()
-        && !fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-            stat.rsplit_once(')')
-                .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'))
-        })
+        && !fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(zombie)
 }
 
-#[derive(Clone, Copy)]
-enum Output {
-    Inherit,
-    Quiet,
+/// Fails unless the browser at `chrome` loads `--stophium-block`: stophium's Chromium keeps
+/// `libstophium_block` beside its binary, and any other browser ignores the switch and blocks
+/// nothing.
+pub(crate) fn can_block(chrome: &Path) -> Result<(), String> {
+    let binary = fs::canonicalize(chrome).unwrap_or_else(|_| chrome.to_owned());
+    let dir = binary.parent().unwrap_or_else(|| Path::new("."));
+    let libraries = ["libstophium_block.so", "libstophium_block.dylib"];
+    if libraries.iter().any(|library| dir.join(library).is_file()) {
+        return Ok(());
+    }
+    Err(format!(
+        "--block needs stophium's Chromium, and {} has no libstophium_block beside it: run \
+         `stophium install`, or drop --block",
+        chrome.display()
+    ))
 }
 
-struct Started {
-    child: Child,
-    profile: PathBuf,
-    owns_profile: bool,
-    ws_url: String,
-    shared_cache: Option<PathBuf>,
-}
-
-fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started, String> {
+/// Refuses `--block` before the proxy relay or the shared cache is taken, and makes a fresh
+/// profile only once both are.
+fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
     let device = options.identity.device()?;
     let chrome = options.identity.chrome()?;
     if options.block.is_some() {
         can_block(&chrome)?;
     }
-    let (profile, owns_profile) = match &options.user_data_dir {
-        Some(dir) => (dir.clone(), false),
-        None => (
-            fresh_profile_dir().map_err(|error| format!("profile: {error}"))?,
-            true,
-        ),
+    let login = options.proxy.as_ref().filter(|proxy| proxy.login.is_some());
+    let relay = login.map(Relay::bind).transpose()?;
+    let shared = options.shared_cache.as_deref();
+    let lock = shared.map(cache::take).transpose()?.flatten();
+    let shared_cache = options.shared_cache.clone().filter(|_| lock.is_some());
+    let fresh = || {
+        let dir = std::env::temp_dir().join(format!("stophium-{:016x}", random_seed()));
+        fs::create_dir(&dir).map(|()| (dir, true))
     };
+    let given = options.user_data_dir.clone().map(|dir| (dir, false));
+    let made = given.map_or_else(fresh, Ok);
+    let (profile, owns_profile) = made.map_err(|error| format!("profile: {error}"))?;
     let ready_file = profile.join("DevToolsActivePort");
     fs::remove_file(&ready_file).ok();
-    let relay = options
-        .proxy
-        .as_ref()
-        .filter(|proxy| proxy.login.is_some())
-        .map(Relay::start)
-        .transpose()?;
-    let options = &Options {
-        proxy: relay
-            .as_ref()
-            .map(Relay::local)
-            .or_else(|| options.proxy.clone()),
-        ..options.clone()
-    };
-    let taken = match &options.shared_cache {
-        Some(dir) => cache::take(dir)?,
-        None => None,
-    };
+    let mut options = options.clone();
+    options.proxy = relay.as_ref().map(Relay::local).or(options.proxy);
+    let cache = shared_cache.as_deref();
     let mut command = Command::new(&chrome);
-    let cache = taken.as_ref().map(|taken| taken.dir.as_path());
+    let arguments = arguments(&options, &profile, device.as_deref(), cache);
     command
-        .args(arguments(options, &profile, device.as_deref(), cache))
+        .args(arguments)
         .envs(options.identity.env())
         .process_group(0);
-    if matches!(output, Output::Quiet) {
+    if quiet {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
     }
-    let shared_cache = taken.as_ref().map(|taken| taken.dir.clone());
-    if let Some(taken) = taken {
-        command.stdin(taken.lock);
+    if let Some(lock) = lock {
+        command.stdin(lock);
     }
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            if owns_profile {
-                remove_profile(&profile);
-            }
-            return Err(format!("{}: {error}", chrome.display()));
+    let child = command.spawn().map_err(|error| {
+        if owns_profile {
+            remove_profile(&profile);
         }
+        format!("{}: {error}", chrome.display())
+    })?;
+    let ws_url = String::new();
+    let mut browser = Browser {
+        child,
+        profile,
+        owns_profile,
+        ws_url,
+        shared_cache,
     };
-    let followed = relay.map_or(Ok(()), |relay| relay.follow(child.id()));
-    match followed.and_then(|()| wait_for_endpoint(&mut child, &ready_file, stop)) {
-        Ok(ws_url) => Ok(Started {
-            child,
-            profile,
-            owns_profile,
-            ws_url,
-            shared_cache,
-        }),
-        Err(error) => {
-            drop(Browser {
-                child,
-                profile,
-                owns_profile,
-                ws_url: String::new(),
-                shared_cache,
-            });
-            Err(error)
-        }
+    if let Some(relay) = relay {
+        relay.start(browser.child.id())?;
     }
+    browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file, stop)?;
+    Ok(browser)
 }
 
 fn arguments(
@@ -270,16 +236,13 @@ fn arguments(
         "--no-first-run".to_owned(),
         "--no-default-browser-check".to_owned(),
     ];
-    if let Some(cache) = cache {
-        args.push(format!("--disk-cache-dir={}", cache.display()));
-    }
+    args.extend(cache.map(|cache| format!("--disk-cache-dir={}", cache.display())));
     if !options.headed {
         args.push("--headless".to_owned());
-        args.extend(Screen::of(device).switches());
+        args.extend(window::switches(device));
     }
-    if let Some(proxy) = &options.proxy {
-        args.push(format!("--proxy-server={}", proxy.server()));
-    }
+    let proxy = options.proxy.as_ref().map(Upstream::server);
+    args.extend(proxy.map(|server| format!("--proxy-server={server}")));
     args.extend(options.block.as_deref().map(block::switch));
     args.extend(options.identity.switches(device));
     args.push("about:blank".to_owned());
@@ -288,29 +251,21 @@ fn arguments(
 
 /// Chromium writes `DevToolsActivePort` only when it picks the port itself, so the port is
 /// always 0.
-fn wait_for_endpoint(
-    child: &mut Child,
-    ready_file: &Path,
-    stop: &AtomicBool,
-) -> Result<String, String> {
-    let ready = poll::until(READY_TIMEOUT, POLL, || {
+fn wait_for_endpoint(child: &mut Child, ready: &Path, stop: &AtomicBool) -> Result<String, String> {
+    let endpoint = poll::until(READY_TIMEOUT, POLL, || {
         if stop.load(Ordering::SeqCst) {
             return Some(Err("stopped before chromium was ready".to_owned()));
         }
-        if let Ok(text) = fs::read_to_string(ready_file)
-            && let Some(url) = endpoint_from(&text)
-        {
+        let written = fs::read_to_string(ready).ok();
+        if let Some(url) = written.as_deref().and_then(endpoint_from) {
             return Some(Ok(url));
         }
         let exited = child.try_wait().ok().flatten();
         exited.map(|status| Err(format!("chromium exited before it was ready: {status}")))
     });
-    ready.unwrap_or_else(|| {
-        let seconds = READY_TIMEOUT.as_secs();
-        Err(format!(
-            "chromium did not open DevTools within {seconds} seconds"
-        ))
-    })
+    let seconds = READY_TIMEOUT.as_secs();
+    let late = format!("chromium did not open DevTools within {seconds} seconds");
+    endpoint.unwrap_or(Err(late))
 }
 
 /// Reads Chromium's `DevToolsActivePort` file: the port, then the browser target path.
@@ -329,10 +284,4 @@ pub(crate) fn remove_profile(profile: &Path) {
         fs::remove_dir_all(profile).ok();
         (!profile.exists()).then_some(())
     });
-}
-
-fn fresh_profile_dir() -> io::Result<PathBuf> {
-    let dir = std::env::temp_dir().join(format!("stophium-{:016x}", random_seed()));
-    fs::create_dir(&dir)?;
-    Ok(dir)
 }
