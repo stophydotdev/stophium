@@ -104,17 +104,13 @@ impl Handler for Recording {
     /// A stopping recorder goes on with what Chromium already sent, for this long at most.
     const DRAIN: Duration = Duration::from_millis(100);
 
-    /// Turns on `Network`, then `Log`, in the tab, waiting at most [`ENABLE_WAIT`] for each.
+    /// Turns on `Network`, then `Log`, in the tab, waiting at most [`ENABLE_WAIT`] for both.
     fn attach(&mut self, connection: &mut Connection, tab: &Attached, _open: bool) {
         let short = tab::short(&tab.id).to_owned();
         self.tabs.insert(tab.session.clone(), short);
-        let enabled = ["Network.enable", "Log.enable"]
-            .into_iter()
-            .try_for_each(|enable| {
-                let id = connection.send(enable, json!({}), Some(&tab.session))?;
-                connection.reply(id, enable, ENABLE_WAIT).map(drop)
-            });
-        enabled.ok();
+        let enables = vec![("Network.enable", json!({})), ("Log.enable", json!({}))];
+        let session = Some(tab.session.as_str());
+        connection.pipeline_for(enables, session, ENABLE_WAIT).ok();
     }
 
     fn event(&mut self, connection: &mut Connection, event: &Event) {

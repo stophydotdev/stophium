@@ -174,6 +174,7 @@ pub(crate) fn recorded(
     if !context.capture.is_empty() {
         kept.with(recorder::settle);
     }
+    own.end();
     outcome
 }
 

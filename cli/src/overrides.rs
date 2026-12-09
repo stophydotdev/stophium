@@ -163,7 +163,7 @@ pub(crate) fn applied<T>(context: &Context, command: impl FnOnce() -> Result<T>)
     let Some(held) = &context.held else {
         let watch = (!set.is_empty()).then(start).flatten();
         let outcome = command();
-        watch.map(Watch::stop);
+        watch.into_iter().for_each(Watch::end);
         return outcome;
     };
     let changed = held.overrides.with(|watch| *watch.shared() != set);
@@ -187,14 +187,13 @@ struct Applying {
 impl Handler for Applying {
     const HOLD: bool = true;
 
-    /// Applies every override to the target, then lets it run if it is held at its start.
+    /// Applies every override to the target, all sent at once and answered within
+    /// [`APPLY_WAIT`], then lets it run if it is held at its start.
     fn attach(&mut self, connection: &mut Connection, tab: &Attached, _open: bool) {
         let session = Some(tab.session.as_str());
         self.sessions.push(tab.session.clone());
-        let calls = self.overrides.calls_for(&tab.id).into_iter();
-        calls
-            .take_while(|call| answers(connection, session, call))
-            .for_each(drop);
+        let calls = self.overrides.calls_for(&tab.id);
+        connection.pipeline_for(calls, session, APPLY_WAIT).ok();
         connection.send(RUN, json!({}), session).ok();
     }
 

@@ -53,9 +53,9 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
         check(&command, context, capability)?;
     }
     if matches!(command, SessionCommand::Open { .. }) {
-        return context
-            .budget
-            .finish(crate::session_command(command, context));
+        let outcome = crate::session_command(command, context);
+        crate::watch::ended();
+        return context.budget.finish(outcome);
     }
     guarded(command, context)
 }
@@ -73,6 +73,7 @@ pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Outp
         }
     };
     let outcome = dialog::guarded(context, || overrides::applied(context, recorded));
+    crate::watch::ended();
     context.budget.finish(outcome)
 }
 

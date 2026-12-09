@@ -3,6 +3,8 @@
 //! goes away. The dialog guard and the network recorder are watches. A plain command runs its
 //! watches beside it; a long-lived `batch` or `mcp` keeps them in [`Kept`] for all its commands.
 
+mod kept;
+
 use std::cell::{OnceCell, RefCell};
 use std::io::Write;
 use std::os::fd::AsFd;
@@ -19,6 +21,7 @@ use serde_json::json;
 use crate::cdp::{Connection, Event, field, text};
 use crate::failure::Result;
 use crate::tab::Attached;
+pub(crate) use kept::Kept;
 
 /// How long a command waits for a watch to attach to every tab.
 const READY_WAIT: Duration = Duration::from_secs(10);
@@ -32,6 +35,8 @@ const BARRIER: &str = "Browser.getVersion";
 thread_local! {
     /// The watches this thread started that no command has waited for yet.
     static STARTING: RefCell<Vec<Rc<Starting>>> = RefCell::default();
+    /// The threads of watches told to stop that nothing has waited for yet.
+    static ENDING: RefCell<Vec<JoinHandle<()>>> = RefCell::default();
 }
 
 /// Waits until every watch this thread started is attached to every tab, or gave up. A
@@ -40,6 +45,14 @@ thread_local! {
 pub(crate) fn ready() {
     for starting in STARTING.take() {
         starting.attached();
+    }
+}
+
+/// Waits until every watch [`Watch::end`] told to stop has released its tabs. A command calls it
+/// before it returns, so the watches it ran beside stop at the same time as each other.
+pub(crate) fn ended() {
+    for worker in ENDING.take() {
+        worker.join().ok();
     }
 }
 
@@ -152,14 +165,24 @@ impl<S> Watch<S> {
     }
 
     /// Stops the watch once it has handled what Chromium sent, and returns what it shared. A
-    /// watch that did not attach in time is left to end by itself.
-    pub(crate) fn stop(mut self) -> Arc<S> {
+    /// watch that did not attach in time is left to end by itself. Watches told to stop before
+    /// finish too.
+    pub(crate) fn stop(self) -> Arc<S> {
+        let shared = Arc::clone(&self.shared);
+        self.end();
+        ended();
+        shared
+    }
+
+    /// Tells the watch to stop once it has handled what Chromium sent, without waiting: the
+    /// next [`Watch::stop`] or [`ended`] waits for it. A watch that did not attach in time is
+    /// left to end by itself.
+    pub(crate) fn end(mut self) {
         if self.starting.attached() {
             self.starting.stop.store(true, Ordering::SeqCst);
             self.wake.write_all(&[1]).ok();
-            self.worker.join().ok();
+            ENDING.with_borrow_mut(|ending| ending.push(self.worker));
         }
-        self.shared
     }
 }
 
@@ -260,53 +283,4 @@ impl<H: Handler> Watching<H> {
 
 fn attached(event: &Event) -> bool {
     event.method == ATTACHED
-}
-
-/// The watch a long-lived `batch` or `mcp` keeps for all its commands, stopped when dropped.
-pub(crate) struct Kept<S>(RefCell<Option<Watch<S>>>);
-
-impl<S> Default for Kept<S> {
-    fn default() -> Self {
-        Self(RefCell::new(None))
-    }
-}
-
-impl<S> Kept<S> {
-    /// Runs `using` on the kept watch once it watches the browser at `ws_url`: one that
-    /// stopped, or watches another browser, is stopped and replaced by what `start` starts.
-    /// `None` when that could not attach.
-    pub(crate) fn on<T>(
-        &self,
-        ws_url: &str,
-        start: impl FnOnce() -> Option<Watch<S>>,
-        using: impl FnOnce(&Watch<S>) -> T,
-    ) -> Option<T> {
-        let mut kept = self.0.borrow_mut();
-        let stale = |watch: &mut Watch<S>| watch.ws_url != ws_url || !watch.running();
-        if let Some(stale) = kept.take_if(stale) {
-            stale.stop();
-        }
-        if kept.is_none() {
-            *kept = start();
-        }
-        kept.as_ref().map(using)
-    }
-
-    /// Runs `using` on the kept watch, if there is one.
-    pub(crate) fn with<T>(&self, using: impl FnOnce(&Watch<S>) -> T) -> Option<T> {
-        self.0.borrow().as_ref().map(using)
-    }
-
-    /// Stops the kept watch, if there is one.
-    pub(crate) fn stop(&self) {
-        if let Some(watch) = self.0.borrow_mut().take() {
-            watch.stop();
-        }
-    }
-}
-
-impl<S> Drop for Kept<S> {
-    fn drop(&mut self) {
-        self.stop();
-    }
 }
