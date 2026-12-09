@@ -16,6 +16,7 @@ pub(crate) enum Code {
     NoSession,
     NoTab,
     Io,
+    Proxy,
 }
 
 impl Code {
@@ -30,6 +31,7 @@ impl Code {
             Self::NoSession => "stophium.no_session",
             Self::NoTab => "stophium.no_tab",
             Self::Io => "stophium.io",
+            Self::Proxy => "stophium.proxy",
         }
     }
 
@@ -48,6 +50,9 @@ impl Code {
             Self::NoSession => "Start one with `stophium open <url>`.",
             Self::NoTab => "Pick a tab from `stophium tab list`.",
             Self::Io => "Check the path and its permissions.",
+            Self::Proxy => {
+                "Check the proxy address and login. --no-geo skips the exit lookup; then set --timezone, --locale and --webrtc-ip yourself."
+            }
         }
     }
 }
