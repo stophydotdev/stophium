@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::allow::Capability;
 use crate::carried::Carried;
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
@@ -27,9 +28,13 @@ pub(crate) struct Record {
     pub(crate) tab: Option<String>,
     #[serde(default)]
     pub(crate) carried: Carried,
+    /// What `--allow` let this session do beyond reading and acting on the page.
+    #[serde(default)]
+    pub(crate) allowed: Vec<Capability>,
 }
 
 /// The folder that holds one file per session.
+#[derive(Clone)]
 pub(crate) struct Store {
     dir: PathBuf,
 }
@@ -121,6 +126,7 @@ impl Store {
             owns_profile,
             tab: None,
             carried: Carried::default(),
+            allowed: options.allowed.clone(),
         };
         let connection = Connection::open(&record.ws_url)?;
         self.save(name, &record)?;
@@ -203,6 +209,7 @@ mod tests {
             owns_profile: false,
             tab: Some("ABC".to_owned()),
             carried: Carried::default(),
+            allowed: Vec::new(),
         };
         assert_eq!(store.load("shop").unwrap(), None);
         store.save("shop", &record).unwrap();
@@ -226,6 +233,7 @@ mod tests {
             owns_profile: false,
             tab: None,
             carried: Carried::default(),
+            allowed: Vec::new(),
         };
         store.save("old", &record).unwrap();
         assert!(store.running("old").unwrap().is_none());

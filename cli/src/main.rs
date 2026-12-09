@@ -1,6 +1,8 @@
 //! The `stophium` command line.
 
 mod act;
+mod allow;
+mod batch;
 mod capture;
 mod carried;
 mod cdp;
@@ -15,10 +17,12 @@ mod input;
 mod launch;
 mod markdown;
 mod marks;
+mod mcp;
 mod page;
 mod read;
 mod reference;
 mod session;
+mod skills;
 mod snapshot;
 mod tab;
 mod target;
@@ -71,6 +75,24 @@ enum Commands {
     Serve(Launch),
     /// Print the binary, switches and environment for Playwright's own `launch()`, as JSON.
     Args(Identity),
+    /// Serve the session's commands as MCP tools over stdin and stdout.
+    Mcp {
+        #[command(flatten)]
+        launch: Launch,
+        #[command(flatten)]
+        allow: allow::Allow,
+    },
+    /// Run a JSON array of commands, each an argv array, in order; stop at the first failure.
+    Batch {
+        /// Read the commands from this file instead of stdin.
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Print instructions for agents, written for this version.
+    Skills {
+        #[command(subcommand)]
+        action: skills::Skills,
+    },
     #[command(flatten)]
     Session(SessionCommand),
 }
@@ -83,6 +105,8 @@ enum SessionCommand {
         url: String,
         #[command(flatten)]
         launch: Launch,
+        #[command(flatten)]
+        allow: allow::Allow,
     },
     /// Go back one page.
     Back,
@@ -145,7 +169,7 @@ enum TabAction {
     Close,
 }
 
-#[derive(clap::Args)]
+#[derive(clap::Args, Clone)]
 struct Launch {
     #[command(flatten)]
     identity: Identity,
@@ -167,6 +191,7 @@ impl Launch {
             headed: self.headed,
             proxy: self.proxy,
             user_data_dir: self.user_data_dir,
+            allowed: Vec::new(),
         }
     }
 }
@@ -203,6 +228,16 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Commands::Serve(launch) => serve_browser(&launch.options()),
         Commands::Args(identity) => print_args(&identity),
+        Commands::Mcp { launch, allow } => return mcp::main(launch, allow, cli.session),
+        Commands::Batch { file } => {
+            let context = Store::from_env().map(|store| Context {
+                store,
+                session: cli.session,
+                tab: cli.tab,
+            });
+            return batch::main(file.as_deref(), context, json);
+        }
+        Commands::Skills { action } => return print(&skills::run(&action), json),
         Commands::Session(command) => return run_session(command, cli.session, cli.tab, json),
     };
     match result {
@@ -228,10 +263,16 @@ fn run_session(
             session,
             tab,
         };
-        dialog::guarded(&context, || session_command(command, &context))
+        allow::run(command, &context)
     });
+    print(&outcome, json)
+}
+
+/// Prints a command's result, or its failure: to stdout as JSON with `--json`, else to stderr
+/// as text.
+fn print(outcome: &Result<Output, Failure>, json: bool) -> ExitCode {
     let mut stdout = io::stdout().lock();
-    let printed = match &outcome {
+    let printed = match outcome {
         Ok(output) if json => writeln!(stdout, "{}", output.json),
         Ok(output) => writeln!(stdout, "{}", output.text),
         Err(failure) if json => writeln!(stdout, "{}", failure.json()),
@@ -246,7 +287,13 @@ fn run_session(
 
 fn session_command(command: SessionCommand, context: &Context) -> Result<Output, Failure> {
     match command {
-        SessionCommand::Open { url, launch } => commands::open(context, &url, &launch.options()),
+        SessionCommand::Open { url, launch, allow } => {
+            let options = launch::Options {
+                allowed: allow.allow,
+                ..launch.options()
+            };
+            commands::open(context, &url, &options)
+        }
         SessionCommand::Back => commands::travel(context, Move::Back),
         SessionCommand::Forward => commands::travel(context, Move::Forward),
         SessionCommand::Reload => commands::travel(context, Move::Reload),
