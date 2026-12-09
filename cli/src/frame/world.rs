@@ -99,6 +99,16 @@ impl Frame {
     /// in document order, found from its isolated world; `None` when none does. Fails with
     /// `usage` for a selector that is not valid CSS.
     pub(crate) fn query(&mut self, selector: &str) -> Result<Option<u64>> {
+        let Some(object) = self.query_object(selector)? else {
+            return Ok(None);
+        };
+        let described = self.call("DOM.describeNode", json!({"objectId": object}));
+        self.hold(&described?, object).map(Some)
+    }
+
+    /// The first element `selector` matches, as [`Frame::query`] finds it, as an object in the
+    /// frame's isolated world, before its node id is known: calls can take it as `objectId`.
+    pub(crate) fn query_object(&mut self, selector: &str) -> Result<Option<String>> {
         let quoted = Value::String(selector.to_owned()).to_string();
         let expression = format!("document.querySelector({quoted})");
         let found = self.in_world(|frame, world| {
@@ -109,18 +119,20 @@ impl Frame {
             let message = format!("`{selector}` is not a valid CSS selector");
             return Err(Failure::new(Code::Usage, message));
         }
-        let Some(object) = crate::cdp::text(&found, "/result/objectId") else {
-            return Ok(None);
-        };
-        let described = self.call("DOM.describeNode", json!({"objectId": object}))?;
+        Ok(crate::cdp::text(&found, "/result/objectId").map(str::to_owned))
+    }
+
+    /// The backend node id in `described`, an answer to `DOM.describeNode` for `object`, which
+    /// later calls on that node use.
+    pub(crate) fn hold(&mut self, described: &Value, object: String) -> Result<u64> {
         let node = described
             .pointer("/node/backendNodeId")
             .and_then(Value::as_u64);
         let node = node.ok_or_else(|| {
             Failure::new(Code::Protocol, "DOM.describeNode returned no backendNodeId")
         })?;
-        self.objects.insert(node, object.to_owned());
-        Ok(Some(node))
+        self.objects.insert(node, object);
+        Ok(node)
     }
 
     /// Runs `step` in the frame's isolated world: the one this command used, else the one an

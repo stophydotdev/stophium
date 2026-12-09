@@ -82,8 +82,15 @@ pub(crate) fn run(context: &Context, command: ReadCommand) -> Result<Output> {
         }
         ReadCommand::Is { what } => {
             let (Is::Visible { target } | Is::Enabled { target } | Is::Checked { target }) = &what;
-            let element = target::find(frame, &Target::parse(target)?)?;
-            let state = element::state(frame, &element)?;
+            let (element, state) = match Target::parse(target)? {
+                Target::Css(selector) => element::state_of_first(frame, &selector)?
+                    .ok_or_else(|| target::unmatched(&selector))?,
+                reference @ Target::Ref(_) => {
+                    let element = target::find(frame, &reference)?;
+                    let state = element::state(frame, &element)?;
+                    (element, state)
+                }
+            };
             let answer = match what {
                 Is::Visible { .. } => state.visible(),
                 Is::Enabled { .. } => !state.disabled(),
