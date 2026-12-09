@@ -5,7 +5,8 @@
 //! starts the hidden `stophium relay`. It listens on 127.0.0.1 as a SOCKS5 proxy without a
 //! login, and opens each connection through the upstream with the login. It joins the
 //! browser's process group, so stopping the browser stops it, and it exits once the browser
-//! is gone.
+//! is gone. It drops connections from other users, where the platform can tell them apart:
+//! see [`peer::opened_by`].
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
@@ -14,9 +15,10 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use rustix::process::{Pid, setpgid};
+use rustix::process::{Pid, geteuid, setpgid};
 
 use crate::launch;
+use crate::peer;
 use crate::proxy::{Scheme, Upstream};
 use crate::tunnel::{self, read_array};
 
@@ -128,22 +130,29 @@ pub(crate) fn run() -> io::Result<()> {
     setpgid(None, Some(browser))?;
     writeln!(output, "joined")?;
     output.flush()?;
-    thread::spawn(move || serve(&listener, &upstream));
+    thread::spawn(move || serve(&listener, &upstream, geteuid().as_raw()));
     while launch::alive(browser) {
         thread::sleep(WATCH);
     }
     Ok(())
 }
 
-/// Accepts SOCKS5 clients without a login, each on its own thread.
-pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream) {
+/// Accepts SOCKS5 clients without a login, each on its own thread. A client the user `user`
+/// did not open is dropped without an answer.
+pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream, user: u32) {
     for client in listener.incoming().flatten() {
         let upstream = upstream.clone();
-        thread::spawn(move || relay(client, &upstream));
+        thread::spawn(move || relay(client, &upstream, user));
     }
 }
 
-fn relay(mut client: TcpStream, upstream: &Upstream) -> io::Result<()> {
+fn relay(mut client: TcpStream, upstream: &Upstream, user: u32) -> io::Result<()> {
+    if !peer::opened_by(&client, user) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "another user's connection",
+        ));
+    }
     let [version, count] = read_array(&mut client)?;
     let mut methods = vec![0; usize::from(count)];
     io::Read::read_exact(&mut client, &mut methods)?;
@@ -203,7 +212,12 @@ pub(crate) fn pipe(client: TcpStream, site: TcpStream) -> io::Result<()> {
 mod tests {
     use std::time::Duration;
 
+    #[cfg(target_os = "linux")]
+    use rustix::process::geteuid;
+
     use crate::commands::{self, Context};
+    #[cfg(target_os = "linux")]
+    use crate::fakes::relay_for;
     use crate::fakes::{self, fake_lookup, relay};
     use crate::http;
     use crate::identity::{Identity, random_seed};
@@ -234,6 +248,23 @@ mod tests {
             let refused = relay(&upstream.url(fakes::USER, "wrong"));
             assert!(get(&refused, "http://shop.test/").is_err());
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_connection_another_user_opened_is_dropped_before_the_upstream_is_asked() {
+        let origin = fakes::Origin::start();
+        let upstream = fakes::Proxy::http(origin.address);
+        let login = upstream.url(fakes::USER, fakes::PASSWORD);
+        let stranger = relay_for(&login, geteuid().as_raw() + 1);
+        assert!(get(&stranger, "http://shop.test/").is_err());
+        assert_eq!(upstream.targets(), Vec::<String>::new());
+        let owner = relay(&login);
+        assert!(
+            get(&owner, "http://shop.test/")
+                .unwrap()
+                .contains("<title>")
+        );
     }
 
     #[test]
