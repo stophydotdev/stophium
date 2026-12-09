@@ -1,5 +1,8 @@
 //! Starting Chromium with a stophium identity and finding its DevTools address.
 
+mod cache;
+#[cfg(test)]
+mod tests;
 mod window;
 
 use std::fs;
@@ -17,6 +20,7 @@ use crate::allow::Capability;
 use crate::identity::{Identity, random_seed};
 use crate::input::Pace;
 use crate::limit::Limits;
+pub(crate) use cache::{CACHE_BUSY, mention_cache, wait_free};
 use window::Screen;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -39,6 +43,8 @@ pub(crate) struct Options {
     pub(crate) pace: Pace,
     /// Kept in the session's record; each command keeps to them.
     pub(crate) limits: Limits,
+    /// The HTTP cache folder every session shares, used when no other browser holds it.
+    pub(crate) shared_cache: Option<PathBuf>,
 }
 
 /// A running browser. Dropping it stops Chromium and removes a profile it created.
@@ -47,6 +53,8 @@ pub(crate) struct Browser {
     profile: PathBuf,
     owns_profile: bool,
     pub(crate) ws_url: String,
+    /// The shared cache it holds, if it got it.
+    pub(crate) shared_cache: Option<PathBuf>,
 }
 
 impl Browser {
@@ -96,6 +104,7 @@ pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, St
         profile: started.profile,
         owns_profile: started.owns_profile,
         ws_url: started.ws_url,
+        shared_cache: started.shared_cache,
     })
 }
 
@@ -106,6 +115,7 @@ pub(crate) struct Detached {
     pub(crate) profile: PathBuf,
     pub(crate) owns_profile: bool,
     pub(crate) ws_url: String,
+    pub(crate) shared_cache: Option<PathBuf>,
 }
 
 /// Starts Chromium in its own process group with no terminal output, so it outlives the
@@ -118,6 +128,7 @@ pub(crate) fn launch_detached(options: &Options) -> Result<Detached, String> {
         profile: started.profile,
         owns_profile: started.owns_profile,
         ws_url: started.ws_url,
+        shared_cache: started.shared_cache,
     })
 }
 
@@ -163,6 +174,7 @@ struct Started {
     profile: PathBuf,
     owns_profile: bool,
     ws_url: String,
+    shared_cache: Option<PathBuf>,
 }
 
 fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started, String> {
@@ -175,10 +187,15 @@ fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started
     };
     let ready_file = profile.join("DevToolsActivePort");
     fs::remove_file(&ready_file).ok();
+    let taken = match &options.shared_cache {
+        Some(dir) => cache::take(dir)?,
+        None => None,
+    };
     let chrome = &options.identity.chrome;
     let mut command = Command::new(chrome);
+    let cache = taken.as_ref().map(|taken| taken.dir.as_path());
     command
-        .args(arguments(options, &profile))
+        .args(arguments(options, &profile, cache))
         .envs(options.identity.env())
         .process_group(0);
     if matches!(output, Output::Quiet) {
@@ -186,6 +203,10 @@ fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+    }
+    let shared_cache = taken.as_ref().map(|taken| taken.dir.clone());
+    if let Some(taken) = taken {
+        command.stdin(taken.lock);
     }
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -202,6 +223,7 @@ fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started
             profile,
             owns_profile,
             ws_url,
+            shared_cache,
         }),
         Err(error) => {
             drop(Browser {
@@ -209,19 +231,23 @@ fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started
                 profile,
                 owns_profile,
                 ws_url: String::new(),
+                shared_cache,
             });
             Err(error)
         }
     }
 }
 
-fn arguments(options: &Options, profile: &Path) -> Vec<String> {
+fn arguments(options: &Options, profile: &Path, cache: Option<&Path>) -> Vec<String> {
     let mut args = vec![
         "--remote-debugging-port=0".to_owned(),
         format!("--user-data-dir={}", profile.display()),
         "--no-first-run".to_owned(),
         "--no-default-browser-check".to_owned(),
     ];
+    if let Some(cache) = cache {
+        args.push(format!("--disk-cache-dir={}", cache.display()));
+    }
     if !options.headed {
         args.push("--headless".to_owned());
         args.extend(Screen::of(options.identity.persona.as_deref()).switches());
@@ -288,58 +314,4 @@ fn fresh_profile_dir() -> io::Result<PathBuf> {
     let dir = std::env::temp_dir().join(format!("stophium-{:016x}", random_seed()));
     fs::create_dir(&dir)?;
     Ok(dir)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use super::{Options, arguments, endpoint_from};
-    use crate::identity::Identity;
-
-    #[test]
-    fn endpoint_needs_a_port_and_a_browser_path() {
-        assert_eq!(
-            endpoint_from("9222\n/devtools/browser/abc\n").as_deref(),
-            Some("ws://127.0.0.1:9222/devtools/browser/abc")
-        );
-        assert_eq!(endpoint_from("9222\n"), None);
-        assert_eq!(endpoint_from("x\n/devtools/browser/abc"), None);
-        assert_eq!(endpoint_from("9222\n/json/version"), None);
-    }
-
-    #[test]
-    fn serve_adds_its_own_switches_around_the_identity() {
-        let options = Options {
-            identity: Identity {
-                seed: Some(7),
-                ..Identity::default()
-            },
-            proxy: Some("http://127.0.0.1:8080".to_owned()),
-            ..Options::default()
-        };
-        let args = arguments(&options, Path::new("/tmp/profile"));
-        for expected in [
-            "--remote-debugging-port=0",
-            "--user-data-dir=/tmp/profile",
-            "--headless",
-            "--window-size=1920,1032",
-            "--proxy-server=http://127.0.0.1:8080",
-            "--stophium-seed=7",
-        ] {
-            assert!(args.iter().any(|arg| arg == expected), "missing {expected}");
-        }
-        assert_eq!(args.last().map(String::as_str), Some("about:blank"));
-    }
-
-    #[test]
-    fn headed_drops_headless_and_its_window() {
-        let options = Options {
-            headed: true,
-            ..Options::default()
-        };
-        let args = arguments(&options, Path::new("/tmp/profile"));
-        assert!(!args.iter().any(|arg| arg == "--headless"));
-        assert!(!args.iter().any(|arg| arg.starts_with("--window-size")));
-    }
 }

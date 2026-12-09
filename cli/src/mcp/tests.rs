@@ -22,6 +22,7 @@ fn server(dir: &std::path::Path, identity: Identity) -> Server {
             headed: false,
             proxy: None,
             user_data_dir: None,
+            cache: crate::Cache::Own,
         },
         allow: Allow::default(),
         held: std::rc::Rc::default(),

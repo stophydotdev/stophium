@@ -39,6 +39,9 @@ pub(crate) struct Record {
     /// What `--limit` lets each command spend.
     #[serde(default)]
     pub(crate) limits: Limits,
+    /// The shared HTTP cache the browser holds, if it got it.
+    #[serde(default)]
+    pub(crate) shared_cache: Option<PathBuf>,
 }
 
 /// The folder that holds one file per session.
@@ -48,16 +51,9 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// `STOPHIUM_HOME/sessions`, else `XDG_CACHE_HOME/stophium/sessions`, else
-    /// `~/.cache/stophium/sessions`.
+    /// The `sessions` folder in [`home`].
     pub(crate) fn from_env() -> Result<Self> {
-        let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-        let root = var("STOPHIUM_HOME")
-            .map(PathBuf::from)
-            .or_else(|| var("XDG_CACHE_HOME").map(|cache| PathBuf::from(cache).join("stophium")))
-            .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".cache/stophium")))
-            .ok_or_else(|| Failure::new(Code::Io, "set HOME or STOPHIUM_HOME"))?;
-        Ok(Self::at(root.join("sessions")))
+        Ok(Self::at(home()?.join("sessions")))
     }
 
     pub(crate) fn at(dir: PathBuf) -> Self {
@@ -126,6 +122,7 @@ impl Store {
             profile,
             owns_profile,
             ws_url,
+            shared_cache,
         } = launch::launch_detached(options).map_err(|error| Failure::new(Code::Launch, error))?;
         let record = Record {
             pid,
@@ -137,6 +134,7 @@ impl Store {
             allowed: options.allowed.clone(),
             pace: options.pace,
             limits: options.limits,
+            shared_cache,
         };
         let connection = Connection::open(&record.ws_url)?;
         self.save(name, &record)?;
@@ -147,7 +145,8 @@ impl Store {
     /// whether there was a session to close.
     ///
     /// `Browser.close` comes first because it lets Chromium write cookies and storage to
-    /// the profile. Signals alone stop the network service before it flushes them.
+    /// the profile. Signals alone stop the network service before it flushes them. A browser
+    /// that held the shared cache counts as closed once the cache is free for the next one.
     pub(crate) fn close(&self, name: &str) -> Result<bool> {
         let Some(record) = self.load(name)? else {
             return Ok(false);
@@ -156,6 +155,9 @@ impl Store {
             connection.call("Browser.close", json!({}), None).ok();
         }
         launch::stop_group(record.pid);
+        if let Some(cache) = &record.shared_cache {
+            launch::wait_free(cache);
+        }
         self.forget(name, &record)?;
         Ok(true)
     }
@@ -187,6 +189,17 @@ impl Store {
             ))
         }
     }
+}
+
+/// Where stophium keeps its files: `STOPHIUM_HOME`, else `XDG_CACHE_HOME/stophium`, else
+/// `~/.cache/stophium`.
+pub(crate) fn home() -> Result<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    var("STOPHIUM_HOME")
+        .map(PathBuf::from)
+        .or_else(|| var("XDG_CACHE_HOME").map(|cache| PathBuf::from(cache).join("stophium")))
+        .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".cache/stophium")))
+        .ok_or_else(|| Failure::new(Code::Io, "set HOME or STOPHIUM_HOME"))
 }
 
 fn io_failure(path: &Path, error: impl std::fmt::Display) -> Failure {
@@ -222,6 +235,7 @@ mod tests {
             allowed: Vec::new(),
             pace: Pace::Human,
             limits: Limits::default(),
+            shared_cache: None,
         };
         assert_eq!(store.load("shop").unwrap(), None);
         store.save("shop", &record).unwrap();
@@ -248,6 +262,7 @@ mod tests {
             allowed: Vec::new(),
             pace: Pace::Human,
             limits: Limits::default(),
+            shared_cache: None,
         };
         store.save("old", &record).unwrap();
         assert!(store.running("old").unwrap().is_none());
