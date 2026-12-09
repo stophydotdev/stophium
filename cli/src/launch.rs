@@ -2,6 +2,7 @@
 
 mod cache;
 mod flags;
+mod library;
 #[cfg(test)]
 mod tests;
 mod window;
@@ -18,6 +19,7 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
 use crate::allow::Capability;
+use crate::block;
 use crate::identity::{Identity, random_seed};
 use crate::input::Pace;
 use crate::limit::Limits;
@@ -25,6 +27,7 @@ use crate::proxy::Upstream;
 use crate::relay::Relay;
 pub(crate) use cache::{CACHE_BUSY, mention_cache, wait_free};
 pub(crate) use flags::Launch;
+pub(crate) use library::can_block;
 use window::Screen;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -49,6 +52,8 @@ pub(crate) struct Options {
     pub(crate) limits: Limits,
     /// The HTTP cache folder every session shares, used when no other browser holds it.
     pub(crate) shared_cache: Option<PathBuf>,
+    /// The compiled `--block` engine file.
+    pub(crate) block: Option<PathBuf>,
 }
 
 /// A running browser. Dropping it stops Chromium and removes a profile it created.
@@ -184,6 +189,9 @@ struct Started {
 fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started, String> {
     let device = options.identity.device()?;
     let chrome = options.identity.chrome()?;
+    if options.block.is_some() {
+        can_block(&chrome)?;
+    }
     let (profile, owns_profile) = match &options.user_data_dir {
         Some(dir) => (dir.clone(), false),
         None => (
@@ -279,6 +287,7 @@ fn arguments(
     if let Some(proxy) = &options.proxy {
         args.push(format!("--proxy-server={}", proxy.server()));
     }
+    args.extend(options.block.as_deref().map(block::switch));
     args.extend(options.identity.switches(device));
     args.push("about:blank".to_owned());
     args

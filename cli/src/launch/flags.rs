@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use super::Options;
+use crate::block;
 use crate::exit::Lookup;
 use crate::failure::{Code, Failure};
 use crate::identity::Identity;
@@ -15,6 +16,8 @@ use crate::proxy::Upstream;
 pub(crate) struct Launch {
     #[command(flatten)]
     pub(crate) identity: Identity,
+    #[command(flatten)]
+    pub(crate) block: block::Flags,
     /// Show a window instead of running headless.
     #[arg(long)]
     pub(crate) headed: bool,
@@ -60,6 +63,7 @@ impl Launch {
             Lookup::geojs().match_identity(proxy, &mut identity)?;
         }
         Ok(Options {
+            block: block::engine(&self.block)?,
             identity,
             headed: self.headed,
             proxy,

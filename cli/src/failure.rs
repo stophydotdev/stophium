@@ -28,6 +28,7 @@ pub(crate) enum Code {
     NotRecording,
     Challenged,
     Proxy,
+    Lists,
 }
 
 impl Code {
@@ -54,6 +55,7 @@ impl Code {
             Self::NotRecording => "stophium.not_recording",
             Self::Challenged => "stophium.challenged",
             Self::Proxy => "stophium.proxy",
+            Self::Lists => "stophium.lists",
         }
     }
 
@@ -105,6 +107,7 @@ impl Code {
             Self::Proxy => {
                 "Check the proxy address and login. --no-geo skips the exit lookup; then set --timezone, --locale and --webrtc-ip yourself."
             }
+            Self::Lists => "Check the network and HTTPS_PROXY, then run `stophium lists update`.",
         }
     }
 }

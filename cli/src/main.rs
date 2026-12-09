@@ -4,6 +4,8 @@ mod act;
 mod allow;
 mod args;
 mod batch;
+mod block;
+mod block_check;
 mod browser;
 mod cache;
 mod capture;
@@ -29,6 +31,7 @@ mod input;
 mod install;
 mod launch;
 mod limit;
+mod lists;
 mod markdown;
 mod marks;
 mod mcp;
@@ -102,7 +105,19 @@ enum Commands {
     /// Start the browser and print its DevTools address for Playwright, Puppeteer or any CDP client.
     Serve(Launch),
     /// Print the binary, switches and environment for Playwright's own `launch()`, as JSON.
-    Args(Identity),
+    Args {
+        #[command(flatten)]
+        identity: Identity,
+        #[command(flatten)]
+        block: block::Flags,
+    },
+    /// List the filter lists `--block` uses and their age, or update them.
+    Lists {
+        #[command(subcommand)]
+        action: Option<lists::Action>,
+    },
+    #[command(subcommand, hide = true)]
+    Block(block_check::Command),
     /// Serve the session's commands as MCP tools over stdin and stdout.
     Mcp {
         #[command(flatten)]
@@ -141,7 +156,9 @@ fn main() -> ExitCode {
             .options()
             .map_err(|failure| failure.to_string())
             .and_then(|options| serve_browser(&options)),
-        Commands::Args(identity) => args::print(&identity),
+        Commands::Args { identity, block } => args::print(&identity, &block),
+        Commands::Lists { action } => return print(&lists::run(action), json),
+        Commands::Block(command) => return print(&block_check::run(command), json),
         Commands::Install(install) => install.run(),
         Commands::Relay => relay::run().map_err(|error| error.to_string()),
         Commands::Recorder(job) => {
