@@ -6,6 +6,7 @@ mod cookie_input;
 mod cookies;
 mod failure;
 mod identity;
+mod import;
 mod launch;
 mod page;
 mod sealed;

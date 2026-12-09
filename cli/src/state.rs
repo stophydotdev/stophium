@@ -10,6 +10,7 @@ use crate::cdp::Connection;
 use crate::commands::{self, Context, Output, running};
 use crate::cookies::{self, Cookie};
 use crate::failure::Result;
+use crate::import;
 use crate::launch::Options;
 use crate::state_file;
 use crate::storage::{Area, Place, at_origin, attach, origin_of};
@@ -41,6 +42,8 @@ pub(crate) enum Action {
     Save { path: PathBuf },
     /// Load cookies and localStorage from a file into the session's browser.
     Load { path: PathBuf },
+    /// Copy logins from your own Chrome into a state file, without driving that Chrome.
+    Import(import::Args),
 }
 
 pub(crate) fn run(context: &Context, action: Action) -> Result<Output> {
@@ -58,6 +61,7 @@ pub(crate) fn run(context: &Context, action: Action) -> Result<Output> {
                 json: loaded.json(),
             })
         }
+        Action::Import(args) => state_file::save(&args.path, &import::from_chrome(&args)?),
     }
 }
 
