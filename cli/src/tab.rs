@@ -81,10 +81,20 @@ pub(crate) struct Attached {
     pub(crate) id: String,
 }
 
-/// A session on the tab, with page events turned on. Nothing waits for `Page.enable` to
-/// answer: a session runs its commands in order, and a tab that cannot take it fails the
-/// command's next call instead.
+/// A session on the tab, with page events turned on.
 pub(crate) fn attach(connection: &mut Connection, tab: &Tab) -> Result<Attached> {
+    let attached = attach_sending(connection, tab)?;
+    let session = Some(attached.session.as_str());
+    connection.call("Page.enable", json!({}), session)?;
+    Ok(attached)
+}
+
+/// [`attach`], without waiting for `Page.enable` to answer, for a command that waits for no
+/// page event the tab's renderer sends: a session runs its commands in order, and a tab that
+/// cannot take it fails the command's next call instead. A navigation the browser starts can
+/// move the tab to a new renderer before the old one has turned page events on, which then
+/// stay off, so commands that navigate use [`attach`].
+pub(crate) fn attach_sending(connection: &mut Connection, tab: &Tab) -> Result<Attached> {
     let session = connection.attach(&tab.id)?;
     connection.send("Page.enable", json!({}), Some(&session))?;
     let id = tab.id.clone();

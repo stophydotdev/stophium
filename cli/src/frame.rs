@@ -49,7 +49,7 @@ impl Scope {
     pub(crate) fn open(context: &Context) -> Result<Self> {
         let (record, mut connection, tab) = current(context)?;
         connection.know_worlds(&record.carried.worlds);
-        let attached = tab::attach(&mut connection, &tab)?;
+        let attached = tab::attach_sending(&mut connection, &tab)?;
         let main = Place {
             session: attached.session,
             target: attached.id.clone(),
