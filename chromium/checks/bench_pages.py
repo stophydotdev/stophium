@@ -1,9 +1,9 @@
 """The pages bench_cli.py drives, served from 127.0.0.1. Each has a Name field, a Go button and
 an #out paragraph where Go writes "Hello " and the name."""
 
-import http.server
 import re
-import threading
+
+import harness
 
 CONTROLS = """<label>Name <input id=name></label> <button id=go type=button>Go</button>
 <p id=out>waiting</p>
@@ -42,22 +42,8 @@ def frame(port):
 def serve():
     """Starts the server; returns it, each page's URL and its element count."""
     pages = {"/form.html": FORM, "/big.html": big(), "/inner.html": INNER}
-
-    class Pages(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-        def do_GET(self):
-            body = pages.get(self.path.split("?")[0], "").encode()
-            self.send_response(200 if body else 404)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages)
+    server = harness.serve(pages)
     pages["/frame.html"] = frame(server.server_port)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
     names = ("form", "big", "frame")
     urls = {name: f"http://127.0.0.1:{server.server_port}/{name}.html" for name in names}
     elements = {name: len(re.findall(r"<[a-z]", pages[f"/{name}.html"])) for name in names}
