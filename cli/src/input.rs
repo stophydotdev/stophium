@@ -62,8 +62,9 @@ pub(crate) struct Hand {
     /// The keys held down, by name, which stay held between commands until `keyup`. Held
     /// modifiers go with every mouse and key event, as Shift does with a click.
     pub(crate) keys: Vec<String>,
-    /// Device pixels per CSS pixel. A real pointer only ever lands on whole device pixels.
-    scale: f64,
+    /// Device pixels per CSS pixel, read once the mouse is first used. A real pointer only
+    /// ever lands on whole device pixels.
+    scale: Option<f64>,
     /// Random numbers for where presses land. Not for anything secret.
     rng: u64,
 }
@@ -79,7 +80,7 @@ impl Hand {
             mouse: Point { x: 0.0, y: 0.0 },
             held: None,
             keys: Vec::new(),
-            scale: pixel_ratio(frame)?,
+            scale: None,
             rng: (crate::identity::random_seed() ^ nanos) | 1,
         };
         let (mouse, held) = if let Some(last) = last {
@@ -92,13 +93,24 @@ impl Hand {
             };
             (frame.in_tab(start)?, None)
         };
-        (hand.mouse, hand.held) = (on_pixel(mouse, hand.scale), held);
+        (hand.mouse, hand.held) = (mouse, held);
         Ok(hand)
+    }
+
+    /// Device pixels per CSS pixel, with the mouse moved onto a whole device pixel the first
+    /// time: a command that only types never reads it.
+    fn scale(&mut self, frame: &mut Frame) -> Result<f64> {
+        if let Some(scale) = self.scale {
+            return Ok(scale);
+        }
+        let scale = pixel_ratio(frame)?;
+        (self.scale, self.mouse) = (Some(scale), on_pixel(self.mouse, scale));
+        Ok(scale)
     }
 
     /// Moves the mouse straight to `to`, in one move.
     pub(crate) fn move_to(&mut self, frame: &mut Frame, to: Point) -> Result<()> {
-        let point = on_pixel(to, self.scale);
+        let point = on_pixel(to, self.scale(frame)?);
         let button = self.held.map_or(json!("none"), |held| json!(held));
         let buttons = self.held.map_or(0, Button::bit);
         let moved = json!({"type": "mouseMoved", "x": point.x, "y": point.y, "button": button});
@@ -119,6 +131,7 @@ impl Hand {
 
     /// Clicks where the mouse is `count` times: twice is a double click.
     pub(crate) fn clicks(&mut self, frame: &mut Frame, count: u8) -> Result<()> {
+        self.scale(frame)?;
         let events = (1..=count).flat_map(|click| {
             let pressed = self.pressed(Button::Left, click);
             [pressed, self.released(Button::Left, click)]
@@ -129,6 +142,7 @@ impl Hand {
 
     /// Presses `button` where the mouse is, the `count`th time in a row.
     pub(crate) fn down(&mut self, frame: &mut Frame, button: Button, count: u8) -> Result<()> {
+        self.scale(frame)?;
         let pressed = self.pressed(button, count);
         frame.top_call("Input.dispatchMouseEvent", pressed)?;
         Ok(())
@@ -136,6 +150,7 @@ impl Hand {
 
     /// Releases `button` where the mouse is, the `count`th time in a row.
     pub(crate) fn up(&mut self, frame: &mut Frame, button: Button, count: u8) -> Result<()> {
+        self.scale(frame)?;
         let released = self.released(button, count);
         frame.top_call("Input.dispatchMouseEvent", released)?;
         Ok(())
@@ -184,6 +199,7 @@ impl Hand {
     /// would see one event of several notches.
     pub(crate) fn wheel(&mut self, frame: &mut Frame, delta_x: f64, delta_y: f64) -> Result<()> {
         let (across, down) = (notches(delta_x), notches(delta_y));
+        self.scale(frame)?;
         let mut turned = 0.0;
         while turned < across.abs().max(down.abs()) {
             let (x, y) = (self.mouse.x, self.mouse.y);
