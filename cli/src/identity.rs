@@ -1,8 +1,12 @@
 //! Who the browser claims to be: the switches and environment every launch shares.
 
+mod devices;
+
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+pub(crate) use devices::{Browser, Os};
 
 /// The binary and the identity it presents, shared by `serve` and `args`.
 #[derive(clap::Args, Debug, Clone, Default)]
@@ -10,9 +14,17 @@ pub(crate) struct Identity {
     /// The stophium Chromium binary itself, not a launcher script that forks it.
     #[arg(long, env = "STOPHIUM_CHROME")]
     pub(crate) chrome: PathBuf,
-    /// A persona record captured with chromium/personas/capture.html.
+    /// The OS to look like, taken from a real device captured on it. The host's own OS
+    /// shows when left out.
+    #[arg(long, value_enum)]
+    pub(crate) os: Option<Os>,
+    /// The browser to look like. It always reports the Chromium version stophium ships.
+    #[arg(long, value_enum, default_value_t)]
+    pub(crate) browser: Browser,
+    /// One captured device record to look like, made with chromium/devices/capture.html.
+    /// Overrides `--os`.
     #[arg(long)]
-    pub(crate) persona: Option<PathBuf>,
+    pub(crate) device: Option<PathBuf>,
     /// Seed for canvas, audio and WebGL readback noise. Random when left out.
     #[arg(long)]
     pub(crate) seed: Option<u64>,
@@ -28,14 +40,26 @@ pub(crate) struct Identity {
 }
 
 impl Identity {
-    /// The stophium switches for this identity, with a random seed when none was given.
-    pub(crate) fn switches(&self) -> Vec<String> {
+    /// The device record this identity presents: `--device`, else one captured on `--os`,
+    /// else none. Fails for an OS with no capture and for a browser this build cannot be.
+    pub(crate) fn device(&self) -> Result<Option<PathBuf>, String> {
+        self.browser.supported()?;
+        match (&self.device, self.os) {
+            (Some(device), _) => Ok(Some(device.clone())),
+            (None, Some(os)) => devices::pick(os, self.seed.unwrap_or_else(random_seed)).map(Some),
+            (None, None) => Ok(None),
+        }
+    }
+
+    /// The stophium switches for this identity presenting `device`, with a random seed when
+    /// none was given.
+    pub(crate) fn switches(&self, device: Option<&Path>) -> Vec<String> {
         let mut switches = vec![format!(
             "--stophium-seed={}",
             self.seed.unwrap_or_else(random_seed)
         )];
-        if let Some(persona) = &self.persona {
-            switches.push(format!("--stophium-persona={}", persona.display()));
+        if let Some(device) = device {
+            switches.push(format!("--stophium-persona={}", device.display()));
         }
         if let Some(ip) = &self.webrtc_ip {
             switches.push(format!("--stophium-webrtc-ip={ip}"));
@@ -62,7 +86,7 @@ pub(crate) fn random_seed() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::Path;
 
     use super::Identity;
 
@@ -70,14 +94,13 @@ mod tests {
     fn identity_becomes_stophium_switches_and_tz() {
         let identity = Identity {
             seed: Some(7),
-            persona: Some(PathBuf::from("/p/windows.json")),
             webrtc_ip: Some("203.0.113.7".to_owned()),
             timezone: Some("America/New_York".to_owned()),
             extra: vec!["--lang=en-US".to_owned()],
             ..Identity::default()
         };
         assert_eq!(
-            identity.switches(),
+            identity.switches(Some(Path::new("/p/windows.json"))),
             [
                 "--stophium-seed=7",
                 "--stophium-persona=/p/windows.json",
@@ -90,7 +113,7 @@ mod tests {
 
     #[test]
     fn seed_is_random_when_left_out() {
-        let switches = Identity::default().switches();
+        let switches = Identity::default().switches(None);
         assert_eq!(switches.len(), 1);
         assert!(switches[0].starts_with("--stophium-seed="));
     }

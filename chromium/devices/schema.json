@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Stophium persona record, v2",
+  "title": "Stophium device record, v2",
   "description": "One device as Chrome showed it to pages, captured on that device with capture.html. Stophium's Chromium presents it when launched with --stophium-persona=<path>. Every field except id is optional; a field left out keeps that surface stock. Chrome checks rules this schema cannot express: availLeft + availWidth must not exceed width, availTop + availHeight must not exceed height, each voice's voiceURI equals its name, and only the first voice is the default. Minified and base64-encoded, a record must fit in 48 KiB.",
   "type": "object",
   "additionalProperties": false,

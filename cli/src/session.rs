@@ -37,6 +37,17 @@ pub(crate) struct Record {
     pub(crate) pace: Pace,
 }
 
+/// Where stophium keeps its files: `STOPHIUM_HOME`, else `XDG_CACHE_HOME/stophium`, else
+/// `~/.cache/stophium`.
+pub(crate) fn home() -> Result<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    var("STOPHIUM_HOME")
+        .map(PathBuf::from)
+        .or_else(|| var("XDG_CACHE_HOME").map(|cache| PathBuf::from(cache).join("stophium")))
+        .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".cache/stophium")))
+        .ok_or_else(|| Failure::new(Code::Io, "set HOME or STOPHIUM_HOME"))
+}
+
 /// The folder that holds one file per session.
 #[derive(Clone)]
 pub(crate) struct Store {
@@ -47,13 +58,7 @@ impl Store {
     /// `STOPHIUM_HOME/sessions`, else `XDG_CACHE_HOME/stophium/sessions`, else
     /// `~/.cache/stophium/sessions`.
     pub(crate) fn from_env() -> Result<Self> {
-        let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-        let root = var("STOPHIUM_HOME")
-            .map(PathBuf::from)
-            .or_else(|| var("XDG_CACHE_HOME").map(|cache| PathBuf::from(cache).join("stophium")))
-            .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".cache/stophium")))
-            .ok_or_else(|| Failure::new(Code::Io, "set HOME or STOPHIUM_HOME"))?;
-        Ok(Self::at(root.join("sessions")))
+        Ok(Self::at(home()?.join("sessions")))
     }
 
     pub(crate) fn at(dir: PathBuf) -> Self {
@@ -122,7 +127,13 @@ impl Store {
             profile,
             owns_profile,
             ws_url,
-        } = launch::launch_detached(options).map_err(|error| Failure::new(Code::Launch, error))?;
+        } = {
+            options
+                .identity
+                .device()
+                .map_err(|error| Failure::new(Code::Usage, error))?;
+            launch::launch_detached(options).map_err(|error| Failure::new(Code::Launch, error))?
+        };
         let record = Record {
             pid,
             ws_url,

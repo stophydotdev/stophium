@@ -327,9 +327,10 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
 }
 
 fn print_args(identity: &Identity) -> Result<(), String> {
+    let device = identity.device()?;
     let launch = LaunchArgs {
         executable_path: identity.chrome.clone(),
-        args: identity.switches(),
+        args: identity.switches(device.as_deref()),
         env: identity.env().into_iter().collect(),
         ignore_default_args: PLAYWRIGHT_TELLS,
     };

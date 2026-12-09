@@ -28,7 +28,7 @@ const SIZE_EXCEPTIONS: &[&str] = &[
     "chromium/checks/input_check.py",
     "chromium/src/persona/parse.cc",
     "chromium/src/persona/persona_unittest.cc",
-    "chromium/personas/capture.js",
+    "chromium/devices/capture.js",
 ];
 
 pub(crate) fn check() -> Result<(), Problems> {

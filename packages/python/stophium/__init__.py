@@ -6,9 +6,9 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import subprocess
-from typing import TYPE_CHECKING, Unpack
+from os import environ
+from typing import TYPE_CHECKING, Literal, Unpack
 
 from stophium._options import LaunchArgs, LaunchOptions, merge, parse
 
@@ -19,35 +19,49 @@ if TYPE_CHECKING:
 
 __all__ = ["LaunchArgs", "LaunchOptions", "launch", "launch_args", "launch_async"]
 
+Os = Literal["windows", "macos", "linux"]
+"""An OS to look like, taken from a real device captured on it."""
+
+BrowserName = Literal["chrome", "edge", "brave", "helium"]
+"""A browser to look like. Only ``chrome`` ships today."""
+
 
 def launch_args(
     *,
     chrome: str | None = None,
-    persona: str | None = None,
+    os: Os | None = None,
+    browser: BrowserName | None = None,
+    device: str | None = None,
     seed: int | None = None,
     timezone: str | None = None,
     webrtc_ip: str | None = None,
 ) -> LaunchArgs:
     """Ask the ``stophium`` CLI for the binary, switches and environment of an identity.
 
-    ``chrome`` defaults to ``STOPHIUM_CHROME``. Match ``timezone`` and ``webrtc_ip`` to your
-    proxy's exit. The CLI is ``STOPHIUM_BIN``, or ``stophium`` on ``PATH``.
+    ``chrome`` defaults to ``STOPHIUM_CHROME``. ``os`` looks like a real device captured on
+    that OS; ``device`` names one captured record instead. Match ``timezone`` and
+    ``webrtc_ip`` to your proxy's exit. The CLI is ``STOPHIUM_BIN``, or ``stophium`` on
+    ``PATH``.
     """
-    command = _command(chrome, persona, seed, timezone, webrtc_ip)
+    command = _command(
+        {
+            "chrome": chrome,
+            "os": os,
+            "browser": browser,
+            "device": device,
+            "seed": seed,
+            "timezone": timezone,
+            "webrtc_ip": webrtc_ip,
+        }
+    )
     result = subprocess.run(  # noqa: S603 the configured stophium CLI, an argument list, no shell
         command, check=False, capture_output=True, encoding="utf-8"
     )
     return _parse_result(result.returncode, result.stdout, result.stderr)
 
 
-async def _launch_args_async(
-    chrome: str | None,
-    persona: str | None,
-    seed: int | None,
-    timezone: str | None,
-    webrtc_ip: str | None,
-) -> LaunchArgs:
-    command = _command(chrome, persona, seed, timezone, webrtc_ip)
+async def _launch_args_async(identity: dict[str, str | int | None]) -> LaunchArgs:
+    command = _command(identity)
     process = await asyncio.create_subprocess_exec(
         *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
@@ -55,23 +69,11 @@ async def _launch_args_async(
     return _parse_result(process.returncode, stdout.decode(), stderr.decode())
 
 
-def _command(
-    chrome: str | None,
-    persona: str | None,
-    seed: int | None,
-    timezone: str | None,
-    webrtc_ip: str | None,
-) -> list[str]:
-    command = [os.environ.get("STOPHIUM_BIN", "stophium"), "args"]
-    for flag, value in (
-        ("--chrome", chrome),
-        ("--persona", persona),
-        ("--seed", None if seed is None else str(seed)),
-        ("--timezone", timezone),
-        ("--webrtc-ip", webrtc_ip),
-    ):
+def _command(identity: dict[str, str | int | None]) -> list[str]:
+    command = [environ.get("STOPHIUM_BIN", "stophium"), "args"]
+    for name, value in identity.items():
         if value is not None:
-            command += [flag, value]
+            command += ["--" + name.replace("_", "-"), str(value)]
     return command
 
 
@@ -82,11 +84,13 @@ def _parse_result(code: int | None, stdout: str, stderr: str) -> LaunchArgs:
     return parse(stdout)
 
 
-def launch(
+def launch(  # noqa: PLR0913 one keyword per identity flag of the CLI
     playwright: Playwright,
     *,
     chrome: str | None = None,
-    persona: str | None = None,
+    os: Os | None = None,
+    browser: BrowserName | None = None,
+    device: str | None = None,
     seed: int | None = None,
     timezone: str | None = None,
     webrtc_ip: str | None = None,
@@ -97,21 +101,38 @@ def launch(
     Other keyword arguments, such as ``headless`` or ``proxy``, go to Playwright unchanged.
     """
     stophium = launch_args(
-        chrome=chrome, persona=persona, seed=seed, timezone=timezone, webrtc_ip=webrtc_ip
+        chrome=chrome,
+        os=os,
+        browser=browser,
+        device=device,
+        seed=seed,
+        timezone=timezone,
+        webrtc_ip=webrtc_ip,
     )
-    return playwright.chromium.launch(**merge(stophium, options, dict(os.environ)))
+    return playwright.chromium.launch(**merge(stophium, options, dict(environ)))
 
 
-async def launch_async(
+async def launch_async(  # noqa: PLR0913 one keyword per identity flag of the CLI
     playwright: AsyncPlaywright,
     *,
     chrome: str | None = None,
-    persona: str | None = None,
+    os: Os | None = None,
+    browser: BrowserName | None = None,
+    device: str | None = None,
     seed: int | None = None,
     timezone: str | None = None,
     webrtc_ip: str | None = None,
     **options: Unpack[LaunchOptions],
 ) -> AsyncBrowser:
     """``launch`` for ``playwright.async_api``."""
-    stophium = await _launch_args_async(chrome, persona, seed, timezone, webrtc_ip)
-    return await playwright.chromium.launch(**merge(stophium, options, dict(os.environ)))
+    identity: dict[str, str | int | None] = {
+        "chrome": chrome,
+        "os": os,
+        "browser": browser,
+        "device": device,
+        "seed": seed,
+        "timezone": timezone,
+        "webrtc_ip": webrtc_ip,
+    }
+    stophium = await _launch_args_async(identity)
+    return await playwright.chromium.launch(**merge(stophium, options, dict(environ)))
