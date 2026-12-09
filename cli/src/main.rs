@@ -1,13 +1,19 @@
 //! The `stophium` command line.
 
+mod auth;
 mod cdp;
 mod commands;
 mod cookie_input;
 mod cookies;
 mod failure;
+mod form;
 mod identity;
 mod import;
+mod keychain;
 mod launch;
+mod login;
+#[cfg(test)]
+mod login_site;
 mod page;
 mod sealed;
 mod session;
@@ -15,6 +21,8 @@ mod state;
 mod state_file;
 mod storage;
 mod tab;
+mod totp;
+mod vault;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -120,6 +128,11 @@ enum SessionCommand {
     State {
         #[command(subcommand)]
         action: state::Action,
+    },
+    /// Save logins in an encrypted vault and log in with them.
+    Auth {
+        #[command(subcommand)]
+        action: auth::Action,
     },
 }
 
@@ -262,6 +275,7 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
         SessionCommand::Cookies { action } => cookies::run(context, action),
         SessionCommand::Storage { area, action } => storage::run(context, area, action),
         SessionCommand::State { action } => state::run(context, action),
+        SessionCommand::Auth { action } => auth::run(context, action),
     }
 }
 
