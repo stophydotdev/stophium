@@ -156,7 +156,6 @@ fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<(
             let to = frame.in_tab(at)?;
             hand.move_to(frame, to)?;
             hand.clicks(frame, 1)?;
-            hand.reach_for_keyboard();
         } else {
             focus(frame, element)?;
         }

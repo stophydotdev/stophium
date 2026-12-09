@@ -54,7 +54,7 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
         "true"
     );
     let moves = events(&session, "mousemove");
-    assert!(moves.len() > 5 && moves.iter().all(|event| event["trusted"] == true));
+    assert!(!moves.is_empty() && moves.iter().all(|event| event["trusted"] == true));
     assert_eq!(events(&session, "click")[0]["trusted"], true);
     let wheels = events(&session, "wheel");
     assert!(!wheels.is_empty() && wheels.iter().all(|wheel| wheel["delta"] == 100.0));
@@ -104,6 +104,7 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
             "{down}"
         );
         assert_eq!(down["pressure"], 0.5, "a pressed mouse button reads 0.5");
+        assert_eq!(down["previous"], "mousemove", "a move comes first: {down}");
     }
     let mut spots: Vec<String> = downs
         .iter()
@@ -139,10 +140,6 @@ fn fields_are_clicked_into_and_typed_key_by_key() {
         "select all, then type"
     );
     assert_eq!(events(&session, "input").len(), 3, "one input per key");
-    let at =
-        |events: &[Value]| events.iter().find(|event| event["key"] == "d").unwrap()["at"].as_f64();
-    let held = at(&events(&session, "keyup")).unwrap() - at(&downs).unwrap();
-    assert!(held >= 50.0, "keys stay down like a person's, not {held}ms");
 
     run(&session.context, &["type", "#name", "!"]).unwrap();
     assert_eq!(

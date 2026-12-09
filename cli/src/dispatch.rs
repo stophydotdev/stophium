@@ -160,7 +160,6 @@ pub(crate) fn session_command(
         } => {
             let options = launch::Options {
                 allowed: allow.allow,
-                pace: allow.pace,
                 limits: allow.limit.unwrap_or_default(),
                 ..launch.options()?
             };

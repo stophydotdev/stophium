@@ -14,7 +14,6 @@ use crate::allow::Capability;
 use crate::carried::Carried;
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
-use crate::input::Pace;
 use crate::launch::{self, Options};
 use crate::limit::Limits;
 
@@ -33,9 +32,6 @@ pub(crate) struct Record {
     /// What `--allow` let this session do beyond reading and acting on the page.
     #[serde(default)]
     pub(crate) allowed: Vec<Capability>,
-    /// How fast `--pace` made this session's clicks and typing.
-    #[serde(default)]
-    pub(crate) pace: Pace,
     /// What `--limit` lets each command spend.
     #[serde(default)]
     pub(crate) limits: Limits,
@@ -118,7 +114,6 @@ impl Store {
             profile: browser.profile,
             owns_profile: browser.owns_profile,
             allowed: options.allowed.clone(),
-            pace: options.pace,
             limits: options.limits,
             shared_cache: browser.shared_cache,
             context_id: default,

@@ -1,22 +1,14 @@
 //! The keyboard's half of the hand: typing, key combos, keys held between commands and the
 //! select-all shortcut.
 
-use std::thread;
-
 use serde_json::json;
 
 use super::Hand;
 use super::keys::{Key, combo, down, event};
-use super::pace::{KEY_HOLD_MS, TO_KEYBOARD_MS};
 use crate::failure::Result;
 use crate::frame::Frame;
 
 impl Hand {
-    /// Rests as long as a person takes to move a hand from the mouse to the keyboard.
-    pub(crate) fn reach_for_keyboard(&mut self) {
-        thread::sleep(self.rng.pause(TO_KEYBOARD_MS.0, TO_KEYBOARD_MS.1));
-    }
-
     /// Types `text` into the focused element one key at a time, with Shift for capitals and
     /// symbols. `\n` presses Enter; characters a US keyboard lacks are inserted as an input
     /// method would.
@@ -27,19 +19,9 @@ impl Hand {
                 Some((key, true)) => self.chord(frame, &shift, &key)?,
                 Some((key, false)) => self.chord(frame, &[], &key)?,
                 None if character == '\n' => self.press(frame, "Enter")?,
-                None => self.insert(frame, character)?,
+                None => insert(frame, character)?,
             }
-            let (low, high) = gap_after(character);
-            thread::sleep(self.rng.pause(low, high));
         }
-        Ok(())
-    }
-
-    /// Inserts `character` at the cursor in one step, as an input method does: one `input`
-    /// event and no key events.
-    fn insert(&mut self, frame: &mut Frame, character: char) -> Result<()> {
-        thread::sleep(self.rng.pause(30.0, 90.0));
-        frame.top_call("Input.insertText", json!({"text": character.to_string()}))?;
         Ok(())
     }
 
@@ -100,13 +82,10 @@ impl Hand {
                 "Input.dispatchKeyEvent",
                 event("rawKeyDown", modifier, mask),
             )?;
-            thread::sleep(self.rng.pause(20.0, 60.0));
         }
         frame.top_call("Input.dispatchKeyEvent", event(down(key, mask), key, mask))?;
-        thread::sleep(self.rng.pause(KEY_HOLD_MS.0, KEY_HOLD_MS.1));
         frame.top_call("Input.dispatchKeyEvent", event("keyUp", key, mask))?;
         for modifier in modifiers.iter().rev() {
-            thread::sleep(self.rng.pause(10.0, 40.0));
             mask &= !modifier.modifier_bit();
             frame.top_call("Input.dispatchKeyEvent", event("keyUp", modifier, mask))?;
         }
@@ -114,11 +93,9 @@ impl Hand {
     }
 }
 
-/// The pause after typing `character`, in milliseconds: longer between words.
-fn gap_after(character: char) -> (f64, f64) {
-    if character == ' ' {
-        (60.0, 220.0)
-    } else {
-        (35.0, 140.0)
-    }
+/// Inserts `character` at the cursor in one step, as an input method does: one `input` event
+/// and no key events.
+fn insert(frame: &mut Frame, character: char) -> Result<()> {
+    frame.top_call("Input.insertText", json!({"text": character.to_string()}))?;
+    Ok(())
 }

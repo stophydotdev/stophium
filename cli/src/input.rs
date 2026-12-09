@@ -1,40 +1,34 @@
-//! Real input: trusted mouse and keyboard events, paced like a person's. [`pace`] holds the
-//! numbers to tune; [`keyboard`] holds the keyboard's half of the hand, and [`keys`] the keys.
+//! Real input: trusted mouse and keyboard events, sent as fast as the page takes them. Each
+//! press follows a move onto its spot, which lands on a whole device pixel near the element's
+//! middle. [`keyboard`] holds the keyboard's half of the hand, and [`keys`] the keys.
 
 mod keyboard;
 mod keys;
-mod pace;
 
-use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::failure::Result;
 use crate::frame::Frame;
-use pace::{MAX_NOTCHES, NOTCH, Rng};
 
 /// The force sent while a button is down. A mouse senses no pressure, so Pointer Events
 /// report 0.5 for it while a button is pressed; CDP's own default reports 0.
 const PRESSED_FORCE: f64 = 0.5;
+/// Pixels one notch of a mouse wheel scrolls in Chrome on Windows.
+const NOTCH: f64 = 100.0;
+/// The most notches one turn of the wheel takes.
+const MAX_NOTCHES: f64 = 50.0;
+/// How far a press lands from the element's middle: a normal spread with this standard
+/// deviation, as a share of the way to its edge, cut off at the edge.
+const SCATTER: f64 = 0.35;
 
 /// A point in the frame's viewport, in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Point {
     pub(crate) x: f64,
     pub(crate) y: f64,
-}
-
-/// How fast a session's hand moves. Either way every event is trusted and comes in a
-/// person's order: a move before each press, one key event per character.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Pace {
-    /// Curved moves and typing at a person's speed, for pages that time their visitors.
-    #[default]
-    Human,
-    /// The same events with pauses of a few milliseconds, for pages that do not.
-    Fast,
 }
 
 /// A mouse button, named in events as it is on the command line.
@@ -70,50 +64,46 @@ pub(crate) struct Hand {
     pub(crate) keys: Vec<String>,
     /// Device pixels per CSS pixel. A real pointer only ever lands on whole device pixels.
     scale: f64,
-    rng: Rng,
+    /// Random numbers for where presses land. Not for anything secret.
+    rng: u64,
 }
 
 impl Hand {
     /// A hand whose mouse is where the last command left it, holding what it held, or
     /// somewhere in the frame when no command moved it on this tab.
-    pub(crate) fn new(
-        frame: &mut Frame,
-        last: Option<(Point, Option<Button>)>,
-        pace: Pace,
-    ) -> Result<Self> {
-        let mut rng = Rng::new(pace);
-        let scale = pixel_ratio(frame)?;
+    pub(crate) fn new(frame: &mut Frame, last: Option<(Point, Option<Button>)>) -> Result<Self> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| u64::from(since.subsec_nanos()));
+        let mut hand = Self {
+            mouse: Point { x: 0.0, y: 0.0 },
+            held: None,
+            keys: Vec::new(),
+            scale: pixel_ratio(frame)?,
+            rng: (crate::identity::random_seed() ^ nanos) | 1,
+        };
         let (mouse, held) = if let Some(last) = last {
             last
         } else {
             let viewport = frame.viewport()?;
             let start = Point {
-                x: viewport.width.min(2_000.0) * rng.between(0.3, 0.7),
-                y: viewport.height.min(2_000.0) * rng.between(0.5, 0.9),
+                x: viewport.width.min(2_000.0) * hand.between(0.3, 0.7),
+                y: viewport.height.min(2_000.0) * hand.between(0.5, 0.9),
             };
             (frame.in_tab(start)?, None)
         };
-        let mouse = on_pixel(mouse, scale);
-        Ok(Self {
-            mouse,
-            held,
-            keys: Vec::new(),
-            scale,
-            rng,
-        })
+        (hand.mouse, hand.held) = (on_pixel(mouse, hand.scale), held);
+        Ok(hand)
     }
 
-    /// Moves the mouse to `to` along a curved path.
+    /// Moves the mouse straight to `to`, in one move.
     pub(crate) fn move_to(&mut self, frame: &mut Frame, to: Point) -> Result<()> {
-        for (point, pause) in pace::path(self.mouse, to, &mut self.rng) {
-            let point = on_pixel(point, self.scale);
-            thread::sleep(pause);
-            let button = self.held.map_or(json!("none"), |held| json!(held));
-            let buttons = self.held.map_or(0, Button::bit);
-            let moved = json!({"type": "mouseMoved", "x": point.x, "y": point.y, "button": button});
-            self.send(frame, moved, buttons)?;
-            self.mouse = point;
-        }
+        let point = on_pixel(to, self.scale);
+        let button = self.held.map_or(json!("none"), |held| json!(held));
+        let buttons = self.held.map_or(0, Button::bit);
+        let moved = json!({"type": "mouseMoved", "x": point.x, "y": point.y, "button": button});
+        self.send(frame, moved, buttons)?;
+        self.mouse = point;
         Ok(())
     }
 
@@ -122,25 +112,17 @@ impl Hand {
     /// the same pixel.
     pub(crate) fn aim(&mut self) -> Point {
         Point {
-            x: self.rng.scatter(),
-            y: self.rng.scatter(),
+            x: self.scatter(),
+            y: self.scatter(),
         }
     }
 
-    /// Rests a moment, then clicks where the mouse is `count` times: twice is a double click.
+    /// Clicks where the mouse is `count` times: twice is a double click.
     pub(crate) fn clicks(&mut self, frame: &mut Frame, count: u8) -> Result<()> {
-        thread::sleep(self.rng.pause(40.0, 110.0));
-        (1..=count).try_for_each(|click| self.click(frame, click))
-    }
-
-    /// One press and release of the left button; the `count`th in a row pauses first.
-    fn click(&mut self, frame: &mut Frame, count: u8) -> Result<()> {
-        if count > 1 {
-            thread::sleep(self.rng.pause(70.0, 130.0));
-        }
-        self.down(frame, Button::Left, count)?;
-        thread::sleep(self.rng.pause(45.0, 110.0));
-        self.up(frame, Button::Left, count)
+        (1..=count).try_for_each(|click| {
+            self.down(frame, Button::Left, click)?;
+            self.up(frame, Button::Left, click)
+        })
     }
 
     /// Presses `button` where the mouse is, the `count`th time in a row.
@@ -188,9 +170,25 @@ impl Hand {
                 "deltaY": step_y, "modifiers": self.modifiers()});
             frame.top_call("Input.dispatchMouseEvent", wheel)?;
             turned += 1.0;
-            thread::sleep(self.rng.pause(30.0, 90.0));
         }
         Ok(())
+    }
+
+    /// A number in `low..high`.
+    fn between(&mut self, low: f64, high: f64) -> f64 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        let bits = u32::try_from(self.rng >> 32).unwrap_or(0);
+        low + (high - low) * f64::from(bits) / f64::from(u32::MAX)
+    }
+
+    /// A share from -1 to 1, mostly near 0: where along one axis a press lands, from the
+    /// middle to the edge.
+    fn scatter(&mut self) -> f64 {
+        let (radius, turn) = (self.between(f64::EPSILON, 1.0), self.between(0.0, 1.0));
+        let normal = (-2.0 * radius.ln()).sqrt() * (std::f64::consts::TAU * turn).cos();
+        (normal * SCATTER).clamp(-1.0, 1.0)
     }
 }
 

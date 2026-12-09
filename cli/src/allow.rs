@@ -14,7 +14,6 @@ use crate::commands::{Context, Output};
 use crate::dispatch::WindowAction;
 use crate::failure::{Code, Failure, Result};
 use crate::flow::FlowCommand;
-use crate::input::Pace;
 use crate::limit::Limits;
 use crate::network::{NetworkCommand, ReportCommand, route};
 use crate::{SessionCommand, TabAction, dialog, network, overrides};
@@ -37,16 +36,8 @@ pub(crate) enum Capability {
 /// The flags of `open` and `mcp` that hold for as long as the session runs.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub(crate) struct Allow {
-    /// How fast clicks and typing go: `human` for pages that time their visitors, `fast`
-    /// for the rest.
-    #[arg(long, env = "STOPHIUM_PACE", value_enum, default_value_t)]
-    pub(crate) pace: Pace,
     /// Let the session do more than read and act on the page, for as long as it runs.
     #[arg(long, value_delimiter = ',', value_name = "CAPABILITY,...")]
-    #[expect(
-        clippy::struct_field_names,
-        reason = "clap names the `--allow` flag after its field"
-    )]
     pub(crate) allow: Vec<Capability>,
     /// Cap what each command may spend: `time=30s` of wall clock, `bytes=20mb` from the network
     /// to its tab, `memory=1gb` resident in any one renderer. Any subset, joined by commas.

@@ -245,11 +245,8 @@ fn with_hand(
     let tab = scope.tab.id.clone();
     let last = scope.record.carried.mouse.take();
     let last = last.filter(|pointer| pointer.tab == tab);
-    let mut hand = Hand::new(
-        &mut scope.frame,
-        last.as_ref().map(|pointer| (pointer.at, pointer.held)),
-        scope.record.pace,
-    )?;
+    let last_at = last.as_ref().map(|pointer| (pointer.at, pointer.held));
+    let mut hand = Hand::new(&mut scope.frame, last_at)?;
     hand.keys = last.map_or_default(|pointer| pointer.keys);
     let intercept = json!({"enabled": true});
     scope

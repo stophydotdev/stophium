@@ -191,12 +191,8 @@ mod tests {
     use serde_json::json;
 
     use super::{distance, duration};
-    use crate::commands::open;
     use crate::element::Rect;
-    use crate::input::Pace;
-    use crate::launch::Options;
-    use crate::testing::run;
-    use crate::testing::{Session, data_url, options};
+    use crate::testing::{Session, run};
 
     /// 20 more 100px items each time the page is scrolled near its bottom, up to 200, after a
     /// delay like a network's.
@@ -226,12 +222,7 @@ mod tests {
 
     #[test]
     fn scrolling_to_the_end_loads_the_whole_feed_and_the_limit_stops_it_early() {
-        let session = Session::new();
-        let fast = Options {
-            pace: Pace::Fast,
-            ..options()
-        };
-        open(&session.context, &data_url(FEED), &fast, Duration::ZERO).unwrap();
+        let session = Session::open(FEED);
         let feed = || session.eval("document.querySelectorAll('#feed p').length");
         let words = ["scroll", "--until-end", "--max", "2", "--idle", "1s"];
         let limited = run(&session.context, &words).unwrap();
