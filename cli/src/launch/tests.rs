@@ -1,22 +1,24 @@
+use std::fs;
 use std::path::Path;
 
-use super::{Options, arguments, endpoint_from};
+use super::{Options, arguments, can_block, endpoint_from};
 use crate::identity::Identity;
 use crate::proxy::Upstream;
 
 #[test]
 fn endpoint_needs_a_port_and_a_browser_path() {
+    let browser = endpoint_from("9222\n/devtools/browser/abc\n");
     assert_eq!(
-        endpoint_from("9222\n/devtools/browser/abc\n").as_deref(),
+        browser.as_deref(),
         Some("ws://127.0.0.1:9222/devtools/browser/abc")
     );
-    assert_eq!(endpoint_from("9222\n"), None);
-    assert_eq!(endpoint_from("x\n/devtools/browser/abc"), None);
-    assert_eq!(endpoint_from("9222\n/json/version"), None);
+    for text in ["9222\n", "x\n/devtools/browser/abc", "9222\n/json/version"] {
+        assert_eq!(endpoint_from(text), None, "{text}");
+    }
 }
 
 #[test]
-fn serve_adds_its_own_switches_around_the_identity() {
+fn serve_adds_its_own_switches_around_the_identity_and_headed_drops_headless_and_its_window() {
     let options = Options {
         identity: Identity {
             seed: Some(7),
@@ -39,15 +41,24 @@ fn serve_adds_its_own_switches_around_the_identity() {
         assert!(args.iter().any(|arg| arg == expected), "missing {expected}");
     }
     assert_eq!(args.last().map(String::as_str), Some("about:blank"));
+    let headed = Options {
+        headed: true,
+        ..options
+    };
+    let shown = arguments(&headed, Path::new("/tmp/profile"), None, None);
+    let windowless = |arg: &String| arg == "--headless" || arg.starts_with("--window-size");
+    assert!(!shown.iter().any(windowless));
 }
 
 #[test]
-fn headed_drops_headless_and_its_window() {
-    let options = Options {
-        headed: true,
-        ..Options::default()
-    };
-    let args = arguments(&options, Path::new("/tmp/profile"), None, None);
-    assert!(!args.iter().any(|arg| arg == "--headless"));
-    assert!(!args.iter().any(|arg| arg.starts_with("--window-size")));
+fn only_a_browser_with_the_block_library_can_block() {
+    let dir = std::env::temp_dir().join(format!("stophium-can-block-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let chrome = dir.join("chrome");
+    fs::write(&chrome, "").unwrap();
+    let refused = can_block(&chrome).unwrap_err();
+    assert!(refused.contains("libstophium_block"), "{refused}");
+    fs::write(dir.join("libstophium_block.so"), "").unwrap();
+    assert_eq!(can_block(&chrome), Ok(()));
+    fs::remove_dir_all(dir).unwrap();
 }

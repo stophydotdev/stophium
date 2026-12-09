@@ -3,10 +3,9 @@
 //! There is no daemon. The browser itself keeps running; each command reads the session's
 //! file, connects to the browser's DevTools address, does its job and exits.
 
-mod file;
-
 use std::fs;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -16,12 +15,11 @@ use crate::carried::Carried;
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
 use crate::input::Pace;
-use crate::launch::{self, Detached, Options};
+use crate::launch::{self, Options};
 use crate::limit::Limits;
-pub(crate) use file::{file_name, names, read, remove, write};
 
 /// What a later command needs to reach a session's browser and clean up after it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Record {
     pub(crate) pid: i32,
     pub(crate) ws_url: String,
@@ -103,37 +101,28 @@ impl Store {
         if let Some((record, connection)) = self.running(name)? {
             return Ok((record, connection, false));
         }
-        let Detached {
-            pid,
-            profile,
-            owns_profile,
-            ws_url,
-            shared_cache,
-        } = {
-            options
-                .identity
-                .device()
-                .map_err(|error| Failure::new(Code::Usage, error))?;
-            launch::launch_detached(options).map_err(|error| Failure::new(Code::Launch, error))?
-        };
-        let mut connection = Connection::open(&ws_url)?;
+        options
+            .identity
+            .device()
+            .map_err(|error| Failure::new(Code::Usage, error))?;
+        let browser = launch::launch_detached(options);
+        let browser = browser.map_err(|error| Failure::new(Code::Launch, error))?;
+        let mut connection = Connection::open(&browser.ws_url)?;
         let contexts = connection.call("Target.getBrowserContexts", json!({}), None);
-        let default = contexts.ok().and_then(|reply| {
-            let id = reply.get("defaultBrowserContextId")?.as_str()?;
-            Some(id.to_owned())
-        });
+        let default = contexts
+            .ok()
+            .and_then(|reply| Some(reply.get("defaultBrowserContextId")?.as_str()?.to_owned()));
         let record = Record {
-            pid,
-            ws_url,
-            profile,
-            owns_profile,
-            tab: None,
-            carried: Carried::default(),
+            pid: browser.pid,
+            ws_url: browser.ws_url,
+            profile: browser.profile,
+            owns_profile: browser.owns_profile,
             allowed: options.allowed.clone(),
             pace: options.pace,
             limits: options.limits,
-            shared_cache,
+            shared_cache: browser.shared_cache,
             context_id: default,
+            ..Record::default()
         };
         self.save(name, &record)?;
         Ok((record, connection, true))
@@ -164,7 +153,7 @@ impl Store {
     /// The folder that holds what the session's commands recorded, such as captured requests.
     /// It goes with the session.
     pub(crate) fn folder(&self, name: &str) -> Result<PathBuf> {
-        Ok(self.path(name)?.with_extension(""))
+        self.beside(name, "")
     }
 
     fn forget(&self, name: &str, record: &Record) -> Result<()> {
@@ -186,67 +175,100 @@ impl Store {
     }
 }
 
+/// `name.json`, for a `what` name that cannot reach outside its folder.
+pub(crate) fn file_name(name: &str, what: &str) -> Result<String> {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if !name.is_empty() && name.len() <= 64 && name.chars().all(allowed) {
+        return Ok(format!("{name}.json"));
+    }
+    let message = format!("{what} name `{name}`: use 1 to 64 letters, digits, `-` or `_`");
+    Err(Failure::new(Code::Usage, message))
+}
+
+/// The record at `path`, or `None` when there is none.
+pub(crate) fn read(path: &Path) -> Result<Option<Record>> {
+    match fs::read(path) {
+        Ok(text) => serde_json::from_slice(&text)
+            .map(Some)
+            .map_err(|error| Failure::io(path, error)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Failure::io(path, error)),
+    }
+}
+
+/// Writes the record through a temporary file, so a reader never sees half of it.
+pub(crate) fn write(path: &Path, record: &Record) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|error| Failure::io(dir, error))?;
+    }
+    let text = serde_json::to_string(record).map_err(|error| Failure::io(path, error))?;
+    let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
+    fs::write(&partial, text).map_err(|error| Failure::io(&partial, error))?;
+    fs::rename(&partial, path).map_err(|error| Failure::io(path, error))
+}
+
+pub(crate) fn remove(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(Failure::io(path, error)),
+        _ => Ok(()),
+    }
+}
+
+/// The names of the records in `dir`, sorted.
+pub(crate) fn names(dir: &Path) -> Result<Vec<String>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(Failure::io(dir, error)),
+    };
+    let names = entries.filter_map(|entry| {
+        let name = entry.ok()?.file_name().into_string().ok()?;
+        name.strip_suffix(".json").map(str::to_owned)
+    });
+    let mut names: Vec<String> = names.collect();
+    names.sort();
+    Ok(names)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use serde_json::json;
 
-    use super::{Limits, Pace, Record, Store};
-    use crate::carried::Carried;
+    use super::{Record, Store};
     use crate::failure::Code;
 
-    fn store() -> (Store, PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "stophium-store-{:016x}",
-            crate::identity::random_seed()
-        ));
+    fn store() -> (Store, std::path::PathBuf) {
+        let seed = crate::identity::random_seed();
+        let dir = std::env::temp_dir().join(format!("stophium-store-{seed:016x}"));
         (Store::at(dir.clone()), dir)
     }
 
     #[test]
-    fn records_round_trip_and_list_by_name() {
+    fn records_round_trip_list_by_name_and_are_cleared_once_their_browser_is_gone() {
         let (store, dir) = store();
+        let ws_url = "ws://127.0.0.1:1/devtools/browser/x".to_owned();
+        let tab = Some("ABC".to_owned());
         let record = Record {
             pid: 42,
-            ws_url: "ws://127.0.0.1:1/devtools/browser/x".to_owned(),
-            profile: PathBuf::from("/nonexistent/profile"),
-            owns_profile: false,
-            tab: Some("ABC".to_owned()),
-            carried: Carried::default(),
-            allowed: Vec::new(),
-            pace: Pace::Human,
-            limits: Limits::default(),
-            shared_cache: None,
-            context_id: None,
+            ws_url,
+            tab,
+            ..Record::default()
         };
         assert_eq!(store.load("shop").unwrap(), None);
         store.save("shop", &record).unwrap();
         store.save("a-1", &record).unwrap();
         assert_eq!(store.load("shop").unwrap(), Some(record));
         assert_eq!(store.names().unwrap(), ["a-1", "shop"]);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_record_whose_browser_is_gone_is_cleared() {
-        let (store, dir) = store();
         let closed = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
-            .local_addr()
-            .unwrap();
-        let record = Record {
+            .local_addr();
+        let stale = format!("ws://{}/devtools/browser/x", closed.unwrap());
+        let old = Record {
             pid: i32::MAX,
-            ws_url: format!("ws://{closed}/devtools/browser/x"),
-            profile: dir.join("profile"),
-            owns_profile: false,
-            tab: None,
-            carried: Carried::default(),
-            allowed: Vec::new(),
-            pace: Pace::Human,
-            limits: Limits::default(),
-            shared_cache: None,
-            context_id: None,
+            ws_url: stale,
+            ..Record::default()
         };
-        store.save("old", &record).unwrap();
+        store.save("old", &old).unwrap();
         assert!(store.running("old").unwrap().is_none());
         assert_eq!(store.load("old").unwrap(), None);
         std::fs::remove_dir_all(dir).unwrap();
@@ -262,19 +284,13 @@ mod tests {
 
     #[test]
     fn closing_keeps_cookies_set_just_before_it() {
-        let Some(chrome) = std::env::var_os("STOPHIUM_CHROME") else {
-            panic!("set STOPHIUM_CHROME to a stophium or Chromium binary to run browser tests");
-        };
         let (store, dir) = store();
+        let user_data_dir = Some(dir.join("profile"));
         let options = crate::launch::Options {
-            identity: crate::identity::Identity {
-                chrome: Some(chrome.into()),
-                ..crate::identity::Identity::default()
-            },
-            user_data_dir: Some(dir.join("profile")),
-            ..crate::launch::Options::default()
+            user_data_dir,
+            ..crate::testing::options()
         };
-        let cookie = serde_json::json!({"cookies": [{
+        let cookie = json!({"cookies": [{
             "name": "kept", "value": "1", "domain": "example.com", "path": "/",
             "expires": 4_102_444_800_i64,
         }]});
@@ -284,16 +300,14 @@ mod tests {
         let (_, mut reopened, started) = store.open("cookies", &options).unwrap();
         assert!(started);
         let cookies = reopened
-            .call("Storage.getCookies", serde_json::json!({}), None)
+            .call("Storage.getCookies", json!({}), None)
             .unwrap();
-        assert!(
-            cookies["cookies"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|c| c["name"] == "kept"),
-            "{cookies}"
-        );
+        let names = cookies["cookies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| &c["name"]);
+        assert!(names.into_iter().any(|name| name == "kept"), "{cookies}");
         store.close("cookies").unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -1,23 +1,19 @@
-//! Telling Chromium's messages apart: responses, by the id of the command they answer, and
+//! Telling Chromium's messages apart: answers, by the id of the command they answer, and
 //! events.
 
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-/// An event Chromium sent, with the session it belongs to.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Event {
-    pub(crate) method: String,
-    pub(crate) session: Option<String>,
-    pub(crate) params: Value,
-}
+use super::Event;
 
 /// One message from Chromium.
 #[derive(Debug)]
 pub(super) enum Incoming {
-    Response { id: u64, outcome: Outcome },
+    /// The answer to the command with this id.
+    Answer(u64, Outcome),
     Event(Event),
+    /// A control frame, an event the byte meter took, or text that is not a message.
     Other,
 }
 
@@ -49,10 +45,7 @@ impl Incoming {
             return Self::Other;
         };
         match (raw.id, raw.method) {
-            (Some(id), _) => Self::Response {
-                id,
-                outcome: raw.error.map_or(Ok(raw.result), |error| Err(error.message)),
-            },
+            (Some(id), _) => Self::Answer(id, raw.error.map_or(Ok(raw.result), |e| Err(e.message))),
             (None, Some(method)) => Self::Event(Event {
                 method,
                 session: raw.session,
@@ -69,35 +62,32 @@ mod tests {
 
     use super::{Event, Incoming};
 
-    fn response(text: &str) -> Option<(u64, Result<String, String>)> {
-        match Incoming::parse(text) {
-            Incoming::Response { id, outcome } => Some((id, outcome.map(|raw| raw.to_string()))),
-            Incoming::Event(_) | Incoming::Other => None,
-        }
-    }
-
     #[test]
     fn responses_events_and_errors_are_told_apart() {
+        let answer = |text| match Incoming::parse(text) {
+            Incoming::Answer(id, outcome) => Some((id, outcome.map(|raw| raw.to_string()))),
+            Incoming::Event(_) | Incoming::Other => None,
+        };
+        let frame = Ok(r#"{"frameId":"F"}"#.to_owned());
         assert_eq!(
-            response(r#"{"id":3,"result":{"frameId":"F"}}"#),
-            Some((3, Ok(r#"{"frameId":"F"}"#.to_owned())))
+            answer(r#"{"id":3,"result":{"frameId":"F"}}"#),
+            Some((3, frame))
         );
-        assert_eq!(response(r#"{"id":5}"#), Some((5, Ok("null".to_owned()))));
-        assert_eq!(
-            response(r#"{"id":4,"error":{"code":-32000,"message":"No target"}}"#),
-            Some((4, Err("No target".to_owned())))
-        );
-        let Incoming::Event(event) =
-            Incoming::parse(r#"{"method":"Page.lifecycleEvent","sessionId":"S","params":{}}"#)
-        else {
+        assert_eq!(answer(r#"{"id":5}"#), Some((5, Ok("null".to_owned()))));
+        let error = r#"{"id":4,"error":{"code":-32000,"message":"No target"}}"#;
+        assert_eq!(answer(error), Some((4, Err("No target".to_owned()))));
+        let event = r#"{"method":"Page.lifecycleEvent","sessionId":"S","params":{}}"#;
+        let Incoming::Event(event) = Incoming::parse(event) else {
             panic!("not an event");
         };
+        let session = Some("S".to_owned());
+        let method = "Page.lifecycleEvent".to_owned();
         assert_eq!(
             event,
             Event {
-                method: "Page.lifecycleEvent".to_owned(),
-                session: Some("S".to_owned()),
-                params: json!({}),
+                method,
+                session,
+                params: json!({})
             }
         );
         assert!(matches!(Incoming::parse("not json"), Incoming::Other));

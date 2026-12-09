@@ -1,7 +1,6 @@
 //! Which browser to start: `--chrome` or `STOPHIUM_CHROME` when given, else the build
 //! `stophium install` put in the cache.
 
-use std::env;
 use std::path::{Path, PathBuf};
 
 /// The stophium Chromium build this CLI needs: the Chromium tag in `chromium/VERSION`, so a
@@ -20,18 +19,17 @@ pub(crate) const EXECUTABLE: &str = if cfg!(target_os = "macos") {
 
 /// The browser to start: the one given, or else the installed build.
 pub(crate) fn chrome(given: Option<&Path>) -> Result<PathBuf, String> {
-    if let Some(given) = given {
-        return Ok(given.to_owned());
-    }
-    let installed = install_dir()?.join(EXECUTABLE);
+    let installed = match given {
+        Some(given) => return Ok(given.to_owned()),
+        None => install_dir()?.join(EXECUTABLE),
+    };
     if installed.is_file() {
-        Ok(installed)
-    } else {
-        Err(format!(
-            "no browser at {}: run `stophium install`, or set STOPHIUM_CHROME",
-            installed.display()
-        ))
+        return Ok(installed);
     }
+    let missing = installed.display();
+    Err(format!(
+        "no browser at {missing}: run `stophium install`, or set STOPHIUM_CHROME"
+    ))
 }
 
 /// Where `stophium install` puts this CLI's browser.
@@ -43,7 +41,7 @@ pub(crate) fn install_dir() -> Result<PathBuf, String> {
 
 /// This machine's name in release asset names, such as `linux-x64`.
 pub(crate) fn platform() -> Result<&'static str, String> {
-    let (os, arch) = (env::consts::OS, env::consts::ARCH);
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     platform_of(os, arch).ok_or_else(|| format!("no stophium browser is built for {os} {arch}"))
 }
 
@@ -59,24 +57,20 @@ fn platform_of(os: &str, arch: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
-
-    use super::{chrome, platform_of};
+    use std::path::Path;
 
     #[test]
-    fn release_platforms_match_rust_targets() {
-        assert_eq!(platform_of("linux", "x86_64"), Some("linux-x64"));
-        assert_eq!(platform_of("linux", "aarch64"), Some("linux-arm64"));
-        assert_eq!(platform_of("macos", "aarch64"), Some("macos-arm64"));
-        assert_eq!(platform_of("windows", "x86_64"), Some("windows-x64"));
-        assert_eq!(platform_of("macos", "x86_64"), None);
-    }
-
-    #[test]
-    fn a_given_browser_is_used_as_is() {
-        assert_eq!(
-            chrome(Some(Path::new("/opt/stophium/chrome"))),
-            Ok(PathBuf::from("/opt/stophium/chrome"))
-        );
+    fn release_platforms_match_rust_targets_and_a_given_browser_is_used_as_is() {
+        for (os, arch, platform) in [
+            ("linux", "x86_64", Some("linux-x64")),
+            ("linux", "aarch64", Some("linux-arm64")),
+            ("macos", "aarch64", Some("macos-arm64")),
+            ("windows", "x86_64", Some("windows-x64")),
+            ("macos", "x86_64", None),
+        ] {
+            assert_eq!(super::platform_of(os, arch), platform);
+        }
+        let given = Path::new("/opt/stophium/chrome");
+        assert_eq!(super::chrome(Some(given)), Ok(given.to_owned()));
     }
 }

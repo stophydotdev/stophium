@@ -48,10 +48,8 @@ fn new(context: &Context, name: &str, proxy: Option<&str>) -> Result<Output> {
     }
     let (session, mut connection) = session(context)?;
     if find(context, name, &session).is_ok() {
-        return Err(Failure::new(
-            Code::Usage,
-            format!("context `{name}` exists: close it or pick another name"),
-        ));
+        let taken = format!("context `{name}` exists: close it or pick another name");
+        return Err(Failure::new(Code::Usage, taken));
     }
     let params = match proxy {
         Some(proxy) => json!({"disposeOnDetach": false, "proxyServer": proxy}),
@@ -87,8 +85,9 @@ pub(crate) fn close(context: &Context, name: &str) -> Result<Output> {
     let dispose = json!({"browserContextId": record.context_id});
     connection.call("Target.disposeBrowserContext", dispose, None)?;
     session::remove(&path(context, name)?)?;
+    let text = format!("closed context `{name}`");
     Ok(Output {
-        text: format!("closed context `{name}`"),
+        text,
         json: json!({"context": name, "closed": true}),
     })
 }
@@ -105,8 +104,10 @@ fn list(context: &Context) -> Result<Output> {
         else {
             continue;
         };
-        let count = tabs.iter().filter(|tab| tab.context.as_ref() == Some(&id));
-        let count = count.count();
+        let count = tabs
+            .iter()
+            .filter(|tab| tab.context.as_ref() == Some(&id))
+            .count();
         let unit = if count == 1 { "tab" } else { "tabs" };
         lines.push(format!("{name}  {}  {count} {unit}", tab::short(&id)));
         entries.push(json!({"context": name, "id": id, "tabs": count}));
@@ -126,10 +127,8 @@ pub(crate) fn find(context: &Context, name: &str, session: &Record) -> Result<Re
         Some(_) => session::remove(&path)?,
         None => {}
     }
-    Err(Failure::new(
-        Code::NoContext,
-        format!("session `{}` has no context `{name}`", context.session),
-    ))
+    let missing = format!("session `{}` has no context `{name}`", context.session);
+    Err(Failure::new(Code::NoContext, missing))
 }
 
 impl Context {
@@ -151,12 +150,8 @@ impl Context {
 
 /// The session's running browser and record, whatever context the command names.
 fn session(context: &Context) -> Result<(Record, Connection)> {
-    context.session_browser()?.ok_or_else(|| {
-        Failure::new(
-            Code::NoSession,
-            format!("session `{}` is not running", context.session),
-        )
-    })
+    let stopped = || format!("session `{}` is not running", context.session);
+    (context.session_browser()?).ok_or_else(|| Failure::new(Code::NoSession, stopped()))
 }
 
 fn path(context: &Context, name: &str) -> Result<PathBuf> {
@@ -175,7 +170,6 @@ fn has_login(proxy: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::allow;
     use crate::batch::Line;
     use crate::commands::{Context, Output};
     use crate::failure::{Code, Ran, Result};
@@ -185,71 +179,79 @@ mod tests {
     const COOKIE_PAGE: &str = "<p id=out></p><script>if (location.search) document.cookie = \
         'job=' + location.search.slice(1); out.textContent = document.cookie || 'none'</script>";
 
-    fn within(session: &Session, name: Option<&str>) -> Context {
-        Context {
+    /// The command line `words` in the session's context `name`, or its own for `None`.
+    fn cli(session: &Session, name: Option<&str>, words: &[&str]) -> Result<Output> {
+        let context = Context {
             within: name.map(str::to_owned),
             ..session.command()
-        }
-    }
-
-    fn cli(context: &Context, words: &[&str]) -> Result<Output> {
+        };
         let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-        allow::run(Line::parse(&argv)?.command, context)
+        crate::allow::run(Line::parse(&argv)?.command, &context)
     }
 
     #[test]
     fn each_context_keeps_its_own_cookies_and_tabs_until_it_or_its_browser_closes() {
         let site = format!("http://127.0.0.1:{}/", serve(|_, _| COOKIE_PAGE.to_owned()));
         let session = Session::open("<p>default</p>");
-        let [default, a, b] = [None, Some("a"), Some("b")].map(|name| within(&session, name));
-        cli(&default, &["context", "new", "a"]).unwrap();
-        cli(&default, &["context", "new", "b"]).unwrap();
-        for (context, job) in [(&a, "a"), (&b, "b")] {
-            cli(context, &["open", &format!("{site}?{job}")]).unwrap();
+        let run = |name, words: &[&str]| cli(&session, name, words);
+        let (default, a, b) = (None, Some("a"), Some("b"));
+        run(default, &["context", "new", "a"]).unwrap();
+        run(default, &["context", "new", "b"]).unwrap();
+        for job in ["a", "b"] {
+            run(Some(job), &["open", &format!("{site}?{job}")]).unwrap();
         }
-        for (context, cookie) in [(&a, "job=a"), (&b, "job=b"), (&default, "none")] {
-            cli(context, &["open", &site]).unwrap();
-            assert_eq!(cli(context, &["get", "text", "#out"]).unwrap().text, cookie);
+        for (name, cookie) in [(a, "job=a"), (b, "job=b"), (default, "none")] {
+            run(name, &["open", &site]).unwrap();
+            assert_eq!(run(name, &["get", "text", "#out"]).unwrap().text, cookie);
         }
 
-        cli(&a, &["tab", "new"]).unwrap();
-        let tabs = |context| cli(context, &["tab", "list"]).unwrap().json;
-        let count = |context| tabs(context).as_array().map(Vec::len);
+        run(a, &["tab", "new"]).unwrap();
+        let count = |name| {
+            run(name, &["tab", "list"])
+                .unwrap()
+                .json
+                .as_array()
+                .map(Vec::len)
+        };
         assert_eq!(
-            [count(&default), count(&a), count(&b)],
+            [count(default), count(a), count(b)],
             [Some(1), Some(2), Some(1)]
         );
-        let listed = cli(&default, &["context", "list"]).unwrap().json;
+        let listed = run(default, &["context", "list"]).unwrap().json;
         let entry = |at: usize| (listed[at]["context"].clone(), listed[at]["tabs"].clone());
         assert_eq!(
             [entry(0), entry(1)],
             [("a".into(), 2.into()), ("b".into(), 1.into())]
         );
 
-        assert_eq!(cli(&a, &["close"]).unwrap().json["closed"], true);
-        let gone = cli(&a, &["get", "url"]).unwrap_err();
+        assert_eq!(run(a, &["close"]).unwrap().json["closed"], true);
+        let gone = run(a, &["get", "url"]).unwrap_err();
         assert_eq!((gone.code, gone.ran), (Code::NoContext, Ran::No));
-        assert_eq!(cli(&b, &["get", "text", "#out"]).unwrap().text, "job=b");
+        assert_eq!(run(b, &["get", "text", "#out"]).unwrap().text, "job=b");
 
-        cli(&default, &["close"]).unwrap();
+        run(default, &["close"]).unwrap();
         session.goto("<p>restarted</p>");
-        assert_eq!(cli(&b, &["get", "url"]).unwrap_err().code, Code::NoContext);
+        assert_eq!(run(b, &["get", "url"]).unwrap_err().code, Code::NoContext);
     }
 
     #[test]
     fn a_context_proxy_carries_only_that_context_and_a_login_waits_for_the_relay() {
         let port = serve(|path, _| format!("<p id=out>proxied {path}</p>"));
         let session = Session::open("<p>default</p>");
-        let [default, job] = [None, Some("job")].map(|name| within(&session, name));
-        let new = |proxy: &str| cli(&default, &["context", "new", "job", "--proxy", proxy]);
+        let new = |proxy: &str| cli(&session, None, &["context", "new", "job", "--proxy", proxy]);
         let login = new(&format!("http://user:pw@127.0.0.1:{port}")).unwrap_err();
         assert_eq!((login.code, login.ran), (Code::Usage, Ran::No));
 
         new(&format!("http://127.0.0.1:{port}")).unwrap();
-        cli(&job, &["open", "http://stophium.test/page"]).unwrap();
-        let read = cli(&job, &["get", "text", "#out"]).unwrap();
+        cli(
+            &session,
+            Some("job"),
+            &["open", "http://stophium.test/page"],
+        )
+        .unwrap();
+        let read = cli(&session, Some("job"), &["get", "text", "#out"]).unwrap();
         assert_eq!(read.text, "proxied http://stophium.test/page");
-        let direct = cli(&default, &["open", "http://stophium.test/page"]).unwrap_err();
+        let direct = cli(&session, None, &["open", "http://stophium.test/page"]).unwrap_err();
         assert_eq!(direct.code, Code::Navigation);
     }
 }

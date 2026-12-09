@@ -6,7 +6,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use rustix::fs::{FlockOperation, flock};
@@ -18,32 +18,18 @@ use crate::poll;
 pub(crate) const CACHE_BUSY: &str =
     "another browser holds the shared cache, so this one keeps its own";
 
-/// The shared cache, taken for one browser.
-pub(super) struct Taken {
-    /// The folder Chromium keeps the cache in.
-    pub(super) dir: PathBuf,
-    /// The locked file. The browser gets it as its standard input, so the lock lasts exactly
-    /// as long as the browser and its helper processes run.
-    pub(super) lock: File,
-}
-
-/// Takes the cache in `dir` when no running browser holds it, else `None`.
-pub(super) fn take(dir: &Path) -> Result<Option<Taken>, String> {
+/// Locks the cache in `dir` when no running browser holds it, else `None`. The browser gets
+/// the locked file as its standard input, so the lock lasts exactly as long as the browser
+/// and its helper processes run.
+pub(super) fn take(dir: &Path) -> Result<Option<File>, String> {
     let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
     fs::create_dir_all(dir).map_err(|error| failed(dir, error))?;
     let path = dir.with_extension("lock");
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-        .map_err(|error| failed(&path, error))?;
+    let mut open = OpenOptions::new();
+    open.read(true).write(true).create(true).truncate(false);
+    let lock = open.open(&path).map_err(|error| failed(&path, error))?;
     match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(Taken {
-            dir: dir.to_path_buf(),
-            lock,
-        })),
+        Ok(()) => Ok(Some(lock)),
         Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(None),
         Err(error) => Err(failed(&path, error.into())),
     }
@@ -56,8 +42,10 @@ pub(crate) fn mention_cache(output: &mut Output, shared: bool) {
         output.text.push_str(CACHE_BUSY);
     }
     if let Some(fields) = output.json.as_object_mut() {
-        let cache = if shared { "shared" } else { "own" };
-        fields.insert("cache".to_owned(), cache.into());
+        fields.insert(
+            "cache".to_owned(),
+            if shared { "shared" } else { "own" }.into(),
+        );
     }
 }
 
@@ -70,30 +58,23 @@ pub(crate) fn wait_free(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{take, wait_free};
     use crate::launch::Options;
     use crate::session::Store;
 
-    fn temp() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "stophium-cache-{:016x}",
-            crate::identity::random_seed()
-        ))
-    }
-
     #[test]
-    fn the_browser_holds_the_shared_cache_until_it_closes() {
-        let dir = temp();
-        let cache = dir.join("http-cache");
-        let store = Store::at(dir.join("sessions"));
+    fn the_browser_holds_the_shared_cache_until_it_closes_and_one_holder_at_a_time() {
+        let seed = crate::identity::random_seed();
+        let dir = std::env::temp_dir().join(format!("stophium-cache-{seed:016x}"));
+        let (cache, store) = (dir.join("http-cache"), Store::at(dir.join("sessions")));
+        let shared_cache = Some(cache.clone());
         let options = Options {
-            shared_cache: Some(cache.clone()),
+            shared_cache,
             ..crate::testing::options()
         };
         let (first, ..) = store.open("first", &options).unwrap();
         assert_eq!(first.shared_cache.as_ref(), Some(&cache));
         assert!(
-            take(&cache).unwrap().is_none(),
+            super::take(&cache).unwrap().is_none(),
             "the browser holds the lock"
         );
         let (second, ..) = store.open("second", &options).unwrap();
@@ -103,20 +84,14 @@ mod tests {
         );
         store.close("first").unwrap();
         assert!(cache.join("Default/Cache").is_dir(), "chromium wrote there");
-        assert!(take(&cache).unwrap().is_some(), "closing frees the lock");
+        let lock = super::take(&cache).unwrap();
+        assert!(lock.is_some(), "closing frees the lock");
+        assert!(
+            super::take(&cache).unwrap().is_none(),
+            "one holder at a time"
+        );
+        drop(lock);
         store.close("second").unwrap();
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn one_holder_at_a_time() {
-        let dir = temp();
-        let first = take(&dir).unwrap().unwrap();
-        assert!(take(&dir).unwrap().is_none());
-        drop(first);
-        wait_free(&dir);
-        assert!(take(&dir).unwrap().is_some());
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::remove_file(dir.with_extension("lock")).unwrap();
     }
 }

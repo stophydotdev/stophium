@@ -1,5 +1,6 @@
 //! Reading `--proxy`: the scheme, the server and an optional login.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::net::Ipv6Addr;
 
@@ -13,22 +14,6 @@ pub(crate) enum Scheme {
     Http,
     /// SOCKS5, with RFC 1929 user name and password for a login. The proxy resolves names.
     Socks5,
-}
-
-impl Scheme {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Http => "http",
-            Self::Socks5 => "socks5",
-        }
-    }
-
-    fn default_port(self) -> u16 {
-        match self {
-            Self::Http => 80,
-            Self::Socks5 => 1080,
-        }
-    }
 }
 
 /// A user name and password for the upstream. SOCKS5 limits each to 255 bytes.
@@ -55,29 +40,29 @@ pub(crate) struct Upstream {
     pub(crate) login: Option<Login>,
 }
 
-const FORMS: &str = "use http://[user:password@]host:port or socks5://[user:password@]host:port";
-
 impl Upstream {
     /// Reads `http://user:pass@host:port` or `socks5://user:pass@host:port`. The login is
     /// optional and percent-decoded; an address without a scheme is HTTP. Errors never
     /// repeat the address, so a password cannot leak into a log.
     pub(crate) fn parse(address: &str) -> Result<Self, String> {
-        let invalid = |why: &str| format!("--proxy: {why}; {FORMS}");
+        let invalid = |why: &str| {
+            format!(
+                "--proxy: {why}; use http://[user:password@]host:port or \
+                 socks5://[user:password@]host:port"
+            )
+        };
         let (scheme, rest) = address.split_once("://").unwrap_or(("http", address));
-        let scheme = match scheme.to_ascii_lowercase().as_str() {
-            "http" => Scheme::Http,
-            "socks5" | "socks5h" => Scheme::Socks5,
+        let (scheme, default_port) = match scheme.to_ascii_lowercase().as_str() {
+            "http" => (Scheme::Http, 80),
+            "socks5" | "socks5h" => (Scheme::Socks5, 1080),
             other => return Err(invalid(&format!("`{other}` proxies are not supported"))),
         };
-        let server_part = rest.strip_suffix('/').unwrap_or(rest);
-        let (login, server) = match server_part.rsplit_once('@') {
-            Some((login, server)) => (
-                Some(Login::parse(login).map_err(|why| invalid(&why))?),
-                server,
-            ),
-            None => (None, server_part),
-        };
-        let (host, port) = host_and_port(server, scheme.default_port())
+        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        let (login, server) = rest
+            .rsplit_once('@')
+            .map_or((None, rest), |(l, s)| (Some(l), s));
+        let login = login.map(parse_login).transpose().map_err(invalid)?;
+        let (host, port) = host_and_port(server, default_port)
             .ok_or_else(|| invalid("expected host:port after the login"))?;
         Ok(Self {
             scheme,
@@ -89,11 +74,11 @@ impl Upstream {
 
     /// The address for Chromium's `--proxy-server`, which takes no login.
     pub(crate) fn server(&self) -> String {
-        format!(
-            "{}://{}",
-            self.scheme.name(),
-            authority(&self.host, self.port)
-        )
+        let scheme = match self.scheme {
+            Scheme::Http => "http",
+            Scheme::Socks5 => "socks5",
+        };
+        format!("{scheme}://{}", authority(&self.host, self.port))
     }
 
     /// The same proxy for stophium's own requests, letting the proxy resolve names.
@@ -102,40 +87,30 @@ impl Upstream {
             Scheme::Http => ureq::ProxyProtocol::Http,
             Scheme::Socks5 => ureq::ProxyProtocol::Socks5h,
         };
-        let host = if self.host.contains(':') {
-            format!("[{}]", self.host)
-        } else {
-            self.host.clone()
-        };
-        let mut builder = ureq::Proxy::builder(protocol)
-            .host(&host)
-            .port(self.port)
-            .resolve_target(false);
+        let bracketed = authority(&self.host, self.port);
+        let host = bracketed
+            .rsplit_once(':')
+            .map_or(bracketed.as_str(), |(host, _)| host);
+        let mut builder = ureq::Proxy::builder(protocol).host(host).port(self.port);
         if let Some(login) = &self.login {
             builder = builder.username(&login.user).password(&login.password);
         }
-        builder.build().map_err(|error| format!("--proxy: {error}"))
+        let builder = builder.resolve_target(false).build();
+        builder.map_err(|error| format!("--proxy: {error}"))
     }
 }
 
-impl Login {
-    fn parse(text: &str) -> Result<Self, String> {
-        let (user, password) = text.split_once(':').unwrap_or((text, ""));
-        let decode = |part: &str| {
-            percent_decode_str(part)
-                .decode_utf8()
-                .map(std::borrow::Cow::into_owned)
-                .map_err(|_| "the login is not valid percent-encoded UTF-8".to_owned())
-        };
-        let login = Self {
-            user: decode(user)?,
-            password: decode(password)?,
-        };
-        if login.user.is_empty() || login.user.len() > 255 || login.password.len() > 255 {
-            return Err("the user name needs 1 to 255 bytes and the password up to 255".to_owned());
-        }
-        Ok(login)
+fn parse_login(text: &str) -> Result<Login, &'static str> {
+    let (user, password) = text.split_once(':').unwrap_or((text, ""));
+    let decode = |part| {
+        let decoded = percent_decode_str(part).decode_utf8().map(Cow::into_owned);
+        decoded.map_err(|_| "the login is not valid percent-encoded UTF-8")
+    };
+    let (user, password) = (decode(user)?, decode(password)?);
+    if user.is_empty() || user.len() > 255 || password.len() > 255 {
+        return Err("the user name needs 1 to 255 bytes and the password up to 255");
     }
+    Ok(Login { user, password })
 }
 
 /// `host:port`, with brackets around an IPv6 address.
@@ -154,10 +129,9 @@ fn host_and_port(server: &str, default_port: u16) -> Option<(String, u16)> {
             host.parse::<Ipv6Addr>().ok()?;
             (host, after.strip_prefix(':'))
         }
-        None => match server.split_once(':') {
-            Some((host, port)) => (host, Some(port)),
-            None => (server, None),
-        },
+        None => server
+            .split_once(':')
+            .map_or((server, None), |(h, p)| (h, Some(p))),
     };
     let port = match port {
         Some(port) => port.parse().ok().filter(|port| *port != 0)?,
@@ -173,39 +147,38 @@ fn host_and_port(server: &str, default_port: u16) -> Option<(String, u16)> {
 mod tests {
     use super::{Login, Scheme, Upstream};
 
-    fn login(user: &str, password: &str) -> Login {
-        Login {
-            user: user.to_owned(),
-            password: password.to_owned(),
-        }
-    }
-
     #[test]
     fn a_proxy_reads_its_scheme_server_and_percent_encoded_login() {
         let http = Upstream::parse("http://cust-1_us:p%40ss%3Aword@gate.example:7000/").unwrap();
+        let (user, password) = ("cust-1_us".to_owned(), "p@ss:word".to_owned());
+        let login = Some(Login { user, password });
+        let (host, port) = ("gate.example".to_owned(), 7000);
         assert_eq!(
             http,
             Upstream {
                 scheme: Scheme::Http,
-                host: "gate.example".to_owned(),
-                port: 7000,
-                login: Some(login("cust-1_us", "p@ss:word")),
+                host,
+                port,
+                login
             }
         );
-        assert_eq!(http.server(), "http://gate.example:7000");
-        let socks = Upstream::parse("SOCKS5://u:p@[2001:db8::1]:1081").unwrap();
-        assert_eq!(socks.scheme, Scheme::Socks5);
-        assert_eq!(socks.host, "2001:db8::1");
-        assert_eq!(socks.server(), "socks5://[2001:db8::1]:1081");
-        assert_eq!(
-            Upstream::parse("10.0.0.2").unwrap().server(),
-            "http://10.0.0.2:80"
-        );
-        assert_eq!(
-            Upstream::parse("socks5h://h").unwrap().server(),
-            "socks5://h:1080"
-        );
         assert_eq!(format!("{:?}", http.login), "Some(Login(cust-1_us))");
+        let socks = Upstream::parse("SOCKS5://u:p@[2001:db8::1]:1081").unwrap();
+        assert_eq!(
+            (socks.scheme, socks.host.as_str()),
+            (Scheme::Socks5, "2001:db8::1")
+        );
+        for (address, server) in [
+            ("http://u:p@gate.example:7000/", "http://gate.example:7000"),
+            (
+                "SOCKS5://u:p@[2001:db8::1]:1081",
+                "socks5://[2001:db8::1]:1081",
+            ),
+            ("10.0.0.2", "http://10.0.0.2:80"),
+            ("socks5h://h", "socks5://h:1080"),
+        ] {
+            assert_eq!(Upstream::parse(address).unwrap().server(), server);
+        }
     }
 
     #[test]
@@ -223,8 +196,7 @@ mod tests {
             let error = Upstream::parse(address).unwrap_err();
             assert!(!error.contains("secret"), "{address}: {error}");
         }
-        let long = format!("socks5://{}:p@h:1", "u".repeat(256));
-        assert!(Upstream::parse(&long).is_err());
+        assert!(Upstream::parse(&format!("socks5://{}:p@h:1", "u".repeat(256))).is_err());
     }
 
     #[test]
@@ -238,7 +210,7 @@ mod tests {
             (proxy.username(), proxy.password()),
             (Some("u"), Some("p w"))
         );
-        assert_eq!(proxy.port(), 9);
+        assert_eq!((proxy.host(), proxy.port()), ("[::1]", 9));
         assert!(!proxy.resolve_target());
     }
 }

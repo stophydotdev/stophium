@@ -2,99 +2,75 @@
 //!
 //! Chromium's `--proxy-server` takes no credentials, and no stophium process stays around to
 //! answer the browser's login challenges. So a launch through a proxy with a login also
-//! starts the hidden `stophium relay`. It listens on 127.0.0.1 as a SOCKS5 proxy without a
-//! login, and opens each connection through the upstream with the login. It joins the
-//! browser's process group, so stopping the browser stops it, and it exits once the browser
-//! is gone. It drops connections from other users, where the platform can tell them apart:
-//! see [`peer::opened_by`].
+//! starts the hidden `stophium relay`. It serves a listener on 127.0.0.1 as a SOCKS5 proxy
+//! without a login, and opens each connection through the upstream with the login. It runs in
+//! the browser's process group, so stopping the browser stops it, and it exits once the
+//! browser is gone. It drops connections from other users, where the platform can tell them
+//! apart: see [`peer::opened_by`].
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use rustix::process::{Pid, geteuid, setpgid};
+use rustix::process::{geteuid, getpgrp};
 
-use crate::launch;
-use crate::peer;
-use crate::poll;
 use crate::proxy::{Scheme, Upstream};
 use crate::tunnel::{self, read_array};
+use crate::{launch, peer, poll};
 
-/// How often the relay checks that its browser still runs.
-const WATCH: Duration = Duration::from_millis(500);
-
-/// A relay this process started, until [`Relay::follow`] hands it to the browser.
+/// A relay's listener, bound before the browser starts so the browser's command line can
+/// name it, and the upstream it will open connections through.
 pub(crate) struct Relay {
-    child: Option<Child>,
-    output: BufReader<ChildStdout>,
+    listener: TcpListener,
     port: u16,
+    upstream: Upstream,
 }
 
 impl Relay {
-    /// Starts `stophium relay` for `upstream` and waits until it listens. The upstream goes
-    /// over a pipe, never the command line, so other users cannot read the login.
-    pub(crate) fn start(upstream: &Upstream) -> Result<Self, String> {
-        let program = std::env::current_exe().map_err(failed)?;
-        let mut child = Command::new(program)
-            .arg("relay")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .map_err(failed)?;
-        let output = child.stdout.take().ok_or_else(|| failed("no pipe"))?;
-        let mut relay = Self {
-            child: Some(child),
-            output: BufReader::new(output),
-            port: 0,
-        };
-        relay.tell(&serde_json::to_string(upstream).map_err(failed)?)?;
-        relay.port = relay.answer()?.parse().map_err(failed)?;
-        Ok(relay)
+    /// Listens on 127.0.0.1 for the browser that will use `upstream`.
+    pub(crate) fn bind(upstream: &Upstream) -> Result<Self, String> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failed)?;
+        let port = listener.local_addr().map_err(failed)?.port();
+        let upstream = upstream.clone();
+        Ok(Self {
+            listener,
+            port,
+            upstream,
+        })
     }
 
     /// Where Chromium finds the relay: SOCKS5 on 127.0.0.1, with no login.
     pub(crate) fn local(&self) -> Upstream {
+        let host = Ipv4Addr::LOCALHOST.to_string();
+        let port = self.port;
         Upstream {
             scheme: Scheme::Socks5,
-            host: Ipv4Addr::LOCALHOST.to_string(),
-            port: self.port,
+            host,
+            port,
             login: None,
         }
     }
 
-    /// Hands the relay to the browser `pid`: it joins the browser's process group and exits
-    /// once the browser is gone.
-    pub(crate) fn follow(mut self, pid: u32) -> Result<(), String> {
-        self.tell(&pid.to_string())?;
-        let joined = self.answer()?;
-        if joined != "joined" {
-            return Err(failed(joined));
-        }
-        self.child = None;
-        Ok(())
-    }
-
-    fn tell(&mut self, line: &str) -> Result<(), String> {
-        let input = self
-            .child
-            .as_mut()
-            .and_then(|child| child.stdin.as_mut())
-            .ok_or_else(|| failed("no pipe"))?;
-        writeln!(input, "{line}").map_err(failed)
-    }
-
-    fn answer(&mut self) -> Result<String, String> {
-        let mut line = String::new();
-        match self.output.read_line(&mut line) {
-            Ok(read) if read > 0 => Ok(line.trim().to_owned()),
-            Ok(_) => Err(failed("it stopped")),
-            Err(error) => Err(failed(error)),
-        }
+    /// Starts `stophium relay` in the process group of the browser `pid`, with the listener as
+    /// its standard output. The upstream goes over a pipe, never the command line, so other
+    /// users cannot read the login. Connections the browser opens before the relay runs wait
+    /// in the listener's queue.
+    pub(crate) fn start(self, pid: u32) -> Result<(), String> {
+        let mut child = Command::new(std::env::current_exe().map_err(failed)?)
+            .arg("relay")
+            .process_group(i32::try_from(pid).map_err(failed)?)
+            .stdin(Stdio::piped())
+            .stdout(OwnedFd::from(self.listener))
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(failed)?;
+        let upstream = serde_json::to_vec(&self.upstream).map_err(failed)?;
+        let mut input = child.stdin.take().ok_or_else(|| failed("no pipe"))?;
+        input.write_all(&upstream).map_err(failed)
     }
 }
 
@@ -102,39 +78,15 @@ fn failed(error: impl std::fmt::Display) -> String {
     format!("proxy relay: {error}")
 }
 
-/// A relay not yet handed to a browser dies with the launch that failed.
-impl Drop for Relay {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            child.kill().ok();
-            child.wait().ok();
-        }
-    }
-}
-
-/// `stophium relay`: reads the upstream, prints its port, reads the browser's pid, joins
-/// that process group, prints `joined`, then relays until the browser is gone.
+/// `stophium relay`: serves the listener it gets as its standard output, through the upstream
+/// it reads from its standard input, until the browser that leads its process group is gone.
 pub(crate) fn run() -> io::Result<()> {
-    let mut input = io::stdin().lock();
-    let mut line = String::new();
-    input.read_line(&mut line)?;
-    let upstream: Upstream = serde_json::from_str(&line)?;
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let mut output = io::stdout().lock();
-    writeln!(output, "{}", listener.local_addr()?.port())?;
-    output.flush()?;
-    line.clear();
-    input.read_line(&mut line)?;
-    let browser = (line.trim().parse().ok())
-        .and_then(Pid::from_raw)
-        .ok_or_else(|| io::Error::other("expected the browser's pid"))?;
-    setpgid(None, Some(browser))?;
-    writeln!(output, "joined")?;
-    output.flush()?;
+    let listener = TcpListener::from(io::stdout().as_fd().try_clone_to_owned()?);
+    listener.local_addr()?;
+    let upstream: Upstream = serde_json::from_reader(io::stdin().lock())?;
     thread::spawn(move || serve(&listener, &upstream, geteuid().as_raw()));
-    poll::until(Duration::MAX, WATCH, || {
-        (!launch::alive(browser)).then_some(())
-    });
+    let gone = || (!launch::alive(getpgrp())).then_some(());
+    poll::until(Duration::MAX, Duration::from_millis(500), gone);
     Ok(())
 }
 
@@ -149,30 +101,21 @@ pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream, user: u32) {
 
 fn relay(mut client: TcpStream, upstream: &Upstream, user: u32) -> io::Result<()> {
     if !peer::opened_by(&client, user) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "another user's connection",
-        ));
+        let other = "another user's connection";
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, other));
     }
     let [version, count] = read_array(&mut client)?;
     let mut methods = vec![0; usize::from(count)];
-    io::Read::read_exact(&mut client, &mut methods)?;
+    client.read_exact(&mut methods)?;
     if version != 5 || !methods.contains(&0) {
         client.write_all(&[5, 0xff])?;
         return Err(io::Error::other("not a SOCKS5 client without a login"));
     }
     client.write_all(&[5, 0])?;
     let (host, port) = read_target(&mut client)?;
-    match tunnel::open(upstream, &host, port) {
-        Ok(site) => {
-            client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])?;
-            pipe(client, site)
-        }
-        Err(error) => {
-            client.write_all(&[5, 1, 0, 1, 0, 0, 0, 0, 0, 0])?;
-            Err(error)
-        }
-    }
+    let site = tunnel::open(upstream, &host, port);
+    client.write_all(&[5, u8::from(site.is_err()), 0, 1, 0, 0, 0, 0, 0, 0])?;
+    pipe(client, site?)
 }
 
 /// Reads an RFC 1928 CONNECT request and returns its host and port.
@@ -187,7 +130,7 @@ pub(crate) fn read_target(client: &mut TcpStream) -> io::Result<(String, u16)> {
         4 => Ipv6Addr::from(read_array::<16>(client)?).to_string(),
         3 => {
             let mut name = vec![0; usize::from(u8::from_be_bytes(read_array(client)?))];
-            io::Read::read_exact(client, &mut name)?;
+            client.read_exact(&mut name)?;
             String::from_utf8(name).map_err(io::Error::other)?
         }
         _ => return Err(io::Error::other("unknown SOCKS5 address type")),
@@ -213,23 +156,17 @@ pub(crate) fn pipe(client: TcpStream, site: TcpStream) -> io::Result<()> {
 mod tests {
     use std::time::Duration;
 
-    #[cfg(target_os = "linux")]
-    use rustix::process::geteuid;
-
     use crate::commands::{self, Context};
-    #[cfg(target_os = "linux")]
-    use crate::fakes::relay_for;
-    use crate::fakes::{self, fake_lookup, relay};
-    use crate::http;
-    use crate::identity::{Identity, random_seed};
+    use crate::fakes::{Origin, PASSWORD, Proxy, USER, fake_lookup, relay};
     use crate::launch::Options;
     use crate::proxy::Upstream;
     use crate::session::Store;
 
-    fn get(through: &str, url: &str) -> Result<String, ureq::Error> {
+    fn get(through: &str) -> Result<String, ureq::Error> {
         let proxy = Upstream::parse(through).unwrap().client().unwrap();
-        http::agent(Some(proxy), Duration::from_secs(10))
-            .get(url)
+        let agent = crate::http::agent(Some(proxy), Duration::from_secs(10));
+        agent
+            .get("http://shop.test/")
             .call()?
             .body_mut()
             .read_to_string()
@@ -237,57 +174,41 @@ mod tests {
 
     #[test]
     fn a_client_without_a_login_reaches_the_site_through_the_logged_in_upstream() {
-        let origin = fakes::Origin::start();
-        for upstream in [
-            fakes::Proxy::http(origin.address),
-            fakes::Proxy::socks5(origin.address),
-        ] {
-            let local = relay(&upstream.url(fakes::USER, fakes::PASSWORD));
-            let page = get(&local, "http://shop.test/").unwrap();
+        let origin = Origin::start();
+        for upstream in [Proxy::http(origin.address), Proxy::socks5(origin.address)] {
+            let page = get(&relay(&upstream.url(USER, PASSWORD))).unwrap();
             assert!(page.contains("<title>"), "{page}");
             assert_eq!(upstream.targets(), ["shop.test:80"]);
-            let refused = relay(&upstream.url(fakes::USER, "wrong"));
-            assert!(get(&refused, "http://shop.test/").is_err());
+            assert!(get(&relay(&upstream.url(USER, "wrong"))).is_err());
         }
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_connection_another_user_opened_is_dropped_before_the_upstream_is_asked() {
-        let origin = fakes::Origin::start();
-        let upstream = fakes::Proxy::http(origin.address);
-        let login = upstream.url(fakes::USER, fakes::PASSWORD);
-        let stranger = relay_for(&login, geteuid().as_raw() + 1);
-        assert!(get(&stranger, "http://shop.test/").is_err());
+        let origin = Origin::start();
+        let upstream = Proxy::http(origin.address);
+        let login = upstream.url(USER, PASSWORD);
+        let stranger = rustix::process::geteuid().as_raw() + 1;
+        assert!(get(&crate::fakes::relay_for(&login, stranger)).is_err());
         assert_eq!(upstream.targets(), Vec::<String>::new());
-        let owner = relay(&login);
-        assert!(
-            get(&owner, "http://shop.test/")
-                .unwrap()
-                .contains("<title>")
-        );
+        assert!(get(&relay(&login)).unwrap().contains("<title>"));
     }
 
     #[test]
     fn a_browser_loads_a_page_through_the_relay_with_the_exits_zone_and_language() {
-        let origin = fakes::Origin::start();
-        let upstream = fakes::Proxy::http(origin.address);
-        let local = Upstream::parse(&relay(&upstream.url(fakes::USER, fakes::PASSWORD))).unwrap();
-        let dir = std::env::temp_dir().join(format!("stophium-relay-{:016x}", random_seed()));
-        let chrome = std::env::var_os("STOPHIUM_CHROME")
-            .expect("set STOPHIUM_CHROME to a stophium or Chromium binary to run browser tests");
-        let mut identity = Identity {
-            chrome: Some(chrome.into()),
-            ..Identity::default()
+        let origin = Origin::start();
+        let upstream = Proxy::http(origin.address);
+        let local = Upstream::parse(&relay(&upstream.url(USER, PASSWORD))).unwrap();
+        let mut options = Options {
+            proxy: Some(local.clone()),
+            ..crate::testing::options()
         };
         fake_lookup(None)
-            .match_identity(&local, &mut identity)
+            .match_identity(&local, &mut options.identity)
             .unwrap();
-        let options = Options {
-            identity,
-            proxy: Some(local),
-            ..Options::default()
-        };
+        let seed = crate::identity::random_seed();
+        let dir = std::env::temp_dir().join(format!("stophium-relay-{seed:016x}"));
         let context = Context::new(Store::at(dir.join("sessions")), "proxy");
         let opened = commands::open(&context, "http://shop.test/", &options, Duration::ZERO);
         commands::close(&context).unwrap();

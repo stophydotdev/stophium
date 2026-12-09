@@ -2,7 +2,6 @@
 
 mod incoming;
 mod kept;
-mod spent;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -19,7 +18,6 @@ use tungstenite::{Message, WebSocket};
 use crate::failure::{Code, Failure, Result};
 use crate::limit::Budget;
 use crate::tab::field;
-pub(crate) use incoming::Event;
 use incoming::{Incoming, Outcome};
 
 /// How long a DevTools command may take before it fails.
@@ -51,26 +49,31 @@ struct Link {
     budget: Option<Rc<Budget>>,
 }
 
+/// An event Chromium sent, with the session it belongs to.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Event {
+    pub(crate) method: String,
+    pub(crate) session: Option<String>,
+    pub(crate) params: Value,
+}
+
 impl Connection {
     /// Connects to a `ws://` DevTools address, as printed by `stophium serve`.
     pub(crate) fn open(ws_url: &str) -> Result<Self> {
+        let failed = |at: &str, error: &dyn std::fmt::Display| {
+            Failure::new(Code::Connection, format!("{at}: {error}"))
+        };
         let host = ws_url
             .strip_prefix("ws://")
-            .and_then(|rest| rest.split('/').next())
-            .ok_or_else(|| {
-                Failure::new(
-                    Code::Connection,
-                    format!("{ws_url}: expected a ws:// address"),
-                )
-            })?;
-        let stream = TcpStream::connect(host)
-            .map_err(|error| Failure::new(Code::Connection, format!("{host}: {error}")))?;
+            .and_then(|rest| rest.split('/').next());
+        let host = host.ok_or_else(|| failed(ws_url, &"expected a ws:// address"))?;
+        let stream = TcpStream::connect(host).map_err(|error| failed(host, &error))?;
         stream.set_nodelay(true).ok();
         let config = WebSocketConfig::default()
             .max_message_size(None)
             .max_frame_size(None);
         let (socket, _) = tungstenite::client::client_with_config(ws_url, stream, Some(config))
-            .map_err(|error| Failure::new(Code::Connection, format!("{ws_url}: {error}")))?;
+            .map_err(|error| failed(ws_url, &error))?;
         let link = Link {
             socket,
             next_id: 0,
@@ -85,13 +88,8 @@ impl Connection {
     }
 
     /// Sends a command, to a page session or the browser, and returns its result.
-    pub(crate) fn call(
-        &mut self,
-        method: &str,
-        params: Value,
-        session: Option<&str>,
-    ) -> Result<Value> {
-        self.call_as(method, params, session)
+    pub(crate) fn call(&mut self, method: &str, params: Value, at: Option<&str>) -> Result<Value> {
+        self.call_as(method, params, at)
     }
 
     /// [`Connection::call`], reading the result straight into `T`. Fields `T` leaves out are
@@ -109,13 +107,8 @@ impl Connection {
 
     /// Sends a command without waiting. Its answer is dropped unless [`Connection::reply`]
     /// waits for it next.
-    pub(crate) fn send(
-        &mut self,
-        method: &str,
-        params: Value,
-        session: Option<&str>,
-    ) -> Result<u64> {
-        self.link.borrow_mut().send(method, params, session)
+    pub(crate) fn send(&mut self, method: &str, params: Value, at: Option<&str>) -> Result<u64> {
+        self.link.borrow_mut().send(method, params, at)
     }
 
     /// The result of the command [`Connection::send`] numbered `id`, or a `timeout` failure
@@ -135,20 +128,19 @@ impl Connection {
     }
 
     /// A session on the target: the one this connection attached before, while Chromium keeps
-    /// it, else a new one.
+    /// it, else a new one. Under a byte cap it turns on the network events the cap counts,
+    /// which changes nothing a page can observe.
     pub(crate) fn attach(&mut self, target: &str) -> Result<String> {
-        let kept = self.link.borrow().sessions.get(target).cloned();
-        if let Some(session) = kept {
-            return Ok(session);
+        if let Some(session) = self.link.borrow().sessions.get(target) {
+            return Ok(session.clone());
         }
         let params = json!({"targetId": target, "flatten": true});
         let attached = self.call("Target.attachToTarget", params, None)?;
         let session = field(&attached, "/sessionId", "Target.attachToTarget")?;
-        self.link
-            .borrow_mut()
-            .sessions
-            .insert(target.to_owned(), session.clone());
-        self.meter(&session)?;
+        (self.link.borrow_mut().sessions).insert(target.to_owned(), session.clone());
+        if self.metering() {
+            self.call("Network.enable", json!({}), Some(&session))?;
+        }
         Ok(session)
     }
 }
@@ -156,18 +148,17 @@ impl Connection {
 impl Link {
     fn send(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64> {
         self.next_id += 1;
-        let id = self.next_id;
         let mut command = Map::new();
-        command.insert("id".to_owned(), id.into());
+        command.insert("id".to_owned(), self.next_id.into());
         command.insert("method".to_owned(), method.into());
         command.insert("params".to_owned(), params);
         if let Some(session) = session {
             command.insert("sessionId".to_owned(), session.into());
         }
-        self.socket
-            .send(Message::text(Value::Object(command).to_string()))
-            .map_err(|error| Failure::new(Code::Connection, error.to_string()))?;
-        Ok(id)
+        let text = Value::Object(command).to_string();
+        let sent = self.socket.send(Message::text(text));
+        sent.map_err(|error| Failure::new(Code::Connection, error.to_string()))?;
+        Ok(self.next_id)
     }
 
     fn reply_as<T: DeserializeOwned>(
@@ -182,25 +173,21 @@ impl Link {
             Ok(self.answer_to(id, incoming))
         })?;
         let failed = |message: String| Failure::new(Code::Protocol, format!("{method}: {message}"));
-        serde_json::from_str(outcome.map_err(failed)?.get())
-            .map_err(|error| failed(error.to_string()))
+        let result = outcome.map_err(failed)?;
+        serde_json::from_str(result.get()).map_err(|error| failed(error.to_string()))
     }
 
     fn wait_for(
         &mut self,
         wanted: impl Fn(&Event) -> bool,
-        timeout: Duration,
+        limit: Duration,
         what: &str,
     ) -> Result<Event> {
-        if let Some(event) = self
-            .events
-            .iter()
-            .position(&wanted)
-            .and_then(|index| self.events.remove(index))
-        {
+        let queued = self.events.iter().position(&wanted);
+        if let Some(event) = queued.and_then(|index| self.events.remove(index)) {
             return Ok(event);
         }
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now() + limit;
         until(|| {
             let incoming = self.next(deadline, what)?;
             Ok(self.accept(&wanted, incoming))
@@ -209,36 +196,31 @@ impl Link {
 
     fn answer_to(&mut self, id: u64, incoming: Incoming) -> Option<Outcome> {
         match incoming {
-            Incoming::Response {
-                id: answered,
-                outcome,
-            } if answered == id => Some(outcome),
-            Incoming::Event(event) => {
-                self.keep(event);
-                None
-            }
-            Incoming::Response { .. } | Incoming::Other => None,
+            Incoming::Answer(answered, outcome) if answered == id => Some(outcome),
+            Incoming::Event(event) => self.keep(event),
+            Incoming::Answer(..) | Incoming::Other => None,
         }
     }
 
     fn accept(&mut self, wanted: impl Fn(&Event) -> bool, incoming: Incoming) -> Option<Event> {
         match incoming {
             Incoming::Event(event) if wanted(&event) => Some(event),
-            Incoming::Event(event) => {
-                self.keep(event);
-                None
-            }
-            Incoming::Response { .. } | Incoming::Other => None,
+            Incoming::Event(event) => self.keep(event),
+            Incoming::Answer(..) | Incoming::Other => None,
         }
     }
 
-    fn keep(&mut self, event: Event) {
+    /// Keeps an event nobody waited for, for a later wait, up to [`KEPT_EVENTS`]. Gives nothing
+    /// back to the wait that read it.
+    fn keep<T>(&mut self, event: Event) -> Option<T> {
         if self.events.len() == KEPT_EVENTS {
             self.events.pop_front();
         }
         self.events.push_back(event);
+        None
     }
 
+    /// The next message, read before `deadline` and while the budget lasts.
     fn next(&mut self, deadline: Instant, what: &str) -> Result<Incoming> {
         until(|| {
             let tick = match &self.budget {
@@ -249,25 +231,25 @@ impl Link {
                 .checked_duration_since(Instant::now())
                 .filter(|left| !left.is_zero())
                 .ok_or_else(|| Failure::maybe_ran(Code::Timeout, what))?;
-            self.read(tick.map_or(left, |tick| tick.min(left)))
+            let wait = Some(tick.map_or(left, |tick| tick.min(left)));
+            let set = self.socket.get_mut().set_read_timeout(wait);
+            set.map_err(|error| Failure::maybe_ran(Code::Connection, error.to_string()))?;
+            self.read()
         })
     }
 
-    /// One read from the socket. `None` when it waited `left` without a message, a signal
-    /// interrupted the wait, or it got a control frame.
-    fn read(&mut self, left: Duration) -> Result<Option<Incoming>> {
-        self.socket
-            .get_mut()
-            .set_read_timeout(Some(left))
-            .map_err(|error| Failure::maybe_ran(Code::Connection, error.to_string()))?;
-        match self.socket.read() {
-            Ok(Message::Text(text)) => Ok(Some(self.parse(&text))),
-            Ok(Message::Close(_)) => Err(Failure::maybe_ran(
-                Code::Connection,
-                "the browser closed it",
-            )),
+    /// One message, or `None` when none came before the read timed out, would have blocked, or
+    /// a signal cut the wait short. Takes what the byte meter counts and forgets the session
+    /// Chromium detached.
+    fn read(&mut self) -> Result<Option<Incoming>> {
+        let incoming = match self.socket.read() {
+            Ok(Message::Text(text)) => Incoming::parse(&text),
             Ok(Message::Binary(_) | Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
-                Ok(None)
+                Incoming::Other
+            }
+            Ok(Message::Close(_)) => {
+                let closed = Failure::maybe_ran(Code::Connection, "the browser closed it");
+                return Err(closed);
             }
             Err(tungstenite::Error::Io(error))
                 if matches!(
@@ -275,28 +257,22 @@ impl Link {
                     ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
                 ) =>
             {
-                Ok(None)
+                return Ok(None);
             }
-            Err(error) => Err(Failure::maybe_ran(Code::Connection, error.to_string())),
+            Err(error) => return Err(Failure::maybe_ran(Code::Connection, error.to_string())),
+        };
+        let Incoming::Event(event) = &incoming else {
+            return Ok(Some(incoming));
+        };
+        if self.metered(event) {
+            return Ok(Some(Incoming::Other));
         }
-    }
-
-    /// Reads one message, forgetting the session it names when Chromium detached it.
-    fn parse(&mut self, text: &str) -> Incoming {
-        let incoming = Incoming::parse(text);
-        if let Incoming::Event(event) = &incoming
-            && self.metered(event)
-        {
-            return Incoming::Other;
-        }
-        if let Incoming::Event(event) = &incoming
-            && event.method == "Target.detachedFromTarget"
-        {
+        if event.method == "Target.detachedFromTarget" {
             let gone = event.params.get("sessionId").and_then(Value::as_str);
             self.sessions
                 .retain(|_, session| Some(session.as_str()) != gone);
         }
-        incoming
+        Ok(Some(incoming))
     }
 }
 
