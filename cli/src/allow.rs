@@ -47,9 +47,13 @@ pub(crate) struct Allow {
 }
 
 /// Runs a session command beside the dialog guard, once the session allows what it needs.
+/// `open` places its own guard, after it starts the browser.
 pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> {
     if let Some(capability) = needed(&command) {
         check(&command, context, capability)?;
+    }
+    if matches!(command, SessionCommand::Open { .. }) {
+        return crate::session_command(command, context);
     }
     dialog::guarded(context, || crate::session_command(command, context))
 }

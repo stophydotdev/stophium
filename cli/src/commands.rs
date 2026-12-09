@@ -6,6 +6,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::cdp::Connection;
+use crate::dialog;
 use crate::failure::{Code, Failure, Result};
 use crate::launch::Options;
 use crate::page;
@@ -34,13 +35,17 @@ pub(crate) enum Move {
     Reload,
 }
 
+/// Opens `url` in the session's tab, starting the session's browser first when it is not
+/// running. The dialog guard can only attach once the browser runs, so `open` places its own
+/// guard, after the start and before the page loads.
 pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Output> {
-    let (mut record, mut connection, started) = context.store.open(&context.session, options)?;
-    let tabs = tab::list(&mut connection)?;
-    let chosen = tab::pick(&tabs, context.tab.as_deref(), record.tab.as_deref())?;
-    let attached = tab::attach(&mut connection, &chosen)?;
-    page::goto(&mut connection, &attached, url)?;
-    let mut output = remember(context, &mut record, &mut connection, &chosen.id)?;
+    let started = context.store.open(&context.session, options)?.2;
+    let mut output = dialog::guarded(context, || {
+        let (mut record, mut connection, chosen) = current(context)?;
+        let attached = tab::attach(&mut connection, &chosen)?;
+        page::goto(&mut connection, &attached, url)?;
+        remember(context, &mut record, &mut connection, &chosen.id)
+    })?;
     if let Some(fields) = output.json.as_object_mut() {
         fields.insert("started".to_owned(), started.into());
     }

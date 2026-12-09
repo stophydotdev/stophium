@@ -28,12 +28,17 @@ pub(crate) struct Tab {
 
 impl Tab {
     pub(crate) fn short_id(&self) -> &str {
-        self.id.get(..SHORT_ID).unwrap_or(&self.id)
+        short(&self.id)
     }
 
     pub(crate) fn json(&self) -> Value {
         json!({"tab": self.short_id(), "url": self.url, "title": self.title})
     }
+}
+
+/// The part of a tab's id the CLI prints.
+pub(crate) fn short(id: &str) -> &str {
+    id.get(..SHORT_ID).unwrap_or(id)
 }
 
 /// Every open tab, in Chromium's order.
