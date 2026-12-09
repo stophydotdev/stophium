@@ -39,50 +39,43 @@ pub(crate) enum DialogAnswer {
 pub(crate) fn run(context: &Context, command: FlowCommand) -> Result<Output> {
     match command {
         FlowCommand::Wait(how) => wait::wait(context, how),
+        FlowCommand::Frame { target } if target == "main" => main_frame(context),
         FlowCommand::Frame { target } => choose_frame(context, &target),
-        FlowCommand::Dialog { answer } => dialog::plan(
-            context,
-            match answer {
-                DialogAnswer::Accept { text } => Answer { accept: true, text },
-                DialogAnswer::Dismiss => Answer {
-                    accept: false,
-                    text: None,
-                },
-            },
-        ),
+        FlowCommand::Dialog { answer } => {
+            let (accept, text) = match answer {
+                DialogAnswer::Accept { text } => (true, text),
+                DialogAnswer::Dismiss => (false, None),
+            };
+            dialog::plan(context, Answer { accept, text })
+        }
     }
 }
 
-/// Chooses the iframe `target` names inside the current frame, or the tab's main frame for
-/// `main`, for every later command on this tab.
+/// Goes back to the tab's main frame for every later command on this tab.
+fn main_frame(context: &Context) -> Result<Output> {
+    let (mut record, _, tab) = current(context)?;
+    record.carried.frames.remove(&tab.id);
+    record.carried.mouse = None;
+    record.tab = Some(tab.id);
+    context.save(&record)?;
+    Ok(Output {
+        text: "main frame".to_owned(),
+        json: json!({"frame": "main"}),
+    })
+}
+
+/// Chooses the iframe `target` names inside the current frame for every later command on
+/// this tab.
 fn choose_frame(context: &Context, target: &str) -> Result<Output> {
-    if target == "main" {
-        let (mut record, _, tab) = current(context)?;
-        record.carried.frames.remove(&tab.id);
-        record.carried.mouse = None;
-        record.tab = Some(tab.id);
-        context.save(&record)?;
-        return Ok(Output {
-            text: "main frame".to_owned(),
-            json: json!({"frame": "main"}),
-        });
-    }
     let mut scope = Scope::open(context)?;
     let element = target::find(&mut scope.frame, &Target::parse(target)?)?;
     if !scope.frame.enter_owned(element.node)? {
-        return Err(Failure::new(
-            Code::NotEditable,
-            format!("{} is not an iframe", element.name),
-        ));
+        let message = format!("{} is not an iframe", element.name);
+        return Err(Failure::new(Code::NotEditable, message));
     }
+    let info = scope.frame.info()?;
+    let url = info.get("url").and_then(Value::as_str).unwrap_or_default();
     let id = scope.frame.place.id.clone();
-    let url = scope
-        .frame
-        .info()?
-        .get("url")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
     scope.record.carried.frames.insert(scope.tab.id.clone(), id);
     scope.record.carried.mouse = None;
     scope.save(context)?;

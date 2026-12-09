@@ -32,15 +32,11 @@ impl Release {
     /// The sha256 the release's `SHA256SUMS` lists for `asset`.
     pub(crate) fn checksum(&self, asset: &str) -> Result<String, String> {
         let url = format!("{}/SHA256SUMS", self.url);
-        let sums = self
-            .agent
-            .get(&url)
-            .call()
-            .and_then(|mut response| response.body_mut().read_to_string())
-            .map_err(|error| format!("{url}: {error}"))?;
-        checksum_for(&sums, asset)
-            .map(str::to_owned)
-            .ok_or_else(|| format!("{url} lists no {asset}"))
+        let sums = self.agent.get(&url).call();
+        let sums = sums.and_then(|mut response| response.body_mut().read_to_string());
+        let sums = sums.map_err(|error| format!("{url}: {error}"))?;
+        let listed = checksum_for(&sums, asset).map(str::to_owned);
+        listed.ok_or_else(|| format!("{url} lists no {asset}"))
     }
 
     /// Downloads `asset` to `to`, hashing as it writes, and fails unless its sha256 is
@@ -54,21 +50,20 @@ impl Release {
             .call()
             .map_err(|error| format!("{url}: {error}"))?;
         let file = File::create(to).map_err(|error| format!("{}: {error}", to.display()))?;
-        let mut hashed = Hashed {
+        let mut written = Hashed {
             file: BufWriter::new(file),
             hasher: Sha256::new(),
         };
-        io::copy(&mut response.body_mut().as_reader(), &mut hashed)
-            .and_then(|_| hashed.flush())
+        io::copy(&mut response.body_mut().as_reader(), &mut written)
+            .and_then(|_| written.flush())
             .map_err(|error| format!("{url}: {error}"))?;
-        let actual = hex(&hashed.hasher.finalize());
+        let actual = hex(&written.hasher.finalize());
         if actual.eq_ignore_ascii_case(expected) {
-            Ok(())
-        } else {
-            Err(format!(
-                "checksum mismatch for {url}: SHA256SUMS lists {expected}, the download is {actual}"
-            ))
+            return Ok(());
         }
+        Err(format!(
+            "checksum mismatch for {url}: SHA256SUMS lists {expected}, the download is {actual}"
+        ))
     }
 }
 
@@ -78,8 +73,8 @@ fn checksum_for<'a>(sums: &'a str, asset: &str) -> Option<&'a str> {
     sums.lines().find_map(|line| {
         let (digest, name) = line.split_once(' ')?;
         let name = name.strip_prefix([' ', '*'])?;
-        let is_sha256 = digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
-        (name == asset && is_sha256).then_some(digest)
+        let sha256 = digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
+        (name == asset && sha256).then_some(digest)
     })
 }
 
