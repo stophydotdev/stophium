@@ -1,13 +1,22 @@
 //! What one command spent against its session's limits.
+//!
+//! `--limit memory` runs a thread while the command does, that reads the resident memory of
+//! each renderer of the session's browser and kills one that holds more than the cap. Pages see
+//! no switch and no DevTools call. `--js-flags=--max-old-space-size` would bound only the
+//! JavaScript heap, and pages read that bound back as `performance.memory.jsHeapSizeLimit`.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
+use std::fs;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, OnceLock};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
-use super::memory::Watch;
-use super::{Limits, Size, Time};
+use super::{Limits, SIZES, TIMES, written};
 use crate::cdp::Event;
 use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
@@ -15,9 +24,18 @@ use crate::poll;
 use crate::session::Record;
 
 /// How long a wait on the browser may block before it checks the time and memory limits again.
-pub(crate) const TICK: Duration = Duration::from_millis(50);
+const TICK: Duration = Duration::from_millis(50);
+
+/// How often the memory watch reads the renderers' memory. A page that allocates 1 GB a second
+/// passes the cap by at most a tenth of that before it is stopped.
+const MEMORY_POLL: Duration = Duration::from_millis(100);
+
+/// How a renderer's command line names it. The zygote forks renderers and rewrites their
+/// command line into one string, so the switch is not an argument of its own.
+const RENDERER: &[u8] = b"--type=renderer";
 
 /// One command's spending. Every connection the command opens shares it.
+#[derive(Default)]
 pub(crate) struct Budget {
     /// When the command first reached the browser.
     started: OnceCell<Instant>,
@@ -25,19 +43,10 @@ pub(crate) struct Budget {
     /// Bytes received for each request, by request id.
     received: RefCell<HashMap<String, u64>>,
     refused: Cell<bool>,
-    watch: RefCell<Option<Watch>>,
-}
-
-impl Default for Budget {
-    fn default() -> Self {
-        Self {
-            started: OnceCell::new(),
-            limits: Cell::default(),
-            received: RefCell::default(),
-            refused: Cell::new(false),
-            watch: RefCell::default(),
-        }
-    }
+    /// The running memory watch: dropping the sender stops it at once.
+    watch: RefCell<Option<(Sender<()>, JoinHandle<()>)>>,
+    /// The pid and resident memory of the first renderer the memory watch killed.
+    killed: Arc<OnceLock<(i32, u64)>>,
 }
 
 impl Budget {
@@ -46,10 +55,15 @@ impl Budget {
     pub(crate) fn begin(&self, record: &Record) {
         self.started.get_or_init(Instant::now);
         self.limits.set(record.limits);
-        if let Some(cap) = record.limits.memory {
-            let mut watch = self.watch.borrow_mut();
-            watch.get_or_insert_with(|| Watch::start(record.pid, cap));
-        }
+        let Some(cap) = record.limits.memory else {
+            return;
+        };
+        let (group, killed) = (record.pid, Arc::clone(&self.killed));
+        self.watch.borrow_mut().get_or_insert_with(|| {
+            let (stop, stopped) = mpsc::channel();
+            let thread = thread::spawn(move || watch(group, cap, &stopped, &killed));
+            (stop, thread)
+        });
     }
 
     /// The byte cap, when the command's connections must count what the network delivers.
@@ -66,37 +80,26 @@ impl Budget {
     /// Fails once the command has run out of time, or a renderer passed the memory limit.
     pub(crate) fn check(&self, what: &str) -> Result<()> {
         self.check_memory(what)?;
-        match self.limits.get().time {
-            Some(time)
-                if self
-                    .started
-                    .get()
-                    .is_some_and(|started| started.elapsed() >= time) =>
-            {
-                Err(Failure::maybe_ran(
-                    Code::Timeout,
-                    format!(
-                        "{what}: the command ran out of `--limit time={}`",
-                        Time(time)
-                    ),
-                ))
-            }
-            Some(_) | None => Ok(()),
+        if let (Some(time), Some(started)) = (self.limits.get().time, self.started.get())
+            && started.elapsed() >= time
+        {
+            let time = written(u64::try_from(time.as_millis()).unwrap_or(u64::MAX), &TIMES);
+            let message = format!("{what}: the command ran out of `--limit time={time}`");
+            return Err(Failure::maybe_ran(Code::Timeout, message));
         }
+        Ok(())
     }
 
     fn check_memory(&self, what: &str) -> Result<()> {
-        let killed = self.watch.borrow().as_ref().and_then(Watch::killed);
-        let (Some(killed), Some(cap)) = (killed, self.limits.get().memory) else {
+        let (Some((pid, held)), Some(cap)) = (self.killed.get(), self.limits.get().memory) else {
             return Ok(());
         };
         Err(Failure::maybe_ran(
             Code::Limit,
             format!(
-                "{what}: a renderer held {} of memory, past `--limit memory={}`, so stophium killed it (pid {}) and its tabs crashed",
-                Size(killed.resident),
-                Size(cap),
-                killed.pid
+                "{what}: a renderer held {} of memory, past `--limit memory={}`, so stophium killed it (pid {pid}) and its tabs crashed",
+                written(*held, &SIZES),
+                written(cap, &SIZES),
             ),
         ))
     }
@@ -113,61 +116,90 @@ impl Budget {
     /// size on the wire with its headers, which replaces its chunks. Chromium hands a script's
     /// body to a background parser, so a script counts only once it has finished.
     pub(crate) fn count(&self, event: &Event) -> bool {
-        let (Some(cap), Some(id)) = (
-            self.bytes(),
-            event.params.get("requestId").and_then(Value::as_str),
-        ) else {
+        let finished = event.method == "Network.loadingFinished";
+        let counted = finished || event.method == "Network.dataReceived";
+        let id = event.params.get("requestId").and_then(Value::as_str);
+        let (Some(cap), Some(id)) = (self.bytes(), id.filter(|_| counted)) else {
             return false;
         };
-        let finished = event.method == "Network.loadingFinished";
-        if !finished && event.method != "Network.dataReceived" {
-            return false;
-        }
         let length = |name| event.params.get(name).and_then(Value::as_u64).unwrap_or(0);
-        let wire = length("encodedDataLength");
+        let (wire, chunk) = (length("encodedDataLength"), length("dataLength"));
         let mut received = self.received.borrow_mut();
         let entry = received.entry(id.to_owned()).or_default();
         *entry = if finished {
             wire
         } else {
-            *entry + wire.max(length("dataLength"))
+            *entry + wire.max(chunk)
         };
-        let first = received.values().sum::<u64>() > cap && !self.refused.get();
-        self.refused.set(self.refused.get() || first);
-        first
+        received.values().sum::<u64>() > cap && !self.refused.replace(true)
     }
 
     /// The command's result once its limits are counted: a renderer it killed turns any result
     /// into that failure, and refused requests are said in the output or the failure. The
     /// memory watch stops first, so it cannot kill a renderer after this reports.
     pub(crate) fn finish(&self, outcome: Result<Output>) -> Result<Output> {
-        if let Some(watch) = self.watch.borrow_mut().as_mut() {
-            watch.stop();
+        if let Some((stop, thread)) = self.watch.take() {
+            drop(stop);
+            thread.join().ok();
         }
-        let reported = matches!(&outcome, Err(failure) if failure.code == Code::Limit);
-        if !reported {
+        if !matches!(&outcome, Err(failure) if failure.code == Code::Limit) {
             self.check_memory("the command")?;
         }
         if !self.refused.get() {
             return outcome;
         }
         let received: u64 = self.received.borrow().values().sum();
-        let cap = self.bytes().unwrap_or_default();
         let note = format!(
             "limit bytes reached: the tab received {} of `--limit bytes={}`, so stophium refused its later requests and stopped its loads",
-            Size(received),
-            Size(cap)
+            written(received, &SIZES),
+            written(self.bytes().unwrap_or_default(), &SIZES)
         );
         let mut output = outcome.map_err(|failure| Failure {
             message: format!("{}; {note}", failure.message),
             ..failure
         })?;
-        output.text.push('\n');
-        output.text.push_str(&note);
+        output.text = format!("{}\n{note}", output.text);
+        let limit = json!({"reached": "bytes", "received": received});
         if let Some(fields) = output.json.as_object_mut() {
-            let limit = json!({"reached": "bytes", "received": received});
             fields.insert("limit".to_owned(), limit);
         }
         Ok(output)
     }
+}
+
+/// Kills each renderer of the browser `group` that holds more than `cap`, until `stopped`.
+fn watch(group: i32, cap: u64, stopped: &Receiver<()>, killed: &OnceLock<(i32, u64)>) {
+    while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(MEMORY_POLL) {
+        let kill =
+            |pid| Pid::from_raw(pid).is_some_and(|id| kill_process(id, Signal::KILL).is_ok());
+        let over = renderers(group).filter(|(_, held)| *held > cap);
+        for gone in over.filter(|(pid, _)| kill(*pid)) {
+            killed.set(gone).ok();
+        }
+    }
+}
+
+/// Each renderer in the browser's process group, where Chromium starts every helper process,
+/// and the memory it holds: resident, plus what the kernel swapped out of it.
+fn renderers(group: i32) -> impl Iterator<Item = (i32, u64)> {
+    let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
+    let pids = entries.filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok());
+    pids.filter(move |pid| {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let fields = stat
+            .rsplit_once(')')
+            .map(|(_, fields)| fields.split_whitespace());
+        fields.and_then(|mut fields| fields.nth(2)) == Some(&group.to_string())
+            && fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|cmdline| cmdline.windows(RENDERER.len()).any(|part| part == RENDERER))
+    })
+    .filter_map(|pid| {
+        let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        let kb = |field: &str| {
+            let line = status.lines().find_map(|line| line.strip_prefix(field))?;
+            line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()
+        };
+        let held = kb("VmRSS:")?.checked_add(kb("VmSwap:").unwrap_or(0))?;
+        Some((pid, held.checked_mul(1024)?))
+    })
 }
