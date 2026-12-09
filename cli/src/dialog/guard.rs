@@ -1,5 +1,5 @@
 //! The guard behind [`super::guarded`]: a thread with its own DevTools connection, attached to
-//! every tab while a command runs.
+//! every tab while a command runs, or for as long as a long-lived `batch` or `mcp` keeps it.
 //!
 //! Chromium reports a dialog only to sessions that had page events on when it opened, and a
 //! later session's calls to that page hang. A tab with a dialog no session saw stays stuck,
@@ -7,28 +7,30 @@
 //! is attached to it. A tab held at its start for the guard stays held after the guard's
 //! session goes, until some session lets it run.
 
+mod answer;
+
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Answered, Seen};
+use super::Answered;
 use crate::carried::Answer;
 use crate::cdp::{Connection, Event};
-use crate::commands::Context;
 use crate::failure::{Code, Result};
 use crate::tab::field;
 
-/// How long a command waits for its guard to attach to every tab.
+/// How long a command waits for its guard to attach to every tab, or to finish answering a
+/// dialog.
 const READY_WAIT: Duration = Duration::from_secs(10);
 /// How long an open tab may take to answer the guard. One that takes longer is taken to be
 /// held by a dialog that opened while no command ran.
 const PROBE: Duration = Duration::from_secs(1);
-/// How often the guard checks whether the command finished.
+/// How often the guard checks whether it should stop.
 const POLL: Duration = Duration::from_millis(1);
 
 const ATTACHED: &str = "Target.attachedToTarget";
@@ -36,48 +38,95 @@ const OPENED: &str = "Page.javascriptDialogOpening";
 const RUN: &str = "Runtime.runIfWaitingForDebugger";
 
 pub(super) struct Guard {
-    stop: Arc<AtomicBool>,
-    worker: JoinHandle<Vec<Answered>>,
+    ws_url: String,
+    shared: Arc<Shared>,
+    worker: JoinHandle<()>,
+}
+
+/// What the guard's thread and the commands share.
+#[derive(Default)]
+struct Shared {
+    state: Mutex<State>,
+    /// Signalled each time the guard finishes answering a dialog.
+    settled: Condvar,
+    stop: AtomicBool,
+}
+
+#[derive(Default)]
+struct State {
+    plan: Option<Answer>,
+    answered: Vec<Answered>,
+    /// Whether the guard is answering a dialog now.
+    answering: bool,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl Guard {
-    /// A guard attached to every tab of the session's browser; `None` when the session has no
-    /// browser yet or the guard could not attach in time.
-    pub(super) fn start(context: &Context) -> Option<Self> {
-        let record = context.store.load(&context.session).ok()??;
-        let (ws_url, plan) = (record.ws_url, record.carried.dialog);
-        let stop = Arc::new(AtomicBool::new(false));
+    /// A guard attached to every tab of the browser at `ws_url`, answering the next confirm or
+    /// prompt with `plan`; `None` when it could not attach in time.
+    pub(super) fn start(ws_url: String, plan: Option<Answer>) -> Option<Self> {
+        let state = Mutex::new(State {
+            plan,
+            ..State::default()
+        });
+        let shared = Arc::new(Shared {
+            state,
+            ..Shared::default()
+        });
         let (ready, attached) = mpsc::channel();
-        let stopped = Arc::clone(&stop);
-        let worker = thread::spawn(move || watch(&ws_url, plan, &stopped, &ready));
+        let (url, watched) = (ws_url.clone(), Arc::clone(&shared));
+        let worker = thread::spawn(move || watch(&url, &watched, &ready));
         if attached.recv_timeout(READY_WAIT) == Ok(true) {
-            Some(Self { stop, worker })
+            Some(Self {
+                ws_url,
+                shared,
+                worker,
+            })
         } else {
-            stop.store(true, Ordering::SeqCst);
+            shared.stop.store(true, Ordering::SeqCst);
             None
         }
     }
 
+    /// Whether this guard still watches the browser at `ws_url`.
+    pub(super) fn watches(&self, ws_url: &str) -> bool {
+        self.ws_url == ws_url && !self.worker.is_finished()
+    }
+
+    /// The dialogs answered since the last call, once one being answered now is done; from now
+    /// on the next confirm or prompt takes `plan`.
+    pub(super) fn swap(&self, plan: Option<Answer>) -> Vec<Answered> {
+        let answering = |state: &mut State| state.answering;
+        let waited =
+            self.shared
+                .settled
+                .wait_timeout_while(self.shared.lock(), READY_WAIT, answering);
+        let mut state = waited.unwrap_or_else(PoisonError::into_inner).0;
+        state.plan = plan;
+        std::mem::take(&mut state.answered)
+    }
+
     pub(super) fn stop(self) -> Vec<Answered> {
-        self.stop.store(true, Ordering::SeqCst);
-        self.worker.join().unwrap_or_default()
+        self.shared.stop.store(true, Ordering::SeqCst);
+        self.worker.join().ok();
+        std::mem::take(&mut self.shared.lock().answered)
     }
 }
 
 /// Attaches to every tab, says on `ready` whether it could, then arms each tab that opens and
-/// answers each dialog until `stop` is set or the browser goes away.
-fn watch(
-    ws_url: &str,
-    plan: Option<Answer>,
-    stop: &AtomicBool,
-    ready: &Sender<bool>,
-) -> Vec<Answered> {
-    let Ok(mut watcher) = Watcher::start(ws_url, plan) else {
+/// answers each dialog until told to stop or the browser goes away.
+fn watch(ws_url: &str, shared: &Arc<Shared>, ready: &Sender<bool>) {
+    let Ok(mut watcher) = Watcher::start(ws_url, Arc::clone(shared)) else {
         ready.send(false).ok();
-        return Vec::new();
+        return;
     };
     ready.send(true).ok();
-    while !stop.load(Ordering::SeqCst) {
+    while !shared.stop.load(Ordering::SeqCst) {
         let wanted = |event: &Event| event.method == ATTACHED || event.method == OPENED;
         match watcher.connection.wait_for(wanted, POLL, "dialog") {
             Ok(event) => watcher.handle(&event),
@@ -86,22 +135,21 @@ fn watch(
         }
     }
     watcher.release();
-    watcher.answered
 }
 
-/// The guard's connection, the tab behind each of its sessions, and the planned answer.
+/// The guard's connection, the tab behind each of its sessions, and what it shares with the
+/// commands.
 struct Watcher {
     connection: Connection,
     tabs: HashMap<String, String>,
-    plan: Option<Answer>,
-    answered: Vec<Answered>,
+    shared: Arc<Shared>,
 }
 
 impl Watcher {
     /// Attaches to every tab now open and to each that opens later. Chromium reports the open
     /// ones before it answers `Target.setAutoAttach`, and holds a popup at its start until the
     /// guard lets it run, so the guard sees the popup's first dialog.
-    fn start(ws_url: &str, plan: Option<Answer>) -> Result<Self> {
+    fn start(ws_url: &str, shared: Arc<Shared>) -> Result<Self> {
         let mut connection = Connection::open(ws_url)?;
         let pages = json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
             "filter": [{"type": "page"}]});
@@ -109,8 +157,7 @@ impl Watcher {
         let mut watcher = Self {
             connection,
             tabs: HashMap::new(),
-            plan,
-            answered: Vec::new(),
+            shared,
         };
         let mut stuck = Vec::new();
         let attached = |event: &Event| event.method == ATTACHED;
@@ -182,7 +229,7 @@ impl Watcher {
             session,
             id: id.to_owned(),
         })?;
-        self.answered.push(Answered {
+        self.shared.lock().answered.push(Answered {
             tab: id.to_owned(),
             seen: None,
         });
@@ -224,55 +271,6 @@ impl Watcher {
             .connection
             .call("Target.attachToTarget", target, None)?;
         field(&attached, "/sessionId", "Target.attachToTarget")
-    }
-
-    /// Accepts `alert` and `beforeunload`; answers `confirm` and `prompt` with the plan, once,
-    /// or dismisses them. When Chromium refuses the answer, as when another client answered
-    /// first, the plan is kept for the next dialog.
-    fn answer(&mut self, event: &Event) {
-        let Some((session, tab)) = event
-            .session
-            .as_deref()
-            .and_then(|session| Some((session, self.tabs.get(session)?.clone())))
-        else {
-            return;
-        };
-        let text = |name: &str| {
-            let value = event.params.get(name).and_then(Value::as_str);
-            value.unwrap_or_default().to_owned()
-        };
-        let kind = text("type");
-        let planned = matches!(kind.as_str(), "confirm" | "prompt")
-            .then(|| self.plan.take())
-            .flatten();
-        let accepted = planned.as_ref().map_or(
-            matches!(kind.as_str(), "alert" | "beforeunload"),
-            |chosen| chosen.accept,
-        );
-        let typed = planned
-            .as_ref()
-            .and_then(|chosen| chosen.text.clone())
-            .unwrap_or_else(|| text("defaultPrompt"));
-        let reply = json!({"accept": accepted, "promptText": typed});
-        if self
-            .connection
-            .call("Page.handleJavaScriptDialog", reply, Some(session))
-            .is_err()
-        {
-            self.plan = planned.or_else(|| self.plan.take());
-            return;
-        }
-        let message = text("message");
-        let seen = Seen {
-            kind,
-            message,
-            accepted,
-            planned,
-        };
-        self.answered.push(Answered {
-            tab,
-            seen: Some(seen),
-        });
     }
 }
 

@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use clap::Parser;
 use serde_json::Value;
@@ -79,17 +80,20 @@ pub(crate) fn parse(commands: &[Vec<String>]) -> Result<Vec<Line>> {
         .collect()
 }
 
-/// Runs `lines` in order on the context's session, each on its own `--tab` or the context's.
+/// Runs `lines` in order on the context's session, each on its own `--tab` or the context's,
+/// keeping one connection and one dialog guard for all of them: the context's, or else its own.
 pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
     let mut ran = Ran {
         outputs: Vec::new(),
         failure: None,
     };
+    let held = context.held.as_ref().map_or_else(Rc::default, Rc::clone);
     for line in lines {
         let context = Context {
             store: context.store.clone(),
             session: context.session.clone(),
             tab: line.tab.or_else(|| context.tab.clone()),
+            held: Some(Rc::clone(&held)),
         };
         match allow::run(line.command, &context) {
             Ok(output) => ran.outputs.push(output),

@@ -3,12 +3,15 @@
 //! command runs beside a guard: a second connection attached to every tab and popup that
 //! accepts `alert` and `beforeunload`, and answers `confirm` and `prompt` the way
 //! `stophium dialog` set, or dismisses them. A dialog that opened while no command ran is
-//! dismissed unread by the next command's guard.
+//! dismissed unread by the next command's guard. A long-lived `batch` or `mcp` keeps one guard
+//! for all its commands instead: it answers dialogs between commands too, without the plan,
+//! and the next command lists them.
 
 mod guard;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
 use std::fmt;
 
 use serde_json::{Value, json};
@@ -16,6 +19,7 @@ use serde_json::{Value, json};
 use crate::carried::Answer;
 use crate::commands::{Context, Output};
 use crate::failure::Result;
+use crate::session::Record;
 use crate::tab;
 use guard::Guard;
 
@@ -37,15 +41,61 @@ struct Seen {
     planned: Option<Answer>,
 }
 
+/// The guard a long-lived `batch` or `mcp` keeps from one command to the next.
+#[derive(Default)]
+pub(crate) struct Kept(RefCell<Option<Guard>>);
+
+impl Kept {
+    /// What the guard answered since the last command, once it watches the record's browser
+    /// and takes the record's plan for this command. A guard for another browser, or one that
+    /// stopped, is replaced.
+    fn begin(&self, record: Record) -> Vec<Answered> {
+        let mut kept = self.0.borrow_mut();
+        if let Some(stale) = kept.take_if(|guard| !guard.watches(&record.ws_url)) {
+            stale.stop();
+        }
+        if kept.is_none() {
+            *kept = Guard::start(record.ws_url, record.carried.dialog.clone());
+        }
+        let plan = record.carried.dialog;
+        kept.as_ref().map_or_default(|guard| guard.swap(plan))
+    }
+
+    /// What the guard answered during the command. The plan was for the command only.
+    fn end(&self) -> Vec<Answered> {
+        self.0
+            .borrow()
+            .as_ref()
+            .map_or_default(|guard| guard.swap(None))
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        if let Some(guard) = self.0.get_mut().take() {
+            guard.stop();
+        }
+    }
+}
+
 /// Runs `command` with a guard answering dialogs in the session's browser, and lists in its
 /// output the dialogs the guard answered.
 pub(crate) fn guarded(
     context: &Context,
     command: impl FnOnce() -> Result<Output>,
 ) -> Result<Output> {
-    let guard = Guard::start(context);
-    let outcome = command();
-    let answered = guard.map_or_else(Vec::new, Guard::stop);
+    let before = context.store.load(&context.session).ok().flatten();
+    let (outcome, answered) = if let Some(held) = &context.held {
+        let mut answered = before.map_or_default(|before| held.guard.begin(before));
+        let outcome = command();
+        answered.extend(held.guard.end());
+        held.detach();
+        (outcome, answered)
+    } else {
+        let guard = before.and_then(|before| Guard::start(before.ws_url, before.carried.dialog));
+        let outcome = command();
+        (outcome, guard.map_or_else(Vec::new, Guard::stop))
+    };
     let used = answered
         .iter()
         .find_map(|dialog| dialog.seen.as_ref()?.planned.as_ref());

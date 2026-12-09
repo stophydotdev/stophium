@@ -61,7 +61,7 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
 /// Fails with `denied` unless the running session, or else the `open` that starts it, allows
 /// `capability`. Other commands on a session that is not running fail later with `no_session`.
 fn check(command: &SessionCommand, context: &Context, capability: Capability) -> Result<()> {
-    let granted = if let Some((record, _)) = context.store.running(&context.session)? {
+    let granted = if let Some((record, _)) = context.browser()? {
         record.allowed
     } else if let SessionCommand::Open { allow, .. } = command {
         allow.allow.clone()
@@ -161,6 +161,7 @@ mod tests {
             store: Store::at(dir.join("sessions")),
             session: "allow".to_owned(),
             tab: None,
+            held: None,
         };
         let open = |extra: &[&str]| {
             let mut argv = vec!["open", "--chrome=/bin/false", "FILE:///etc/hosts"];

@@ -25,6 +25,7 @@ impl Session {
                 store: Store::at(dir.join("sessions")),
                 session: "test".to_owned(),
                 tab: None,
+                held: None,
             },
             dir,
         }

@@ -80,21 +80,11 @@ pub(crate) struct Attached {
 }
 
 pub(crate) fn attach(connection: &mut Connection, tab: &Tab) -> Result<Attached> {
-    let session = session(connection, tab)?;
+    let session = connection.attach(&tab.id)?;
     connection.call("Page.enable", json!({}), Some(&session))?;
     let tree = connection.call("Page.getFrameTree", json!({}), Some(&session))?;
     let frame = field(&tree, "/frameTree/frame/id", "Page.getFrameTree")?;
     Ok(Attached { session, frame })
-}
-
-/// A DevTools session on the tab with nothing turned on.
-pub(crate) fn session(connection: &mut Connection, tab: &Tab) -> Result<String> {
-    let attached = connection.call(
-        "Target.attachToTarget",
-        json!({"targetId": tab.id, "flatten": true}),
-        None,
-    )?;
-    field(&attached, "/sessionId", "Target.attachToTarget")
 }
 
 /// Turns on `Page.lifecycleEvent`. Chromium first repeats the states the tab's documents

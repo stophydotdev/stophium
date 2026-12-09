@@ -1,18 +1,24 @@
 //! One DevTools WebSocket: commands out, responses and events back, all on the caller's thread.
 
-use std::collections::VecDeque;
+mod incoming;
+mod kept;
+
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
 use std::net::TcpStream;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::value::RawValue;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
 use crate::failure::{Code, Failure, Result};
+use crate::tab::field;
+pub(crate) use incoming::Event;
+use incoming::{Incoming, Outcome};
 
 /// How long a DevTools command may take before it fails.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -20,20 +26,23 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// Events nobody waited for are kept for a later wait, up to this many.
 const KEPT_EVENTS: usize = 1_000;
 
-/// An event Chromium sent, with the session it belongs to.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Event {
-    pub(crate) method: String,
-    pub(crate) session: Option<String>,
-    pub(crate) params: Value,
+/// A DevTools connection. Every call blocks until its answer arrives; events that arrive
+/// meanwhile are queued for [`Connection::wait_for`]. Clones share one WebSocket, which lets a
+/// long-lived `batch` or `mcp` keep one connection for all its commands.
+#[derive(Clone)]
+pub(crate) struct Connection {
+    link: Rc<RefCell<Link>>,
 }
 
-/// A DevTools connection. Every call blocks until its answer arrives; events that arrive
-/// meanwhile are queued for [`Connection::wait_for`].
-pub(crate) struct Connection {
+struct Link {
     socket: WebSocket<TcpStream>,
     next_id: u64,
     events: VecDeque<Event>,
+    /// The session this connection attached to each target, by target id, until Chromium
+    /// detaches it.
+    sessions: HashMap<String, String>,
+    /// The isolated world it made last in each frame, by frame id.
+    worlds: HashMap<String, i64>,
 }
 
 impl Connection {
@@ -56,10 +65,15 @@ impl Connection {
             .max_frame_size(None);
         let (socket, _) = tungstenite::client::client_with_config(ws_url, stream, Some(config))
             .map_err(|error| Failure::new(Code::Connection, format!("{ws_url}: {error}")))?;
-        Ok(Self {
+        let link = Link {
             socket,
             next_id: 0,
             events: VecDeque::new(),
+            sessions: HashMap::new(),
+            worlds: HashMap::new(),
+        };
+        Ok(Self {
+            link: Rc::new(RefCell::new(link)),
         })
     }
 
@@ -81,8 +95,9 @@ impl Connection {
         params: Value,
         session: Option<&str>,
     ) -> Result<T> {
-        let id = self.send(method, params, session)?;
-        self.reply_as(id, method, COMMAND_TIMEOUT)
+        let link = &mut *self.link.borrow_mut();
+        let id = link.send(method, params, session)?;
+        link.reply_as(id, method, COMMAND_TIMEOUT)
     }
 
     /// Sends a command without waiting. Its answer is dropped unless [`Connection::reply`]
@@ -93,6 +108,43 @@ impl Connection {
         params: Value,
         session: Option<&str>,
     ) -> Result<u64> {
+        self.link.borrow_mut().send(method, params, session)
+    }
+
+    /// The result of the command [`Connection::send`] numbered `id`, or a `timeout` failure
+    /// once `limit` passes.
+    pub(crate) fn reply(&mut self, id: u64, method: &str, limit: Duration) -> Result<Value> {
+        self.link.borrow_mut().reply_as(id, method, limit)
+    }
+
+    /// Returns the first event, queued or new, that `wanted` accepts.
+    pub(crate) fn wait_for(
+        &mut self,
+        wanted: impl Fn(&Event) -> bool,
+        timeout: Duration,
+        what: &str,
+    ) -> Result<Event> {
+        self.link.borrow_mut().wait_for(wanted, timeout, what)
+    }
+
+    /// A session on the target: the one this connection attached before, while Chromium keeps
+    /// it, else a new one.
+    pub(crate) fn attach(&mut self, target: &str) -> Result<String> {
+        let kept = self.link.borrow().sessions.get(target).cloned();
+        if let Some(session) = kept {
+            return Ok(session);
+        }
+        let params = json!({"targetId": target, "flatten": true});
+        let attached = self.call("Target.attachToTarget", params, None)?;
+        let session = field(&attached, "/sessionId", "Target.attachToTarget")?;
+        let sessions = &mut self.link.borrow_mut().sessions;
+        sessions.insert(target.to_owned(), session.clone());
+        Ok(session)
+    }
+}
+
+impl Link {
+    fn send(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64> {
         self.next_id += 1;
         let id = self.next_id;
         let mut command = Map::new();
@@ -106,12 +158,6 @@ impl Connection {
             .send(Message::text(Value::Object(command).to_string()))
             .map_err(|error| Failure::new(Code::Connection, error.to_string()))?;
         Ok(id)
-    }
-
-    /// The result of the command [`Connection::send`] numbered `id`, or a `timeout` failure
-    /// once `limit` passes.
-    pub(crate) fn reply(&mut self, id: u64, method: &str, limit: Duration) -> Result<Value> {
-        self.reply_as(id, method, limit)
     }
 
     fn reply_as<T: DeserializeOwned>(
@@ -130,8 +176,7 @@ impl Connection {
             .map_err(|error| failed(error.to_string()))
     }
 
-    /// Returns the first event, queued or new, that `wanted` accepts.
-    pub(crate) fn wait_for(
+    fn wait_for(
         &mut self,
         wanted: impl Fn(&Event) -> bool,
         timeout: Duration,
@@ -202,7 +247,7 @@ impl Connection {
             .set_read_timeout(Some(left))
             .map_err(|error| Failure::maybe_ran(Code::Connection, error.to_string()))?;
         match self.socket.read() {
-            Ok(Message::Text(text)) => Ok(Some(Incoming::parse(&text))),
+            Ok(Message::Text(text)) => Ok(Some(self.parse(&text))),
             Ok(Message::Close(_)) => Err(Failure::maybe_ran(
                 Code::Connection,
                 "the browser closed it",
@@ -218,6 +263,19 @@ impl Connection {
             Err(error) => Err(Failure::maybe_ran(Code::Connection, error.to_string())),
         }
     }
+
+    /// Reads one message, forgetting the session it names when Chromium detached it.
+    fn parse(&mut self, text: &str) -> Incoming {
+        let incoming = Incoming::parse(text);
+        if let Incoming::Event(event) = &incoming
+            && event.method == "Target.detachedFromTarget"
+        {
+            let gone = event.params.get("sessionId").and_then(Value::as_str);
+            self.sessions
+                .retain(|_, session| Some(session.as_str()) != gone);
+        }
+        incoming
+    }
 }
 
 /// Repeats `step` until it yields a value or fails.
@@ -226,96 +284,5 @@ fn until<T>(mut step: impl FnMut() -> Result<Option<T>>) -> Result<T> {
         if let Some(value) = step()? {
             return Ok(value);
         }
-    }
-}
-
-/// One message from Chromium.
-#[derive(Debug)]
-enum Incoming {
-    Response { id: u64, outcome: Outcome },
-    Event(Event),
-    Other,
-}
-
-/// A command's result, still as JSON text so the caller reads it into the type it wants, or
-/// Chromium's error message.
-type Outcome = std::result::Result<Box<RawValue>, String>;
-
-#[derive(Deserialize)]
-struct Raw {
-    id: Option<u64>,
-    method: Option<String>,
-    #[serde(rename = "sessionId")]
-    session: Option<String>,
-    #[serde(default)]
-    params: Value,
-    #[serde(default)]
-    result: Box<RawValue>,
-    error: Option<RawError>,
-}
-
-#[derive(Deserialize)]
-struct RawError {
-    message: String,
-}
-
-impl Incoming {
-    fn parse(text: &str) -> Self {
-        let Ok(raw) = serde_json::from_str::<Raw>(text) else {
-            return Self::Other;
-        };
-        match (raw.id, raw.method) {
-            (Some(id), _) => Self::Response {
-                id,
-                outcome: raw.error.map_or(Ok(raw.result), |error| Err(error.message)),
-            },
-            (None, Some(method)) => Self::Event(Event {
-                method,
-                session: raw.session,
-                params: raw.params,
-            }),
-            (None, None) => Self::Other,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::{Event, Incoming};
-
-    fn response(text: &str) -> Option<(u64, Result<String, String>)> {
-        match Incoming::parse(text) {
-            Incoming::Response { id, outcome } => Some((id, outcome.map(|raw| raw.to_string()))),
-            Incoming::Event(_) | Incoming::Other => None,
-        }
-    }
-
-    #[test]
-    fn responses_events_and_errors_are_told_apart() {
-        assert_eq!(
-            response(r#"{"id":3,"result":{"frameId":"F"}}"#),
-            Some((3, Ok(r#"{"frameId":"F"}"#.to_owned())))
-        );
-        assert_eq!(response(r#"{"id":5}"#), Some((5, Ok("null".to_owned()))));
-        assert_eq!(
-            response(r#"{"id":4,"error":{"code":-32000,"message":"No target"}}"#),
-            Some((4, Err("No target".to_owned())))
-        );
-        let Incoming::Event(event) =
-            Incoming::parse(r#"{"method":"Page.lifecycleEvent","sessionId":"S","params":{}}"#)
-        else {
-            panic!("not an event");
-        };
-        assert_eq!(
-            event,
-            Event {
-                method: "Page.lifecycleEvent".to_owned(),
-                session: Some("S".to_owned()),
-                params: json!({}),
-            }
-        );
-        assert!(matches!(Incoming::parse("not json"), Incoming::Other));
     }
 }

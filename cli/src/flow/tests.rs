@@ -161,6 +161,7 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
         store: session.context.store.clone(),
         session: "test".to_owned(),
         tab: record.tab,
+        held: None,
     };
     let command = ActCommand::Click {
         target: "#alert".to_owned(),
