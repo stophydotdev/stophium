@@ -2,6 +2,7 @@
 
 mod act;
 mod allow;
+mod args;
 mod batch;
 mod capture;
 mod carried;
@@ -16,6 +17,7 @@ mod held;
 mod identity;
 mod input;
 mod launch;
+mod limit;
 mod markdown;
 mod marks;
 mod mcp;
@@ -32,7 +34,6 @@ mod target;
 mod testing;
 mod wait;
 
-use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -42,7 +43,6 @@ use std::thread;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use serde::Serialize;
 
 use crate::commands::{Context, Move, Output};
 use crate::failure::Failure;
@@ -192,53 +192,51 @@ struct Launch {
     /// Keep the profile in this folder. A fresh profile is made and removed otherwise.
     #[arg(long)]
     user_data_dir: Option<PathBuf>,
+    /// `shared` keeps the HTTP cache in one folder for every session, so files a page shares
+    /// with earlier jobs come from disk. One browser holds it at a time; the others keep their
+    /// own. A site can link sessions that share a cache through what it cached.
+    #[arg(long, value_enum, default_value_t)]
+    cache: Cache,
+}
+
+/// Where a browser keeps its HTTP cache.
+#[derive(Clone, Copy, Default, clap::ValueEnum)]
+enum Cache {
+    /// In its own profile.
+    #[default]
+    Own,
+    /// In the folder every session shares.
+    Shared,
 }
 
 impl Launch {
-    fn options(self) -> launch::Options {
-        launch::Options {
+    fn options(self) -> Result<launch::Options, Failure> {
+        let shared_cache = match self.cache {
+            Cache::Own => None,
+            Cache::Shared => Some(session::home()?.join("http-cache")),
+        };
+        Ok(launch::Options {
             identity: self.identity,
             headed: self.headed,
             proxy: self.proxy,
             user_data_dir: self.user_data_dir,
             allowed: Vec::new(),
             pace: input::Pace::Human,
-        }
+            limits: limit::Limits::default(),
+            shared_cache,
+        })
     }
-}
-
-/// Switches Playwright adds by default that change what a page can observe, so stophium
-/// asks Playwright to leave them out. Each must match Playwright's switch exactly.
-const PLAYWRIGHT_TELLS: &[&str] = &[
-    "--enable-automation",
-    "--disable-extensions",
-    "--disable-component-extensions-with-background-pages",
-    "--disable-component-update",
-    "--disable-default-apps",
-    "--disable-popup-blocking",
-    "--disable-back-forward-cache",
-    "--disable-ipc-flooding-protection",
-    "--force-color-profile=srgb",
-    "--hide-scrollbars",
-];
-
-/// What Playwright's `chromium.launch()` takes: `executablePath`, `args`, `env` and
-/// `ignoreDefaultArgs`.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LaunchArgs {
-    executable_path: PathBuf,
-    args: Vec<String>,
-    env: BTreeMap<&'static str, String>,
-    ignore_default_args: &'static [&'static str],
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let json = cli.json;
     let result = match cli.command {
-        Commands::Serve(launch) => serve_browser(&launch.options()),
-        Commands::Args(identity) => print_args(&identity),
+        Commands::Serve(launch) => launch
+            .options()
+            .map_err(|failure| failure.message)
+            .and_then(|options| serve_browser(&options)),
+        Commands::Args(identity) => args::print(&identity),
         Commands::Mcp { launch, allow } => return mcp::main(launch, allow, cli.session),
         Commands::Batch { file } => {
             let context = Store::from_env().map(|store| Context {
@@ -247,6 +245,7 @@ fn main() -> ExitCode {
                 tab: cli.tab,
                 held: None,
                 capture: cli.capture,
+                budget: std::rc::Rc::default(),
             });
             return batch::main(file.as_deref(), context, json);
         }
@@ -258,6 +257,7 @@ fn main() -> ExitCode {
                 tab: cli.tab,
                 held: None,
                 capture: cli.capture,
+                budget: std::rc::Rc::default(),
             });
             return print(
                 &context.and_then(|context| allow::run(command, &context)),
@@ -297,7 +297,8 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
             let options = launch::Options {
                 allowed: allow.allow,
                 pace: allow.pace,
-                ..launch.options()
+                limits: allow.limit.unwrap_or_default(),
+                ..launch.options()?
             };
             commands::open(context, &url, &options)
         }
@@ -328,18 +329,6 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
     }
 }
 
-fn print_args(identity: &Identity) -> Result<(), String> {
-    let device = identity.device()?;
-    let launch = LaunchArgs {
-        executable_path: identity.chrome.clone(),
-        args: identity.switches(device.as_deref()),
-        env: identity.env().into_iter().collect(),
-        ignore_default_args: PLAYWRIGHT_TELLS,
-    };
-    let json = serde_json::to_string(&launch).map_err(|error| format!("json: {error}"))?;
-    writeln!(io::stdout().lock(), "{json}").map_err(|error| format!("stdout: {error}"))
-}
-
 fn serve_browser(options: &launch::Options) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
     for signal in signal_hook::consts::TERM_SIGNALS
@@ -350,6 +339,9 @@ fn serve_browser(options: &launch::Options) -> Result<(), String> {
             .map_err(|error| format!("signal handler: {error}"))?;
     }
     let mut browser = launch::launch(options, &stop)?;
+    if options.shared_cache.is_some() && browser.shared_cache.is_none() {
+        writeln!(io::stderr().lock(), "stophium: {}", launch::CACHE_BUSY).ok();
+    }
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{}", browser.ws_url)
         .and_then(|()| stdout.flush())

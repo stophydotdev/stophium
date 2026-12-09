@@ -23,6 +23,7 @@ pub(crate) enum Code {
     Covered,
     NotEditable,
     Denied,
+    Limit,
 }
 
 impl Code {
@@ -44,6 +45,7 @@ impl Code {
             Self::Covered => "stophium.covered",
             Self::NotEditable => "stophium.not_editable",
             Self::Denied => "stophium.denied",
+            Self::Limit => "stophium.limit",
         }
     }
 
@@ -78,6 +80,9 @@ impl Code {
             }
             Self::Denied => {
                 "Do not retry. Only the user can start a session with the `--allow` this needs."
+            }
+            Self::Limit => {
+                "The page needs more than the session's `--limit` allows. Open a lighter page; only the user can raise the limit."
             }
         }
     }

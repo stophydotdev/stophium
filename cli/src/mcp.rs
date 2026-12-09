@@ -192,6 +192,7 @@ impl Server {
             tab,
             held: Some(Rc::clone(&self.held)),
             capture,
+            budget: Rc::default(),
         }
     }
 }
@@ -203,6 +204,7 @@ fn screenshot(words: argv::Argv, context: &Context) -> Result<Vec<Value>> {
     let path = format!("{}/stophium-mcp-{:016x}.png", dir.display(), random_seed());
     let line = Line::parse(&words.value(Some(path.clone())).into_vec())?;
     let output = dialog::guarded(context, || crate::session_command(line.command, context));
+    let output = context.budget.finish(output);
     let png = fs::read(&path);
     fs::remove_file(&path).ok();
     let mut output = output?;

@@ -22,6 +22,7 @@ fn server(dir: &std::path::Path, identity: Identity) -> Server {
             headed: false,
             proxy: None,
             user_data_dir: None,
+            cache: crate::Cache::Own,
         },
         allow: Allow::default(),
         held: std::rc::Rc::default(),
@@ -97,6 +98,7 @@ impl Drop for Client {
             tab: None,
             held: None,
             capture: Vec::new(),
+            budget: std::rc::Rc::default(),
         };
         commands::close(&context).ok();
         std::fs::remove_dir_all(&self.dir).ok();

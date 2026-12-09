@@ -99,6 +99,16 @@ Reading and acting on the page are always allowed. The user grants more when the
 
 A command that needs a capability the session lacks fails with `stophium.denied`.
 
+## Limits
+
+The user can cap what each command spends with `open --limit` or `mcp --limit`, such as `time=30s,bytes=20mb,memory=1gb`, or any one of them:
+
+- `time`: a command still running past it fails with `stophium.timeout`.
+- `bytes`: once the tab has received this much during a command, stophium refuses its later requests and stops its loads until the command ends, and the output says `limit bytes reached`. The page may be incomplete.
+- `memory`: a renderer holding more is killed and the command fails with `stophium.limit`. Its tabs show a crashed page; open a lighter one.
+
+There is no daemon, so the caps hold only while a command runs.
+
 ## MCP
 
 `stophium mcp --session <name>` serves these commands as MCP tools over stdio. `open` returns the tab id. Every other tool takes it as `tab`. `capture` on `open`, `act` and `wait` records matching requests from then on; read them with `network_requests` and `network_responses`.

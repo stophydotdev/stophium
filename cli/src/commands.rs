@@ -11,6 +11,7 @@ use crate::dialog;
 use crate::failure::{Code, Failure, Result};
 use crate::held::Held;
 use crate::launch::Options;
+use crate::limit::Budget;
 use crate::network;
 use crate::page;
 use crate::session::{Record, Store};
@@ -32,15 +33,23 @@ pub(crate) struct Context {
     pub(crate) held: Option<Rc<Held>>,
     /// The `--capture` patterns of a command that acts on the page.
     pub(crate) capture: Vec<String>,
+    /// What this command spent against the session's `--limit`.
+    pub(crate) budget: Rc<Budget>,
 }
 
 impl Context {
-    /// The session's running browser, through the connection [`Held`] kept when there is one.
+    /// The session's running browser, through the connection [`Held`] kept when there is one,
+    /// spending this command's budget.
     pub(crate) fn browser(&self) -> Result<Option<(Record, Connection)>> {
-        match &self.held {
-            Some(held) => held.running(&self.store, &self.session),
-            None => self.store.running(&self.session),
+        let mut found = match &self.held {
+            Some(held) => held.running(&self.store, &self.session)?,
+            None => self.store.running(&self.session)?,
+        };
+        if let Some((record, connection)) = &mut found {
+            self.budget.begin(record);
+            connection.spend(Rc::clone(&self.budget));
         }
+        Ok(found)
     }
 }
 
@@ -56,7 +65,10 @@ pub(crate) enum Move {
 /// running. The dialog guard and the network recorder can only attach once the browser runs,
 /// so `open` places its own, after the start and before the page loads.
 pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Output> {
-    let started = context.browser()?.is_none() && context.store.open(&context.session, options)?.2;
+    let fresh = match context.browser()? {
+        Some(_) => None,
+        None => Some(context.store.open(&context.session, options)?.0),
+    };
     let mut output = dialog::guarded(context, || {
         network::recorded(context, || {
             let (mut record, mut connection, chosen) = current(context)?;
@@ -67,7 +79,10 @@ pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Ou
         })
     })?;
     if let Some(fields) = output.json.as_object_mut() {
-        fields.insert("started".to_owned(), started.into());
+        fields.insert("started".to_owned(), fresh.is_some().into());
+    }
+    if let Some(record) = fresh.filter(|_| options.shared_cache.is_some()) {
+        crate::launch::mention_cache(&mut output, record.shared_cache.is_some());
     }
     Ok(output)
 }
@@ -251,6 +266,7 @@ mod tests {
             tab: None,
             held: None,
             capture: Vec::new(),
+            budget: std::rc::Rc::default(),
         }
     }
 

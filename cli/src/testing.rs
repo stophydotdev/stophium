@@ -31,6 +31,7 @@ impl Session {
                 tab: None,
                 held: None,
                 capture: Vec::new(),
+                budget: std::rc::Rc::default(),
             },
             dir,
         }

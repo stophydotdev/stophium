@@ -15,6 +15,7 @@ use crate::commands::{Context, Output};
 use crate::dialog;
 use crate::failure::{Code, Failure, Result};
 use crate::input::Pace;
+use crate::limit::Limits;
 use crate::network;
 use crate::{SessionCommand, TabAction};
 
@@ -49,7 +50,16 @@ pub(crate) struct Allow {
     pub(crate) pace: Pace,
     /// Let the session do more than read and act on the page, for as long as it runs.
     #[arg(long, value_delimiter = ',', value_name = "CAPABILITY,...")]
+    #[expect(
+        clippy::struct_field_names,
+        reason = "clap names the `--allow` flag after its field"
+    )]
     pub(crate) allow: Vec<Capability>,
+    /// Cap what each command may spend: `time=30s` of wall clock, `bytes=20mb` from the network
+    /// to its tab, `memory=1gb` resident in any one renderer. Any subset, joined by commas.
+    /// Caps hold while a command runs; between commands the page runs unchecked.
+    #[arg(long, env = "STOPHIUM_LIMIT", value_name = "KEY=VALUE,...")]
+    pub(crate) limit: Option<Limits>,
 }
 
 /// Runs a session command beside the dialog guard, and one that acts on the page beside the
@@ -59,18 +69,21 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
     if let Some(capability) = needed(&command) {
         check(&command, context, capability)?;
     }
-    if matches!(command, SessionCommand::Open { .. }) {
-        return crate::session_command(command, context);
+    let outcome = if matches!(command, SessionCommand::Open { .. }) {
+        crate::session_command(command, context)
+    } else {
+        dialog::guarded(context, || recorded(command, context))
+    };
+    context.budget.finish(outcome)
+}
+
+/// Runs `command`, beside the network recorder when it acts on the page.
+fn recorded(command: SessionCommand, context: &Context) -> Result<Output> {
+    if network::records(&command) {
+        network::recorded(context, || crate::session_command(command, context))
+    } else {
+        crate::session_command(command, context)
     }
-    let records = network::records(&command);
-    dialog::guarded(context, || {
-        let run = || crate::session_command(command, context);
-        if records {
-            network::recorded(context, run)
-        } else {
-            run()
-        }
-    })
 }
 
 /// Fails with `denied` unless the running session, or else the `open` that starts it, allows
@@ -178,6 +191,7 @@ mod tests {
             tab: None,
             held: None,
             capture: Vec::new(),
+            budget: std::rc::Rc::default(),
         };
         let open = |extra: &[&str]| {
             let mut argv = vec!["open", "--chrome=/bin/false", "FILE:///etc/hosts"];

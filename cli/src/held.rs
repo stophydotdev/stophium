@@ -94,6 +94,7 @@ mod tests {
             tab: None,
             held: Some(Rc::clone(&held)),
             capture: Vec::new(),
+            budget: Rc::default(),
         };
         (held, context)
     }

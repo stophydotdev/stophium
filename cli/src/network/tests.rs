@@ -39,6 +39,7 @@ fn run(session: &Session, held: Option<&Rc<Held>>, argv: &[&str]) -> Result<Outp
         tab: None,
         held: held.map(Rc::clone),
         capture: line.capture,
+        budget: Rc::default(),
     };
     allow::run(line.command, &context)
 }

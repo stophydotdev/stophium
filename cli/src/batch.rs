@@ -98,6 +98,7 @@ pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
             tab: line.tab.or_else(|| context.tab.clone()),
             held: Some(Rc::clone(&held)),
             capture: [context.capture.clone(), line.capture].concat(),
+            budget: Rc::default(),
         };
         match allow::run(line.command, &context) {
             Ok(output) => ran.outputs.push(output),
