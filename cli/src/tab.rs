@@ -81,10 +81,12 @@ pub(crate) struct Attached {
     pub(crate) id: String,
 }
 
-/// A session on the tab, with page events turned on.
+/// A session on the tab, with page events turned on. Nothing waits for `Page.enable` to
+/// answer: a session runs its commands in order, and a tab that cannot take it fails the
+/// command's next call instead.
 pub(crate) fn attach(connection: &mut Connection, tab: &Tab) -> Result<Attached> {
     let session = connection.attach(&tab.id)?;
-    connection.call("Page.enable", json!({}), Some(&session))?;
+    connection.send("Page.enable", json!({}), Some(&session))?;
     let id = tab.id.clone();
     Ok(Attached { session, id })
 }

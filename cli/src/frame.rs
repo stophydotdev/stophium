@@ -106,6 +106,13 @@ impl Frame {
             .call(method, params, Some(&self.tab.session))
     }
 
+    /// Sends a command to the tab's own session without waiting for its answer; the session's
+    /// later commands run after it.
+    pub(crate) fn top_send(&mut self, method: &str, params: Value) -> Result<()> {
+        let session = Some(self.tab.session.as_str());
+        self.connection.send(method, params, session).map(drop)
+    }
+
     /// Makes every call in the tab's own session for about the time of one, in order.
     pub(crate) fn top_calls(&mut self, calls: Vec<Call>) -> Result<()> {
         self.connection.pipeline(calls, Some(&self.tab.session))

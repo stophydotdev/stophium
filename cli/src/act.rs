@@ -251,7 +251,7 @@ fn with_hand(
     let intercept = json!({"enabled": true});
     scope
         .frame
-        .top_call("Page.setInterceptFileChooserDialog", intercept)?;
+        .top_send("Page.setInterceptFileChooserDialog", intercept)?;
     let outcome = act(&mut scope.frame, &mut hand);
     let (at, held, keys) = (hand.mouse, hand.held, hand.keys);
     scope.record.carried.mouse = Some(Pointer {
