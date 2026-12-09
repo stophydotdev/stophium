@@ -1,6 +1,8 @@
 //! The frame that page commands read and act in, reached through one DevTools session: the
 //! tab's main frame, or the frame `stophium frame` chose.
 
+mod world;
+
 use serde_json::{Value, json};
 
 use crate::cdp::Connection;
@@ -90,12 +92,7 @@ impl Frame {
         self.world = None;
         if own_process {
             let owner = self.owner_of(id)?;
-            let attached = self.connection.call(
-                "Target.attachToTarget",
-                json!({"targetId": id, "flatten": true}),
-                None,
-            )?;
-            let session = field(&attached, "/sessionId", "Target.attachToTarget")?;
+            let session = self.connection.attach(id)?;
             let tab = std::mem::replace(&mut self.session, session);
             self.top = Some(Top {
                 session: tab,
@@ -220,75 +217,6 @@ impl Frame {
     /// The letters refs to the frame's current document carry.
     pub(crate) fn letters(&mut self) -> Result<Letters> {
         Ok(letters(&self.loader()?))
-    }
-
-    /// Calls `function` with the element as `this` in an isolated world, which the page's own
-    /// scripts cannot see, and returns the JSON value it gives back. `arguments` are
-    /// `Runtime.CallArgument`s: `{"value": ...}`, or `{"objectId": ...}` from [`Frame::object`].
-    /// Objects live until the command's DevTools session ends.
-    pub(crate) fn call_on(
-        &mut self,
-        node: u64,
-        function: &str,
-        arguments: &[Value],
-    ) -> Result<Value> {
-        let object = self.object(node)?;
-        let reply = self.call(
-            "Runtime.callFunctionOn",
-            json!({
-                "objectId": object,
-                "functionDeclaration": function,
-                "arguments": arguments,
-                "returnByValue": true,
-                "awaitPromise": true,
-            }),
-        )?;
-        if let Some(exception) = reply.get("exceptionDetails") {
-            let description = exception
-                .pointer("/exception/description")
-                .or_else(|| exception.get("text"))
-                .and_then(Value::as_str)
-                .and_then(|text| text.lines().next())
-                .unwrap_or("script threw");
-            return Err(Failure::maybe_ran(Code::Protocol, description));
-        }
-        Ok(reply
-            .pointer("/result/value")
-            .cloned()
-            .unwrap_or(Value::Null))
-    }
-
-    /// The element as an object in the frame's isolated world.
-    pub(crate) fn object(&mut self, node: u64) -> Result<String> {
-        let world = self.world()?;
-        let resolved = self.call(
-            "DOM.resolveNode",
-            json!({"backendNodeId": node, "executionContextId": world}),
-        )?;
-        field(&resolved, "/object/objectId", "DOM.resolveNode")
-    }
-
-    /// The frame's isolated world. One per frame and DevTools session; asking again by the
-    /// same name returns the same one.
-    fn world(&mut self) -> Result<i64> {
-        if let Some(world) = self.world {
-            return Ok(world);
-        }
-        let created = self.call(
-            "Page.createIsolatedWorld",
-            json!({"frameId": self.id, "worldName": ""}),
-        )?;
-        let world = created
-            .get("executionContextId")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| {
-                Failure::new(
-                    Code::Protocol,
-                    "Page.createIsolatedWorld returned no context",
-                )
-            })?;
-        self.world = Some(world);
-        Ok(world)
     }
 }
 

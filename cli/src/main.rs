@@ -12,6 +12,7 @@ mod element;
 mod failure;
 mod flow;
 mod frame;
+mod held;
 mod identity;
 mod input;
 mod launch;
@@ -235,6 +236,7 @@ fn main() -> ExitCode {
                 store,
                 session: cli.session,
                 tab: cli.tab,
+                held: None,
             });
             return batch::main(file.as_deref(), context, json);
         }
@@ -263,6 +265,7 @@ fn run_session(
             store,
             session,
             tab,
+            held: None,
         };
         allow::run(command, &context)
     });

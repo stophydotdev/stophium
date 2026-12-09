@@ -2,12 +2,14 @@
 
 use std::fs;
 use std::path::Path;
+use std::rc::Rc;
 
 use serde_json::{Value, json};
 
 use crate::cdp::Connection;
 use crate::dialog;
 use crate::failure::{Code, Failure, Result};
+use crate::held::Held;
 use crate::launch::Options;
 use crate::page;
 use crate::session::{Record, Store};
@@ -25,6 +27,18 @@ pub(crate) struct Context {
     pub(crate) store: Store,
     pub(crate) session: String,
     pub(crate) tab: Option<String>,
+    /// What a long-lived `batch` or `mcp` keeps for all its commands; `None` for one command.
+    pub(crate) held: Option<Rc<Held>>,
+}
+
+impl Context {
+    /// The session's running browser, through the connection [`Held`] kept when there is one.
+    pub(crate) fn browser(&self) -> Result<Option<(Record, Connection)>> {
+        match &self.held {
+            Some(held) => held.running(&self.store, &self.session),
+            None => self.store.running(&self.session),
+        }
+    }
 }
 
 /// Where a tab command moves the tab.
@@ -39,7 +53,7 @@ pub(crate) enum Move {
 /// running. The dialog guard can only attach once the browser runs, so `open` places its own
 /// guard, after the start and before the page loads.
 pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Output> {
-    let started = context.store.open(&context.session, options)?.2;
+    let started = context.browser()?.is_none() && context.store.open(&context.session, options)?.2;
     let mut output = dialog::guarded(context, || {
         let (mut record, mut connection, chosen) = current(context)?;
         let attached = tab::attach(&mut connection, &chosen)?;
@@ -180,7 +194,7 @@ pub(crate) fn sessions(store: &Store) -> Result<Output> {
 
 /// The session's running browser, or `no_session`.
 pub(crate) fn running(context: &Context) -> Result<(Record, Connection)> {
-    context.store.running(&context.session)?.ok_or_else(|| {
+    context.browser()?.ok_or_else(|| {
         Failure::new(
             Code::NoSession,
             format!("session `{}` is not running", context.session),
@@ -230,6 +244,7 @@ mod tests {
             store: Store::at(dir.join("sessions")),
             session: "test".to_owned(),
             tab: None,
+            held: None,
         }
     }
 

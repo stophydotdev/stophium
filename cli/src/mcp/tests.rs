@@ -24,6 +24,7 @@ fn server(dir: &std::path::Path, identity: Identity) -> Server {
             user_data_dir: None,
         },
         allow: Allow::default(),
+        held: std::rc::Rc::default(),
     }
 }
 
@@ -44,10 +45,11 @@ struct Client {
 impl Client {
     fn start() -> Self {
         let dir = std::env::temp_dir().join(format!("stophium-mcp-{:016x}", random_seed()));
-        let mcp = server(&dir, options().identity);
         let (input, requests) = pipe().unwrap();
         let (responses, output) = pipe().unwrap();
-        let served = thread::spawn(move || serve(&mcp, BufReader::new(input), output));
+        let (home, identity) = (dir.clone(), options().identity);
+        let served =
+            thread::spawn(move || serve(&server(&home, identity), BufReader::new(input), output));
         Self {
             requests: Some(requests),
             responses: BufReader::new(responses),
@@ -93,6 +95,7 @@ impl Drop for Client {
             store: Store::at(self.dir.join("sessions")),
             session: "mcp".to_owned(),
             tab: None,
+            held: None,
         };
         commands::close(&context).ok();
         std::fs::remove_dir_all(&self.dir).ok();
