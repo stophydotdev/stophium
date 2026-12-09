@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::cdp::{Connection, Event};
 use crate::tab;
-use crate::testing::{Session, data_url, run};
+use crate::testing::{Session, data_url, run, serve};
 
 #[test]
 fn alerts_are_accepted_and_a_confirm_is_dismissed_unless_planned() {
@@ -36,7 +36,7 @@ fn alerts_are_accepted_and_a_confirm_is_dismissed_unless_planned() {
 }
 
 #[test]
-fn a_dialog_between_commands_is_dismissed_by_the_next_command() {
+fn a_dialog_between_commands_is_dismissed_by_the_next_command_and_a_loading_tab_is_none() {
     let session = Session::open(
         "<title>before</title><button>go</button>\
          <script>setTimeout(() => { alert('late'); document.title = 'after' }, 2000)</script>",
@@ -51,6 +51,21 @@ fn a_dialog_between_commands_is_dismissed_by_the_next_command() {
         "after"
     );
     assert!(run(&session.context, &["snapshot"]).unwrap().json["dialogs"].is_null());
+
+    let port = serve(|path, _| {
+        if path == "/hang" {
+            thread::sleep(Duration::from_secs(600));
+        }
+        "<a href=/hang>hang</a>".to_owned()
+    });
+    run(
+        &session.context,
+        &["open", &format!("http://127.0.0.1:{port}/")],
+    )
+    .unwrap();
+    run(&session.context, &["click", "a"]).unwrap();
+    let closed = run(&session.context, &["close"]).unwrap();
+    assert!(closed.json["dialogs"].is_null(), "{}", closed.text);
 }
 
 /// A page whose button opens a popup that alerts at once, then again a second later, after

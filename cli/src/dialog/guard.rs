@@ -23,8 +23,8 @@ use crate::watch::{self, Handler, RUN, Tab, Watch};
 
 /// How long a command waits for its guard to finish answering a dialog.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
-/// How long an open tab may take to answer the guard. One that takes longer is taken to be
-/// held by a dialog that opened while no command ran.
+/// How long an open tab may take to answer the guard. One that takes longer, and is not loading
+/// a new document, is taken to be held by a dialog that opened while no command ran.
 const PROBE: Duration = Duration::from_secs(1);
 
 /// The guard a long-lived `batch` or `mcp` keeps.
@@ -84,9 +84,9 @@ struct Dialogs {
 impl Handler for Dialogs {
     const HOLD: bool = true;
 
-    /// Arms the tab. An open tab that does not answer in time either crashed, or is held by a
-    /// dialog no session saw: the guard detaches from it, and dismisses that dialog once every
-    /// open tab is armed.
+    /// Arms the tab. An open tab that does not answer in time is loading a new document,
+    /// crashed, or is held by a dialog no session saw: the guard leaves a loading tab armed,
+    /// detaches from the others, and dismisses the dialog once every open tab is armed.
     fn attach(&mut self, connection: &mut Connection, tab: &Tab, open: bool) {
         let Ok(enable) = self.arm(connection, tab) else {
             return;
@@ -96,6 +96,9 @@ impl Handler for Dialogs {
             return;
         }
         let crashed = crashed(connection, tab);
+        if !crashed && loading(connection, tab) {
+            return;
+        }
         self.tabs.remove(&tab.session);
         let detach = json!({"sessionId": tab.session});
         if connection
@@ -141,6 +144,19 @@ fn crashed(connection: &mut Connection, tab: &Tab) -> bool {
         && connection
             .wait_for(crash, Duration::ZERO, "a crash")
             .is_ok()
+}
+
+/// Whether the tab is loading a new document. Chromium holds a session's calls to a page until
+/// its navigation commits, as a dialog holds them, but reports the navigation as soon as the
+/// session turns page events on.
+fn loading(connection: &mut Connection, tab: &Tab) -> bool {
+    let navigating = |event: &Event| {
+        event.method == "Page.frameStartedNavigating"
+            && event.session.as_deref() == Some(tab.session.as_str())
+    };
+    connection
+        .wait_for(navigating, Duration::ZERO, "a navigation")
+        .is_ok()
 }
 
 impl Dialogs {
