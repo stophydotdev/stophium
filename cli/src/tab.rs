@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::cdp::Connection;
+use crate::cdp::{Connection, field};
 use crate::failure::{Code, Failure, Result};
 use crate::poll;
 
@@ -129,14 +129,6 @@ pub(crate) fn close(connection: &mut Connection, tab: &Tab) -> Result<()> {
 pub(crate) fn focus(connection: &mut Connection, tab: &Attached) -> Result<()> {
     connection.call("Page.bringToFront", json!({}), Some(&tab.session))?;
     Ok(())
-}
-
-pub(crate) fn field(reply: &Value, pointer: &str, method: &str) -> Result<String> {
-    let value = reply
-        .pointer(pointer)
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    value.ok_or_else(|| Failure::new(Code::Protocol, format!("{method} returned no {pointer}")))
 }
 
 #[cfg(test)]

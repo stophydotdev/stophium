@@ -144,7 +144,7 @@ fn loaded(context: &Context, load: Load, deadline: Instant) -> Result<String> {
     let attached = tab::attach(&mut connection, &chosen)?;
     tab::watch_lifecycle(&mut connection, &attached)?;
     let tree = connection.call("Page.getFrameTree", json!({}), Some(&attached.session))?;
-    let loader = tab::field(&tree, "/frameTree/frame/loaderId", "Page.getFrameTree")?;
+    let loader = crate::cdp::field(&tree, "/frameTree/frame/loaderId", "Page.getFrameTree")?;
     let name = match load {
         Load::Domcontentloaded => "DOMContentLoaded",
         Load::Loaded => "load",

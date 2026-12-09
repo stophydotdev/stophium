@@ -21,9 +21,8 @@ use base64::engine::general_purpose::STANDARD;
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::cdp::{Connection, Event};
+use crate::cdp::{Connection, Event, field};
 use crate::failure::{Code, Failure, Result};
-use crate::tab::field;
 
 /// The recorders `start` runs. Nothing else starts them.
 #[derive(Subcommand)]

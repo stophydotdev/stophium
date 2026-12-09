@@ -17,8 +17,8 @@ use tungstenite::{Message, WebSocket};
 
 use crate::failure::{Code, Failure, Result};
 use crate::limit::Budget;
-use crate::tab::field;
 use incoming::{Incoming, Outcome};
+pub(crate) use incoming::{field, text};
 
 /// How long a DevTools command may take before it fails.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);

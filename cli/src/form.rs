@@ -7,12 +7,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::cdp::{Connection, Event};
+use crate::cdp::{Connection, Event, field};
 use crate::element;
 use crate::failure::{Code, Failure, Result};
 use crate::poll;
 use crate::storage::origin_of;
-use crate::tab::field;
 
 /// How long a page may take to show the next form, or drop the last one, after a submit.
 const STEP_TIMEOUT: Duration = Duration::from_secs(15);

@@ -199,7 +199,7 @@ fn covered(frame: &mut Frame, session: &str, element: &Element, hit: u64) -> Res
     let described = frame
         .connection
         .call("DOM.describeNode", params, Some(session))?;
-    let tag = described.pointer("/node/localName").and_then(Value::as_str);
+    let tag = crate::cdp::text(&described, "/node/localName");
     let attributes: Vec<&str> = described
         .pointer("/node/attributes")
         .and_then(Value::as_array)

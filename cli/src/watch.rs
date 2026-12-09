@@ -10,11 +10,10 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::cdp::{Connection, Event};
+use crate::cdp::{Connection, Event, field, text};
 use crate::failure::{Code, Result};
-use crate::tab::field;
 
 /// How long a command waits for a watch to attach to every tab.
 const READY_WAIT: Duration = Duration::from_secs(10);
@@ -54,9 +53,8 @@ pub(crate) struct Tab {
 
 impl Tab {
     fn of(event: &Event) -> Option<Self> {
-        let text = |pointer| event.params.pointer(pointer).and_then(Value::as_str);
-        let session = text("/sessionId")?.to_owned();
-        let id = text("/targetInfo/targetId")?.to_owned();
+        let session = text(&event.params, "/sessionId")?.to_owned();
+        let id = text(&event.params, "/targetInfo/targetId")?.to_owned();
         Some(Self { session, id })
     }
 }

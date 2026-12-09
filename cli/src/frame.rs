@@ -8,12 +8,12 @@ mod tests;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::cdp::Connection;
+use crate::cdp::{Connection, field, text};
 use crate::commands::{Context, current};
 use crate::failure::{Code, Failure, Result};
 use crate::reference::Tag;
 use crate::session::Record;
-use crate::tab::{self, Tab, field};
+use crate::tab::{self, Tab};
 use place::Place;
 
 /// A DevTools connection standing in one frame of a tab. A frame in another process, such as
@@ -94,7 +94,7 @@ impl Frame {
         let tree = self.call("Page.getFrameTree", json!({}))?;
         let frames = tree.get("frameTree").map_or_default(place::flatten);
         let mut frames = frames.into_iter();
-        let found = frames.find(|frame| place::text(frame, "id") == Some(&self.place.id));
+        let found = frames.find(|frame| text(frame, "/id") == Some(&self.place.id));
         found.cloned().ok_or_else(place::gone)
     }
 

@@ -56,7 +56,7 @@ fn new(context: &Context, name: &str, proxy: Option<&str>) -> Result<Output> {
         None => json!({"disposeOnDetach": false}),
     };
     let created = connection.call("Target.createBrowserContext", params, None)?;
-    let id = tab::field(&created, "/browserContextId", "Target.createBrowserContext")?;
+    let id = crate::cdp::field(&created, "/browserContextId", "Target.createBrowserContext")?;
     let blank = tab::create(&mut connection, "about:blank", Some(&id)).inspect_err(|_| {
         let dispose = json!({"browserContextId": id});
         connection

@@ -6,9 +6,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use crate::cdp::{Connection, Event};
+use crate::cdp::{Connection, Event, field, text};
 use crate::failure::{Code, Failure, Result};
-use crate::tab::{self, Attached, field};
+use crate::tab::{self, Attached};
 
 /// How long a navigation may take to reach its load event.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -23,10 +23,10 @@ pub(crate) fn goto(
     tab::watch_lifecycle(connection, tab)?;
     watch_responses(connection, tab)?;
     let navigated = connection.call("Page.navigate", json!({"url": url}), Some(&tab.session))?;
-    if let Some(error) = text(&navigated, "errorText").filter(|error| !error.is_empty()) {
+    if let Some(error) = text(&navigated, "/errorText").filter(|error| !error.is_empty()) {
         return Err(Failure::new(Code::Navigation, format!("{url}: {error}")));
     }
-    let Some(loader) = text(&navigated, "loaderId") else {
+    let Some(loader) = text(&navigated, "/loaderId") else {
         return Ok(None);
     };
     let what = format!("load {url}");
@@ -41,9 +41,9 @@ pub(crate) fn lifecycle<'a>(
     loader: &'a str,
 ) -> impl Fn(&Event) -> bool + 'a {
     let wanted = [
-        ("name", name),
-        ("frameId", &tab.frame),
-        ("loaderId", loader),
+        ("/name", name),
+        ("/frameId", &tab.frame),
+        ("/loaderId", loader),
     ];
     move |event| {
         event.method == "Page.lifecycleEvent"
@@ -87,14 +87,14 @@ pub(crate) fn reload(connection: &mut Connection, tab: &Attached) -> Result<Opti
 fn settle(connection: &mut Connection, tab: &Attached, what: &str) -> Result<Option<Value>> {
     let settled = |event: &Event| {
         let params = &event.params;
-        let frame = text(params, "frameId").or_else(|| params.pointer("/frame/id")?.as_str());
+        let frame = text(params, "/frameId").or_else(|| text(params, "/frame/id"));
         let main = frame == Some(&tab.frame);
         event.session.as_deref() == Some(&tab.session)
             && match event.method.as_str() {
                 "Page.loadEventFired" => true,
                 "Page.navigatedWithinDocument" => main,
                 "Page.frameNavigated" => {
-                    main && text(params, "type") == Some("BackForwardCacheRestore")
+                    main && text(params, "/type") == Some("BackForwardCacheRestore")
                 }
                 _ => false,
             }
@@ -137,8 +137,8 @@ fn arrive(
 pub(crate) fn is_document(event: &Event, tab: &Attached) -> bool {
     event.method == "Network.responseReceived"
         && event.session.as_deref() == Some(&tab.session)
-        && text(&event.params, "type") == Some("Document")
-        && text(&event.params, "frameId") == Some(&tab.frame)
+        && text(&event.params, "/type") == Some("Document")
+        && text(&event.params, "/frameId") == Some(&tab.frame)
 }
 
 /// A PNG of the viewport, or of the whole page when `full` is set.
@@ -173,8 +173,4 @@ pub(crate) fn content_size(connection: &mut Connection, tab: &Attached) -> Resul
 pub(crate) fn decode(reply: &Value, method: &str, what: &str) -> Result<Vec<u8>> {
     let data = STANDARD.decode(field(reply, "/data", method)?);
     data.map_err(|error| Failure::new(Code::Protocol, format!("{what}: {error}")))
-}
-
-fn text<'v>(value: &'v Value, name: &str) -> Option<&'v str> {
-    value.get(name)?.as_str()
 }

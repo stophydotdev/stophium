@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use serde_json::{Value, json};
 
 use super::Frame;
+use crate::cdp::text;
 use crate::failure::{Code, Failure, Result};
 use crate::input::Point;
 use crate::reference::Tag;
@@ -37,7 +38,7 @@ pub(crate) struct Hop {
 impl Frame {
     /// Moves to the frame with `id`, anywhere in the tab.
     pub(crate) fn enter(&mut self, id: &str) -> Result<()> {
-        let found = seek(self, |frame| text(frame, "id") == Some(id))?;
+        let found = seek(self, |frame| text(frame, "/id") == Some(id))?;
         found.then_some(()).ok_or_else(gone)
     }
 
@@ -45,7 +46,7 @@ impl Frame {
     /// False when `owner` holds no frame.
     pub(crate) fn enter_owned(&mut self, owner: u64) -> Result<bool> {
         let described = self.call("DOM.describeNode", json!({"backendNodeId": owner}))?;
-        let Some(id) = described.pointer("/node/frameId").and_then(Value::as_str) else {
+        let Some(id) = text(&described, "/node/frameId") else {
             return Ok(false);
         };
         let here = self.place.clone();
@@ -73,7 +74,7 @@ impl Frame {
             return Ok(self.tag()? == tag);
         }
         seek(self, |frame| {
-            let loader = text(frame, "loaderId");
+            let loader = text(frame, "/loaderId");
             frame.get("parentId").is_some()
                 && loader.is_some_and(|loader| Tag::of(loader, false) == tag)
         })
@@ -137,8 +138,8 @@ fn seek(frame: &mut Frame, wanted: impl Fn(&Value) -> bool) -> Result<bool> {
     let remote: Vec<(&str, &str)> = targets
         .into_iter()
         .flatten()
-        .filter(|target| text(target, "type") == Some("iframe"))
-        .filter_map(|target| Some((text(target, "targetId")?, text(target, "parentFrameId")?)))
+        .filter(|target| text(target, "/type") == Some("iframe"))
+        .filter_map(|target| Some((text(target, "/targetId")?, text(target, "/parentFrameId")?)))
         .collect();
     let mut roots = VecDeque::from([frame.tab.clone()]);
     while let Some(root) = roots.pop_front() {
@@ -148,7 +149,7 @@ fn seek(frame: &mut Frame, wanted: impl Fn(&Value) -> bool) -> Result<bool> {
             .call("Page.getFrameTree", json!({}), session)?;
         let entries = tree.get("frameTree").map_or_default(flatten);
         let found = entries.iter().find(|entry| wanted(entry));
-        if let Some(id) = found.and_then(|entry| text(entry, "id")) {
+        if let Some(id) = found.and_then(|entry| text(entry, "/id")) {
             let inner = id != root.id;
             frame.go(Place {
                 id: id.to_owned(),
@@ -159,7 +160,7 @@ fn seek(frame: &mut Frame, wanted: impl Fn(&Value) -> bool) -> Result<bool> {
         }
         let ids: Vec<_> = entries
             .iter()
-            .filter_map(|entry| text(entry, "id"))
+            .filter_map(|entry| text(entry, "/id"))
             .collect();
         for (child, _) in remote.iter().filter(|(_, parent)| ids.contains(parent)) {
             roots.extend(hop(frame, &root, child));
@@ -192,8 +193,4 @@ pub(super) fn flatten(node: &Value) -> Vec<&Value> {
     let children = node.get("childFrames").and_then(Value::as_array);
     let children = children.into_iter().flatten().flat_map(flatten);
     node.get("frame").into_iter().chain(children).collect()
-}
-
-pub(super) fn text<'v>(value: &'v Value, name: &str) -> Option<&'v str> {
-    value.get(name)?.as_str()
 }

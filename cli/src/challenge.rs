@@ -223,7 +223,7 @@ pub(crate) fn check(context: &Context) -> Result<Output> {
 /// in and the tab's title alone.
 fn may_show(connection: &mut Connection, tab: &Attached, response: &Value) -> Result<bool> {
     let info = connection.call("Target.getTargetInfo", json!({}), Some(&tab.session))?;
-    let title = info.pointer("/targetInfo/title").and_then(Value::as_str);
+    let title = crate::cdp::text(&info, "/targetInfo/title");
     let mut outside = Page::deserialize(response).unwrap_or_default();
     title.unwrap_or_default().clone_into(&mut outside.title);
     Ok(outside.marker().is_some())

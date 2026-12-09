@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use super::{CONSOLE, NETWORK, REQUEST, append, matches};
-use crate::cdp::{Connection, Event};
+use crate::cdp::{Connection, Event, text};
 use crate::poll;
 use crate::tab;
 use crate::watch::{self, Handler, Tab, Watch};
@@ -261,10 +261,6 @@ fn with<const N: usize>(mut entry: Value, optional: [(&str, Option<&str>); N]) -
         fields.extend(present);
     }
     entry
-}
-
-fn text<'v>(value: &'v Value, pointer: &str) -> Option<&'v str> {
-    value.pointer(pointer).and_then(Value::as_str)
 }
 
 fn object(value: &Value, pointer: &str) -> Value {

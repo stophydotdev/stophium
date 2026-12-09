@@ -88,7 +88,7 @@ fn inside(path: &Path) -> bool {
 fn main_world(frame: &mut Frame) -> Result<Value> {
     let document = frame.document()?;
     let resolved = frame.call("DOM.resolveNode", json!({"nodeId": document}))?;
-    let object = resolved.pointer("/object/objectId").and_then(Value::as_str);
+    let object = crate::cdp::text(&resolved, "/object/objectId");
     let context = object.and_then(|object| object.split('.').nth(1)?.parse::<i64>().ok());
     let missing = || Failure::new(Code::Protocol, "the frame's main world has no context id");
     context.map(Value::from).ok_or_else(missing)
