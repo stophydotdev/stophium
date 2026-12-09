@@ -139,7 +139,8 @@ pub(crate) fn run(context: &Context, command: SetCommand) -> Result<Output> {
         }
         SetCommand::Headers { headers } => {
             let headers = headers_of(&headers)?;
-            let text = format!("{} extra headers", headers.len());
+            let plural = if headers.len() == 1 { "" } else { "s" };
+            let text = format!("{} extra header{plural}", headers.len());
             let set = (!headers.is_empty()).then(|| json!({"headers": headers}));
             ("headers", text, vec![(HEADERS, set)])
         }

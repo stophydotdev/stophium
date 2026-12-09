@@ -158,7 +158,10 @@ pub(crate) fn run(context: &Context, command: RouteCommand) -> Result<Output> {
             routes.retain(|route| glob.as_ref().is_some_and(|glob| *glob != route.glob));
             let removed = before - routes.len();
             Output {
-                text: format!("removed {removed} routes"),
+                text: format!(
+                    "removed {removed} route{}",
+                    if removed == 1 { "" } else { "s" }
+                ),
                 json: json!({"removed": removed}),
             }
         }
