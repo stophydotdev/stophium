@@ -1,5 +1,6 @@
 //! Moving a tab and capturing it. Nothing here runs script in the page.
 
+use std::iter;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -12,6 +13,8 @@ use crate::tab::{self, Attached};
 
 /// How long a navigation may take to reach its load event.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+const STARTED: &str = "Page.frameStartedLoading";
+const STOPPED: &str = "Page.frameStoppedLoading";
 
 /// Opens `url` in the tab and waits for that document's load event. Returns the response the
 /// document came in, as `Network.Response`, when one came.
@@ -139,6 +142,38 @@ pub(crate) fn is_document(event: &Event, tab: &Attached) -> bool {
         && event.session.as_deref() == Some(&tab.session)
         && text(&event.params, "/type") == Some("Document")
         && text(&event.params, "/frameId") == Some(&tab.frame)
+}
+
+/// Drops the load events of `frame`, a session and its frame's id, read so far, so [`follow`]
+/// sees only later ones.
+pub(crate) fn forget_loads(connection: &mut Connection, frame: (&str, &str)) {
+    for method in [STARTED, STOPPED] {
+        let stale = |event: &Event| loading(event, method, frame);
+        iter::from_fn(|| connection.wait_for(stale, Duration::ZERO, method).ok()).for_each(drop);
+    }
+}
+
+/// Waits up to `start` for `frame`, a session and its frame's id, to start loading a document
+/// and, when it does, up to `load` for it to finish. Says whether one started.
+pub(crate) fn follow(
+    connection: &mut Connection,
+    frame: (&str, &str),
+    start: Duration,
+    load: Duration,
+) -> Result<bool> {
+    let started = |event: &Event| loading(event, STARTED, frame);
+    if connection.wait_for(started, start, STARTED).is_err() {
+        return Ok(false);
+    }
+    let stopped = |event: &Event| loading(event, STOPPED, frame);
+    connection.wait_for(stopped, load, "the next page")?;
+    Ok(true)
+}
+
+fn loading(event: &Event, method: &str, (session, frame): (&str, &str)) -> bool {
+    event.method == method
+        && event.session.as_deref() == Some(session)
+        && text(&event.params, "/frameId") == Some(frame)
 }
 
 /// A PNG of the viewport, or of the whole page when `full` is set, with the whole page's width

@@ -2,24 +2,21 @@
 //! selector, only visible and enabled ones count, text goes in with `Input.insertText`, and
 //! Enter or a click submits.
 
-use std::iter;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::cdp::{Connection, Event, field};
+use crate::cdp::{Connection, field};
 use crate::element;
 use crate::failure::{Code, Failure, Result};
-use crate::poll;
 use crate::storage::origin_of;
+use crate::{page, poll};
 
 /// How long a page may take to show the next form, or drop the last one, after a submit.
 const STEP_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a submit may take to start a navigation. A page that logs in by script starts none.
 const NAVIGATION_START: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(250);
-const STARTED: &str = "Page.frameStartedLoading";
-const STOPPED: &str = "Page.frameStoppedLoading";
 
 /// One tab's DevTools session, with page events on, holding the form being filled.
 pub(crate) struct Page<'a> {
@@ -149,37 +146,14 @@ impl Page<'_> {
     /// Clicks the element `selector` names, else presses Enter in `field`, then waits for any
     /// navigation that starts to finish loading, so no poll sees a page between documents.
     pub(crate) fn submit(&mut self, field: i64, selector: Option<&str>) -> Result<()> {
-        self.forget_loads();
+        let frame = (self.session, self.frame);
+        page::forget_loads(self.connection, frame);
         match selector {
             Some(selector) => self.click(selector)?,
             None => self.press_enter(field)?,
         }
-        self.follow(NAVIGATION_START, STEP_TIMEOUT)?;
+        page::follow(self.connection, frame, NAVIGATION_START, STEP_TIMEOUT)?;
         Ok(())
-    }
-
-    /// Drops the frame's load events read so far, so [`Self::follow`] sees only later ones.
-    pub(crate) fn forget_loads(&mut self) {
-        let page = (self.session, self.frame);
-        for method in [STARTED, STOPPED] {
-            let stale = |event: &Event| loading(event, method, page);
-            let connection = &mut *self.connection;
-            iter::from_fn(|| connection.wait_for(stale, Duration::ZERO, method).ok())
-                .for_each(drop);
-        }
-    }
-
-    /// Waits up to `start` for the frame to start loading a document and, when it does, up to
-    /// `load` for it to finish. Says whether one started.
-    pub(crate) fn follow(&mut self, start: Duration, load: Duration) -> Result<bool> {
-        let page = (self.session, self.frame);
-        let started = |event: &Event| loading(event, STARTED, page);
-        if self.connection.wait_for(started, start, STARTED).is_err() {
-            return Ok(false);
-        }
-        let stopped = |event: &Event| loading(event, STOPPED, page);
-        self.connection.wait_for(stopped, load, "the next page")?;
-        Ok(true)
     }
 
     fn press_enter(&mut self, field: i64) -> Result<()> {
@@ -212,11 +186,4 @@ impl Page<'_> {
         }
         Ok(())
     }
-}
-
-/// Whether `event` is `method` on the frame of `page`, a session and its frame.
-fn loading(event: &Event, method: &str, (session, frame): (&str, &str)) -> bool {
-    event.method == method
-        && event.session.as_deref() == Some(session)
-        && event.params.get("frameId").and_then(Value::as_str) == Some(frame)
 }

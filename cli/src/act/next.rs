@@ -11,10 +11,9 @@ use super::find::{control, element, text, tree};
 use super::perform::{Action, perform};
 use crate::commands::Output;
 use crate::failure::Result;
-use crate::form::Page;
 use crate::frame::Frame;
 use crate::input::Hand;
-use crate::poll;
+use crate::{page, poll};
 
 const POLL: Duration = Duration::from_millis(150);
 /// A page that has changed is settled once it holds still this long.
@@ -30,7 +29,10 @@ pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
     let control = control(frame)?;
     let (element, reference) = element(frame, &control)?;
     let before = signature(frame)?;
-    page(frame).forget_loads();
+    page::forget_loads(
+        &mut frame.connection,
+        (&frame.place.session, &frame.place.id),
+    );
     perform(frame, hand, &element, &Action::Click)?;
     let changed = settle(frame, &before)?;
     let info = frame.info()?;
@@ -73,7 +75,8 @@ fn settle(frame: &mut Frame, before: &(String, u64)) -> Result<bool> {
     let (mut last, mut moved) = (before.clone(), started);
     let settled = poll::until(LIMIT, POLL, || {
         let sample = signature(frame);
-        match page(frame).follow(Duration::ZERO, LOAD) {
+        let place = (frame.place.session.as_str(), frame.place.id.as_str());
+        match page::follow(&mut frame.connection, place, Duration::ZERO, LOAD) {
             Ok(false) => {}
             Ok(true) => return None,
             Err(failure) => return Some(Err(failure)),
@@ -86,15 +89,6 @@ fn settle(frame: &mut Frame, before: &(String, u64)) -> Result<bool> {
         (quiet || (!changed && started.elapsed() >= NOTICE)).then_some(Ok(changed))
     });
     settled.unwrap_or_else(|| Ok(signature(frame)? != *before))
-}
-
-/// The frame as a page whose loads [`Page::follow`] can wait for.
-fn page(frame: &mut Frame) -> Page<'_> {
-    Page {
-        connection: &mut frame.connection,
-        session: &frame.place.session,
-        frame: &frame.place.id,
-    }
 }
 
 #[cfg(test)]
