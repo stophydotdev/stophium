@@ -12,7 +12,10 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
 use crate::block;
+
+mod library;
 use crate::identity::{Identity, random_seed};
+pub(crate) use library::can_block;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const READY_POLL: Duration = Duration::from_millis(50);
@@ -154,6 +157,9 @@ struct Started {
 }
 
 fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started, String> {
+    if options.block.is_some() {
+        can_block(&options.identity.chrome)?;
+    }
     let (profile, owns_profile) = match &options.user_data_dir {
         Some(dir) => (dir.clone(), false),
         None => (

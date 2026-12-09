@@ -269,6 +269,9 @@ fn session_command(command: SessionCommand, context: &Context) -> Result<Output,
 
 fn print_args(identity: &Identity, block: &block::Flags) -> Result<(), String> {
     let engine = block::engine(block).map_err(|failure| failure.to_string())?;
+    if engine.is_some() {
+        launch::can_block(&identity.chrome)?;
+    }
     let mut args = identity.switches();
     args.extend(engine.as_deref().map(block::switch));
     let launch = LaunchArgs {
