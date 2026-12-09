@@ -1,9 +1,10 @@
 //! Matching the browser to its proxy's exit: time zone, language and WebRTC address.
 
 use std::fmt::Display;
-use std::fs;
+use std::fs::{self, DirBuilder};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::IpAddr;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -22,8 +23,8 @@ const GEOJS: &str = "https://get.geojs.io/v1/ip/geo.json";
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// How long an exit is reused for the same proxy and user name. Rotating proxies keep a
-/// sticky exit about this long, and usually name the session in the user name.
+/// How long an exit is reused for the same proxy and login. Rotating proxies keep a sticky
+/// exit about this long, and usually name the session in the user name.
 const REUSE_FOR: Duration = Duration::from_mins(30);
 
 /// The language most browsers use in each country, by ISO 3166 code. Others use English.
@@ -124,11 +125,15 @@ impl Lookup {
         }
     }
 
-    /// Names the kept file by everything that picks the exit, except the password.
+    /// Names the kept file by everything that picks the exit. The password goes in only as
+    /// part of the hash, so a wrong one finds no kept exit and fails its own lookup.
     fn key(&self, proxy: &Upstream) -> u64 {
         let mut hasher = DefaultHasher::new();
-        let user = proxy.login.as_ref().map(|login| &login.user);
-        (&self.endpoint, proxy.scheme, &proxy.host, proxy.port, user).hash(&mut hasher);
+        let login = proxy
+            .login
+            .as_ref()
+            .map(|login| (&login.user, &login.password));
+        (&self.endpoint, proxy.scheme, &proxy.host, proxy.port, login).hash(&mut hasher);
         hasher.finish()
     }
 }
@@ -150,16 +155,23 @@ fn recent(path: &Path) -> Option<Exit> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
-/// A lookup that cannot be kept is only repeated next time, so failures are ignored.
+/// A lookup that cannot be kept is only repeated next time, so failures are ignored. The
+/// folder is private to the user, because each file name is a hash of a proxy login.
 fn keep(path: &Path, exit: &Exit) {
     if let (Some(dir), Ok(text)) = (path.parent(), serde_json::to_string(exit)) {
-        fs::create_dir_all(dir).ok();
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .ok();
         fs::write(path, text).ok();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::locale;
     use crate::failure::Code;
     use crate::fakes::{self, fake_lookup};
@@ -208,6 +220,30 @@ mod tests {
             assert_eq!(failure.code, Code::Proxy);
             assert!(!failure.message.contains("secret"), "{}", failure.message);
         }
+    }
+
+    #[test]
+    fn a_wrong_password_with_a_warm_cache_is_still_a_proxy_failure() {
+        let origin = fakes::Origin::start();
+        let cache = std::env::temp_dir().join(format!("stophium-exits-{:016x}", random_seed()));
+        for proxy in [
+            fakes::Proxy::http(origin.address),
+            fakes::Proxy::socks5(origin.address),
+        ] {
+            let lookup = fake_lookup(Some(cache.clone()));
+            let right = Upstream::parse(&proxy.url(fakes::USER, fakes::PASSWORD)).unwrap();
+            lookup.exit(&right).unwrap();
+            let wrong = Upstream::parse(&proxy.url(fakes::USER, "secret")).unwrap();
+            let failure = lookup.exit(&wrong).unwrap_err();
+            assert_eq!(failure.code, Code::Proxy);
+            assert_eq!(lookup.exit(&right).unwrap().timezone, "Asia/Tokyo");
+            assert_eq!(proxy.targets().len(), 1, "the right login stays kept");
+        }
+        let kept = std::fs::read_dir(&cache).unwrap().count();
+        assert_eq!(kept, 2, "one file per proxy, not per password tried");
+        let mode = std::fs::metadata(&cache).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "other users cannot list the file names");
+        std::fs::remove_dir_all(cache).unwrap();
     }
 
     #[test]

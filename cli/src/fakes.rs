@@ -9,6 +9,7 @@ use std::thread;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use rustix::process::geteuid;
 
 use crate::exit::Lookup;
 use crate::proxy::Upstream;
@@ -118,10 +119,15 @@ impl Proxy {
 /// A relay on its own thread, as `stophium relay` runs it, in front of `upstream`. Returns
 /// its `--proxy` address.
 pub(crate) fn relay(upstream: &str) -> String {
+    relay_for(upstream, geteuid().as_raw())
+}
+
+/// Like [`relay`], but serving only connections that the user `user` opened.
+pub(crate) fn relay_for(upstream: &str, user: u32) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let upstream = Upstream::parse(upstream).unwrap();
-    thread::spawn(move || serve(&listener, &upstream));
+    thread::spawn(move || serve(&listener, &upstream, user));
     format!("socks5://{address}")
 }
 

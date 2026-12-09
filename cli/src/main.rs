@@ -11,6 +11,7 @@ mod http;
 mod identity;
 mod launch;
 mod page;
+mod peer;
 mod proxy;
 mod relay;
 mod session;
