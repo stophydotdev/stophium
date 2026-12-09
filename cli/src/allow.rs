@@ -11,12 +11,12 @@ use serde::{Deserialize, Serialize};
 use crate::act::ActCommand;
 use crate::capture::CaptureCommand;
 use crate::commands::{Context, Output};
-use crate::dispatch::WindowAction;
+use crate::dispatch::{Get, WindowAction};
 use crate::failure::{Code, Failure, Result};
 use crate::flow::FlowCommand;
 use crate::limit::Limits;
 use crate::network::{NetworkCommand, ReportCommand, route};
-use crate::{SessionCommand, TabAction, dialog, network, overrides};
+use crate::{SessionCommand, TabAction, cookies, dialog, network, overrides};
 
 /// Something a session may do only when `--allow` named it as the session started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
@@ -62,8 +62,11 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
 
 /// Runs a session command beside the dialog guard and the session's overrides, and one that
 /// acts on the page beside the network recorder too, without checking what the session allows.
+/// A command that calls no page runs beside neither, unless a long-lived `batch` or `mcp`
+/// keeps them.
 pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Output> {
     let records = network::records(&command);
+    let pages = calls_pages(&command);
     let run = || crate::session_command(command, context);
     let recorded = || {
         if records {
@@ -72,9 +75,31 @@ pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Outp
             run()
         }
     };
-    let outcome = dialog::guarded(context, || overrides::applied(context, recorded));
+    let outcome = if pages || context.held.is_some() {
+        dialog::guarded(context, || overrides::applied(context, recorded))
+    } else {
+        recorded()
+    };
     crate::watch::ended();
     context.budget.finish(outcome)
+}
+
+/// Whether `command` calls a page, which a dialog can hold and which can run script for it.
+/// The rest call only the browser, or read the session's files.
+fn calls_pages(command: &SessionCommand) -> bool {
+    !matches!(
+        command,
+        SessionCommand::Get {
+            what: Get::Url | Get::Title,
+        } | SessionCommand::Tab {
+            action: None | Some(TabAction::List),
+        } | SessionCommand::Sessions
+            | SessionCommand::Cookies {
+                action: None | Some(cookies::Action::Get),
+            }
+            | SessionCommand::Flow(FlowCommand::Dialog { .. })
+            | SessionCommand::Report(_)
+    )
 }
 
 /// Fails with `denied` unless the running session, or else the `open` that starts it, allows
