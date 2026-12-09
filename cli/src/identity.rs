@@ -70,7 +70,7 @@ pub(crate) enum Browser {
 impl Identity {
     /// The browser to start: `--chrome`, `STOPHIUM_CHROME`, or the installed build.
     pub(crate) fn chrome(&self) -> Result<PathBuf, String> {
-        crate::browser::chrome(self.chrome.as_deref())
+        crate::install::chrome(self.chrome.as_deref())
     }
 
     /// The device record this identity presents: `--device`, else one captured on `--os`,
