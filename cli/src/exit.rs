@@ -195,7 +195,10 @@ mod tests {
             lookup.exit(&right).unwrap();
             let warm = lookup.exit(&wrong).unwrap_err();
             assert_eq!([cold.code, warm.code], [Code::Proxy; 2]);
-            assert!(!cold.message.contains("secret"), "{}", cold.message);
+            let leaked = [&cold, &warm]
+                .iter()
+                .any(|failure| failure.message.contains("secret"));
+            assert!(!leaked, "{}", cold.message);
             assert_eq!(lookup.exit(&right).unwrap().timezone, "Asia/Tokyo");
             assert_eq!(proxy.targets().len(), 1, "the right login stays kept");
         }
