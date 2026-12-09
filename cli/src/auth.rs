@@ -1,6 +1,8 @@
 //! The `auth` command: a vault of logins, sealed with the keychain's key, and logging in with
 //! one. Passwords and TOTP secrets come in only on stdin and never leave in any output.
 
+mod login;
+
 use std::io::{self, BufRead as _};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,7 +17,7 @@ use crate::sealed::{self, Key};
 use crate::storage::origin_of;
 use crate::totp::Totp;
 use crate::vault::{Login, Vault};
-use crate::{login, page, tab};
+use crate::{page, tab};
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Action {

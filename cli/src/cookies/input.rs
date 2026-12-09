@@ -6,7 +6,7 @@ use std::str::Chars;
 
 use serde::Deserialize;
 
-use crate::cookies::Cookie;
+use super::Cookie;
 
 /// Cookies read from a file, and the address a cURL command sent them to.
 pub(crate) type Parsed = (Vec<Cookie>, Option<String>);

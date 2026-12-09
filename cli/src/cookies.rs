@@ -1,6 +1,8 @@
 //! The `cookies` command: print, set and clear the cookies of the command's browser context
 //! through DevTools.
 
+mod input;
+
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
@@ -9,7 +11,6 @@ use serde_json::{Value, json};
 
 use crate::cdp::Connection;
 use crate::commands::{Context, Output, current};
-use crate::cookie_input;
 use crate::failure::{Code, Failure, Result};
 use crate::session::Record;
 use crate::storage::origin_of;
@@ -156,7 +157,7 @@ fn to_set(set: Set, tab_url: &str) -> Result<Vec<Cookie>> {
     let (mut cookies, json, curl_url) = match (&set.curl, set.name, set.value) {
         (Some(file), _, _) => {
             let text = read(file)?;
-            let parsed = cookie_input::parse(&text);
+            let parsed = input::parse(&text);
             let (cookies, url) =
                 parsed.map_err(|error| usage(format!("{}: {error}", file.display())))?;
             (cookies, text.trim_start().starts_with(['[', '{']), url)

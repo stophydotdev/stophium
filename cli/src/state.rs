@@ -1,6 +1,7 @@
 //! Session state: the cookies of the command's browser context plus each origin's
 //! localStorage, moved between a browser and a state file. The format is Playwright's
-//! `storageState`.
+//! `storageState`. State files are plain JSON, or sealed when a key is available, and readable
+//! by their owner only either way.
 
 use std::path::{Path, PathBuf};
 
@@ -10,11 +11,12 @@ use serde_json::{Value, json};
 use crate::cdp::Connection;
 use crate::commands::{Context, Output, running};
 use crate::cookies::{self, Cookie, within};
-use crate::failure::Result;
+use crate::failure::{Code, Failure, Result};
 use crate::launch::{self, Options};
+use crate::sealed::{self, Key};
 use crate::session::Record;
 use crate::storage::{Area, Place, at_origin, origin_of};
-use crate::{import, sealed, state_file, tab};
+use crate::{import, tab};
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct State {
@@ -57,13 +59,13 @@ pub(crate) fn run(context: &Context, action: Action) -> Result<Output> {
             )
         }
         Action::Load { path } => {
-            let state = state_file::read(&path, sealed::key)?;
+            let state = read(&path, sealed::key)?;
             let (record, mut connection) = running(context)?;
             return apply(&mut connection, within(context, &record), &state);
         }
         Action::Import(args) => (args.path.clone(), import::from_chrome(&args)?),
     };
-    state_file::save(&path, &state, sealed::key()?.as_ref())
+    save(&path, &state, sealed::key()?.as_ref())
 }
 
 /// `open --state`: loads the file into the browser this command starts, then runs `open`,
@@ -74,7 +76,7 @@ pub(crate) fn open(
     path: &Path,
     open: impl FnOnce() -> Result<Output>,
 ) -> Result<Output> {
-    let state = state_file::read(path, sealed::key)?;
+    let state = read(path, sealed::key)?;
     let (record, mut connection, started) = context.store.open(&context.session, options)?;
     let loaded = started
         .then(|| apply(&mut connection, None, &state))
@@ -158,15 +160,56 @@ pub(crate) fn apply(
     Ok(Output { text, json })
 }
 
+/// Authenticated with every sealed state file, so no other sealed file opens as one.
+const PURPOSE: &str = "stophium state";
+
+/// Reads a state file, sealed or plain. `key` is asked for only when the file is sealed.
+fn read(path: &Path, key: impl FnOnce() -> Result<Option<Key>>) -> Result<State> {
+    let bytes = std::fs::read(path).map_err(|error| Failure::io(path, error))?;
+    let key = sealed::is_sealed(&bytes).then(key).transpose()?.flatten();
+    let state = sealed::unseal(key.as_ref(), PURPOSE, bytes).and_then(|plain| {
+        serde_json::from_slice(&plain).map_err(|error| {
+            let at = format!("line {}, column {}", error.line(), error.column());
+            Failure::new(Code::Usage, format!("not a state file ({at})"))
+        })
+    });
+    let at_path = |failure: Failure| format!("{}: {}", path.display(), failure.message);
+    state.map_err(|failure| Failure::new(failure.code, at_path(failure)))
+}
+
+/// Writes the state, sealed with `key` when there is one, and describes what it wrote.
+fn save(path: &Path, state: &State, key: Option<&Key>) -> Result<Output> {
+    let plain = serde_json::to_vec(state).map_err(|error| Failure::io(path, error))?;
+    let bytes = match key {
+        Some(key) => sealed::seal(key, PURPOSE, &plain)?,
+        None => plain,
+    };
+    sealed::write_private(path, &bytes)?;
+    let origins: Vec<&str> = state
+        .origins
+        .iter()
+        .map(|saved| saved.origin.as_str())
+        .collect();
+    let how = key.map_or(
+        "not encrypted: set STOPHIUM_KEY to encrypt state files",
+        |_| "encrypted",
+    );
+    let (cookies, count, shown) = (state.cookies.len(), origins.len(), path.display());
+    let text =
+        format!("saved {cookies} cookies and localStorage for {count} origins to {shown} ({how})");
+    let json =
+        json!({"path": path, "cookies": cookies, "origins": origins, "encrypted": key.is_some()});
+    Ok(Output { text, json })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{Item, Origin, apply, capture};
+    use super::{Item, Origin, apply, capture, read, save};
     use crate::commands::{Context, running};
     use crate::cookies::within;
     use crate::sealed::{self, Key};
-    use crate::state_file;
     use crate::testing::{Session, run, serve};
 
     fn cookie_names(context: &Context) -> Vec<Value> {
@@ -213,11 +256,11 @@ mod tests {
         let key = || Key::from_hex(&"ab".repeat(32));
         let seed = crate::identity::random_seed();
         let file = std::env::temp_dir().join(format!("stophium-state-{seed:016x}.json"));
-        state_file::save(&file, &state, key().as_ref()).unwrap();
+        save(&file, &state, key().as_ref()).unwrap();
         let bytes = std::fs::read(&file).unwrap();
         assert!(sealed::is_sealed(&bytes) && !String::from_utf8_lossy(&bytes).contains("s3cret"));
 
-        let mut loaded = state_file::read(&file, || Ok(key())).unwrap();
+        let mut loaded = read(&file, || Ok(key())).unwrap();
         let (b_record, mut b_cdp) = running(&b).unwrap();
         apply(&mut b_cdp, within(&b, &b_record), &loaded).unwrap();
         run(&a, &["cookies", "clear"]).unwrap();
@@ -234,7 +277,7 @@ mod tests {
             items: Vec::new(),
         };
         loaded.origins.push(null);
-        state_file::save(&file, &loaded, None).unwrap();
+        save(&file, &loaded, None).unwrap();
         let path = file.to_string_lossy();
         let opened = run(&default, &["open", "--state", &path, &site]).unwrap();
         let report = json!({"cookies": 1, "origins": [site], "skippedOrigins": ["null"]});
