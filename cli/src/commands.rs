@@ -11,6 +11,7 @@ use crate::dialog;
 use crate::failure::{Code, Failure, Result};
 use crate::held::Held;
 use crate::launch::Options;
+use crate::network;
 use crate::page;
 use crate::session::{Record, Store};
 use crate::tab::{self, Tab};
@@ -29,6 +30,8 @@ pub(crate) struct Context {
     pub(crate) tab: Option<String>,
     /// What a long-lived `batch` or `mcp` keeps for all its commands; `None` for one command.
     pub(crate) held: Option<Rc<Held>>,
+    /// The `--capture` patterns of a command that acts on the page.
+    pub(crate) capture: Vec<String>,
 }
 
 impl Context {
@@ -50,16 +53,18 @@ pub(crate) enum Move {
 }
 
 /// Opens `url` in the session's tab, starting the session's browser first when it is not
-/// running. The dialog guard can only attach once the browser runs, so `open` places its own
-/// guard, after the start and before the page loads.
+/// running. The dialog guard and the network recorder can only attach once the browser runs,
+/// so `open` places its own, after the start and before the page loads.
 pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Output> {
     let started = context.browser()?.is_none() && context.store.open(&context.session, options)?.2;
     let mut output = dialog::guarded(context, || {
-        let (mut record, mut connection, chosen) = current(context)?;
-        let attached = tab::attach(&mut connection, &chosen)?;
-        tab::focus(&mut connection, &attached)?;
-        page::goto(&mut connection, &attached, url)?;
-        remember(context, &mut record, &mut connection, &chosen.id)
+        network::recorded(context, || {
+            let (mut record, mut connection, chosen) = current(context)?;
+            let attached = tab::attach(&mut connection, &chosen)?;
+            tab::focus(&mut connection, &attached)?;
+            page::goto(&mut connection, &attached, url)?;
+            remember(context, &mut record, &mut connection, &chosen.id)
+        })
     })?;
     if let Some(fields) = output.json.as_object_mut() {
         fields.insert("started".to_owned(), started.into());
@@ -245,6 +250,7 @@ mod tests {
             session: "test".to_owned(),
             tab: None,
             held: None,
+            capture: Vec::new(),
         }
     }
 

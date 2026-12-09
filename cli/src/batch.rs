@@ -22,6 +22,9 @@ pub(crate) struct Line {
     /// The tab for this command instead of the batch's.
     #[arg(long, global = true)]
     pub(crate) tab: Option<String>,
+    /// Patterns for requests to record, as on the command line.
+    #[arg(long, global = true, value_name = "GLOB")]
+    pub(crate) capture: Vec<String>,
     #[command(subcommand)]
     pub(crate) command: SessionCommand,
 }
@@ -94,6 +97,7 @@ pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
             session: context.session.clone(),
             tab: line.tab.or_else(|| context.tab.clone()),
             held: Some(Rc::clone(&held)),
+            capture: [context.capture.clone(), line.capture].concat(),
         };
         match allow::run(line.command, &context) {
             Ok(output) => ran.outputs.push(output),

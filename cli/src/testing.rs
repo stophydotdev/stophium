@@ -30,6 +30,7 @@ impl Session {
                 session: "test".to_owned(),
                 tab: None,
                 held: None,
+                capture: Vec::new(),
             },
             dir,
         }
@@ -97,7 +98,8 @@ pub(crate) fn options() -> Options {
     }
 }
 
-/// What [`serve`] answers: the HTML for a request path, given the server's port.
+/// What [`serve`] answers: the HTML for a request path, given the server's port. An empty page
+/// is answered `404 Not Found`.
 pub(crate) type Pages = fn(&str, u16) -> String;
 
 /// Serves `pages` on a free port of 127.0.0.1 for the rest of the test run. Pages reach it
@@ -118,7 +120,12 @@ fn answer(stream: &TcpStream, port: u16, pages: Pages) {
     let mut request = String::new();
     BufReader::new(stream).read_line(&mut request).ok();
     let page = pages(request.split(' ').nth(1).unwrap_or("/"), port);
-    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close";
+    let status = if page.is_empty() {
+        "404 Not Found"
+    } else {
+        "200 OK"
+    };
+    let head = format!("HTTP/1.1 {status}\r\nContent-Type: text/html\r\nConnection: close");
     let reply = format!("{head}\r\nContent-Length: {}\r\n\r\n{page}", page.len());
     let mut writer = stream;
     writer.write_all(reply.as_bytes()).ok();
