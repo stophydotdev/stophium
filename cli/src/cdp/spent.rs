@@ -16,6 +16,15 @@ impl Connection {
         self.link.borrow_mut().budget = Some(budget);
     }
 
+    /// Whether a byte cap counts this connection's network events, which then must stay on.
+    pub(crate) fn metering(&self) -> bool {
+        self.link
+            .borrow()
+            .budget
+            .as_ref()
+            .is_some_and(|budget| budget.bytes().is_some())
+    }
+
     /// Turns on the network events a byte cap counts, on a session this connection just
     /// attached. `Network.enable` changes nothing a page can observe.
     pub(super) fn meter(&mut self, session: &str) -> Result<()> {
@@ -33,8 +42,8 @@ impl Connection {
 }
 
 impl Link {
-    /// Under a byte cap, counts a network event against the budget and drops it: no command
-    /// waits for one. The event that takes the count past the cap blocks every later request
+    /// Under a byte cap, counts a network event against the budget and drops it, except
+    /// `Network.responseReceived`, which a navigation reads for the challenge check. The event that takes the count past the cap blocks every later request
     /// of each tab the connection attached, and stops their loads, which ends downloads
     /// already running. Without a byte cap the event is left for whoever enabled `Network`,
     /// such as the network recorder.
@@ -58,6 +67,6 @@ impl Link {
             self.send("Page.stopLoading", json!({}), Some(&session))
                 .ok();
         }
-        true
+        event.method != "Network.responseReceived"
     }
 }

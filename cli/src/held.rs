@@ -122,7 +122,13 @@ mod tests {
         assert_eq!(ran.outputs[2].text, "clicked");
         let again = batch::run(&context, batch::parse(&commands[2..3]).unwrap());
         assert_eq!(again.outputs[0].text, "clicked");
-        commands::open(&context, &data_url("<p id=out>next page</p>"), &options()).unwrap();
+        commands::open(
+            &context,
+            &data_url("<p id=out>next page</p>"),
+            &options(),
+            Duration::ZERO,
+        )
+        .unwrap();
         let next = batch::run(&context, batch::parse(&commands[2..3]).unwrap());
         assert_eq!(next.outputs[0].text, "next page", "{:?}", next.failure);
         assert_eq!(held.opened(), 1);
@@ -189,7 +195,13 @@ mod tests {
             .take(100)
             .find(|failure| !dying(failure));
         assert_eq!(gone.map(|failure| failure.code), Some(Code::NoSession));
-        commands::open(&context, &data_url("<p id=out>again</p>"), &options()).unwrap();
+        commands::open(
+            &context,
+            &data_url("<p id=out>again</p>"),
+            &options(),
+            Duration::ZERO,
+        )
+        .unwrap();
         assert_eq!(
             run(&context, &["get", "text", "#out"]).unwrap().text,
             "again"

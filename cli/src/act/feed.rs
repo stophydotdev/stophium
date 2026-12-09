@@ -186,7 +186,7 @@ mod tests {
             pace: Pace::Fast,
             ..options()
         };
-        commands::open(&session.context, &data_url(FEED), &fast).unwrap();
+        commands::open(&session.context, &data_url(FEED), &fast, Duration::ZERO).unwrap();
         let limited = scroll_to_end(&session, &["--until-end", "--max", "2", "--idle", "1s"]);
         assert_eq!(limited.json["reached_end"], false);
         assert_eq!(limited.json["rounds"], 2);

@@ -26,6 +26,7 @@ pub(crate) enum Code {
     Denied,
     Limit,
     NotRecording,
+    Challenged,
 }
 
 impl Code {
@@ -50,6 +51,7 @@ impl Code {
             Self::Denied => "stophium.denied",
             Self::Limit => "stophium.limit",
             Self::NotRecording => "stophium.not_recording",
+            Self::Challenged => "stophium.challenged",
         }
     }
 
@@ -94,6 +96,10 @@ impl Code {
             Self::NotRecording => {
                 "Start one with `stophium record start` or `stophium trace start`."
             }
+            Self::Challenged => {
+                "Retry later, or `stophium close` and open it again with another `--os`, \
+                 `--device` or `--proxy`. Never try to solve the challenge."
+            }
         }
     }
 }
@@ -105,6 +111,8 @@ pub(crate) enum Ran {
     No,
     /// The action was sent: look at the page before repeating it.
     Maybe,
+    /// The action ran to its end, as a page that loaded but showed a bot challenge.
+    Yes,
 }
 
 /// A failed command.
@@ -113,6 +121,8 @@ pub(crate) struct Failure {
     pub(crate) code: Code,
     pub(crate) ran: Ran,
     pub(crate) message: String,
+    /// More fields for the JSON error object, such as the challenge that stopped `open`.
+    pub(crate) extra: Option<Value>,
 }
 
 /// The result of every fallible CLI step.
@@ -125,6 +135,7 @@ impl Failure {
             code,
             ran: Ran::No,
             message: message.into(),
+            extra: None,
         }
     }
 
@@ -137,12 +148,16 @@ impl Failure {
     }
 
     pub(crate) fn json(&self) -> Value {
-        json!({"error": {
+        let mut error = json!({
             "code": self.code.name(),
-            "ran": match self.ran { Ran::No => "no", Ran::Maybe => "maybe" },
+            "ran": match self.ran { Ran::No => "no", Ran::Maybe => "maybe", Ran::Yes => "yes" },
             "message": self.message,
             "next": self.code.next(),
-        }})
+        });
+        if let (Some(fields), Some(Value::Object(extra))) = (error.as_object_mut(), &self.extra) {
+            fields.extend(extra.clone());
+        }
+        json!({ "error": error })
     }
 }
 
@@ -151,6 +166,7 @@ impl fmt::Display for Failure {
         let ran = match self.ran {
             Ran::No => "no action ran",
             Ran::Maybe => "the action may have run",
+            Ran::Yes => "the action ran",
         };
         write!(
             f,

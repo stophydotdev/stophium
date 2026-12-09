@@ -177,6 +177,7 @@ fn command(name: &str, args: &Args<'_>) -> Result<Argv> {
             let context = Argv::new(&["context", &action]).option("proxy", args.text("proxy")?);
             context.value(args.text("name")?)
         }
+        "challenge" => Argv::new(&["challenge"]),
         "close" => Argv::new(&["close"]),
         "network_requests" => Argv::new(&["network", "requests"])
             .option("match", args.text("match")?)

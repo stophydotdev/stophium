@@ -100,9 +100,9 @@ pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
 pub(crate) fn records(command: &SessionCommand) -> bool {
     matches!(
         command,
-        SessionCommand::Back
-            | SessionCommand::Forward
-            | SessionCommand::Reload
+        SessionCommand::Back(_)
+            | SessionCommand::Forward(_)
+            | SessionCommand::Reload(_)
             | SessionCommand::Act(_)
             | SessionCommand::Flow(FlowCommand::Wait(_))
     )

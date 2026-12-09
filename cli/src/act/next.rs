@@ -210,6 +210,8 @@ fn text<'v>(value: &'v Value, pointer: &str) -> &'v str {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::is_next;
     use crate::batch::Line;
     use crate::commands::{self, Output};
@@ -267,7 +269,7 @@ mod tests {
         for kind in ["rel", "link", "button"] {
             let session = Session::new();
             let start = format!("http://127.0.0.1:{port}/{kind}/1");
-            commands::open(&session.context, &start, &options()).unwrap();
+            commands::open(&session.context, &start, &options(), Duration::ZERO).unwrap();
             let first = next_page(&session).unwrap();
             assert_eq!(first.json["changed"], true, "{kind}: {}", first.text);
             assert_eq!(title(&session), "page 2", "{kind}");

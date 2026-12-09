@@ -136,6 +136,11 @@
     }
   },
   {
+    "name": "challenge",
+    "description": "Check the tab for a bot challenge without loading it again: its vendor and kind, or null. open checks every page it loads already, and fails with stophium.challenged when a challenge does not clear by itself.",
+    "inputSchema": { "type": "object", "properties": {}, "required": [] }
+  },
+  {
     "name": "close",
     "description": "Stop the session's browser, with every tab in it. With `context`, close only that context and its tabs.",
     "inputSchema": { "type": "object", "properties": {}, "required": [] }
