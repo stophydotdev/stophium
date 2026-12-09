@@ -64,6 +64,15 @@
     }
   },
   {
+    "name": "eval",
+    "argv": ["eval"],
+    "description": "Run JavaScript in the page's main world and return the value of its last expression, after a promise settles. The page can see what it does. Only a session the user started with --allow eval may.",
+    "args": {
+      "script": { "type": "string", "description": "The JavaScript to run.", "argv": 1 }
+    },
+    "required": ["script"]
+  },
+  {
     "name": "screenshot",
     "argv": ["screenshot"],
     "description": "Capture the tab as a PNG image.",

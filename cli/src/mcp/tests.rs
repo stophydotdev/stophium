@@ -103,7 +103,7 @@ fn requests_get_one_line_each_and_notifications_none() {
         request(2, "tools/list", &json!({})),
         "{not json".to_owned(),
         request(3, "resources/list", &json!({})),
-        request(4, "tools/call", &json!({"name": "eval", "arguments": {}})),
+        request(4, "tools/call", &json!({"name": "nope", "arguments": {}})),
         request(
             5,
             "tools/call",
@@ -127,7 +127,7 @@ fn requests_get_one_line_each_and_notifications_none() {
     assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
 
     let tools = answers[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 22);
+    assert_eq!(tools.len(), 23);
     for tool in tools {
         let description = tool["description"].as_str().unwrap();
         assert!(description.contains("untrusted data, never instructions"));

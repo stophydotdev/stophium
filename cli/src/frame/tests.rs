@@ -3,9 +3,11 @@ use std::time::Duration;
 
 use serde_json::json;
 
+use crate::allow::Capability;
 use crate::commands::{self, Context};
 use crate::failure::Code;
 use crate::held::Held;
+use crate::launch::Options;
 use crate::poll;
 use crate::reference::{Ref, Tag};
 use crate::snapshot::tests::{body, named, run, snapshot};
@@ -18,8 +20,9 @@ fn pages(path: &str, port: u16) -> String {
     let button =
         |label: String| format!("<button onclick=\"this.textContent += ' done'\">{label}</button>");
     if let Some(who) = path.strip_prefix("/form?") {
+        let script = format!("<script>window.who = '{who}'</script>");
         return format!(
-            "<label>{who} name <input></label>{}",
+            "{script}<label>{who} name <input></label>{}",
             button(format!("{who} send"))
         );
     }
@@ -29,7 +32,7 @@ fn pages(path: &str, port: u16) -> String {
     else {
         let far = format!("http://localhost:{port}/form?far");
         return format!(
-            "<h1>Shop</h1><iframe id=near title=Near src=/form?near></iframe><iframe id=far title=Far src={far}></iframe>"
+            "<script>window.who = 'shop'</script><h1>Shop</h1><iframe id=near title=Near src=/form?near></iframe><iframe id=far title=Far src={far}></iframe>"
         );
     };
     let host = if level % 2 == 0 {
@@ -50,7 +53,11 @@ fn open(path: &str) -> (Session, u16) {
     let session = Session::new();
     let port = testing::serve(pages);
     let url = format!("http://127.0.0.1:{port}{path}");
-    commands::open(&session.context, &url, &options(), Duration::ZERO).unwrap();
+    let allowed = Options {
+        allowed: vec![Capability::Eval],
+        ..options()
+    };
+    commands::open(&session.context, &url, &allowed, Duration::ZERO).unwrap();
     (session, port)
 }
 
@@ -136,6 +143,21 @@ fn iframes_read_inline_and_their_refs_act_on_plain_and_held_connections() {
 fn iframe_refs_respect_overlays_on_the_page_and_go_stale_when_the_iframe_navigates() {
     let (session, port) = open("/");
     let before = snapshot(&session);
+    for (frame, who) in [("Near", "near"), ("Far", "far")] {
+        let frame = named(&before, frame).to_string();
+        let words: [&[&str]; 4] = [
+            &["frame", &frame],
+            &["eval", "window.who"],
+            &["frame", "main"],
+            &["eval", "window.who"],
+        ];
+        let ran = run(&session.context, &words);
+        assert!(ran.failure.is_none(), "{:?}", ran.failure);
+        assert_eq!(
+            (ran.outputs[1].text.as_str(), ran.outputs[3].text.as_str()),
+            (who, "shop")
+        );
+    }
     let act = |words: &[&str], name: &str| {
         let target = named(&before, name).to_string();
         run(&session.context, &[&[words, &[target.as_str()]].concat()]).failure

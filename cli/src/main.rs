@@ -21,6 +21,7 @@ mod dispatch;
 mod download;
 mod element;
 mod engines;
+mod eval;
 mod exit;
 mod failure;
 #[cfg(test)]
