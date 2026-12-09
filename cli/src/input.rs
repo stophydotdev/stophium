@@ -116,15 +116,28 @@ impl Hand {
         }
     }
 
-    /// Moves the mouse straight to `to`, in one move.
+    /// Moves the mouse straight to `to`, in one move, and waits until the page has it.
     pub(crate) fn move_to(&mut self, frame: &mut Frame, to: Point) -> Result<()> {
+        let moved = self.moved(frame, to)?;
+        frame.top_call("Input.dispatchMouseEvent", moved)?;
+        Ok(())
+    }
+
+    /// [`Hand::move_to`], without waiting: the press that follows goes after it.
+    pub(crate) fn move_sending(&mut self, frame: &mut Frame, to: Point) -> Result<()> {
+        let moved = self.moved(frame, to)?;
+        frame.top_send("Input.dispatchMouseEvent", moved)
+    }
+
+    /// The event that moves the mouse to `to`, landing on a whole device pixel; the mouse is
+    /// there from now on.
+    fn moved(&mut self, frame: &mut Frame, to: Point) -> Result<Value> {
         let point = on_pixel(to, self.scale(frame)?);
         let button = self.held.map_or(json!("none"), |held| json!(held));
         let buttons = self.held.map_or(0, Button::bit);
         let moved = json!({"type": "mouseMoved", "x": point.x, "y": point.y, "button": button});
-        self.send(frame, moved, buttons)?;
         self.mouse = point;
-        Ok(())
+        Ok(self.mouse_event(moved, buttons))
     }
 
     /// Where in an element the next press lands, as a share of the way from its middle to
@@ -179,12 +192,6 @@ impl Hand {
     fn button_event(&self, kind: &str, button: Button, count: u8) -> Value {
         let (x, y) = (self.mouse.x, self.mouse.y);
         json!({"type": kind, "x": x, "y": y, "button": button, "clickCount": count})
-    }
-
-    /// Sends a mouse event with the `buttons` held, and the force of a held button when one is.
-    fn send(&self, frame: &mut Frame, event: Value, buttons: u8) -> Result<()> {
-        frame.top_call("Input.dispatchMouseEvent", self.mouse_event(event, buttons))?;
-        Ok(())
     }
 
     /// `event` with the `buttons` held, the modifiers held, and the force of a held button

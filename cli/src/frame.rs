@@ -104,6 +104,14 @@ impl Frame {
             .call(method, params, Some(&self.place.session))
     }
 
+    /// Sends a command to the frame's session without waiting for its answer; the session's
+    /// later commands run after it.
+    pub(crate) fn send(&mut self, method: &str, params: Value) -> Result<()> {
+        self.document = None;
+        let session = Some(self.place.session.as_str());
+        self.connection.send(method, params, session).map(drop)
+    }
+
     /// Calls the tab's own session: input goes there, so the page's layers decide what the
     /// pointer reaches, as for a person.
     pub(crate) fn top_call(&mut self, method: &str, params: Value) -> Result<Value> {

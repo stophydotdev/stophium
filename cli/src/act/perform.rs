@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::MouseAction;
 use super::fields::{select, upload};
-use super::ready::{Use, attempt, confirm, ready};
+use super::ready::{Aim, Use, attempt, confirm, ready};
 use super::scroll::into_view;
 use crate::cdp::Event;
 use crate::commands::Output;
@@ -99,7 +99,7 @@ pub(super) fn perform(
                 .then(|| ("file_chooser", CHOOSER_KEPT_CLOSED.into())));
         }
         Action::Hover => {
-            let at = point(frame, hand, element, Use::Hover)?;
+            let at = point(frame, hand, element, Use::Hover)?.at;
             let to = frame.in_tab(at)?;
             hand.move_to(frame, to)?;
         }
@@ -129,23 +129,26 @@ pub(super) fn point(
     hand: &mut Hand,
     element: &Element,
     purpose: Use,
-) -> Result<Point> {
+) -> Result<Aim> {
     ready(frame, hand, element, purpose)?
         .ok_or_else(|| Failure::new(Code::Protocol, "no point to act at"))
 }
 
 /// Moves the mouse onto the element, checks nothing came over it on the way, and clicks
-/// `count` times.
+/// `count` times. The check needs the page to have had the move, which Chromium gives it only
+/// at the next frame, so the move is waited for here.
 fn press(frame: &mut Frame, hand: &mut Hand, element: &Element, count: u8) -> Result<()> {
-    let at = point(frame, hand, element, Use::Press)?;
-    let to = frame.in_tab(at)?;
+    let aim = point(frame, hand, element, Use::Press)?;
+    let to = frame.in_tab(aim.at)?;
     hand.move_to(frame, to)?;
-    confirm(frame, element, at)?;
+    confirm(frame, element, aim)?;
     hand.clicks(frame, count)
 }
 
 /// Puts the text cursor in the element as a person does, with a click, unless it has the
-/// focus already. An element no pointer reaches right now, such as a field drawn off screen
+/// focus already. Nothing is checked between the move and the click, so the move is not waited
+/// for: Chromium answers a move only at the next frame, and dispatches a queued move as soon as
+/// a press follows it, so the page still sees the move first. An element no pointer reaches right now, such as a field drawn off screen
 /// under a custom control, is focused directly instead. Fails when the page moves the focus
 /// elsewhere as the element takes it, so text never goes into another field. Says whether the
 /// browser presents itself as a Mac's.
@@ -154,9 +157,9 @@ fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<b
     if focused {
         return Ok(mac);
     }
-    if let Some(at) = attempt(frame, hand, element, Use::Press)?.ok().flatten() {
-        let to = frame.in_tab(at)?;
-        hand.move_to(frame, to)?;
+    if let Some(aim) = attempt(frame, hand, element, Use::Press)?.ok().flatten() {
+        let to = frame.in_tab(aim.at)?;
+        hand.move_sending(frame, to)?;
         hand.clicks(frame, 1)?;
     } else {
         focus(frame, element)?;
@@ -232,7 +235,7 @@ pub(super) fn drag(
     target: &Target,
 ) -> Result<Output> {
     let from = target::find(frame, source)?;
-    let start = point(frame, hand, &from, Use::Press)?;
+    let start = point(frame, hand, &from, Use::Press)?.at;
     let start = frame.in_tab(start)?;
     let onto = target::find(frame, target)?;
     let viewport = frame.viewport()?;

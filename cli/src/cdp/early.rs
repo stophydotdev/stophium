@@ -15,6 +15,7 @@ use crate::failure::{Code, Failure, Result};
 /// Calls that change nothing an early answer says, so they leave it standing.
 const HARMLESS: &[&str] = &[
     "Page.enable",
+    "Page.setInterceptFileChooserDialog",
     "Runtime.runIfWaitingForDebugger",
     "Target.attachToTarget",
     "Target.setAutoAttach",

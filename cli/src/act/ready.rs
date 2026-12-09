@@ -34,6 +34,13 @@ const HOLDS: &str = "function (inner) {
   });
 }";
 
+/// Where the pointer goes to use an element, and the viewport of the element's frame then.
+#[derive(Clone, Copy)]
+pub(super) struct Aim {
+    pub(super) at: Point,
+    pub(super) viewport: Rect,
+}
+
 /// How an action uses its element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Use {
@@ -54,7 +61,7 @@ pub(super) fn ready(
     hand: &mut Hand,
     element: &Element,
     purpose: Use,
-) -> Result<Option<Point>> {
+) -> Result<Option<Aim>> {
     let mut blocked = None;
     let ready = poll::until(TIMEOUT, RETRY, || {
         match attempt(frame, hand, element, purpose) {
@@ -75,7 +82,7 @@ pub(super) fn attempt(
     hand: &mut Hand,
     element: &Element,
     purpose: Use,
-) -> Result<std::result::Result<Option<Point>, Failure>> {
+) -> Result<std::result::Result<Option<Aim>, Failure>> {
     let (state, seen, ratio) = element::placed(frame, element)?;
     if frame.in_tab_session() {
         hand.know_scale(ratio);
@@ -114,16 +121,22 @@ pub(super) fn attempt(
         return blocked(Code::Hidden, "is outside the viewport");
     };
     if hit(frame, element, aimed, viewport)?.is_none() {
-        return Ok(Ok(Some(aimed)));
+        return Ok(Ok(Some(Aim {
+            at: aimed,
+            viewport,
+        })));
     }
-    Ok(hit(frame, element, middle, viewport)?.map_or(Ok(Some(middle)), Err))
+    let middle = Aim {
+        at: middle,
+        viewport,
+    };
+    Ok(hit(frame, element, middle.at, viewport)?.map_or(Ok(Some(middle)), Err))
 }
 
-/// Checks again, just before the press, that a pointer at `point` still reaches the element:
-/// moving the mouse there can open a menu or a tooltip over it.
-pub(super) fn confirm(frame: &mut Frame, element: &Element, point: Point) -> Result<()> {
-    let viewport = frame.viewport()?;
-    hit(frame, element, point, viewport)?.map_or(Ok(()), Err)
+/// Checks again, just before the press, that a pointer where `aim` points still reaches the
+/// element, in the viewport the aim was taken in.
+pub(super) fn confirm(frame: &mut Frame, element: &Element, aim: Aim) -> Result<()> {
+    hit(frame, element, aim.at, aim.viewport)?.map_or(Ok(()), Err)
 }
 
 /// The point `aim`, from [`Hand::aim`], picks in the part of `rect` inside the viewport, or `None` when no part

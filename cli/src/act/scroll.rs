@@ -43,6 +43,7 @@ pub(super) fn into_view(
         0
     };
     let (mut known, mut rested) = (first, first.and_then(|(rect, _)| rect));
+    let mut turned = false;
     for _ in 0..turns {
         let (rect, viewport) = match known.take() {
             Some(known) => known,
@@ -55,8 +56,9 @@ pub(super) fn into_view(
             break;
         };
         hand.wheel(frame, 0.0, distance)?;
-        let (turned, at) = moved(frame, element, rect)?;
-        if !turned {
+        turned = true;
+        let (moved, at) = moved(frame, element, rect)?;
+        if !moved {
             break;
         }
         rested = at;
@@ -65,8 +67,23 @@ pub(super) fn into_view(
         "DOM.scrollIntoViewIfNeeded",
         json!({"backendNodeId": element.node}),
     );
+    if let Some((rect, viewport)) = first.filter(|(rect, viewport)| {
+        !turned && turns > 0 && rect.is_some_and(|rect| shown(*viewport, rect))
+    }) {
+        frame.send(scroll.0, scroll.1)?;
+        return Ok((rect, viewport, rested));
+    }
     let (now, viewport) = placed(frame, element, Some(scroll))?;
     Ok((now, viewport, rested))
+}
+
+/// Whether the box is in the viewport edge to edge: `DOM.scrollIntoViewIfNeeded` then scrolls
+/// only a box the page clips, and the hit test after it on the same session sees that.
+fn shown(viewport: Rect, rect: Rect) -> bool {
+    rect.x >= 0.0
+        && rect.y >= 0.0
+        && rect.x + rect.width <= viewport.width
+        && rect.y + rect.height <= viewport.height
 }
 
 /// The element's box and its viewport, asked together, after `first` when there is one.
