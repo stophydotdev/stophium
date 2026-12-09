@@ -85,8 +85,8 @@ pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     })
 }
 
-/// Waits for `time`, reading the session's browser meanwhile when the command's dialog guard
-/// runs on the command's connection, so it answers dialogs as they open.
+/// Waits for `time`, reading the dialog guard's connection meanwhile, so it answers dialogs
+/// as they open.
 fn pause(context: &Context, time: Duration) -> Result<()> {
     let record = context.store.load(&context.session)?;
     if let Some(record) = &record {
@@ -133,11 +133,24 @@ fn on_page(context: &Context, wait: Wait, deadline: Instant) -> Result<String> {
 
 /// What to print once `target` is visible; `None` while it is hidden or not on the page yet.
 fn visible(frame: &mut Frame, target: &Target) -> Result<Option<String>> {
-    let element = match target::find(frame, target) {
-        Err(failure) if matches!(failure.code, Code::NotFound | Code::Protocol) => return Ok(None),
-        found => found?,
+    let (element, state) = if let Target::Css(selector) = target {
+        match element::state_of_first(frame, selector) {
+            Ok(Some(found)) => found,
+            Ok(None) => return Ok(None),
+            Err(failure) if failure.code == Code::Protocol => return Ok(None),
+            Err(failure) => return Err(failure),
+        }
+    } else {
+        let element = match target::find(frame, target) {
+            Err(failure) if matches!(failure.code, Code::NotFound | Code::Protocol) => {
+                return Ok(None);
+            }
+            found => found?,
+        };
+        let state = element::state(frame, &element)?;
+        (element, state)
     };
-    let shows = element::state(frame, &element)?.visible();
+    let shows = state.visible();
     Ok(shows.then(|| format!("{} is visible", element.name)))
 }
 
