@@ -47,24 +47,17 @@ document.getElementById("fallback").hidden = true;
         if (ext) for (const name of extensionParams) read(ext, name);
       }
       const info = gl.getExtension("WEBGL_debug_renderer_info");
-      return {
-        gl: info
-          ? {
-              unmaskedVendor: String(gl.getParameter(info.UNMASKED_VENDOR_WEBGL)),
-              unmaskedRenderer: String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)),
-            }
-          : {},
-        extensions,
-        parameters,
-      };
+      const unmasked = info && kind === "webgl" ? {
+        unmaskedVendor: String(gl.getParameter(info.UNMASKED_VENDOR_WEBGL)),
+        unmaskedRenderer: String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)),
+      } : {};
+      return { ...unmasked, extensions, parameters };
     } catch {
       return null;
     }
   };
-  const gl1 = glContext("webgl", glNames);
-  const gl2 = glContext("webgl2", [...glNames, ...gl2Names]);
-  const webgl = gl1 && { ...gl1.gl, extensions: gl1.extensions, parameters: gl1.parameters };
-  const webgl2 = gl2 && { extensions: gl2.extensions, parameters: gl2.parameters };
+  const webgl = glContext("webgl", glNames);
+  const webgl2 = glContext("webgl2", [...glNames, ...gl2Names]);
 
   const webgpu = await attempt(async () => {
     const adapter = navigator.gpu && (await navigator.gpu.requestAdapter());
@@ -221,13 +214,10 @@ document.getElementById("fallback").hidden = true;
       devicePixelRatio: window.devicePixelRatio,
     },
   };
-  if (webgl) record.webgl = webgl;
-  if (webgl2) record.webgl2 = webgl2;
-  if (webgpu) record.webgpu = webgpu;
-  if (typeof quota === "number") record.storage = { quotaBytes: quota };
-  if (platform) record.platform = platform;
-  if (fonts) record.fonts = fonts;
-  if (voices) record.voices = voices;
+  const storage = typeof quota === "number" && { quotaBytes: quota };
+  for (const [name, value] of Object.entries({ webgl, webgl2, webgpu, storage, platform, fonts, voices })) {
+    if (value) record[name] = value;
+  }
 
   if (!webgl) warnings.push("WebGL is unavailable, so the webgl section is omitted.");
   else if (!webgl.unmaskedRenderer) warnings.push("WebGL debug renderer info is unavailable, so the unmasked strings are omitted.");

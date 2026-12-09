@@ -17,7 +17,7 @@ env:
 jobs:
   version:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
@@ -39,10 +39,18 @@ jobs:
             fi
           done
           browser=chromium-$(cat chromium/VERSION)
-          if ! gh release view "$browser" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx SHA256SUMS; then
+          assets=$(gh release view "$browser" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name') || true
+          if ! grep -qx SHA256SUMS <<< "$assets"; then
             echo "::error::release $browser with SHA256SUMS must exist first: it is the browser stophium install downloads"
             exit 1
           fi
+          for archive in $(grep -x 'stophium-chromium-.*\.tar\.gz' <<< "$assets"); do
+            if ! gh release download "$browser" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --output - | tar -tz |
+              grep -Ex '(\./)?(Chromium\.app/Contents/MacOS/)?libstophium_block\.(so|dylib)' > /dev/null; then
+              echo "::error::$archive has no libstophium_block beside the browser, so --block fails on it: pack it with chromium/build.sh pack"
+              exit 1
+            fi
+          done
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
@@ -80,7 +88,6 @@ jobs:
       WHEEL_PLATFORM: ${{ matrix.wheel }}
       NPM_OS: ${{ matrix.npm-os }}
       NPM_CPU: ${{ matrix.npm-cpu }}
-      EXE: ${{ matrix.npm-os == 'win32' && '.exe' || '' }}
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v7
@@ -98,21 +105,16 @@ jobs:
           version: "0.13.7"
       - name: Archive
         run: |
-          binary=target/$TARGET/release/stophium$EXE
           name=stophium-$VERSION-$PLATFORM
           mkdir -p "dist/$name"
-          cp "$binary" LICENSE "dist/$name/"
-          if [ -n "$EXE" ]; then
-            (cd dist && 7z a -tzip "$name.zip" "$name" > /dev/null)
-          else
-            tar -C dist -czf "dist/$name.tar.gz" "$name"
-          fi
+          cp "target/$TARGET/release/stophium" LICENSE "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
           rm -r "dist/$name"
       - name: npm platform package
         run: |
           package=npm/cli-$PLATFORM
           mkdir -p "$package/bin"
-          cp "target/$TARGET/release/stophium$EXE" "$package/bin/"
+          cp "target/$TARGET/release/stophium" "$package/bin/"
           cp LICENSE "$package/"
           cat > "$package/package.json" <<EOF
           {
@@ -130,8 +132,8 @@ jobs:
           npm pack "./$package" --pack-destination dist
       - name: Python wheel
         run: |
-          cp "target/$TARGET/release/stophium$EXE" packages/python/stophium-cli
-          printf '\n[tool.hatch.build.targets.wheel.shared-scripts]\n"stophium-cli" = "stophium%s"\n' "$EXE" >> packages/python/pyproject.toml
+          cp "target/$TARGET/release/stophium" packages/python/stophium-cli
+          printf '\n[tool.hatch.build.targets.wheel.shared-scripts]\n"stophium-cli" = "stophium"\n' >> packages/python/pyproject.toml
           uv build --wheel --out-dir dist packages/python
           uvx --from wheel==0.48.0 wheel tags --remove --platform-tag "$WHEEL_PLATFORM" "dist/stophium-$VERSION-py3-none-any.whl"
       - uses: actions/upload-artifact@v7
@@ -156,10 +158,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         working-directory: dist
         run: |
-          sha256sum stophium-*.tar.gz stophium-*.zip > SHA256SUMS
+          sha256sum stophium-*.tar.gz > SHA256SUMS
           cat SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            stophium-*.tar.gz stophium-*.zip SHA256SUMS
+            stophium-*.tar.gz SHA256SUMS
 
   npm:
     needs: [version, github]

@@ -3,12 +3,12 @@ import http.server
 import json
 import math
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
+
+from harness import Page
 
 PAGE = br"""<!doctype html><meta charset=utf-8><title>input</title>
 <style>html,body{margin:0;height:100%;font:16px sans-serif}
@@ -55,98 +55,13 @@ document.getElementById('b').addEventListener('wheel', () => {}, {passive: false
 
 WINDOW = ['--window-position=0,0', '--window-size=1280,900']
 PARK = (1900, 1070)
-NOW = time.monotonic
 
 
-class Page:
-
-    def __init__(self, chrome, display, url, *flags):
-        self.profile = tempfile.mkdtemp(prefix='input-check-')
-        to_chrome, self.out = os.pipe()
-        self.inp, from_chrome = os.pipe()
-
-        def fds():
-            os.dup2(to_chrome, 100)
-            os.dup2(from_chrome, 101)
-            os.dup2(100, 3)
-            os.dup2(101, 4)
-            os.set_inheritable(3, True)
-            os.set_inheritable(4, True)
-
-        self.proc = subprocess.Popen(
-            [chrome, '--remote-debugging-pipe', '--no-sandbox', '--no-first-run',
-             '--no-default-browser-check', '--password-store=basic',
-             f'--user-data-dir={self.profile}', *WINDOW, *flags, url],
-            env=dict(os.environ, DISPLAY=display), preexec_fn=fds, close_fds=False,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        os.close(to_chrome)
-        os.close(from_chrome)
-        self.next_id = 0
-        self.replies = {}
-        self.ready = threading.Condition()
-        threading.Thread(target=self.read, daemon=True).start()
-        deadline = NOW() + 20
-        while True:
-            pages = [t for t in self.call('Target.getTargets')['targetInfos']
-                     if t['type'] == 'page' and t['url'].startswith(url)]
-            if pages:
-                break
-            if NOW() > deadline:
-                raise RuntimeError('no page target')
-            time.sleep(0.1)
-        self.session = self.call('Target.attachToTarget',
-                                 {'targetId': pages[0]['targetId'], 'flatten': True})['sessionId']
-        while not self.eval("document.readyState === 'complete' && !!window.__log"):
-            if NOW() > deadline:
-                raise RuntimeError('page did not load')
-            time.sleep(0.1)
-
-    def read(self):
-        buf = b''
-        while True:
-            chunk = os.read(self.inp, 1 << 16)
-            if not chunk:
-                return
-            buf += chunk
-            *msgs, buf = buf.split(b'\0')
-            for raw in msgs:
-                msg = json.loads(raw)
-                if 'id' in msg:
-                    with self.ready:
-                        self.replies[msg['id']] = msg
-                        self.ready.notify_all()
-
-    def call(self, method, params=None, session=None):
-        self.next_id += 1
-        ident = self.next_id
-        msg = {'id': ident, 'method': method, 'params': params or {}}
-        if session:
-            msg['sessionId'] = session
-        os.write(self.out, json.dumps(msg).encode() + b'\0')
-        with self.ready:
-            if not self.ready.wait_for(lambda: ident in self.replies, 15):
-                raise RuntimeError(f'{method} timed out')
-            reply = self.replies.pop(ident)
-        if 'error' in reply:
-            raise RuntimeError(f"{method}: {reply['error']}")
-        return reply['result']
-
-    def send(self, method, params=None):
-        return self.call(method, params, self.session)
-
-    def eval(self, expression):
-        return self.send('Runtime.evaluate', {'expression': expression,
-                                              'returnByValue': True})['result'].get('value')
-
-    def close(self):
-        self.proc.terminate()
-        try:
-            self.proc.wait(5)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait()
-        os.close(self.out)
-        shutil.rmtree(self.profile, ignore_errors=True)
+def open_page(chrome, display, url, *flags):
+    command = [chrome, '--no-sandbox', '--no-first-run', '--no-default-browser-check',
+               '--password-store=basic', *WINDOW, *flags]
+    env = dict(os.environ, DISPLAY=display)
+    return Page(command, url, 'window.__log', env, timeout=20, poll=0.1)
 
 
 def xdo(display, *args):
@@ -307,6 +222,9 @@ def scenario(page, hand):
 
 
 def serve():
+    """Serves PAGE without a Content-Length, as the reports so far were taken: Chrome then
+    finishes loading later, after the window has settled at its position."""
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
@@ -417,7 +335,7 @@ def main():
     url = serve()
     try:
         xdo(display, 'mousemove', *PARK)
-        page = Page(chrome, display, url)
+        page = open_page(chrome, display, url)
         xdo(display, 'mousemove', 400, 500)
         time.sleep(0.3)
         probe = page.eval('__log.filter(e => e.type === "mousemove").pop()')
@@ -426,12 +344,12 @@ def main():
                   round(probe['screenY'] - probe['clientY']))
 
         xdo(display, 'mousemove', offset[0] + 400, offset[1] + 300)
-        page = Page(chrome, display, url)
+        page = open_page(chrome, display, url)
         time.sleep(1)
         idle_real = page.eval('[__hoverAtLoad, [...new Set(__log.map(e => e.type))]]')
         page.close()
         xdo(display, 'mousemove', *PARK)
-        page = Page(chrome, display, url)
+        page = open_page(chrome, display, url)
         time.sleep(1)
         idle_cdp = page.eval('[__hoverAtLoad, [...new Set(__log.map(e => e.type))]]')
         page.close()
@@ -439,7 +357,7 @@ def main():
         runs = {}
         for mode, flags in (('real', ()), ('cdp', ()), ('headless', ('--headless',))):
             xdo(display, 'mousemove', *PARK)
-            page = Page(chrome, display, url, *flags)
+            page = open_page(chrome, display, url, *flags)
             hand = Real(display, offset) if mode == 'real' else Cdp(page)
             runs[mode] = scenario(page, hand)
             page.close()

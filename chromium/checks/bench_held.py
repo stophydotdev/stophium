@@ -13,15 +13,15 @@ is a command that did its work.
 """
 
 import argparse
-import http.server
 import json
 import os
 import shutil
 import statistics
 import subprocess
 import tempfile
-import threading
 import time
+
+from harness import serve
 
 PAGE = b"""<!doctype html><title>Form</title><main><h1>Sign up</h1>
 <label>Name <input id=name></label> <button id=go type=button>Go</button>
@@ -32,23 +32,6 @@ COMMANDS = {
     "snapshot -i": (["snapshot", "-i"], "Go"),
     "get title": (["get", "title"], "Form"),
 }
-
-
-def serve():
-    class Page(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-        def do_GET(self):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(PAGE)))
-            self.end_headers()
-            self.wfile.write(PAGE)
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server, f"http://127.0.0.1:{server.server_port}/form.html"
 
 
 class Mcp:
@@ -173,7 +156,8 @@ def main():
     parser.add_argument("--json", help="write every sample here")
     args = parser.parse_args()
     work = tempfile.mkdtemp(prefix="bh-")
-    server, url = serve()
+    server = serve({"/form.html": PAGE})
+    url = f"http://127.0.0.1:{server.server_port}/form.html"
     tools = []
     for name, binary in (("stophium", args.stophium), ("baseline", args.baseline)):
         if binary:
