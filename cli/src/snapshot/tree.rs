@@ -2,14 +2,12 @@
 
 use std::collections::HashMap;
 
-use serde::Deserialize;
 use serde_json::Value;
 
 use super::ax::{
     AxNode, FullTree, NAME_CHARS, TEXT_CHARS, URL_CHARS, clip, line, said, squash, text_line,
 };
 use super::lines::{Line, Page};
-use crate::failure::{Code, Failure, Result};
 use crate::reference::{Letters, Ref};
 
 /// Roles an agent acts on. Each gets a ref; an `Iframe`'s ref is what `stophium frame` takes.
@@ -85,13 +83,7 @@ const NATIVE_INPUTS: &[&str] = &["Date", "DateTime", "InputTime"];
 const OPTIONS_SHOWN: usize = 10;
 
 /// Reads a `getFullAXTree` reply into a snapshot of every line, with refs for `document`.
-pub(super) fn read(reply: &Value, document: Letters) -> Result<Page> {
-    let full = FullTree::deserialize(reply).map_err(|error| {
-        Failure::new(
-            Code::Protocol,
-            format!("Accessibility.getFullAXTree: {error}"),
-        )
-    })?;
+pub(super) fn read(full: &FullTree, document: Letters) -> Page {
     let mut reader = Reader {
         nodes: full
             .nodes
@@ -108,7 +100,7 @@ pub(super) fn read(reply: &Value, document: Letters) -> Result<Page> {
         reader.visit(root, Scope::default());
     }
     reader.flush();
-    Ok(Page {
+    Page {
         title: root.map_or_default(|root| clip(&root.name(), NAME_CHARS)),
         url: root
             .and_then(|root| root.property("url"))
@@ -116,7 +108,7 @@ pub(super) fn read(reply: &Value, document: Letters) -> Result<Page> {
             .map_or_default(|url| clip(url, URL_CHARS)),
         nodes: reader.lines,
         cut: (0, 0),
-    })
+    }
 }
 
 /// Walks the tree in page order and keeps the lines worth reading.

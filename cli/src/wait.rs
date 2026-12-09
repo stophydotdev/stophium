@@ -159,6 +159,7 @@ fn at_url(context: &Context, pattern: &str, deadline: Instant) -> Result<String>
 fn loaded(context: &Context, load: Load, deadline: Instant) -> Result<String> {
     let (mut record, mut connection, chosen) = current(context)?;
     let attached = tab::attach(&mut connection, &chosen)?;
+    tab::watch_lifecycle(&mut connection, &attached)?;
     let tree = connection.call("Page.getFrameTree", json!({}), Some(&attached.session))?;
     let loader = tab::field(&tree, "/frameTree/frame/loaderId", "Page.getFrameTree")?;
     let name = match load {

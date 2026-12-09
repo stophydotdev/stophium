@@ -6,7 +6,7 @@ use clap::Parser;
 
 use super::{FlowCommand, run};
 use crate::act::{self, ActCommand};
-use crate::commands::{self, Output};
+use crate::commands::{self, Context, Output};
 use crate::dialog::guarded;
 use crate::failure::Code;
 use crate::read::{self, ReadCommand};
@@ -156,6 +156,21 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
     );
     let record = session.context.store.load("test").unwrap().unwrap();
     assert_eq!(record.carried.dialog, None, "a planned answer is used once");
+
+    let named = Context {
+        store: session.context.store.clone(),
+        session: "test".to_owned(),
+        tab: record.tab,
+    };
+    let command = ActCommand::Click {
+        target: "#alert".to_owned(),
+    };
+    let by_tab = guarded(&named, || act::run(&named, command)).unwrap();
+    assert!(
+        by_tab.text.ends_with("dialog alert \"hi\" accepted"),
+        "a guard on a tab named by --tab answers too: {}",
+        by_tab.text
+    );
 
     let next = testing::data_url("<title>next</title>");
     let left = commands::open(&session.context, &next, &options()).unwrap();

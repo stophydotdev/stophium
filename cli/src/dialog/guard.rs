@@ -29,7 +29,7 @@ const READY_WAIT: Duration = Duration::from_secs(10);
 /// held by a dialog that opened while no command ran.
 const PROBE: Duration = Duration::from_secs(1);
 /// How often the guard checks whether the command finished.
-const POLL: Duration = Duration::from_millis(25);
+const POLL: Duration = Duration::from_millis(1);
 
 const ATTACHED: &str = "Target.attachedToTarget";
 const OPENED: &str = "Page.javascriptDialogOpening";

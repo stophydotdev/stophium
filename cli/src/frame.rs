@@ -15,7 +15,7 @@ use crate::tab::{self, Tab, field};
 /// a cross-site iframe, has a session of its own; one in the tab's process shares the tab's.
 pub(crate) struct Frame {
     pub(crate) connection: Connection,
-    session: String,
+    pub(crate) session: String,
     pub(crate) id: String,
     /// A frame inside the session's main frame, whose document is not the session's own.
     inner: bool,

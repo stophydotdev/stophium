@@ -6,6 +6,8 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
@@ -68,8 +70,19 @@ impl Connection {
         params: Value,
         session: Option<&str>,
     ) -> Result<Value> {
+        self.call_as(method, params, session)
+    }
+
+    /// [`Connection::call`], reading the result straight into `T`. Fields `T` leaves out are
+    /// skipped unread, which makes a large reply much cheaper than as a [`Value`].
+    pub(crate) fn call_as<T: DeserializeOwned>(
+        &mut self,
+        method: &str,
+        params: Value,
+        session: Option<&str>,
+    ) -> Result<T> {
         let id = self.send(method, params, session)?;
-        self.reply(id, method, COMMAND_TIMEOUT)
+        self.reply_as(id, method, COMMAND_TIMEOUT)
     }
 
     /// Sends a command without waiting. Its answer is dropped unless [`Connection::reply`]
@@ -98,12 +111,23 @@ impl Connection {
     /// The result of the command [`Connection::send`] numbered `id`, or a `timeout` failure
     /// once `limit` passes.
     pub(crate) fn reply(&mut self, id: u64, method: &str, limit: Duration) -> Result<Value> {
+        self.reply_as(id, method, limit)
+    }
+
+    fn reply_as<T: DeserializeOwned>(
+        &mut self,
+        id: u64,
+        method: &str,
+        limit: Duration,
+    ) -> Result<T> {
         let deadline = Instant::now() + limit;
         let outcome = until(|| {
             let incoming = self.next(deadline, method)?;
             Ok(self.answer_to(id, incoming))
         })?;
-        outcome.map_err(|message| Failure::new(Code::Protocol, format!("{method}: {message}")))
+        let failed = |message: String| Failure::new(Code::Protocol, format!("{method}: {message}"));
+        serde_json::from_str(outcome.map_err(failed)?.get())
+            .map_err(|error| failed(error.to_string()))
     }
 
     /// Returns the first event, queued or new, that `wanted` accepts.
@@ -128,11 +152,7 @@ impl Connection {
         })
     }
 
-    fn answer_to(
-        &mut self,
-        id: u64,
-        incoming: Incoming,
-    ) -> Option<std::result::Result<Value, String>> {
+    fn answer_to(&mut self, id: u64, incoming: Incoming) -> Option<Outcome> {
         match incoming {
             Incoming::Response {
                 id: answered,
@@ -210,15 +230,16 @@ fn until<T>(mut step: impl FnMut() -> Result<Option<T>>) -> Result<T> {
 }
 
 /// One message from Chromium.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 enum Incoming {
-    Response {
-        id: u64,
-        outcome: std::result::Result<Value, String>,
-    },
+    Response { id: u64, outcome: Outcome },
     Event(Event),
     Other,
 }
+
+/// A command's result, still as JSON text so the caller reads it into the type it wants, or
+/// Chromium's error message.
+type Outcome = std::result::Result<Box<RawValue>, String>;
 
 #[derive(Deserialize)]
 struct Raw {
@@ -229,7 +250,7 @@ struct Raw {
     #[serde(default)]
     params: Value,
     #[serde(default)]
-    result: Value,
+    result: Box<RawValue>,
     error: Option<RawError>,
 }
 
@@ -264,30 +285,37 @@ mod tests {
 
     use super::{Event, Incoming};
 
+    fn response(text: &str) -> Option<(u64, Result<String, String>)> {
+        match Incoming::parse(text) {
+            Incoming::Response { id, outcome } => Some((id, outcome.map(|raw| raw.to_string()))),
+            Incoming::Event(_) | Incoming::Other => None,
+        }
+    }
+
     #[test]
     fn responses_events_and_errors_are_told_apart() {
         assert_eq!(
-            Incoming::parse(r#"{"id":3,"result":{"frameId":"F"}}"#),
-            Incoming::Response {
-                id: 3,
-                outcome: Ok(json!({"frameId": "F"}))
-            }
+            response(r#"{"id":3,"result":{"frameId":"F"}}"#),
+            Some((3, Ok(r#"{"frameId":"F"}"#.to_owned())))
         );
+        assert_eq!(response(r#"{"id":5}"#), Some((5, Ok("null".to_owned()))));
         assert_eq!(
-            Incoming::parse(r#"{"id":4,"error":{"code":-32000,"message":"No target"}}"#),
-            Incoming::Response {
-                id: 4,
-                outcome: Err("No target".to_owned())
-            }
+            response(r#"{"id":4,"error":{"code":-32000,"message":"No target"}}"#),
+            Some((4, Err("No target".to_owned())))
         );
+        let Incoming::Event(event) =
+            Incoming::parse(r#"{"method":"Page.lifecycleEvent","sessionId":"S","params":{}}"#)
+        else {
+            panic!("not an event");
+        };
         assert_eq!(
-            Incoming::parse(r#"{"method":"Page.lifecycleEvent","sessionId":"S","params":{}}"#),
-            Incoming::Event(Event {
+            event,
+            Event {
                 method: "Page.lifecycleEvent".to_owned(),
                 session: Some("S".to_owned()),
                 params: json!({}),
-            })
+            }
         );
-        assert_eq!(Incoming::parse("not json"), Incoming::Other);
+        assert!(matches!(Incoming::parse("not json"), Incoming::Other));
     }
 }

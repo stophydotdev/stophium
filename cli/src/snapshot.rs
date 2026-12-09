@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::reference::{Letters, Ref, letters};
+use ax::FullTree;
 
 /// How many times a snapshot is read again when the page navigates while it is read.
 const ATTEMPTS: usize = 3;
@@ -62,9 +63,13 @@ impl Labelled {
 pub(crate) fn take(frame: &mut Frame, options: Options) -> Result<Rendered> {
     for _ in 0..ATTEMPTS {
         let before = frame.loader()?;
-        let tree = frame.call("Accessibility.getFullAXTree", json!({"frameId": frame.id}))?;
+        let tree = frame.connection.call_as(
+            "Accessibility.getFullAXTree",
+            json!({"frameId": frame.id}),
+            Some(&frame.session),
+        )?;
         if frame.loader()? == before {
-            return render(&tree, letters(&before), options);
+            return Ok(render(&tree, letters(&before), options));
         }
     }
     Err(Failure::maybe_ran(
@@ -75,8 +80,8 @@ pub(crate) fn take(frame: &mut Frame, options: Options) -> Result<Rendered> {
 
 /// The one step from Chromium's tree to text: `tree` is an `Accessibility.getFullAXTree`
 /// reply, and every ref gets `document`'s letters. Replace this to change how pages read.
-pub(crate) fn render(tree: &Value, document: Letters, options: Options) -> Result<Rendered> {
-    let mut page = tree::read(tree, document)?;
+fn render(tree: &FullTree, document: Letters, options: Options) -> Rendered {
+    let mut page = tree::read(tree, document);
     if options.interactive {
         page.keep_interactive();
     }
@@ -92,8 +97,8 @@ pub(crate) fn render(tree: &Value, document: Letters, options: Options) -> Resul
             })
         })
         .collect();
-    Ok(Rendered {
+    Rendered {
         text: page.to_string().trim_end().to_owned(),
         refs,
-    })
+    }
 }

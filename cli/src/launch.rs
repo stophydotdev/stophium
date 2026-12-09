@@ -18,7 +18,10 @@ use crate::identity::{Identity, random_seed};
 use window::Screen;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
-const READY_POLL: Duration = Duration::from_millis(50);
+/// How often a wait for Chromium to start, to exit or to let go of its profile checks again.
+/// Each check is a file read or a signal, so checking often costs little and ends the wait
+/// sooner.
+const POLL: Duration = Duration::from_millis(5);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 /// How to start the browser.
@@ -66,7 +69,7 @@ impl Browser {
         signal_group(group, Signal::TERM);
         let started = Instant::now();
         while self.running() && started.elapsed() < SHUTDOWN_GRACE {
-            thread::sleep(READY_POLL);
+            thread::sleep(POLL);
         }
         signal_group(group, Signal::KILL);
         self.child.wait().ok();
@@ -125,7 +128,7 @@ pub(crate) fn stop_group(pid: i32) {
         }
         let started = Instant::now();
         while alive(group) && started.elapsed() < SHUTDOWN_GRACE {
-            thread::sleep(READY_POLL);
+            thread::sleep(POLL);
         }
         if !alive(group) {
             signal_group(group, Signal::KILL);
@@ -251,7 +254,7 @@ fn wait_for_endpoint(
                 READY_TIMEOUT.as_secs()
             ));
         }
-        thread::sleep(READY_POLL);
+        thread::sleep(POLL);
     }
 }
 
@@ -270,7 +273,7 @@ pub(crate) fn remove_profile(profile: &Path) {
     let started = Instant::now();
     while profile.exists() && started.elapsed() < Duration::from_secs(5) {
         if fs::remove_dir_all(profile).is_err() {
-            thread::sleep(READY_POLL);
+            thread::sleep(POLL);
         }
     }
 }
