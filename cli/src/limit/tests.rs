@@ -180,7 +180,7 @@ fn a_renderer_past_the_memory_limit_is_killed() {
         "{:?}",
         started.elapsed()
     );
-    let after = run(&session.context, &["get", "url"]).unwrap();
+    let after = run(&session.context, &["tab", "new"]).unwrap();
     assert!(
         after.text.contains(" crashed") && !after.text.contains("held"),
         "{}",
