@@ -22,8 +22,10 @@ use crate::target::{self, Element, Target, lost};
 pub(super) const CHOOSER_KEPT_CLOSED: &str =
     "the page asked for a file picker, which stays closed: use `stophium upload <ref> <paths>`";
 
-/// How long after a click a file picker request can still arrive.
-const CHOOSER_WAIT: Duration = Duration::from_millis(50);
+/// A call that answers once the element's frame has run what the click started at once,
+/// such as an `input.click()` in its handler. Chromium reports a file picker such a handler
+/// asked for before this answer, so the click waits for this, not for a set time.
+const SETTLED: &str = "function () {}";
 
 /// Whether the element has the focus, looking through shadow roots; for an editable region,
 /// whether the focus is inside it.
@@ -90,8 +92,9 @@ pub(super) fn perform(
                 element,
                 if *action == Action::Click { 1 } else { 2 },
             )?;
+            frame.call_on(element.node, SETTLED, &[]).ok();
             let chooser = |event: &Event| event.method == "Page.fileChooserOpened";
-            let opened = frame.connection.wait_for(chooser, CHOOSER_WAIT, "");
+            let opened = frame.connection.wait_for(chooser, Duration::ZERO, "");
             return Ok(opened
                 .is_ok()
                 .then(|| ("file_chooser", CHOOSER_KEPT_CLOSED.into())));

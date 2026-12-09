@@ -18,7 +18,8 @@ use crate::target::Element;
 /// wait less, as they only check what the failure says.
 const TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 800 } else { 5_000 });
 const RETRY: Duration = Duration::from_millis(100);
-/// An element holds still when its box is the same this long apart, about three frames.
+/// An element that moved since its first read holds still once its box is the same this long
+/// apart, about three frames.
 const STILL: Duration = Duration::from_millis(50);
 /// The aim at an element's middle.
 const MIDDLE: Point = Point { x: 0.0, y: 0.0 };
@@ -95,9 +96,13 @@ pub(super) fn attempt(
         return Ok(Ok(None));
     }
     into_view(frame, hand, element)?;
-    let before = element::border(frame, element)?;
-    thread::sleep(STILL);
-    let Some(rect) = element::border(frame, element)?.filter(|rect| Some(*rect) == before) else {
+    let mut now = element::border(frame, element)?;
+    if now != state.rect {
+        let before = now;
+        thread::sleep(STILL);
+        now = element::border(frame, element)?.filter(|rect| Some(*rect) == before);
+    }
+    let Some(rect) = now else {
         return blocked(Code::Timeout, "is still moving");
     };
     let viewport = frame.viewport()?;
