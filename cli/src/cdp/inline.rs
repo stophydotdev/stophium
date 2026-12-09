@@ -20,13 +20,20 @@ pub(crate) trait Outbox {
     fn adopt(&mut self, target: &str, session: &str);
 }
 
+/// The answer to a command, as JSON text, or Chromium's error.
+pub(crate) type Answered<'a> = std::result::Result<&'a str, &'a str>;
+
 /// Handles what a connection reads as soon as it reads it.
 pub(crate) trait Inline {
     /// Handles an event; true when nothing else needs it, which drops it.
     fn event(&mut self, out: &mut dyn Outbox, event: &Event) -> bool;
 
-    /// Takes the answer to a command it posted; true when it was one.
-    fn answer(&mut self, id: u64, ok: bool) -> bool;
+    /// Takes the answer to a command it posted, as JSON text or Chromium's error; true when it
+    /// was one.
+    fn answer(&mut self, id: u64, result: Answered<'_>) -> bool;
+
+    /// Whether it needs the domain `method` turns on to stay on in the tabs.
+    fn keeps(&self, method: &str) -> bool;
 }
 
 impl Outbox for Link {
@@ -60,6 +67,15 @@ impl Connection {
             .filter(|event| !inline.event(link, event));
         link.events = kept.collect();
         link.inline = Some(inline);
+    }
+
+    /// Whether the inline handler needs the domain `method` turns on, such as `Network.enable`,
+    /// to stay on in the tabs.
+    pub(crate) fn keeps(&self, method: &str) -> bool {
+        let link = self.link.borrow();
+        link.inline
+            .as_ref()
+            .is_some_and(|inline| inline.keeps(method))
     }
 
     /// Stops handing messages to the inline handler.
@@ -104,7 +120,10 @@ impl Link {
         };
         let taken = match &incoming {
             Incoming::Event(event) => inline.event(self, event),
-            Incoming::Answer(id, outcome) => inline.answer(*id, outcome.is_ok()),
+            Incoming::Answer(id, outcome) => {
+                let result = outcome.as_ref().map(|raw| raw.get());
+                inline.answer(*id, result.map_err(String::as_str))
+            }
             Incoming::Other => false,
         };
         self.inline = Some(inline);

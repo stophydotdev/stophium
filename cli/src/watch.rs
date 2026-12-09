@@ -83,7 +83,7 @@ impl Starting {
 }
 
 /// What a watch does in each tab and with each event.
-pub(crate) trait Handler: 'static {
+pub(crate) trait Handler: Send + 'static {
     /// Whether Chromium holds each new tab at its start until [`Handler::attach`] sends
     /// [`RUN`] to it, so the tab does nothing the handler misses.
     const HOLD: bool = false;
@@ -125,11 +125,7 @@ pub(crate) struct Watch<S> {
 impl<S> Watch<S> {
     /// Starts `handler` on the browser at `ws_url`, sharing `shared` with it, without waiting
     /// for it to attach: [`ready`] waits. `None` when no thread could start.
-    pub(crate) fn start(
-        ws_url: &str,
-        shared: Arc<S>,
-        handler: impl Handler + Send,
-    ) -> Option<Self> {
+    pub(crate) fn start(ws_url: &str, shared: Arc<S>, handler: impl Handler) -> Option<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready, attached) = mpsc::channel();
         let (wake, woken) = UnixStream::pair().ok()?;
@@ -190,38 +186,34 @@ impl<S> Watch<S> {
     }
 }
 
-/// A handler on a connection: a watch's thread, or a plain command's own connection.
-pub(crate) struct Watching<H> {
+/// The watch's own thread: its connection and its handler.
+struct Watching<H> {
     connection: Connection,
     handler: H,
 }
 
 impl<H: Handler> Watching<H> {
-    pub(crate) fn new(connection: Connection, handler: H) -> Self {
-        Self {
-            connection,
-            handler,
-        }
-    }
-
-    /// Connects to `ws_url` and attaches to every tab, as [`Watching::start`] does.
-    fn attach(ws_url: &str, handler: H) -> Result<Self> {
-        let mut watching = Self::new(Connection::open(ws_url)?, handler);
-        watching.start()?;
-        Ok(watching)
-    }
-
     /// Attaches to every tab now open and to each that opens later. Chromium reports the open
     /// ones before it answers `Target.setAutoAttach`.
-    fn start(&mut self) -> Result<()> {
+    fn attach(ws_url: &str, handler: H) -> Result<Self> {
+        let connection = Connection::open(ws_url)?;
+        let mut watching = Self {
+            connection,
+            handler,
+        };
         let pages = json!({"autoAttach": true, "waitForDebuggerOnStart": H::HOLD,
             "flatten": true, "filter": [{"type": "page"}]});
-        self.connection.call("Target.setAutoAttach", pages, None)?;
-        while let Ok(event) = self.connection.wait_for(attached, Duration::ZERO, "tabs") {
-            self.handle(&event, true);
+        watching
+            .connection
+            .call("Target.setAutoAttach", pages, None)?;
+        while let Ok(event) = watching
+            .connection
+            .wait_for(attached, Duration::ZERO, "tabs")
+        {
+            watching.handle(&event, true);
         }
-        self.handler.ready(&mut self.connection);
-        Ok(())
+        watching.handler.ready(&mut watching.connection);
+        Ok(watching)
     }
 
     /// Handles each event until `stop` is set and `woken` wakes it, then releases the tabs;
@@ -267,7 +259,7 @@ impl<H: Handler> Watching<H> {
     /// watch stopped too, read for that long at most. Then stops holding new tabs. Turning
     /// auto-attach off detaches every session it made, so each tab held since the last event
     /// is let run through a session of its own.
-    pub(crate) fn release(&mut self) {
+    fn release(&mut self) {
         self.handle_queued();
         if !H::DRAIN.is_zero() {
             self.drain();

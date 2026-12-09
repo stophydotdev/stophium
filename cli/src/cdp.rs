@@ -25,7 +25,7 @@ use crate::failure::{Code, Failure, Result};
 use crate::limit::Budget;
 use incoming::{Incoming, Outcome};
 pub(crate) use incoming::{field, text};
-pub(crate) use inline::{Inline, Outbox};
+pub(crate) use inline::{Answered, Inline, Outbox};
 pub(crate) use pipeline::Call;
 
 /// How long a DevTools command may take before it fails.
@@ -265,9 +265,10 @@ impl Link {
             }
             Err(error) => return Err(Failure::maybe_ran(Code::Connection, error.to_string())),
         };
+        let incoming = self.keep_early(incoming);
+        let incoming = self.inline(incoming);
         let Incoming::Event(event) = &incoming else {
-            let incoming = self.keep_early(incoming);
-            return Ok(Some(self.inline(incoming)));
+            return Ok(Some(incoming));
         };
         if self.metered(event) {
             return Ok(Some(Incoming::Other));
@@ -279,7 +280,7 @@ impl Link {
             let gone = gone.map(str::to_owned);
             self.forget_early(gone.as_deref());
         }
-        Ok(Some(self.inline(incoming)))
+        Ok(Some(incoming))
     }
 }
 

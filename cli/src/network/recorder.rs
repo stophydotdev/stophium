@@ -13,6 +13,14 @@ use super::{CONSOLE, NETWORK, REQUEST, append};
 use crate::cdp::{Connection, Event, text};
 use crate::tab::{self, Attached};
 use crate::watch::{self, Handler, Watch};
+
+mod entries;
+mod rider;
+
+#[cfg(test)]
+pub(super) use entries::cut;
+pub(crate) use rider::Riding;
+
 use crate::{poll, wait};
 
 /// How long a command with `--capture` waits at most, after its own work, for the requests
@@ -46,7 +54,7 @@ pub(crate) struct Shared {
 
 /// The recorder's side of the watch.
 #[derive(Default)]
-struct Recording {
+pub(crate) struct Recording {
     shared: Arc<Mutex<Shared>>,
     folder: PathBuf,
     /// When it started, in milliseconds since 1970. `Log.enable` repeats what a tab logged
@@ -56,6 +64,17 @@ struct Recording {
     tabs: HashMap<String, String>,
     /// The requests that have not finished, by id.
     pending: HashMap<String, Pending>,
+    /// Requests that matched and finished, by the number of the call for the body a rider sent.
+    bodies: HashMap<u64, Finished>,
+}
+
+/// A request that matched and finished: its id, its tab's short id, what Chromium said as it
+/// ended, and the rest.
+struct Finished {
+    id: String,
+    tab: String,
+    params: Value,
+    request: Pending,
 }
 
 /// A request that has not finished: its tab's session, whether it matched a pattern, what
@@ -74,9 +93,7 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 /// A recorder on every tab of the browser at `ws_url`, writing to `folder`; `None` when it
 /// could not attach in time.
 pub(super) fn start(ws_url: &str, folder: PathBuf) -> Option<Recorder> {
-    let mut recording = Recording::default();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    (recording.folder, recording.since) = (folder, now.unwrap_or_default().as_secs_f64() * 1e3);
+    let recording = Recording::new(folder);
     Watch::start(ws_url, Arc::clone(&recording.shared), recording)
 }
 
@@ -92,12 +109,17 @@ pub(super) fn add(recorder: &Recorder, patterns: &[String]) {
 /// for [`SETTLE_LIMIT`] at most.
 pub(super) fn settle(recorder: &Recorder) {
     let begun = Instant::now();
-    let still = |at: Instant| at.elapsed() >= QUIET;
     poll::until(SETTLE_LIMIT, Duration::from_millis(10), || {
-        let shared = lock(recorder.shared());
-        let quiet = shared.open == 0 && still(begun) && shared.stirred.is_none_or(still);
-        (quiet || !recorder.running()).then_some(())
+        (quiet(recorder.shared(), begun) || !recorder.running()).then_some(())
     });
+}
+
+/// Whether no matched request is open, and none started or finished for [`QUIET`], nor since
+/// `begun`.
+fn quiet(shared: &Mutex<Shared>, begun: Instant) -> bool {
+    let still = |at: Instant| at.elapsed() >= QUIET;
+    let shared = lock(shared);
+    shared.open == 0 && still(begun) && shared.stirred.is_none_or(still)
 }
 
 impl Handler for Recording {
@@ -121,9 +143,7 @@ impl Handler for Recording {
             "Target.detachedFromTarget" => self.detached(text(params, "/sessionId")),
             "Network.requestWillBeSent" => self.sent(id, session, params),
             "Network.responseReceived" => self.responded(id, params),
-            "Network.loadingFinished" | "Network.loadingFailed" => {
-                self.ended(connection, id, params);
-            }
+            "Network.loadingFinished" | "Network.loadingFailed" => self.end(connection, id, params),
             "Log.entryAdded" => self.logged(&session, params),
             _ => {}
         }
@@ -131,6 +151,24 @@ impl Handler for Recording {
 }
 
 impl Recording {
+    /// Writes a request that finished or failed, with its body when it matched.
+    fn end(&mut self, connection: &mut Connection, id: &str, params: &Value) {
+        if let Some(finished) = self.ended(id, params) {
+            self.write(connection, finished);
+        }
+    }
+
+    /// A recorder that writes to `folder` what happens from now on.
+    fn new(folder: PathBuf) -> Self {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let since = now.unwrap_or_default().as_secs_f64() * 1e3;
+        Self {
+            folder,
+            since,
+            ..Self::default()
+        }
+    }
+
     /// Forgets the requests of a tab that closed, so commands no longer wait for them.
     fn detached(&mut self, session: Option<&str>) {
         let session = session.unwrap_or_default();
@@ -166,75 +204,6 @@ impl Recording {
         }
     }
 
-    /// Writes a request that finished or failed: to the console file when it failed, and
-    /// with its body to the network file when it matched. A request canceled before an error
-    /// status came, as by a navigation, did not fail.
-    fn ended(&mut self, connection: &mut Connection, id: &str, params: &Value) {
-        let Some(request) = self.pending.remove(id) else {
-            return;
-        };
-        let (session, sent, response) = (request.session, request.sent, request.response);
-        let number = |value: &Value, key| value.get(key).and_then(Value::as_f64);
-        let status = response.get("status").and_then(Value::as_i64);
-        let error = text(params, "/errorText");
-        let method = text(&sent, "/request/method").unwrap_or_default();
-        let url = text(&sent, "/request/url").unwrap_or_default();
-        let time = number(&sent, "wallTime").unwrap_or_default();
-        let tab = self.tabs.get(&session).cloned().unwrap_or_default();
-        let canceled = params.get("canceled") == Some(&Value::Bool(true));
-        let failure = match (status, error) {
-            (Some(status), _) if status >= 400 => Some(status.to_string()),
-            (_, Some(error)) if !canceled => Some(error.to_owned()),
-            _ => None,
-        };
-        if let Some(failure) = failure {
-            let text = format!("{method} {failure}");
-            let failed = json!({"time": time, "tab": tab, "level": "error", "source": REQUEST,
-                "text": text, "url": url});
-            append(&self.folder.join(CONSOLE), &failed).ok();
-        }
-        if !request.matched {
-            return;
-        }
-        let asked = json!({"requestId": id});
-        let reply = match status {
-            Some(_) => connection.call("Network.getResponseBody", asked, Some(&session)),
-            None => Ok(Value::Null),
-        };
-        let reply = reply.unwrap_or_default();
-        let body = text(&reply, "/body").map(cut);
-        let base64 = body.is_some() && reply.get("base64Encoded") == Some(&Value::Bool(true));
-        let ms = number(params, "timestamp").zip(number(&sent, "timestamp"));
-        let entry = json!({
-            "time": time, "tab": tab, "method": method, "url": url, "status": status,
-            "type": text(&sent, "/type").unwrap_or_default(),
-            "mime": text(&response, "/mimeType"),
-            "size": number(params, "encodedDataLength"),
-            "ms": ms.map(|(ended, started)| (ended - started) * 1000.0),
-            "request_headers": object(&sent, "/request/headers"),
-            "response_headers": object(&response, "/headers"),
-            "base64": base64, "truncated": body.is_some_and(|(_, truncated)| truncated),
-        });
-        let (posted, body) = (text(&sent, "/request/postData"), body.map(|(body, _)| body));
-        let optional = [("post_data", posted), ("error", error), ("body", body)];
-        append(&self.folder.join(NETWORK), &with(entry, optional)).ok();
-        self.count(0, 1);
-    }
-
-    fn logged(&self, session: &str, params: &Value) {
-        let entry = params.get("entry").unwrap_or(&Value::Null);
-        let at = entry.get("timestamp").and_then(Value::as_f64);
-        let Some(at) = at.filter(|at| *at >= self.since) else {
-            return;
-        };
-        let tab = self.tabs.get(session).cloned().unwrap_or_default();
-        let field = |key| entry.get(key).cloned().unwrap_or_default();
-        let reported = json!({"time": at / 1000.0, "tab": tab, "level": field("level"),
-            "source": field("source"), "text": field("text")});
-        let reported = with(reported, [("url", text(entry, "/url"))]);
-        append(&self.folder.join(CONSOLE), &reported).ok();
-    }
-
     /// Counts `opened` more matched requests as open, and `closed` as written or gone.
     fn count(&self, opened: usize, closed: usize) {
         if opened + closed > 0 {
@@ -243,26 +212,4 @@ impl Recording {
             shared.stirred = Some(Instant::now());
         }
     }
-}
-
-/// `body` cut to at most [`BODY_BYTES`], and whether it was cut.
-pub(super) fn cut(body: &str) -> (&str, bool) {
-    let kept = body.floor_char_boundary(BODY_BYTES);
-    (body.get(..kept).unwrap_or_default(), kept < body.len())
-}
-
-/// `entry` with each field of `optional` that is there.
-fn with<const N: usize>(mut entry: Value, optional: [(&str, Option<&str>); N]) -> Value {
-    let present = optional
-        .into_iter()
-        .filter_map(|(key, value)| Some((key.to_owned(), value?.into())));
-    if let Value::Object(fields) = &mut entry {
-        fields.extend(present);
-    }
-    entry
-}
-
-fn object(value: &Value, pointer: &str) -> Value {
-    let found = value.pointer(pointer).filter(|found| found.is_object());
-    found.cloned().unwrap_or_else(|| json!({}))
 }

@@ -18,7 +18,7 @@ use crate::commands::{Context, Output};
 use crate::failure::Result;
 use crate::session::Record;
 use crate::tab::short;
-pub(crate) use guard::{Kept, guarding, running};
+pub(crate) use guard::{Kept, Rider, guarding, pump, ride, running};
 
 /// What the guard found in a tab, by the tab's id.
 #[derive(Debug, Clone, PartialEq, Eq)]

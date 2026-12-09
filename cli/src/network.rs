@@ -164,6 +164,17 @@ pub(crate) fn recorded(
     let (Ok(Some(record)), Ok(folder)) = (found, context.store.folder(&context.session)) else {
         return command();
     };
+    let riding = context
+        .held
+        .is_none()
+        .then(|| recorder::Riding::start(folder.clone(), &context.capture));
+    if let Some(riding) = riding.flatten() {
+        let outcome = command();
+        if !context.capture.is_empty() {
+            riding.settle();
+        }
+        return outcome;
+    }
     let own = Kept::default();
     let kept = context.held.as_ref().map_or(&own, |held| &held.recorder);
     let start = || recorder::start(&record.ws_url, folder);

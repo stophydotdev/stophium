@@ -11,8 +11,8 @@
 
 mod inline;
 
+pub(crate) use inline::{Rider, guarding, pump, ride, running};
 pub(super) use inline::{finish, wait};
-pub(crate) use inline::{guarding, running};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
