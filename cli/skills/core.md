@@ -102,7 +102,7 @@ Commands record while they act on the page; `batch` and `mcp` keep recording bet
 
 ## Dialogs
 
-Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer first: `dialog accept [text]` or `dialog dismiss`, then the action that opens it. This holds in every tab and popup. A dialog that opens between commands, as from a timer, is dismissed unread by the next command, which says so.
+Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer first: `dialog accept [text]` or `dialog dismiss`, then the action that opens it. This holds in every tab and popup. A dialog that opens between commands, as from a timer, is dismissed unread by the next command that reads or acts on a page, which says so.
 
 ## Batch
 
@@ -120,7 +120,7 @@ The user can cap what each command spends with `open --limit` or `mcp --limit`, 
 
 - `time`: a command still running past it fails with `stophium.timeout`.
 - `bytes`: once the tab has received this much during a command, stophium refuses its later requests and stops its loads until the command ends, and the output says `limit bytes reached`. The page may be incomplete.
-- `memory`: a renderer holding more is killed and the command fails with `stophium.limit`. Its tabs crash: the next command lists them under `crashed`, and `stophium reload` loads one again. Open a lighter page.
+- `memory`: a renderer holding more is killed and the command fails with `stophium.limit`. Its tabs crash: the next command that reads or acts on a page lists them under `crashed`, and `stophium reload` loads one again. Open a lighter page.
 
 ## MCP
 
