@@ -2,7 +2,6 @@
 //! allowed. Each capability reaches past the page, so the session must name it when it starts,
 //! and nothing can add one to a running session.
 
-use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,12 +11,10 @@ use serde::{Deserialize, Serialize};
 use crate::act::ActCommand;
 use crate::capture::CaptureCommand;
 use crate::commands::{Context, Output};
-use crate::dialog;
 use crate::failure::{Code, Failure, Result};
 use crate::input::Pace;
 use crate::limit::Limits;
-use crate::network;
-use crate::{SessionCommand, TabAction};
+use crate::{SessionCommand, TabAction, dialog, network};
 
 /// Something a session may do only when `--allow` named it as the session started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
@@ -32,13 +29,6 @@ pub(crate) enum Capability {
     Downloads,
     /// Intercept and change the page's requests.
     Route,
-}
-
-impl fmt::Display for Capability {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.to_possible_value()
-            .map_or(Ok(()), |value| f.write_str(value.get_name()))
-    }
 }
 
 /// The flags of `open` and `mcp` that hold for as long as the session runs.
@@ -62,28 +52,33 @@ pub(crate) struct Allow {
     pub(crate) limit: Option<Limits>,
 }
 
-/// Runs a session command beside the dialog guard, and one that acts on the page beside the
-/// network recorder too, once the session allows what it needs. `open` places its own guard
-/// and recorder, after it starts the browser.
+/// Runs a session command once the session allows what it needs: see [`guarded`]. `open`
+/// places its own dialog guard and network recorder, after it starts the browser.
 pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> {
     if let Some(capability) = needed(&command) {
         check(&command, context, capability)?;
     }
-    let outcome = if matches!(command, SessionCommand::Open { .. }) {
-        crate::session_command(command, context)
-    } else {
-        dialog::guarded(context, || recorded(command, context))
-    };
-    context.budget.finish(outcome)
+    if matches!(command, SessionCommand::Open { .. }) {
+        return context
+            .budget
+            .finish(crate::session_command(command, context));
+    }
+    guarded(command, context)
 }
 
-/// Runs `command`, beside the network recorder when it acts on the page.
-fn recorded(command: SessionCommand, context: &Context) -> Result<Output> {
-    if network::records(&command) {
-        network::recorded(context, || crate::session_command(command, context))
-    } else {
-        crate::session_command(command, context)
-    }
+/// Runs a session command beside the dialog guard, and one that acts on the page beside the
+/// network recorder too, without checking what the session allows.
+pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Output> {
+    let records = network::records(&command);
+    let run = || crate::session_command(command, context);
+    let outcome = dialog::guarded(context, || {
+        if records {
+            network::recorded(context, run)
+        } else {
+            run()
+        }
+    });
+    context.budget.finish(outcome)
 }
 
 /// Fails with `denied` unless the running session, or else the `open` that starts it, allows
@@ -99,13 +94,9 @@ fn check(command: &SessionCommand, context: &Context, capability: Capability) ->
     if granted.contains(&capability) {
         return Ok(());
     }
-    Err(Failure::new(
-        Code::Denied,
-        format!(
-            "session `{}` was started without `--allow {capability}`",
-            context.session
-        ),
-    ))
+    let (session, name) = (&context.session, format!("{capability:?}").to_lowercase());
+    let message = format!("session `{session}` was started without `--allow {name}`");
+    Err(Failure::new(Code::Denied, message))
 }
 
 /// The capability `command` needs, if any.
@@ -123,21 +114,14 @@ fn needed(command: &SessionCommand) -> Option<Capability> {
         action: Some(TabAction::New { url: Some(url) }),
     } = command
     {
-        return is_file_url(url).then_some(Capability::Files);
+        let url = url.trim_start().to_ascii_lowercase();
+        let url = url.strip_prefix("view-source:").unwrap_or(&url);
+        return url.starts_with("file:").then_some(Capability::Files);
     } else {
         return None;
     };
-    paths
-        .iter()
-        .any(|path| !inside(path))
-        .then_some(Capability::Files)
-}
-
-fn is_file_url(url: &str) -> bool {
-    let url = url.trim_start().to_ascii_lowercase();
-    url.strip_prefix("view-source:")
-        .unwrap_or(&url)
-        .starts_with("file:")
+    let outside = paths.iter().any(|path| !inside(path));
+    outside.then_some(Capability::Files)
 }
 
 /// Whether `path` stays inside the working directory once `..` and symlinks resolve. Parts
@@ -166,52 +150,50 @@ mod tests {
     use std::path::Path;
 
     use super::{Capability, inside, needed, run};
+    use crate::SessionCommand;
     use crate::batch::Line;
-    use crate::commands::Context;
     use crate::failure::{Code, Ran};
-    use crate::session::Store;
+    use crate::testing::Session;
 
-    #[test]
-    fn paths_count_as_inside_only_when_they_resolve_there() {
-        assert!(inside(Path::new("shot.png")));
-        assert!(inside(Path::new("not/made/yet.png")));
-        assert!(inside(Path::new("src/../shot.png")));
-        assert!(!inside(Path::new("../shot.png")));
-        assert!(!inside(Path::new("not/../../shot.png")));
-        assert!(!inside(Path::new("/shot.png")));
+    fn command(words: &str) -> SessionCommand {
+        let argv: Vec<String> = words.split(' ').map(str::to_owned).collect();
+        Line::parse(&argv).unwrap().command
     }
 
     #[test]
-    fn videos_and_traces_need_files_like_screenshots_when_they_leave_the_working_directory() {
-        let needs = |words: &[&str]| {
-            let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-            needed(&Line::parse(&argv).unwrap().command)
-        };
-        assert_eq!(needs(&["record", "start"]), None);
-        assert_eq!(needs(&["record", "start", "out/flow.mp4"]), None);
-        assert_eq!(needs(&["record", "stop"]), None);
-        assert_eq!(needs(&["trace", "start"]), None);
-        let files = Some(Capability::Files);
-        assert_eq!(needs(&["record", "start", "../flow.webm"]), files);
-        assert_eq!(needs(&["trace", "stop", "/tmp/trace.json"]), files);
+    fn paths_need_files_only_when_they_resolve_outside_the_working_directory() {
+        let inner = ["shot.png", "not/made/yet.png", "src/../shot.png"];
+        assert!(inner.iter().all(|path| inside(Path::new(path))));
+        let outer = ["../shot.png", "not/../../shot.png", "/shot.png"];
+        assert!(!outer.iter().any(|path| inside(Path::new(path))));
+        let free = "record start,record start out/a.mp4,record stop,trace start";
+        assert!(
+            free.split(',')
+                .all(|words| needed(&command(words)).is_none())
+        );
+        let files = "record start ../a.webm,trace stop /tmp/t.json,tab new view-source:FILE:///a";
+        let files = files.split(',').map(|words| needed(&command(words)));
+        assert!(
+            files
+                .into_iter()
+                .all(|needs| needs == Some(Capability::Files))
+        );
     }
 
     #[test]
     fn file_pages_need_files_and_the_check_comes_before_launch() {
-        let dir = std::env::temp_dir().join(format!(
-            "stophium-allow-{:016x}",
-            crate::identity::random_seed()
-        ));
-        let context = Context::new(Store::at(dir.join("sessions")), "allow");
-        let open = |extra: &[&str]| {
-            let mut argv = vec!["open", "--chrome=/bin/false", "FILE:///etc/hosts"];
-            argv.extend(extra);
-            let argv: Vec<String> = argv.into_iter().map(str::to_owned).collect();
-            run(Line::parse(&argv).unwrap().command, &context).unwrap_err()
+        let session = Session::new();
+        let open = |allow| {
+            let words = format!("open --chrome=/bin/false{allow} FILE:///etc/hosts");
+            run(command(&words), &session.context).unwrap_err()
         };
-        let denied = open(&[]);
+        let denied = open("");
         assert_eq!((denied.code, denied.ran), (Code::Denied, Ran::No));
-        assert_eq!(open(&["--allow", "eval,files"]).code, Code::Launch);
-        std::fs::remove_dir_all(dir).ok();
+        assert!(
+            denied.message.ends_with("without `--allow files`"),
+            "{}",
+            denied.message
+        );
+        assert_eq!(open(" --allow eval,files").code, Code::Launch);
     }
 }

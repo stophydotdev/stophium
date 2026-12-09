@@ -18,27 +18,25 @@ fn run(session: &Session, argv: &[&str]) -> Result<Output> {
 }
 
 #[test]
-fn an_alert_during_the_first_open_is_accepted() {
+fn alerts_are_accepted_and_a_confirm_is_dismissed_unless_planned() {
     let session = Session::new();
     let page = data_url("<script>alert('welcome')</script><title>loaded</title>");
-    let opened = run(&session, &["open", &page]).unwrap();
-    assert_eq!(opened.json["started"], true);
-    assert_eq!(opened.json["title"], "loaded");
-    assert_eq!(opened.json["dialogs"][0]["message"], "welcome");
-    assert_eq!(opened.json["dialogs"][0]["tab"], opened.json["tab"]);
-}
+    let opened = run(&session, &["open", &page]).unwrap().json;
+    assert_eq!(
+        (&opened["started"], &opened["title"]),
+        (&json!(true), &json!("loaded"))
+    );
+    assert_eq!(opened["dialogs"][0]["message"], "welcome");
+    assert_eq!(opened["dialogs"][0]["tab"], opened["tab"]);
 
-#[test]
-fn a_confirm_in_a_new_tab_is_dismissed_unless_planned() {
-    let session = Session::open("<title>first</title>");
-    let page = data_url("<script>document.title = confirm('sure?')</script>");
-    let dismissed = run(&session, &["tab", "new", &page]).unwrap();
-    assert_eq!(dismissed.json["title"], "false");
-    assert_eq!(dismissed.json["dialogs"][0]["type"], "confirm");
+    let confirm = data_url("<script>document.title = confirm('sure?')</script>");
+    let dismissed = run(&session, &["tab", "new", &confirm]).unwrap().json;
+    assert_eq!(dismissed["title"], "false");
+    assert_eq!(dismissed["dialogs"][0]["type"], "confirm");
     run(&session, &["dialog", "accept"]).unwrap();
-    let accepted = run(&session, &["tab", "new", &page]).unwrap();
-    assert_eq!(accepted.json["title"], "true");
-    assert_eq!(accepted.json["dialogs"][0]["accepted"], true);
+    let accepted = run(&session, &["tab", "new", &confirm]).unwrap().json;
+    assert_eq!(accepted["title"], "true");
+    assert_eq!(accepted["dialogs"][0]["accepted"], true);
     let record = session.context.store.load("test").unwrap().unwrap();
     assert_eq!(record.carried.dialog, None, "a planned answer is used once");
 }
@@ -101,8 +99,9 @@ fn a_popup_held_for_a_guard_that_was_killed_runs_at_the_next_command() {
     let opener = json!({"targetId": record.tab, "flatten": true});
     let opener = killed.call("Target.attachToTarget", opener, None).unwrap();
     let pop = json!({"expression": "pop()", "userGesture": true});
-    let session_id = opener["sessionId"].as_str();
-    killed.send("Runtime.evaluate", pop, session_id).unwrap();
+    killed
+        .send("Runtime.evaluate", pop, opener["sessionId"].as_str())
+        .unwrap();
     let held = |event: &Event| event.params["waitingForDebugger"] == true;
     killed
         .wait_for(held, Duration::from_secs(5), "popup")
@@ -111,8 +110,11 @@ fn a_popup_held_for_a_guard_that_was_killed_runs_at_the_next_command() {
     thread::sleep(Duration::from_millis(500));
     let mut look = Connection::open(&record.ws_url).unwrap();
     let titles = |connection: &mut Connection| -> Vec<String> {
-        let tabs = tab::list(connection).unwrap();
-        tabs.into_iter().map(|tab| tab.title).collect()
+        tab::list(connection)
+            .unwrap()
+            .into_iter()
+            .map(|tab| tab.title)
+            .collect()
     };
     assert!(titles(&mut look).contains(&"opener".to_owned()));
 

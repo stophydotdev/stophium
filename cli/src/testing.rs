@@ -10,26 +10,24 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::commands::{self, Context};
+use crate::commands::{self, Context, Output};
 use crate::frame::Scope;
 use crate::identity::{Identity, random_seed};
 use crate::launch::Options;
 use crate::session::Store;
 
-/// A session whose browser runs the page a test gives it.
+/// A session named `test` whose browser runs the page a test gives it, kept in `dir`.
 pub(crate) struct Session {
     pub(crate) context: Context,
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
 }
 
 impl Session {
     /// A session whose browser the first `open` starts.
     pub(crate) fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("stophium-test-{:016x}", random_seed()));
-        Self {
-            context: Context::new(Store::at(dir.join("sessions")), "test"),
-            dir,
-        }
+        let context = Context::new(Store::at(dir.join("sessions")), "test");
+        Self { context, dir }
     }
 
     /// Starts a browser on `html`, served as a `data:` URL.
@@ -40,7 +38,7 @@ impl Session {
     }
 
     pub(crate) fn goto(&self, html: &str) {
-        commands::open(&self.context, &data_url(html), &options(), Duration::ZERO).unwrap();
+        open(&self.context, html);
     }
 
     /// A context for one more command on this session, as the command line makes for each.
@@ -55,19 +53,11 @@ impl Session {
     /// The value of `expression`, run in an isolated world of the tab's main frame.
     pub(crate) fn eval(&self, expression: &str) -> Value {
         let mut frame = self.scope().frame;
-        let world = frame
-            .call(
-                "Page.createIsolatedWorld",
-                json!({"frameId": frame.place.id, "worldName": "test"}),
-            )
-            .unwrap()["executionContextId"]
-            .clone();
-        let reply = frame
-            .call(
-                "Runtime.evaluate",
-                json!({"expression": expression, "contextId": world, "returnByValue": true, "awaitPromise": true}),
-            )
-            .unwrap();
+        let world = json!({"frameId": frame.place.id, "worldName": "test"});
+        let world = frame.call("Page.createIsolatedWorld", world).unwrap();
+        let run = json!({"expression": expression, "contextId": world["executionContextId"],
+            "returnByValue": true, "awaitPromise": true});
+        let reply = frame.call("Runtime.evaluate", run).unwrap();
         assert!(reply.get("exceptionDetails").is_none(), "{reply}");
         reply["result"]["value"].clone()
     }
@@ -80,11 +70,14 @@ impl Drop for Session {
     }
 }
 
+/// Opens `html`, served as a `data:` URL, as `open` does in `context`.
+pub(crate) fn open(context: &Context, html: &str) -> Output {
+    commands::open(context, &data_url(html), &options(), Duration::ZERO).unwrap()
+}
+
 pub(crate) fn data_url(html: &str) -> String {
-    format!(
-        "data:text/html,{}",
-        html.replace('%', "%25").replace('#', "%23")
-    )
+    let html = html.replace('%', "%25").replace('#', "%23");
+    format!("data:text/html,{html}")
 }
 
 pub(crate) fn options() -> Options {
@@ -124,7 +117,7 @@ pub(crate) fn listen(answer: impl Fn(TcpStream) + Send + Sync + 'static) -> Sock
     address
 }
 
-fn answer(stream: &TcpStream, pages: Pages) {
+fn answer(mut stream: &TcpStream, pages: Pages) {
     let port = stream.local_addr().unwrap().port();
     let mut request = String::new();
     BufReader::new(stream).read_line(&mut request).ok();
@@ -134,12 +127,12 @@ fn answer(stream: &TcpStream, pages: Pages) {
     } else {
         "200 OK"
     };
-    let head = format!("HTTP/1.1 {status}\r\nContent-Type: text/html\r\nConnection: close");
+    let (head, length) = (format!("HTTP/1.1 {status}"), page.len());
+    let head = format!("{head}\r\nContent-Type: text/html\r\nConnection: close");
     let reply = if page.starts_with("HTTP/") {
         page
     } else {
-        format!("{head}\r\nContent-Length: {}\r\n\r\n{page}", page.len())
+        format!("{head}\r\nContent-Length: {length}\r\n\r\n{page}")
     };
-    let mut writer = stream;
-    writer.write_all(reply.as_bytes()).ok();
+    stream.write_all(reply.as_bytes()).ok();
 }

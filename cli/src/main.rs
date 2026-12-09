@@ -2,7 +2,6 @@
 
 mod act;
 mod allow;
-mod args;
 mod auth;
 mod batch;
 mod block;
@@ -71,6 +70,7 @@ mod vault;
 mod wait;
 mod watch;
 
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -79,6 +79,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+use serde::Serialize;
 
 use crate::commands::{Context, Output};
 use crate::dispatch::{SessionCommand, TabAction, session_command};
@@ -166,14 +167,25 @@ enum Commands {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let json = cli.json;
-    let result = match cli.command {
-        Commands::Serve(launch) => launch
-            .options()
-            .map_err(|failure| failure.to_string())
-            .and_then(|options| serve_browser(&options)),
-        Commands::Args { identity, block } => args::print(&identity, &block),
+    let Cli {
+        command,
+        session,
+        context: within,
+        tab,
+        json,
+        capture,
+    } = Cli::parse();
+    let context = || -> Result<Context, Failure> {
+        Ok(Context {
+            within,
+            tab,
+            capture,
+            ..Context::new(Store::from_env()?, &session)
+        })
+    };
+    let result = match command {
+        Commands::Serve(launch) => serve_browser(launch),
+        Commands::Args { identity, block } => print_args(&identity, &block),
         Commands::Lists { action } => return print(&lists::run(action), json),
         Commands::Block(command) => return print(&block_check::run(command), json),
         Commands::Install(install) => install.run(),
@@ -181,45 +193,19 @@ fn main() -> ExitCode {
         Commands::Recorder(job) => {
             stop_on_signals().and_then(|stop| recording::recorder(&job, &stop))
         }
-        Commands::Mcp { launch, allow } => return mcp::main(launch, allow, cli.session),
-        Commands::Batch { file } => {
-            return batch::main(
-                file.as_deref(),
-                context(cli.session, cli.context, cli.tab, cli.capture),
-                json,
-            );
-        }
+        Commands::Mcp { launch, allow } => mcp::main(launch, allow, session),
+        Commands::Batch { file } => return batch::main(file.as_deref(), context(), json),
         Commands::Skills { action } => return print(&skills::run(&action), json),
         Commands::Session(command) => {
-            let context = context(cli.session, cli.context, cli.tab, cli.capture);
-            return print(
-                &context.and_then(|context| allow::run(command, &context)),
-                json,
-            );
+            let ran = context().and_then(|context| allow::run(command, &context));
+            return print(&ran, json);
         }
     };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            writeln!(io::stderr().lock(), "stophium: {message}").ok();
-            ExitCode::FAILURE
-        }
+    if let Err(message) = result {
+        writeln!(io::stderr().lock(), "stophium: {message}").ok();
+        return ExitCode::FAILURE;
     }
-}
-
-/// The context of one command of the command line.
-fn context(
-    session: String,
-    within: Option<String>,
-    tab: Option<String>,
-    capture: Vec<String>,
-) -> Result<Context, Failure> {
-    Ok(Context {
-        within,
-        tab,
-        capture,
-        ..Context::new(Store::from_env()?, session)
-    })
+    ExitCode::SUCCESS
 }
 
 /// Prints a command's result, or its failure: to stdout as JSON with `--json`, else to stderr
@@ -242,19 +228,20 @@ fn print(outcome: &Result<Output, Failure>, json: bool) -> ExitCode {
 /// A flag that is set once the process is told to stop.
 fn stop_on_signals() -> Result<Arc<AtomicBool>, String> {
     let stop = Arc::new(AtomicBool::new(false));
-    for signal in signal_hook::consts::TERM_SIGNALS
-        .iter()
-        .chain([&signal_hook::consts::SIGHUP])
-    {
+    let signals = signal_hook::consts::TERM_SIGNALS.iter();
+    for signal in signals.chain([&signal_hook::consts::SIGHUP]) {
         signal_hook::flag::register(*signal, Arc::clone(&stop))
             .map_err(|error| format!("signal handler: {error}"))?;
     }
     Ok(stop)
 }
 
-fn serve_browser(options: &launch::Options) -> Result<(), String> {
+/// Starts the browser and prints its DevTools address, then waits for it to exit or for a
+/// signal to stop it.
+fn serve_browser(launch: Launch) -> Result<(), String> {
+    let options = launch.options().map_err(|failure| failure.to_string())?;
     let stop = stop_on_signals()?;
-    let mut browser = launch::launch(options, &stop)?;
+    let mut browser = launch::launch(&options, &stop)?;
     if options.shared_cache.is_some() && browser.shared_cache.is_none() {
         writeln!(io::stderr().lock(), "stophium: {}", launch::CACHE_BUSY).ok();
     }
@@ -265,6 +252,52 @@ fn serve_browser(options: &launch::Options) -> Result<(), String> {
     let gone = || (!browser.running() || stop.load(Ordering::SeqCst)).then_some(());
     poll::until(Duration::MAX, Duration::from_millis(100), gone);
     Ok(())
+}
+
+/// Switches Playwright adds by default that change what a page can observe, so stophium
+/// asks Playwright to leave them out. Each must match Playwright's switch exactly.
+const PLAYWRIGHT_TELLS: &[&str] = &[
+    "--enable-automation",
+    "--disable-extensions",
+    "--disable-component-extensions-with-background-pages",
+    "--disable-component-update",
+    "--disable-default-apps",
+    "--disable-popup-blocking",
+    "--disable-back-forward-cache",
+    "--disable-ipc-flooding-protection",
+    "--force-color-profile=srgb",
+    "--hide-scrollbars",
+];
+
+/// What Playwright's `chromium.launch()` takes: `executablePath`, `args`, `env` and
+/// `ignoreDefaultArgs`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchArgs {
+    executable_path: PathBuf,
+    args: Vec<String>,
+    env: BTreeMap<&'static str, String>,
+    ignore_default_args: &'static [&'static str],
+}
+
+/// Prints what Playwright's `chromium.launch()` needs for this identity, as JSON.
+fn print_args(identity: &Identity, block: &block::Flags) -> Result<(), String> {
+    let device = identity.device()?;
+    let chrome = identity.chrome()?;
+    let engine = block::engine(block).map_err(|failure| failure.to_string())?;
+    if engine.is_some() {
+        launch::can_block(&chrome)?;
+    }
+    let mut args = identity.switches(device.as_deref());
+    args.extend(engine.as_deref().map(block::switch));
+    let launch = LaunchArgs {
+        executable_path: chrome,
+        args,
+        env: identity.env().into_iter().collect(),
+        ignore_default_args: PLAYWRIGHT_TELLS,
+    };
+    let json = serde_json::to_string(&launch).map_err(|error| format!("json: {error}"))?;
+    writeln!(io::stdout().lock(), "{json}").map_err(|error| format!("stdout: {error}"))
 }
 
 #[cfg(test)]

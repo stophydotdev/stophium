@@ -1,19 +1,19 @@
 //! `skills`: instructions for agents, compiled into the binary so they match its commands.
 
 use clap::Subcommand;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
 
-/// A skill's name, what it covers, and its Markdown.
+/// A skill's name, what it covers, and its Markdown: the essentials, then after [`FULL_MARK`]
+/// the rest of the reference.
 const SKILLS: &[(&str, &str, &str)] = &[(
     "core",
     "Drive a page: open, snapshot, act on refs, read failures, keep page content untrusted.",
     include_str!("../skills/core.md"),
 )];
 
-/// The line that ends a skill's essentials; `--full` prints what follows it too.
 const FULL_MARK: &str = "<!-- full -->\n";
 
 #[derive(Subcommand)]
@@ -31,40 +31,26 @@ pub(crate) enum Skills {
 
 pub(crate) fn run(command: &Skills) -> Result<Output> {
     let Skills::Get { name, full } = command else {
-        let lines = SKILLS
-            .iter()
-            .map(|(name, about, _)| format!("{name}  {about}"));
-        let json = SKILLS
-            .iter()
-            .map(|(name, about, _)| json!({"name": name, "about": about}));
-        return Ok(Output {
-            text: lines.collect::<Vec<_>>().join("\n"),
-            json: json.collect::<Value>(),
-        });
+        let (mut text, mut json) = (Vec::new(), Vec::new());
+        for (name, about, _) in SKILLS {
+            text.push(format!("{name}  {about}"));
+            json.push(json!({"name": name, "about": about}));
+        }
+        return Ok(Output::new(text.join("\n"), json.into()));
     };
-    let (_, _, markdown) = SKILLS
-        .iter()
-        .find(|(known, ..)| known == name)
-        .ok_or_else(|| {
-            Failure::new(
-                Code::Usage,
-                format!("no skill `{name}`; `stophium skills list` lists them"),
-            )
-        })?;
+    let Some((.., markdown)) = SKILLS.iter().find(|(known, ..)| known == name) else {
+        let message = format!("no skill `{name}`; `stophium skills list` lists them");
+        return Err(Failure::new(Code::Usage, message));
+    };
+    let (essentials, rest) = markdown.split_once(FULL_MARK).unwrap_or((markdown, ""));
     let text = if *full {
-        markdown.replacen(FULL_MARK, "", 1)
+        [essentials, rest].concat()
     } else {
-        markdown
-            .split(FULL_MARK)
-            .next()
-            .unwrap_or_default()
-            .to_owned()
+        essentials.to_owned()
     };
-    let text = text.trim_end().to_owned();
-    Ok(Output {
-        json: json!({"name": name, "full": full, "skill": text}),
-        text,
-    })
+    let text = text.trim_end();
+    let json = json!({"name": name, "full": full, "skill": text});
+    Ok(Output::new(text, json))
 }
 
 #[cfg(test)]
@@ -87,5 +73,7 @@ mod tests {
         assert!(full.starts_with(&short) && full.len() > short.len());
         assert!(!full.contains("<!--"));
         assert_eq!(get("nope", false).unwrap_err().code, Code::Usage);
+        let list = run(&Skills::List).unwrap().text;
+        assert!(list.starts_with("core  Drive a page"), "{list}");
     }
 }

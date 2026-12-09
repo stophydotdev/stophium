@@ -48,34 +48,24 @@ mod tests {
 
     #[test]
     fn checks_until_a_value_a_failure_or_the_limit() {
+        let ms = Duration::from_millis;
         let mut asked = 0;
-        let found = until(Duration::from_secs(5), Duration::from_millis(1), || {
+        let mut third = || {
             asked += 1;
             (asked == 3).then_some(asked)
-        });
-        assert_eq!(found, Some(3));
-
+        };
+        assert_eq!(until(ms(5000), ms(1), &mut third), Some(3));
         let started = Instant::now();
-        let never = until(Duration::from_millis(30), Duration::from_millis(5), || {
-            None::<()>
-        });
-        assert_eq!(never, None);
-        assert!(started.elapsed() >= Duration::from_millis(30));
+        assert_eq!(until(ms(30), ms(5), || None::<()>), None);
+        assert!(started.elapsed() >= ms(30));
 
-        let late = wait(Duration::ZERO, Duration::from_secs(1), "the page", || {
-            Ok(None::<()>)
-        });
-        let late = late.unwrap_err();
+        let late = wait(ms(0), ms(1000), "the page", || Ok(None::<()>)).unwrap_err();
+        let late = (late.code, late.ran, late.message.as_str());
+        assert_eq!(late, (Code::Timeout, Ran::Maybe, "the page"));
+        let gone = || Err::<Option<()>, _>(Failure::new(Code::NoTab, "gone"));
         assert_eq!(
-            (late.code, late.ran, late.message.as_str()),
-            (Code::Timeout, Ran::Maybe, "the page")
+            wait(ms(5000), ms(1), "x", gone).unwrap_err().code,
+            Code::NoTab
         );
-        let failed = wait(
-            Duration::from_secs(5),
-            Duration::from_millis(1),
-            "x",
-            || Err::<Option<()>, _>(Failure::new(Code::NoTab, "gone")),
-        );
-        assert_eq!(failed.unwrap_err().code, Code::NoTab);
     }
 }

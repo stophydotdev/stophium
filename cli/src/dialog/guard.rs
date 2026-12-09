@@ -9,15 +9,13 @@
 //! guard sees a popup's first dialog. A tab held at its start for the guard stays held after
 //! the guard's session goes, until some session lets it run.
 
-mod answer;
-
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::{Answered, Found};
+use super::Found;
 use crate::carried::Answer;
 use crate::cdp::{Connection, Event};
 use crate::failure::{Code, Result};
@@ -29,33 +27,19 @@ const ANSWER_WAIT: Duration = Duration::from_secs(10);
 /// held by a dialog that opened while no command ran.
 const PROBE: Duration = Duration::from_secs(1);
 
-const OPENED: &str = "Page.javascriptDialogOpening";
-
-/// A running guard.
-pub(super) type Guard = Watch<Shared>;
-
 /// The guard a long-lived `batch` or `mcp` keeps.
 pub(crate) type Kept = watch::Kept<Shared>;
 
 /// A guard on every tab of the browser at `ws_url`, answering the next confirm or prompt with
 /// `plan`; `None` when it could not attach in time.
-pub(super) fn start(ws_url: &str, plan: Option<Answer>) -> Option<Guard> {
-    let shared = Arc::new(Shared {
-        state: Mutex::new(State {
-            plan,
-            ..State::default()
-        }),
-        settled: Condvar::new(),
-    });
-    let dialogs = Dialogs {
-        shared: Arc::clone(&shared),
-        tabs: HashMap::new(),
-        stuck: Vec::new(),
-    };
-    Watch::start(ws_url, shared, dialogs)
+pub(super) fn start(ws_url: &str, plan: Option<Answer>) -> Option<Watch<Shared>> {
+    let dialogs = Dialogs::default();
+    dialogs.shared.lock().plan = plan;
+    Watch::start(ws_url, Arc::clone(&dialogs.shared), dialogs)
 }
 
 /// What the guard and the commands share.
+#[derive(Default)]
 pub(crate) struct Shared {
     state: Mutex<State>,
     /// Signalled each time the guard finishes answering a dialog.
@@ -65,7 +49,7 @@ pub(crate) struct Shared {
 #[derive(Default)]
 struct State {
     plan: Option<Answer>,
-    answered: Vec<Answered>,
+    found: Vec<Found>,
     /// Whether the guard is answering a dialog now.
     answering: bool,
 }
@@ -75,21 +59,22 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The dialogs answered since the last call, once one being answered now is done; from now
-    /// on the next confirm or prompt takes `plan`.
-    pub(super) fn swap(&self, plan: Option<Answer>) -> Vec<Answered> {
+    /// What the guard found since the last call, once a dialog it is answering now is done;
+    /// from now on the next confirm or prompt takes `plan`.
+    pub(super) fn swap(&self, plan: Option<Answer>) -> Vec<Found> {
         let answering = |state: &mut State| state.answering;
         let waited = self
             .settled
             .wait_timeout_while(self.lock(), ANSWER_WAIT, answering);
         let mut state = waited.unwrap_or_else(PoisonError::into_inner).0;
         state.plan = plan;
-        std::mem::take(&mut state.answered)
+        std::mem::take(&mut state.found)
     }
 }
 
 /// The guard's side of the watch: the tab behind each of its sessions, and the open tabs a
 /// dialog no session saw is holding.
+#[derive(Default)]
 struct Dialogs {
     shared: Arc<Shared>,
     tabs: HashMap<String, String>,
@@ -106,21 +91,24 @@ impl Handler for Dialogs {
         let Ok(enable) = self.arm(connection, tab) else {
             return;
         };
-        if !open {
-            return;
-        }
-        let reply = connection.reply(enable, "Page.enable", PROBE);
-        if !reply.is_err_and(|failure| failure.code == Code::Timeout) {
+        let mut reply = || connection.reply(enable, "Page.enable", PROBE);
+        if !open || !reply().is_err_and(|failure| failure.code == Code::Timeout) {
             return;
         }
         let crashed = crashed(connection, tab);
-        if self.detach(connection, tab).is_err() {
+        self.tabs.remove(&tab.session);
+        let detach = json!({"sessionId": tab.session});
+        if connection
+            .call("Target.detachFromTarget", detach, None)
+            .is_err()
+        {
             return;
         }
         if crashed {
-            let tab = tab.id.clone();
-            let found = Found::Crashed;
-            self.shared.lock().answered.push(Answered { tab, found });
+            self.shared
+                .lock()
+                .found
+                .push(Found::Crashed(tab.id.clone()));
         } else {
             self.stuck.push(tab.id.clone());
         }
@@ -133,7 +121,7 @@ impl Handler for Dialogs {
     }
 
     fn event(&mut self, connection: &mut Connection, event: &Event) {
-        if event.method == OPENED {
+        if event.method == "Page.javascriptDialogOpening" {
             self.answer(connection, event);
         }
     }
@@ -167,13 +155,6 @@ impl Dialogs {
         Ok(enable)
     }
 
-    fn detach(&mut self, connection: &mut Connection, tab: &Tab) -> Result<()> {
-        self.tabs.remove(&tab.session);
-        let detach = json!({"sessionId": tab.session});
-        connection.call("Target.detachFromTarget", detach, None)?;
-        Ok(())
-    }
-
     /// Dismisses the dialog holding a stuck tab by minimizing and restoring its window, then
     /// arms it again. Every stuck tab is detached first, as a popup and its opener share a
     /// renderer and either may hold the dialog.
@@ -181,22 +162,71 @@ impl Dialogs {
         let window =
             connection.call("Browser.getWindowForTarget", json!({"targetId": id}), None)?;
         let restored = window.pointer("/bounds/windowState").cloned();
-        let restored = restored.unwrap_or_else(|| json!("normal"));
-        for state in [json!("minimized"), restored] {
+        for state in [
+            json!("minimized"),
+            restored.unwrap_or_else(|| json!("normal")),
+        ] {
             let bounds =
                 json!({"windowId": window.get("windowId"), "bounds": {"windowState": state}});
             connection.call("Browser.setWindowBounds", bounds, None)?;
         }
         let session = watch::attach(connection, id)?;
-        let tab = Tab {
-            session,
-            id: id.to_owned(),
-        };
-        self.arm(connection, &tab)?;
-        self.shared.lock().answered.push(Answered {
-            tab: tab.id,
-            found: Found::Held,
-        });
+        let id = id.to_owned();
+        self.arm(
+            connection,
+            &Tab {
+                session,
+                id: id.clone(),
+            },
+        )?;
+        self.shared.lock().found.push(Found::Held(id));
         Ok(())
+    }
+
+    /// Accepts `alert` and `beforeunload`; answers `confirm` and `prompt` with the plan, once,
+    /// or dismisses them. When Chromium refuses the answer, as when another client answered
+    /// first, the plan is kept for the next dialog. A command asking what the guard found
+    /// waits while it answers, so a dialog that held the command is listed with it.
+    fn answer(&mut self, connection: &mut Connection, event: &Event) {
+        let session = event.session.as_deref().unwrap_or_default();
+        let Some(tab) = self.tabs.get(session).cloned() else {
+            return;
+        };
+        let text = |name| {
+            event
+                .params
+                .get(name)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        };
+        let kind = text("type").to_owned();
+        let planned = {
+            let mut state = self.shared.lock();
+            state.answering = true;
+            let takes_plan = matches!(kind.as_str(), "confirm" | "prompt");
+            takes_plan.then(|| state.plan.take()).flatten()
+        };
+        let default = matches!(kind.as_str(), "alert" | "beforeunload");
+        let accepted = planned.as_ref().map_or(default, |chosen| chosen.accept);
+        let typed = planned.as_ref().and_then(|chosen| chosen.text.as_deref());
+        let reply =
+            json!({"accept": accepted, "promptText": typed.unwrap_or(text("defaultPrompt"))});
+        let handled = connection.call("Page.handleJavaScriptDialog", reply, Some(session));
+        let mut state = self.shared.lock();
+        state.answering = false;
+        if handled.is_ok() {
+            let message = text("message").to_owned();
+            let found = Found::Dialog {
+                tab,
+                kind,
+                message,
+                accepted,
+                planned,
+            };
+            state.found.push(found);
+        } else {
+            state.plan = planned.or_else(|| state.plan.take());
+        }
+        self.shared.settled.notify_all();
     }
 }

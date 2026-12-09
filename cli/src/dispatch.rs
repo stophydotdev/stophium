@@ -141,20 +141,15 @@ pub(crate) fn session_command(
                 limits: allow.limit.unwrap_or_default(),
                 ..launch.options()?
             };
+            let open = || commands::open(context, &url, &options, challenge.wait);
             match state {
-                Some(path) => state::open(context, &options, &path, || {
-                    commands::open(context, &url, &options, challenge.wait)
-                }),
-                None => commands::open(context, &url, &options, challenge.wait),
+                Some(path) => state::open(context, &options, &path, open),
+                None => open(),
             }
         }
-        SessionCommand::Back(challenge) => commands::travel(context, Move::Back, challenge.wait),
-        SessionCommand::Forward(challenge) => {
-            commands::travel(context, Move::Forward, challenge.wait)
-        }
-        SessionCommand::Reload(challenge) => {
-            commands::travel(context, Move::Reload, challenge.wait)
-        }
+        SessionCommand::Back(wait) => commands::travel(context, Move::Back, wait.wait),
+        SessionCommand::Forward(wait) => commands::travel(context, Move::Forward, wait.wait),
+        SessionCommand::Reload(wait) => commands::travel(context, Move::Reload, wait.wait),
         SessionCommand::Challenge => challenge::check(context),
         SessionCommand::Get {
             what: Get::Element(what),

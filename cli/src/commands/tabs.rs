@@ -1,39 +1,25 @@
 //! `tab`: list, open, select and close the tabs of the command's browser context.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{Context, Output, current, remember, running};
 use crate::failure::Result;
 use crate::page;
-use crate::tab::{self, Tab};
+use crate::tab;
 
 pub(crate) fn tabs(context: &Context) -> Result<Output> {
     let (record, mut connection) = running(context)?;
     let tabs = tab::list_in(&mut connection, record.context_id.as_deref())?;
-    let selected = tab::pick(&tabs, None, record.tab.as_deref()).ok();
-    let is_selected = |candidate: &Tab| selected.as_ref().is_some_and(|tab| tab.id == candidate.id);
-    let text = tabs
-        .iter()
-        .map(|tab| {
-            let mark = if is_selected(tab) { '*' } else { ' ' };
-            format!("{mark} {}  {}  {}", tab.short_id(), tab.title, tab.url)
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let json = tabs
-        .iter()
-        .map(|tab| {
-            let mut entry = tab.json();
-            if let Some(fields) = entry.as_object_mut() {
-                fields.insert("selected".to_owned(), is_selected(tab).into());
-            }
-            entry
-        })
-        .collect();
-    Ok(Output {
-        text,
-        json: Value::Array(json),
-    })
+    let selected = tab::pick(&tabs, None, record.tab.as_deref()).map(|tab| tab.id);
+    let (mut text, mut json) = (Vec::new(), Vec::new());
+    for tab in &tabs {
+        let chosen = selected.as_ref().ok() == Some(&tab.id);
+        let (id, title, url) = (tab.short_id(), &tab.title, &tab.url);
+        let mark = if chosen { '*' } else { ' ' };
+        text.push(format!("{mark} {id}  {title}  {url}"));
+        json.push(json!({"tab": id, "url": url, "title": title, "selected": chosen}));
+    }
+    Ok(Output::new(text.join("\n"), json.into()))
 }
 
 pub(crate) fn new_tab(context: &Context, url: Option<&str>) -> Result<Output> {
@@ -63,8 +49,9 @@ pub(crate) fn close_tab(context: &Context) -> Result<Output> {
         record.tab = None;
         context.save(&record)?;
     }
-    Ok(Output {
-        text: format!("closed tab {}", chosen.short_id()),
-        json: json!({"closed": chosen.short_id()}),
-    })
+    let (id, text) = (
+        chosen.short_id(),
+        format!("closed tab {}", chosen.short_id()),
+    );
+    Ok(Output::new(text, json!({"closed": id})))
 }
