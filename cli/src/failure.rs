@@ -22,6 +22,7 @@ pub(crate) enum Code {
     Disabled,
     Covered,
     NotEditable,
+    Denied,
 }
 
 impl Code {
@@ -42,6 +43,7 @@ impl Code {
             Self::Disabled => "stophium.disabled",
             Self::Covered => "stophium.covered",
             Self::NotEditable => "stophium.not_editable",
+            Self::Denied => "stophium.denied",
         }
     }
 
@@ -71,6 +73,9 @@ impl Code {
             }
             Self::NotEditable => {
                 "Pick an element that takes this action; `stophium snapshot` shows each one's role."
+            }
+            Self::Denied => {
+                "Do not retry. Only the user can start a session with the `--allow` this needs."
             }
         }
     }

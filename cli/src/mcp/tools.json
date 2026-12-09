@@ -1,0 +1,143 @@
+[
+  {
+    "name": "open",
+    "description": "Open a page in the session's browser, starting the browser if needed. Returns the tab id that every other tool takes as `tab`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": { "type": "string", "description": "The address to load." },
+        "tab": { "type": "string", "description": "The tab to load it in. Defaults to the tab used last." }
+      },
+      "required": ["url"]
+    }
+  },
+  {
+    "name": "snapshot",
+    "description": "Read the page as text, with a ref such as @e12kqv on each element you can act on. Take a new snapshot after anything that changes the page: a navigation makes every earlier ref stale.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "interactive": { "type": "boolean", "description": "Only elements with refs, one per line." },
+        "max_chars": { "type": "integer", "description": "The most characters of element lines. Default 20000." }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "act",
+    "description": "Act on the page with real mouse and keyboard input.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["click", "dblclick", "fill", "type", "press", "hover", "focus", "select", "check", "uncheck", "scroll", "scrollintoview", "drag", "upload"]
+        },
+        "ref": { "type": "string", "description": "The element: a ref from the latest snapshot, or a CSS selector. Every action but press and scroll needs it." },
+        "text": { "type": "string", "description": "fill: the field's new text. type: the text to type at the cursor." },
+        "key": { "type": "string", "description": "press: a key such as Enter, Tab or Control+a." },
+        "values": { "type": "array", "items": { "type": "string" }, "description": "select: option values or labels. upload: file paths." },
+        "to": { "type": "string", "description": "drag: the element to drop on." },
+        "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "description": "scroll: which way." },
+        "pixels": { "type": "number", "description": "scroll: how far. Default 300." }
+      },
+      "required": ["action"]
+    }
+  },
+  {
+    "name": "get",
+    "description": "Read the tab's url or title, an element's text, html, value or attribute, or whether an element is visible, enabled or checked.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "what": { "type": "string", "enum": ["url", "title", "text", "html", "value", "attr", "visible", "enabled", "checked"] },
+        "ref": { "type": "string", "description": "The element: a ref or a CSS selector. Not for url and title." },
+        "name": { "type": "string", "description": "attr: the attribute's name." }
+      },
+      "required": ["what"]
+    }
+  },
+  {
+    "name": "content",
+    "description": "Read the page's HTML, or its Markdown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "markdown": { "type": "boolean", "description": "Markdown instead of HTML." }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "screenshot",
+    "description": "Capture the tab as a PNG image.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "full": { "type": "boolean", "description": "The whole page, not just the visible part." },
+        "marks": { "type": "boolean", "description": "Draw a numbered box on each element with a ref, and list which number is which ref." }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "wait",
+    "description": "Wait for exactly one thing: a time, an element, text, an address or a load state.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ms": { "type": "integer", "description": "Milliseconds to wait." },
+        "ref": { "type": "string", "description": "Until this element, a ref or a CSS selector, is visible." },
+        "text": { "type": "string", "description": "Until the page shows this text." },
+        "url": { "type": "string", "description": "Until the address matches this pattern: * stands for any run without /, ** for any run." },
+        "load": { "type": "string", "enum": ["domcontentloaded", "load", "networkidle"] },
+        "timeout": { "type": "integer", "description": "Give up after this many milliseconds. Default 30000." }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "tabs",
+    "description": "List, open, select or close tabs. new returns the new tab's id; select makes `tab` the one other tools default to; close closes `tab`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["list", "new", "select", "close"] },
+        "url": { "type": "string", "description": "new: the address to open." }
+      },
+      "required": ["action"]
+    }
+  },
+  {
+    "name": "dialog",
+    "description": "Plan the answer to the next confirm or prompt, before the action that opens it. Alerts are always accepted; a confirm or prompt with no plan is dismissed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["accept", "dismiss"] },
+        "text": { "type": "string", "description": "accept: the text to answer a prompt with." }
+      },
+      "required": ["action"]
+    }
+  },
+  {
+    "name": "close",
+    "description": "Stop the session's browser, with every tab in it.",
+    "inputSchema": { "type": "object", "properties": {}, "required": [] }
+  },
+  {
+    "name": "batch",
+    "description": "Run session commands in order and stop at the first failure. Returns one result per command that ran, the failure last.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "string" } },
+          "description": "Each an argv of the stophium command line, such as [\"click\", \"@e3abc\"] or [\"wait\", \"--load\", \"load\"]. Each runs on `tab` unless it gives --tab. Open pages with the open tool."
+        }
+      },
+      "required": ["commands"]
+    }
+  }
+]

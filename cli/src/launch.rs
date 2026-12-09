@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
+use crate::allow::Capability;
 use crate::identity::{Identity, random_seed};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -24,6 +25,8 @@ pub(crate) struct Options {
     pub(crate) headed: bool,
     pub(crate) proxy: Option<String>,
     pub(crate) user_data_dir: Option<PathBuf>,
+    /// Kept in the session's record; the browser itself never sees it.
+    pub(crate) allowed: Vec<Capability>,
 }
 
 /// A running browser. Dropping it stops Chromium and removes a profile it created.
