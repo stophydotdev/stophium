@@ -202,7 +202,7 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::AtomicBool;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use serde_json::json;
 
@@ -248,10 +248,8 @@ mod tests {
         })
         .unwrap();
         connection.call("Browser.close", json!({}), None).ok();
-        let closing = Instant::now();
-        while browser.running() && closing.elapsed() < Duration::from_secs(10) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        let closed = || (!browser.running()).then_some(());
+        crate::poll::until(Duration::from_secs(10), Duration::from_millis(50), closed);
     }
 
     #[test]

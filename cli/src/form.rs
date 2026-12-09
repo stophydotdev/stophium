@@ -2,13 +2,14 @@
 //! selector, only visible and enabled ones count, text goes in with `Input.insertText`, and
 //! Enter or a click submits.
 
-use std::time::{Duration, Instant};
-use std::{iter, thread};
+use std::iter;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::cdp::{Connection, Event};
 use crate::failure::{Code, Failure, Result};
+use crate::poll;
 use crate::storage::origin_of;
 use crate::tab::field;
 
@@ -37,17 +38,15 @@ impl Page<'_> {
         what: &str,
         mut ready: impl FnMut(&mut Self) -> Result<Option<T>>,
     ) -> Result<T> {
-        let deadline = Instant::now() + STEP_TIMEOUT;
-        while Instant::now() < deadline {
-            match ready(self) {
-                Ok(Some(value)) => return Ok(value),
-                Err(failure) if failure.code != Code::Protocol => return Err(failure),
-                Ok(None) | Err(_) => thread::sleep(POLL),
-            }
-        }
-        let seconds = STEP_TIMEOUT.as_secs();
-        let message = format!("no {what} within {seconds} seconds");
-        Err(Failure::maybe_ran(Code::Login, message))
+        let found = poll::until(STEP_TIMEOUT, POLL, || match ready(self) {
+            Err(failure) if failure.code == Code::Protocol => None,
+            outcome => outcome.transpose(),
+        });
+        found.unwrap_or_else(|| {
+            let seconds = STEP_TIMEOUT.as_secs();
+            let message = format!("no {what} within {seconds} seconds");
+            Err(Failure::maybe_ran(Code::Login, message))
+        })
     }
 
     /// Refuses to go on when the page has left `origin`.

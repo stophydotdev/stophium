@@ -7,12 +7,12 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::fs::{FlockOperation, flock};
 
 use crate::commands::Output;
+use crate::poll;
 
 /// What a browser that asked for the shared cache and did not get it says.
 pub(crate) const CACHE_BUSY: &str =
@@ -64,11 +64,8 @@ pub(crate) fn mention_cache(output: &mut Output, shared: bool) {
 /// Returns once no browser holds the cache in `dir`, or after five seconds. Chromium's crash
 /// reporter holds it a moment after the browser exits.
 pub(crate) fn wait_free(dir: &Path) {
-    let started = Instant::now();
-    while take(dir).is_ok_and(|taken| taken.is_none()) && started.elapsed() < Duration::from_secs(5)
-    {
-        thread::sleep(Duration::from_millis(10));
-    }
+    let free = || take(dir).map_or(Some(()), |taken| taken.map(drop));
+    poll::until(Duration::from_secs(5), Duration::from_millis(10), free);
 }
 
 #[cfg(test)]

@@ -1,8 +1,7 @@
 //! Scrolling an infinite feed to its end: turn the wheel, round after round, until the page
 //! stops getting taller. The page's size comes from `Page.getLayoutMetrics`, so no script runs.
 
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -10,6 +9,7 @@ use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::input::Hand;
+use crate::poll;
 
 const POLL: Duration = Duration::from_millis(100);
 
@@ -110,17 +110,16 @@ pub(super) fn until_end(frame: &mut Frame, hand: &mut Hand, rounds: &Rounds) -> 
 /// Waits up to `idle` for the page to grow past `height`. Gives the page as it is then, and
 /// whether it grew.
 fn settle(frame: &mut Frame, height: f64, idle: Duration) -> Result<(Extent, bool)> {
-    let started = Instant::now();
-    loop {
-        thread::sleep(POLL);
-        let now = extent(frame)?;
-        if now.height > height {
-            return Ok((now, true));
-        }
-        if started.elapsed() >= idle {
-            return Ok((now, false));
-        }
-    }
+    let mut now = None;
+    let grown = poll::until(idle, POLL, || {
+        let sample = extent(frame);
+        let grew = sample
+            .as_ref()
+            .map_or(true, |sample| sample.height > height);
+        now = Some(sample);
+        grew.then_some(())
+    });
+    Ok((now.unwrap_or_else(|| extent(frame))?, grown.is_some()))
 }
 
 #[cfg(test)]

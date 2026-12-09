@@ -1,6 +1,5 @@
 //! `wait`: for a time, an element, text, an address or a load state, one per call.
 
-use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::{ArgGroup, ValueEnum};
@@ -10,6 +9,7 @@ use crate::commands::{Context, Output, current};
 use crate::element;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::{Frame, Scope};
+use crate::poll;
 use crate::tab;
 use crate::target::{self, Target};
 
@@ -81,22 +81,16 @@ pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     })
 }
 
-/// Tries `check` until it gives a value or `deadline` passes.
+/// Tries `check` until it gives a value or `deadline` passes. Waiting acts on nothing, so a
+/// wait that runs out says no action ran.
 fn until<T>(
     deadline: Instant,
     what: &str,
     mut check: impl FnMut() -> Result<Option<T>>,
 ) -> Result<T> {
-    loop {
-        if let Some(value) = check()? {
-            return Ok(value);
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(Failure::new(Code::Timeout, format!("waited for {what}")));
-        }
-        thread::sleep(POLL.min(left));
-    }
+    let limit = deadline.saturating_duration_since(Instant::now());
+    poll::until(limit, POLL, || check().transpose())
+        .unwrap_or_else(|| Err(Failure::new(Code::Timeout, format!("waited for {what}"))))
 }
 
 fn visible(frame: &mut Frame, target: &Target, deadline: Instant) -> Result<String> {

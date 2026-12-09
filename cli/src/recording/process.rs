@@ -6,8 +6,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process};
 use serde::{Deserialize, Serialize};
@@ -15,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::Context;
 use crate::failure::{Code, Failure, Result};
 use crate::launch;
+use crate::poll;
 use crate::session::Store;
 
 /// How long `stop` waits for a recorder to write its file, which includes encoding a video.
@@ -78,17 +78,10 @@ impl Running {
         if let Some(pid) = Pid::from_raw(self.pid).filter(|_| self.alive(kind)) {
             kill_process(pid, Signal::TERM).ok();
         }
-        let deadline = Instant::now() + FINISH_WAIT;
-        while self.alive(kind) && Instant::now() < deadline {
-            thread::sleep(POLL);
-        }
-        if self.alive(kind) {
-            return Err(Failure::maybe_ran(
-                Code::Timeout,
-                format!("the {} is still being written", kind.name()),
-            ));
-        }
-        Ok(())
+        let what = format!("the {} is still being written", kind.name());
+        poll::wait(FINISH_WAIT, POLL, &what, || {
+            Ok((!self.alive(kind)).then_some(()))
+        })
     }
 }
 

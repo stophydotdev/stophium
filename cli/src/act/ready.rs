@@ -2,7 +2,7 @@
 //! thing under the pointer where the action lands.
 
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -11,6 +11,7 @@ use crate::element::{self, Rect};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::{Frame, Viewport};
 use crate::input::{Aim, Hand, Point};
+use crate::poll;
 use crate::target::{Element, lost};
 
 /// How long an action waits for its element before it fails with what blocked it. Tests
@@ -52,14 +53,18 @@ pub(crate) fn ready(
     element: &Element,
     purpose: Use,
 ) -> Result<Option<Point>> {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        match attempt(frame, hand, element, purpose)? {
-            Ok(point) => return Ok(point),
-            Err(blocked) if Instant::now() >= deadline => return Err(blocked),
-            Err(_) => thread::sleep(RETRY),
+    let mut blocked = None;
+    let ready = poll::until(TIMEOUT, RETRY, || {
+        match attempt(frame, hand, element, purpose) {
+            Ok(Err(why)) => {
+                blocked = Some(why);
+                None
+            }
+            Ok(Ok(point)) => Some(Ok(point)),
+            Err(failure) => Some(Err(failure)),
         }
-    }
+    });
+    ready.or_else(|| blocked.map(Err)).unwrap_or(Ok(None))
 }
 
 /// Where the pointer can press the element now, without waiting; `None` when something

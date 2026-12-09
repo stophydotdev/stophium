@@ -1,12 +1,12 @@
 //! Bringing an element into view with the mouse wheel, as a person scrolls to it.
 
-use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::element::{self, Rect};
 use crate::failure::Result;
 use crate::frame::{Frame, Viewport};
 use crate::input::Hand;
+use crate::poll;
 use crate::target::Element;
 
 /// The most turns of the wheel spent reaching one element.
@@ -56,17 +56,17 @@ fn distance(viewport: Viewport, rect: Rect, aim: f64) -> Option<f64> {
 /// Waits for the element to come to rest after a turn of the wheel, and says whether it moved.
 fn moved(frame: &mut Frame, element: &Element, before: Rect) -> Result<bool> {
     let started = Instant::now();
-    let mut last = Some(before);
-    loop {
-        thread::sleep(POLL);
-        let now = element::border(frame, element)?;
-        let moved = now != Some(before);
-        let resting = now == last && (moved || started.elapsed() > NOTICE);
-        if resting || started.elapsed() > SETTLE {
-            return Ok(moved);
-        }
+    let mut last = Ok(Some(before));
+    poll::until(SETTLE, POLL, || {
+        let now = element::border(frame, element);
+        let resting = now.as_ref().map_or(true, |now| {
+            let moved = *now != Some(before);
+            last.as_ref().is_ok_and(|last| last == now) && (moved || started.elapsed() > NOTICE)
+        });
         last = now;
-    }
+        resting.then_some(())
+    });
+    Ok(last? != Some(before))
 }
 
 #[cfg(test)]

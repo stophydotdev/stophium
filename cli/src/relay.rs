@@ -19,6 +19,7 @@ use rustix::process::{Pid, geteuid, setpgid};
 
 use crate::launch;
 use crate::peer;
+use crate::poll;
 use crate::proxy::{Scheme, Upstream};
 use crate::tunnel::{self, read_array};
 
@@ -131,9 +132,9 @@ pub(crate) fn run() -> io::Result<()> {
     writeln!(output, "joined")?;
     output.flush()?;
     thread::spawn(move || serve(&listener, &upstream, geteuid().as_raw()));
-    while launch::alive(browser) {
-        thread::sleep(WATCH);
-    }
+    poll::until(Duration::MAX, WATCH, || {
+        (!launch::alive(browser)).then_some(())
+    });
     Ok(())
 }
 

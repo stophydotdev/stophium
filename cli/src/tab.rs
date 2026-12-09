@@ -1,13 +1,13 @@
 //! Tabs: listing them, picking one by a short id, and attaching to it.
 
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
+use crate::poll;
 
 /// How many characters of a tab's id the CLI prints. Any unique prefix selects the tab.
 const SHORT_ID: usize = 8;
@@ -125,17 +125,11 @@ pub(crate) fn create(connection: &mut Connection, url: &str, within: Option<&str
 /// before the tab is gone.
 pub(crate) fn close(connection: &mut Connection, tab: &Tab) -> Result<()> {
     connection.call("Target.closeTarget", json!({"targetId": tab.id}), None)?;
-    let started = Instant::now();
-    while list(connection)?.iter().any(|open| open.id == tab.id) {
-        if started.elapsed() > CLOSE_TIMEOUT {
-            return Err(Failure::maybe_ran(
-                Code::Timeout,
-                format!("close tab {}", tab.short_id()),
-            ));
-        }
-        thread::sleep(CLOSE_POLL);
-    }
-    Ok(())
+    let what = format!("close tab {}", tab.short_id());
+    poll::wait(CLOSE_TIMEOUT, CLOSE_POLL, &what, || {
+        let open = list(connection)?.iter().any(|open| open.id == tab.id);
+        Ok((!open).then_some(()))
+    })
 }
 
 /// Brings the tab to the front with the keyboard focus, as a person's click on it does, so

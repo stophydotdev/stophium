@@ -2,7 +2,6 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -12,6 +11,7 @@ use super::{Limits, Size, Time};
 use crate::cdp::Event;
 use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
+use crate::poll;
 use crate::session::Record;
 
 /// How long a wait on the browser may block before it checks the time and memory limits again.
@@ -103,16 +103,8 @@ impl Budget {
 
     /// Sleeps for `duration`, or fails as [`Budget::check`] does once a limit runs out.
     pub(crate) fn sleep(&self, duration: Duration) -> Result<()> {
-        let until = Instant::now() + duration;
-        self.check("wait")?;
-        while let Some(left) = until
-            .checked_duration_since(Instant::now())
-            .filter(|left| !left.is_zero())
-        {
-            thread::sleep(self.tick().map_or(left, |tick| tick.min(left)));
-            self.check("wait")?;
-        }
-        Ok(())
+        let every = self.tick().unwrap_or(duration);
+        poll::until(duration, every, || self.check("wait").err()).map_or(Ok(()), Err)
     }
 
     /// Counts a network event's bytes. True for the event that first takes the total past the

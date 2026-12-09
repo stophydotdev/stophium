@@ -4,7 +4,6 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -14,6 +13,7 @@ use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::input::Hand;
+use crate::poll;
 use crate::reference::Ref;
 use crate::target::{self, Element, Target};
 
@@ -166,24 +166,18 @@ fn signature(frame: &mut Frame) -> Result<(String, u64)> {
 /// document, or new text in it. A page that shows no change by [`NOTICE`] did not react.
 fn settle(frame: &mut Frame, before: &(String, u64)) -> Result<bool> {
     let started = Instant::now();
-    let mut last = before.clone();
-    let mut moved = Instant::now();
-    loop {
-        thread::sleep(POLL);
-        match signature(frame) {
-            Ok(now) if now != last => {
-                last = now;
-                moved = Instant::now();
-            }
-            Err(failure) if started.elapsed() >= LIMIT => return Err(failure),
-            _ => {}
+    let (mut last, mut moved) = (before.clone(), started);
+    let mut sample = Ok(last.clone());
+    let settled = poll::until(LIMIT, POLL, || {
+        sample = signature(frame);
+        if let Some(now) = sample.as_ref().ok().filter(|now| **now != last) {
+            (last, moved) = (now.clone(), Instant::now());
         }
         let changed = last != *before;
-        let settled = changed && moved.elapsed() >= QUIET;
-        if settled || (!changed && started.elapsed() >= NOTICE) || started.elapsed() >= LIMIT {
-            return Ok(changed);
-        }
-    }
+        let quiet = changed && moved.elapsed() >= QUIET;
+        (quiet || (!changed && started.elapsed() >= NOTICE)).then_some(changed)
+    });
+    settled.map_or_else(|| sample.map(|_| last != *before), Ok)
 }
 
 fn nodes(tree: &Value) -> impl Iterator<Item = &Value> {

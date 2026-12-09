@@ -13,8 +13,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
@@ -23,6 +22,7 @@ use crate::block;
 use crate::identity::{Identity, random_seed};
 use crate::input::Pace;
 use crate::limit::Limits;
+use crate::poll;
 use crate::proxy::Upstream;
 use crate::relay::Relay;
 pub(crate) use cache::{CACHE_BUSY, mention_cache, wait_free};
@@ -90,10 +90,7 @@ impl Browser {
     fn stop(&mut self) {
         let group = Pid::from_child(&self.child);
         signal_group(group, Signal::TERM);
-        let started = Instant::now();
-        while self.running() && started.elapsed() < SHUTDOWN_GRACE {
-            thread::sleep(POLL);
-        }
+        poll::until(SHUTDOWN_GRACE, POLL, || (!self.running()).then_some(()));
         signal_group(group, Signal::KILL);
         self.child.wait().ok();
     }
@@ -152,11 +149,7 @@ pub(crate) fn stop_group(pid: i32) {
         if let Some(signal) = signal {
             signal_group(group, signal);
         }
-        let started = Instant::now();
-        while alive(group) && started.elapsed() < SHUTDOWN_GRACE {
-            thread::sleep(POLL);
-        }
-        if !alive(group) {
+        if poll::until(SHUTDOWN_GRACE, POLL, || (!alive(group)).then_some(())).is_some() {
             signal_group(group, Signal::KILL);
             return;
         }
@@ -300,27 +293,24 @@ fn wait_for_endpoint(
     ready_file: &Path,
     stop: &AtomicBool,
 ) -> Result<String, String> {
-    let started = Instant::now();
-    loop {
+    let ready = poll::until(READY_TIMEOUT, POLL, || {
         if stop.load(Ordering::SeqCst) {
-            return Err("stopped before chromium was ready".to_owned());
+            return Some(Err("stopped before chromium was ready".to_owned()));
         }
         if let Ok(text) = fs::read_to_string(ready_file)
             && let Some(url) = endpoint_from(&text)
         {
-            return Ok(url);
+            return Some(Ok(url));
         }
-        if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!("chromium exited before it was ready: {status}"));
-        }
-        if started.elapsed() > READY_TIMEOUT {
-            return Err(format!(
-                "chromium did not open DevTools within {} seconds",
-                READY_TIMEOUT.as_secs()
-            ));
-        }
-        thread::sleep(POLL);
-    }
+        let exited = child.try_wait().ok().flatten();
+        exited.map(|status| Err(format!("chromium exited before it was ready: {status}")))
+    });
+    ready.unwrap_or_else(|| {
+        let seconds = READY_TIMEOUT.as_secs();
+        Err(format!(
+            "chromium did not open DevTools within {seconds} seconds"
+        ))
+    })
 }
 
 /// Reads Chromium's `DevToolsActivePort` file: the port, then the browser target path.
@@ -335,12 +325,10 @@ fn endpoint_from(text: &str) -> Option<String> {
 /// Chromium's helper processes can still write to the profile for a moment after the
 /// browser process exits, so removal retries until the folder is gone.
 pub(crate) fn remove_profile(profile: &Path) {
-    let started = Instant::now();
-    while profile.exists() && started.elapsed() < Duration::from_secs(5) {
-        if fs::remove_dir_all(profile).is_err() {
-            thread::sleep(POLL);
-        }
-    }
+    poll::until(SHUTDOWN_GRACE, POLL, || {
+        fs::remove_dir_all(profile).ok();
+        (!profile.exists()).then_some(())
+    });
 }
 
 fn fresh_profile_dir() -> io::Result<PathBuf> {

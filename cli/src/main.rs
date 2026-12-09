@@ -48,6 +48,7 @@ mod mcp;
 mod network;
 mod page;
 mod peer;
+mod poll;
 mod proxy;
 mod read;
 mod recording;
@@ -74,7 +75,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -261,9 +261,8 @@ fn serve_browser(options: &launch::Options) -> Result<(), String> {
     writeln!(stdout, "{}", browser.ws_url)
         .and_then(|()| stdout.flush())
         .map_err(|error| format!("stdout: {error}"))?;
-    while browser.running() && !stop.load(Ordering::SeqCst) {
-        thread::sleep(Duration::from_millis(100));
-    }
+    let gone = || (!browser.running() || stop.load(Ordering::SeqCst)).then_some(());
+    poll::until(Duration::MAX, Duration::from_millis(100), gone);
     Ok(())
 }
 
