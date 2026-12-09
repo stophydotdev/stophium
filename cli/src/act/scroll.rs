@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::commands::Output;
-use crate::element::{self, Rect};
+use crate::element::{self, Rect, viewport_of};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::input::Hand;
@@ -28,17 +28,29 @@ const GROWING_POLL: Duration = Duration::from_millis(100);
 /// bottom, so the page sees a person's scrolling instead of a jump with no input before it.
 /// `DOM.scrollIntoViewIfNeeded` then does what the wheel cannot, such as scrolling sideways,
 /// or reaching a box in another process's frame or in a scrolling element the mouse is not over.
-pub(super) fn into_view(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<()> {
+/// `first` is the box and viewport read just before, if there were. Returns them as they are
+/// after.
+pub(super) fn into_view(
+    frame: &mut Frame,
+    hand: &mut Hand,
+    element: &Element,
+    first: Option<(Option<Rect>, Rect)>,
+) -> Result<(Option<Rect>, Rect)> {
     let turns = if frame.place.hops.is_empty() {
         TURNS
     } else {
         0
     };
+    let mut known = first;
     for _ in 0..turns {
-        let Some(rect) = element::border(frame, element)? else {
+        let (rect, viewport) = match known.take() {
+            Some(known) => known,
+            None => placed(frame, element, None)?,
+        };
+        let Some(rect) = rect else {
             break;
         };
-        let Some(distance) = distance(frame.viewport()?, rect, hand.aim().y) else {
+        let Some(distance) = distance(viewport, rect, hand.aim().y) else {
             break;
         };
         hand.wheel(frame, 0.0, distance)?;
@@ -46,10 +58,30 @@ pub(super) fn into_view(frame: &mut Frame, hand: &mut Hand, element: &Element) -
             break;
         }
     }
-    let node = json!({"backendNodeId": element.node});
-    let scrolled = frame.call("DOM.scrollIntoViewIfNeeded", node);
-    scrolled.map_err(|failure| lost(element, failure))?;
-    Ok(())
+    let scroll = (
+        "DOM.scrollIntoViewIfNeeded",
+        json!({"backendNodeId": element.node}),
+    );
+    placed(frame, element, Some(scroll))
+}
+
+/// The element's box and its viewport, asked together, after `first` when there is one.
+pub(super) fn placed(
+    frame: &mut Frame,
+    element: &Element,
+    first: Option<(&str, Value)>,
+) -> Result<(Option<Rect>, Rect)> {
+    let metrics = ("Page.getLayoutMetrics", json!({}));
+    let (model, metrics) = if let Some(first) = first {
+        let [done, model, metrics] =
+            frame.together([first, element::box_call(element), metrics])?;
+        done.map_err(|failure| lost(element, failure))?;
+        (model, metrics)
+    } else {
+        let [model, metrics] = frame.together([element::box_call(element), metrics])?;
+        (model, metrics)
+    };
+    Ok((element::border_of(element, model)?, viewport_of(metrics?)?))
 }
 
 /// How far to scroll down, or up when negative, so the box's middle lands near the middle of

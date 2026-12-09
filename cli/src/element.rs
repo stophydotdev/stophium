@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::failure::{Code, Result};
+use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::target::{Element, lost};
 
@@ -30,6 +30,18 @@ impl Rect {
     pub(crate) fn is_empty(self) -> bool {
         self.width <= 0.0 || self.height <= 0.0
     }
+}
+
+/// The viewport in an answer to `Page.getLayoutMetrics`.
+pub(crate) fn viewport_of(metrics: Value) -> Result<Rect> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Metrics {
+        css_layout_viewport: Rect,
+    }
+    let metrics: Metrics = serde_json::from_value(metrics)
+        .map_err(|error| Failure::new(Code::Protocol, format!("Page.getLayoutMetrics: {error}")))?;
+    Ok(metrics.css_layout_viewport)
 }
 
 /// An element's accessibility node and border box as they are now.
@@ -88,14 +100,42 @@ const NATIVE: &str = "function () {
   return { checked, disabled: this.matches(':disabled') };
 }";
 
-/// The element's state, from `Accessibility.getPartialAXTree` and `DOM.getBoxModel`. For an
-/// element the tree leaves out, which then reports no states, `checked` and `disabled` come
-/// from the element itself, read in an isolated world.
+/// The element's state, from `Accessibility.getPartialAXTree` and `DOM.getBoxModel`, asked
+/// together. For an element the tree leaves out, which then reports no states, `checked` and
+/// `disabled` come from the element itself, read in an isolated world.
 pub(crate) fn state(frame: &mut Frame, element: &Element) -> Result<State> {
-    let tree = frame.call(
-        "Accessibility.getPartialAXTree",
-        json!({"backendNodeId": element.node, "fetchRelatives": false}),
-    );
+    let [tree, model] = frame.together([tree_call(element), box_call(element)])?;
+    state_from(frame, element, tree, model)
+}
+
+/// The element's state, the viewport its box is given in and the device pixels per CSS pixel
+/// of the frame's process, asked together.
+pub(crate) fn placed(frame: &mut Frame, element: &Element) -> Result<(State, Rect, f64)> {
+    let metrics = ("Page.getLayoutMetrics", json!({}));
+    let [tree, model, metrics] =
+        frame.together([tree_call(element), box_call(element), metrics])?;
+    let state = state_from(frame, element, tree, model)?;
+    let metrics = metrics?;
+    let ratio = crate::input::ratio_of(&metrics);
+    Ok((state, viewport_of(metrics)?, ratio))
+}
+
+fn tree_call(element: &Element) -> (&'static str, Value) {
+    let params = json!({"backendNodeId": element.node, "fetchRelatives": false});
+    ("Accessibility.getPartialAXTree", params)
+}
+
+pub(crate) fn box_call(element: &Element) -> (&'static str, Value) {
+    ("DOM.getBoxModel", json!({"backendNodeId": element.node}))
+}
+
+/// The element's state from the answers to [`tree_call`] and [`box_call`].
+fn state_from(
+    frame: &mut Frame,
+    element: &Element,
+    tree: Result<Value>,
+    model: Result<Value>,
+) -> Result<State> {
     let node = tree
         .map_err(|failure| lost(element, failure))?
         .pointer("/nodes/0")
@@ -130,7 +170,7 @@ pub(crate) fn state(frame: &mut Frame, element: &Element) -> Result<State> {
     }
     let ignored = named("ignoredReasons");
     Ok(State {
-        rect: border(frame, element)?,
+        rect: border_of(element, model)?,
         role: node
             .pointer("/role/value")
             .and_then(Value::as_str)
@@ -143,7 +183,13 @@ pub(crate) fn state(frame: &mut Frame, element: &Element) -> Result<State> {
 
 /// The element's border box, or `None` when it has no box.
 pub(crate) fn border(frame: &mut Frame, element: &Element) -> Result<Option<Rect>> {
-    let model = match frame.call("DOM.getBoxModel", json!({"backendNodeId": element.node})) {
+    let (method, params) = box_call(element);
+    border_of(element, frame.call(method, params))
+}
+
+/// The border box in the answer to [`box_call`], or `None` when the element has no box.
+pub(crate) fn border_of(element: &Element, model: Result<Value>) -> Result<Option<Rect>> {
+    let model = match model {
         Ok(model) => model,
         Err(failure) => {
             let failure = lost(element, failure);

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::scroll::into_view;
+use super::scroll::{into_view, placed};
 use crate::element::{self, Rect};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
@@ -76,7 +76,10 @@ pub(super) fn attempt(
     element: &Element,
     purpose: Use,
 ) -> Result<std::result::Result<Option<Point>, Failure>> {
-    let state = element::state(frame, element)?;
+    let (state, viewport, ratio) = element::placed(frame, element)?;
+    if frame.in_tab_session() {
+        hand.know_scale(ratio);
+    }
     let name = &element.name;
     let blocked = |code, why: &str| Ok(Err(Failure::new(code, format!("{name} {why}"))));
     if !state.visible() {
@@ -95,17 +98,16 @@ pub(super) fn attempt(
     if matches!(purpose, Use::Type | Use::Choose) {
         return Ok(Ok(None));
     }
-    into_view(frame, hand, element)?;
-    let mut now = element::border(frame, element)?;
+    let (mut now, mut viewport) = into_view(frame, hand, element, Some((state.rect, viewport)))?;
     if now != state.rect {
         let before = now;
         thread::sleep(STILL);
-        now = element::border(frame, element)?.filter(|rect| Some(*rect) == before);
+        (now, viewport) = placed(frame, element, None)?;
+        now = now.filter(|rect| Some(*rect) == before);
     }
     let Some(rect) = now else {
         return blocked(Code::Timeout, "is still moving");
     };
-    let viewport = frame.viewport()?;
     let aimed = visible_point(viewport, rect, hand.aim());
     let (Some(aimed), Some(middle)) = (aimed, visible_point(viewport, rect, MIDDLE)) else {
         return blocked(Code::Hidden, "is outside the viewport");

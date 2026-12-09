@@ -123,7 +123,7 @@ pub(super) fn perform(
         }
         Action::Select(values) => return select(frame, hand, element, values),
         Action::Upload(paths) => return upload(frame, element, paths),
-        Action::ScrollIntoView => into_view(frame, hand, element)?,
+        Action::ScrollIntoView => into_view(frame, hand, element, None).map(drop)?,
     }
     Ok(None)
 }

@@ -7,7 +7,6 @@ mod tests;
 
 use std::collections::HashMap;
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::carried::World;
@@ -128,6 +127,11 @@ impl Frame {
         Ok(Tag::of(&self.loader()?, self.in_main()))
     }
 
+    /// Whether the frame runs in the tab's own process, reached through the tab's session.
+    pub(crate) fn in_tab_session(&self) -> bool {
+        self.place.session == self.tab.session
+    }
+
     /// Whether the frame is the tab's main frame.
     pub(crate) fn in_main(&self) -> bool {
         self.place.id == self.tab.id
@@ -142,15 +146,18 @@ impl Frame {
 
     /// The viewport of the root frame of the process `session` reaches.
     pub(crate) fn viewport_in(&mut self, session: &str) -> Result<Rect> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Metrics {
-            css_layout_viewport: Rect,
-        }
-        let metrics: Metrics =
-            self.connection
-                .call_as("Page.getLayoutMetrics", json!({}), Some(session))?;
-        Ok(metrics.css_layout_viewport)
+        let metrics = self
+            .connection
+            .call("Page.getLayoutMetrics", json!({}), Some(session))?;
+        crate::element::viewport_of(metrics)
+    }
+
+    /// Makes the calls in the frame's session together, and returns each one's result.
+    pub(crate) fn together<const N: usize>(
+        &mut self,
+        calls: [(&str, Value); N],
+    ) -> Result<[Result<Value>; N]> {
+        self.connection.together(calls, Some(&self.place.session))
     }
 
     /// The DOM node id of the frame's document, for `DOM.querySelector` and the like.

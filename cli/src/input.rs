@@ -104,8 +104,16 @@ impl Hand {
             return Ok(scale);
         }
         let scale = pixel_ratio(frame)?;
-        (self.scale, self.mouse) = (Some(scale), on_pixel(self.mouse, scale));
+        self.know_scale(scale);
         Ok(scale)
+    }
+
+    /// Takes the tab's device pixels per CSS pixel from layout metrics read for another
+    /// reason, unless it knows them already.
+    pub(crate) fn know_scale(&mut self, scale: f64) {
+        if self.scale.is_none() {
+            (self.scale, self.mouse) = (Some(scale), on_pixel(self.mouse, scale));
+        }
     }
 
     /// Moves the mouse straight to `to`, in one move.
@@ -262,13 +270,18 @@ fn on_pixel(point: Point, scale: f64) -> Point {
 /// Chromium does not say.
 fn pixel_ratio(frame: &mut Frame) -> Result<f64> {
     let metrics = frame.top_call("Page.getLayoutMetrics", json!({}))?;
+    Ok(ratio_of(&metrics))
+}
+
+/// Device pixels per CSS pixel in an answer to `Page.getLayoutMetrics`.
+pub(crate) fn ratio_of(metrics: &Value) -> f64 {
     let width = |name: &str| {
         let width = metrics.pointer(&format!("/{name}/clientWidth"));
         width.and_then(Value::as_f64).filter(|width| *width > 0.0)
     };
-    Ok(width("visualViewport")
+    width("visualViewport")
         .zip(width("cssVisualViewport"))
-        .map_or(1.0, |(device, css)| (device / css * 100.0).round() / 100.0))
+        .map_or(1.0, |(device, css)| (device / css * 100.0).round() / 100.0)
 }
 
 #[cfg(test)]
