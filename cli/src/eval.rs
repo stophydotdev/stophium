@@ -34,6 +34,7 @@ pub(crate) fn run(context: &Context, eval: Eval) -> Result<Output> {
     let mut needed = needed.into_iter().flatten();
     if let Some(missing) = needed.find(|needed| !scope.record.allowed.contains(needed)) {
         let session = &context.session;
+        let missing = format!("{missing:?}").to_lowercase();
         let denied = format!("session `{session}` was started without `--allow {missing}`");
         return Err(Failure::new(Code::Denied, denied));
     }

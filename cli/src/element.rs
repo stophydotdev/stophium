@@ -156,7 +156,7 @@ pub(crate) fn border(frame: &mut Frame, element: &Element) -> Result<Option<Rect
 }
 
 /// The rectangle around a quad of four corner points.
-fn bounds(quad: &[f64]) -> Option<Rect> {
+pub(crate) fn bounds(quad: &[f64]) -> Option<Rect> {
     if quad.len() != 8 {
         return None;
     }
