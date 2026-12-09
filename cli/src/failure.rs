@@ -29,6 +29,10 @@ pub(crate) enum Code {
     Challenged,
     Proxy,
     Lists,
+    NoKey,
+    WrongKey,
+    NoAuth,
+    Login,
 }
 
 impl Code {
@@ -56,6 +60,10 @@ impl Code {
             Self::Challenged => "stophium.challenged",
             Self::Proxy => "stophium.proxy",
             Self::Lists => "stophium.lists",
+            Self::NoKey => "stophium.no_key",
+            Self::WrongKey => "stophium.wrong_key",
+            Self::NoAuth => "stophium.no_auth",
+            Self::Login => "stophium.login",
         }
     }
 
@@ -108,6 +116,16 @@ impl Code {
                 "Check the proxy address and login. --no-geo skips the exit lookup; then set --timezone, --locale and --webrtc-ip yourself."
             }
             Self::Lists => "Check the network and HTTPS_PROXY, then run `stophium lists update`.",
+            Self::NoKey => {
+                "Unlock the OS keychain, or set STOPHIUM_KEY to 64 hex characters (`openssl rand -hex 32`)."
+            }
+            Self::WrongKey => {
+                "The file was sealed with another key. Set STOPHIUM_KEY to that key, or save the file again."
+            }
+            Self::NoAuth => "List saved logins with `stophium auth list`.",
+            Self::Login => {
+                "Look at the page with `stophium screenshot`. Name the fields with --username-selector, --password-selector or --submit-selector."
+            }
         }
     }
 }

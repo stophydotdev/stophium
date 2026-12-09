@@ -155,6 +155,7 @@ impl Server {
                 launch: Box::new(self.launch.clone()),
                 allow: self.allow.clone(),
                 challenge: challenge::Wait::default(),
+                state: None,
             };
             let context = self.context(args.text("tab")?, args, args.texts("capture")?)?;
             let output = allow::run(open, &context)?;

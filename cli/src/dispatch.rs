@@ -7,7 +7,10 @@ use clap::Subcommand;
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
 use crate::launch::{self, Launch};
-use crate::{act, allow, capture, challenge, contexts, flow, network, read, recording};
+use crate::{
+    act, allow, auth, capture, challenge, contexts, cookies, flow, network, read, recording, state,
+    storage,
+};
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
@@ -21,6 +24,9 @@ pub(crate) enum SessionCommand {
         allow: allow::Allow,
         #[command(flatten)]
         challenge: challenge::Wait,
+        /// Load cookies and localStorage from this state file when this starts the browser.
+        #[arg(long)]
+        state: Option<PathBuf>,
     },
     /// Go back one page.
     Back(challenge::Wait),
@@ -61,6 +67,27 @@ pub(crate) enum SessionCommand {
     },
     /// List running sessions.
     Sessions,
+    /// Print, set or clear cookies. Prints them with no subcommand.
+    Cookies {
+        #[command(subcommand)]
+        action: Option<cookies::Action>,
+    },
+    /// Read or write the tab's localStorage or sessionStorage. Prints it with no subcommand.
+    Storage {
+        area: storage::Area,
+        #[command(subcommand)]
+        action: Option<storage::Action>,
+    },
+    /// Save, load or import cookies and localStorage.
+    State {
+        #[command(subcommand)]
+        action: state::Action,
+    },
+    /// Save logins in an encrypted vault and log in with them.
+    Auth {
+        #[command(subcommand)]
+        action: auth::Action,
+    },
     #[command(flatten)]
     Read(read::ReadCommand),
     #[command(flatten)]
@@ -106,6 +133,7 @@ pub(crate) fn session_command(
             launch,
             allow,
             challenge,
+            state,
         } => {
             let options = launch::Options {
                 allowed: allow.allow,
@@ -113,7 +141,12 @@ pub(crate) fn session_command(
                 limits: allow.limit.unwrap_or_default(),
                 ..launch.options()?
             };
-            commands::open(context, &url, &options, challenge.wait)
+            match state {
+                Some(path) => state::open(context, &options, &path, || {
+                    commands::open(context, &url, &options, challenge.wait)
+                }),
+                None => commands::open(context, &url, &options, challenge.wait),
+            }
         }
         SessionCommand::Back(challenge) => commands::travel(context, Move::Back, challenge.wait),
         SessionCommand::Forward(challenge) => {
@@ -143,6 +176,10 @@ pub(crate) fn session_command(
         },
         SessionCommand::Context { action } => contexts::run(context, action),
         SessionCommand::Sessions => commands::sessions(&context.store),
+        SessionCommand::Cookies { action } => cookies::run(context, action),
+        SessionCommand::Storage { area, action } => storage::run(context, area, action),
+        SessionCommand::State { action } => state::run(context, action),
+        SessionCommand::Auth { action } => auth::run(context, action),
         SessionCommand::Read(command) => read::run(context, command),
         SessionCommand::Act(command) => act::run(context, command),
         SessionCommand::Flow(command) => flow::run(context, command),
