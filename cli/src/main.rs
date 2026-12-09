@@ -1,13 +1,21 @@
 //! The `stophium` command line.
 
+mod cache;
 mod cdp;
 mod commands;
+mod exit;
 mod failure;
+#[cfg(test)]
+mod fakes;
+mod http;
 mod identity;
 mod launch;
 mod page;
+mod proxy;
+mod relay;
 mod session;
 mod tab;
+mod tunnel;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -22,8 +30,10 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use crate::commands::{Context, Move, Output};
-use crate::failure::Failure;
+use crate::exit::Lookup;
+use crate::failure::{Code, Failure};
 use crate::identity::Identity;
+use crate::proxy::Upstream;
 use crate::session::Store;
 
 /// The open-source stealth browser for scrapers and AI agents.
@@ -54,12 +64,20 @@ enum Commands {
     Serve(Launch),
     /// Print the binary, switches and environment for Playwright's own `launch()`, as JSON.
     Args(Identity),
+    /// Relays a launch's connections through a proxy that needs a login. `open` and `serve`
+    /// start it.
+    #[command(hide = true)]
+    Relay,
     #[command(flatten)]
     Session(SessionCommand),
 }
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "parsed once per run, so its size costs nothing"
+)]
 enum SessionCommand {
     /// Open a page in the session's tab, starting the session's browser if needed.
     Open {
@@ -122,22 +140,33 @@ struct Launch {
     /// Show a window instead of running headless.
     #[arg(long)]
     headed: bool,
-    /// Proxy server, such as http://host:port. Send credentials from your CDP client.
+    /// Proxy server: http://user:pass@host:port or socks5://user:pass@host:port, login
+    /// optional. The time zone, locale and WebRTC address follow its exit unless set.
     #[arg(long)]
     proxy: Option<String>,
+    /// Skip the exit lookup that matches the time zone, locale and WebRTC address to --proxy.
+    #[arg(long)]
+    no_geo: bool,
     /// Keep the profile in this folder. A fresh profile is made and removed otherwise.
     #[arg(long)]
     user_data_dir: Option<PathBuf>,
 }
 
 impl Launch {
-    fn options(self) -> launch::Options {
-        launch::Options {
-            identity: self.identity,
-            headed: self.headed,
-            proxy: self.proxy,
-            user_data_dir: self.user_data_dir,
+    /// The launch options, after one lookup of the proxy's exit unless `--no-geo`.
+    fn options(self) -> Result<launch::Options, Failure> {
+        let proxy = self.proxy.as_deref().map(Upstream::parse).transpose();
+        let proxy = proxy.map_err(|error| Failure::new(Code::Usage, error))?;
+        let mut identity = self.identity;
+        if let Some(proxy) = proxy.as_ref().filter(|_| !self.no_geo) {
+            Lookup::geojs().match_identity(proxy, &mut identity)?;
         }
+        Ok(launch::Options {
+            identity,
+            headed: self.headed,
+            proxy,
+            user_data_dir: self.user_data_dir,
+        })
     }
 }
 
@@ -171,8 +200,12 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let json = cli.json;
     let result = match cli.command {
-        Commands::Serve(launch) => serve_browser(&launch.options()),
+        Commands::Serve(launch) => match launch.options() {
+            Ok(options) => serve_browser(&options),
+            Err(failure) => Err(failure.to_string()),
+        },
         Commands::Args(identity) => print_args(&identity),
+        Commands::Relay => relay::run().map_err(|error| error.to_string()),
         Commands::Session(command) => return run_session(command, cli.session, cli.tab, json),
     };
     match result {
@@ -216,7 +249,7 @@ fn run_session(
 
 fn session_command(command: SessionCommand, context: &Context) -> Result<Output, Failure> {
     match command {
-        SessionCommand::Open { url, launch } => commands::open(context, &url, &launch.options()),
+        SessionCommand::Open { url, launch } => commands::open(context, &url, &launch.options()?),
         SessionCommand::Back => commands::travel(context, Move::Back),
         SessionCommand::Forward => commands::travel(context, Move::Forward),
         SessionCommand::Reload => commands::travel(context, Move::Reload),

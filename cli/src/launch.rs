@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
 use crate::identity::{Identity, random_seed};
+use crate::proxy::Upstream;
+use crate::relay::Relay;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const READY_POLL: Duration = Duration::from_millis(50);
@@ -22,7 +24,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub(crate) struct Options {
     pub(crate) identity: Identity,
     pub(crate) headed: bool,
-    pub(crate) proxy: Option<String>,
+    pub(crate) proxy: Option<Upstream>,
     pub(crate) user_data_dir: Option<PathBuf>,
 }
 
@@ -129,7 +131,7 @@ pub(crate) fn stop_group(pid: i32) {
 }
 
 /// A process that exited but was not yet reaped by its parent counts as gone.
-fn alive(pid: Pid) -> bool {
+pub(crate) fn alive(pid: Pid) -> bool {
     test_kill_process(pid).is_ok()
         && !fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
             stat.rsplit_once(')')
@@ -160,6 +162,19 @@ fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started
     };
     let ready_file = profile.join("DevToolsActivePort");
     fs::remove_file(&ready_file).ok();
+    let relay = options
+        .proxy
+        .as_ref()
+        .filter(|proxy| proxy.login.is_some())
+        .map(Relay::start)
+        .transpose()?;
+    let options = &Options {
+        proxy: relay
+            .as_ref()
+            .map(Relay::local)
+            .or_else(|| options.proxy.clone()),
+        ..options.clone()
+    };
     let chrome = &options.identity.chrome;
     let mut command = Command::new(chrome);
     command
@@ -181,7 +196,8 @@ fn start(options: &Options, output: Output, stop: &AtomicBool) -> Result<Started
             return Err(format!("{}: {error}", chrome.display()));
         }
     };
-    match wait_for_endpoint(&mut child, &ready_file, stop) {
+    let followed = relay.map_or(Ok(()), |relay| relay.follow(child.id()));
+    match followed.and_then(|()| wait_for_endpoint(&mut child, &ready_file, stop)) {
         Ok(ws_url) => Ok(Started {
             child,
             profile,
@@ -211,7 +227,7 @@ fn arguments(options: &Options, profile: &Path) -> Vec<String> {
         args.push("--headless".to_owned());
     }
     if let Some(proxy) = &options.proxy {
-        args.push(format!("--proxy-server={proxy}"));
+        args.push(format!("--proxy-server={}", proxy.server()));
     }
     args.extend(options.identity.switches());
     args.push("about:blank".to_owned());
@@ -280,6 +296,7 @@ mod tests {
 
     use super::{Options, arguments, endpoint_from};
     use crate::identity::Identity;
+    use crate::proxy::Upstream;
 
     #[test]
     fn endpoint_needs_a_port_and_a_browser_path() {
@@ -299,7 +316,7 @@ mod tests {
                 seed: Some(7),
                 ..Identity::default()
             },
-            proxy: Some("http://127.0.0.1:8080".to_owned()),
+            proxy: Some(Upstream::parse("http://user:pass@127.0.0.1:8080").unwrap()),
             ..Options::default()
         };
         let args = arguments(&options, Path::new("/tmp/profile"));

@@ -22,6 +22,10 @@ pub(crate) struct Identity {
     /// Public IP that WebRTC reports. Match it to the proxy's exit.
     #[arg(long)]
     pub(crate) webrtc_ip: Option<String>,
+    /// Language and region the browser reports, such as `de-DE`: `navigator.language`, Intl
+    /// formats and Accept-Language. Match it to the proxy's exit.
+    #[arg(long)]
+    pub(crate) locale: Option<String>,
     /// Extra Chromium switches, after `--`.
     #[arg(last = true)]
     pub(crate) extra: Vec<String>,
@@ -40,17 +44,27 @@ impl Identity {
         if let Some(ip) = &self.webrtc_ip {
             switches.push(format!("--stophium-webrtc-ip={ip}"));
         }
+        if let Some(locale) = &self.locale {
+            switches.push(format!("--lang={locale}"));
+        }
         switches.extend(self.extra.iter().cloned());
         switches
     }
 
     /// Environment variables Chromium needs. The time zone is read from `TZ` at startup,
-    /// so every Intl and Date API in pages and workers agrees with it.
+    /// so every Intl and Date API in pages and workers agrees with it. On Linux Chromium
+    /// ignores `--lang` and takes its locale from `LANGUAGE`, then derives Accept-Language
+    /// from it as a localized install would.
     pub(crate) fn env(&self) -> Vec<(&'static str, String)> {
-        self.timezone
+        let timezone = self
+            .timezone
             .iter()
-            .map(|timezone| ("TZ", timezone.clone()))
-            .collect()
+            .map(|timezone| ("TZ", timezone.clone()));
+        let locale = self
+            .locale
+            .iter()
+            .map(|locale| ("LANGUAGE", locale.clone()));
+        timezone.chain(locale).collect()
     }
 }
 
@@ -73,7 +87,8 @@ mod tests {
             persona: Some(PathBuf::from("/p/windows.json")),
             webrtc_ip: Some("203.0.113.7".to_owned()),
             timezone: Some("America/New_York".to_owned()),
-            extra: vec!["--lang=en-US".to_owned()],
+            locale: Some("de-DE".to_owned()),
+            extra: vec!["--disable-gpu".to_owned()],
             ..Identity::default()
         };
         assert_eq!(
@@ -82,10 +97,17 @@ mod tests {
                 "--stophium-seed=7",
                 "--stophium-persona=/p/windows.json",
                 "--stophium-webrtc-ip=203.0.113.7",
-                "--lang=en-US",
+                "--lang=de-DE",
+                "--disable-gpu",
             ]
         );
-        assert_eq!(identity.env(), [("TZ", "America/New_York".to_owned())]);
+        assert_eq!(
+            identity.env(),
+            [
+                ("TZ", "America/New_York".to_owned()),
+                ("LANGUAGE", "de-DE".to_owned())
+            ]
+        );
     }
 
     #[test]
