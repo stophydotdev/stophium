@@ -45,7 +45,7 @@ pub(crate) fn lifecycle<'a>(
 ) -> impl Fn(&Event) -> bool + 'a {
     let wanted = [
         ("/name", name),
-        ("/frameId", &tab.frame),
+        ("/frameId", &tab.id),
         ("/loaderId", loader),
     ];
     move |event| {
@@ -91,7 +91,7 @@ fn settle(connection: &mut Connection, tab: &Attached, what: &str) -> Result<Opt
     let settled = |event: &Event| {
         let params = &event.params;
         let frame = text(params, "/frameId").or_else(|| text(params, "/frame/id"));
-        let main = frame == Some(&tab.frame);
+        let main = frame == Some(&tab.id);
         event.session.as_deref() == Some(&tab.session)
             && match event.method.as_str() {
                 "Page.loadEventFired" => true,
@@ -141,7 +141,7 @@ pub(crate) fn is_document(event: &Event, tab: &Attached) -> bool {
     event.method == "Network.responseReceived"
         && event.session.as_deref() == Some(&tab.session)
         && text(&event.params, "/type") == Some("Document")
-        && text(&event.params, "/frameId") == Some(&tab.frame)
+        && text(&event.params, "/frameId") == Some(&tab.id)
 }
 
 /// Drops the load events of `frame`, a session and its frame's id, read so far, so [`follow`]

@@ -44,8 +44,8 @@ impl Scope {
         let attached = tab::attach(&mut connection, &tab)?;
         let main = Place {
             session: attached.session,
-            target: attached.frame.clone(),
-            id: attached.frame,
+            target: attached.id.clone(),
+            id: attached.id,
             inner: false,
             hops: Vec::new(),
         };

@@ -73,18 +73,20 @@ pub(crate) fn pick(tabs: &[Tab], wanted: Option<&str>, last: Option<&str>) -> Re
     }
 }
 
-/// A DevTools session on one tab, with page events turned on.
+/// A DevTools session on one tab, and the tab's id, which Chromium also gives the tab's main
+/// frame.
+#[derive(Clone)]
 pub(crate) struct Attached {
     pub(crate) session: String,
-    pub(crate) frame: String,
+    pub(crate) id: String,
 }
 
+/// A session on the tab, with page events turned on.
 pub(crate) fn attach(connection: &mut Connection, tab: &Tab) -> Result<Attached> {
     let session = connection.attach(&tab.id)?;
     connection.call("Page.enable", json!({}), Some(&session))?;
-    let tree = connection.call("Page.getFrameTree", json!({}), Some(&session))?;
-    let frame = field(&tree, "/frameTree/frame/id", "Page.getFrameTree")?;
-    Ok(Attached { session, frame })
+    let id = tab.id.clone();
+    Ok(Attached { session, id })
 }
 
 /// Turns on `Page.lifecycleEvent`. Chromium first repeats the states the tab's documents

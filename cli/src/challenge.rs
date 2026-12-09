@@ -230,7 +230,7 @@ fn may_show(connection: &mut Connection, tab: &Attached, response: &Value) -> Re
 
 fn read(connection: &mut Connection, tab: &Attached, headers: Option<&Value>) -> Result<Page> {
     let session = Some(tab.session.as_str());
-    let world = json!({"frameId": tab.frame, "worldName": ""});
+    let world = json!({"frameId": tab.id, "worldName": ""});
     let world = connection.call("Page.createIsolatedWorld", world, session)?;
     let selectors = markers().into_iter().map(|marker| marker.element);
     let call = json!({

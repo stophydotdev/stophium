@@ -19,7 +19,8 @@ use super::Found;
 use crate::carried::Answer;
 use crate::cdp::{Connection, Event};
 use crate::failure::{Code, Result};
-use crate::watch::{self, Handler, RUN, Tab, Watch};
+use crate::tab::Attached;
+use crate::watch::{self, Handler, RUN, Watch};
 
 /// How long a command waits for its guard to finish answering a dialog.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
@@ -87,7 +88,7 @@ impl Handler for Dialogs {
     /// Arms the tab. An open tab that does not answer in time is loading a new document,
     /// crashed, or is held by a dialog no session saw: the guard leaves a loading tab armed,
     /// detaches from the others, and dismisses the dialog once every open tab is armed.
-    fn attach(&mut self, connection: &mut Connection, tab: &Tab, open: bool) {
+    fn attach(&mut self, connection: &mut Connection, tab: &Attached, open: bool) {
         let Ok(enable) = self.arm(connection, tab) else {
             return;
         };
@@ -132,7 +133,7 @@ impl Handler for Dialogs {
 
 /// Whether the tab's renderer is gone. The browser answers `Inspector.enable` itself, and
 /// reports a crashed tab before it answers.
-fn crashed(connection: &mut Connection, tab: &Tab) -> bool {
+fn crashed(connection: &mut Connection, tab: &Attached) -> bool {
     let session = Some(tab.session.as_str());
     let crash = |event: &Event| {
         event.method == "Inspector.targetCrashed" && event.session.as_deref() == session
@@ -149,7 +150,7 @@ fn crashed(connection: &mut Connection, tab: &Tab) -> bool {
 /// Whether the tab is loading a new document. Chromium holds a session's calls to a page until
 /// its navigation commits, as a dialog holds them, but reports the navigation as soon as the
 /// session turns page events on.
-fn loading(connection: &mut Connection, tab: &Tab) -> bool {
+fn loading(connection: &mut Connection, tab: &Attached) -> bool {
     let navigating = |event: &Event| {
         event.method == "Page.frameStartedNavigating"
             && event.session.as_deref() == Some(tab.session.as_str())
@@ -163,7 +164,7 @@ impl Dialogs {
     /// Turns on dialog events in the tab, then lets it run if it is held at its start: a new
     /// tab, or one a guard that was killed left held. Chromium handles both in order, so the
     /// tab cannot open a dialog the guard misses. Returns the number of the `Page.enable` call.
-    fn arm(&mut self, connection: &mut Connection, tab: &Tab) -> Result<u64> {
+    fn arm(&mut self, connection: &mut Connection, tab: &Attached) -> Result<u64> {
         let session = Some(tab.session.as_str());
         let enable = connection.send("Page.enable", json!({}), session)?;
         connection.send(RUN, json!({}), session)?;
@@ -190,7 +191,7 @@ impl Dialogs {
         let id = id.to_owned();
         self.arm(
             connection,
-            &Tab {
+            &Attached {
                 session,
                 id: id.clone(),
             },

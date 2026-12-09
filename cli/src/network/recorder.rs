@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::{CONSOLE, NETWORK, REQUEST, append};
 use crate::cdp::{Connection, Event, text};
-use crate::tab;
-use crate::watch::{self, Handler, Tab, Watch};
+use crate::tab::{self, Attached};
+use crate::watch::{self, Handler, Watch};
 use crate::{poll, wait};
 
 /// How long a command with `--capture` waits at most, after its own work, for the requests
@@ -105,7 +105,7 @@ impl Handler for Recording {
     const DRAIN: Duration = Duration::from_millis(100);
 
     /// Turns on `Network`, then `Log`, in the tab, waiting at most [`ENABLE_WAIT`] for each.
-    fn attach(&mut self, connection: &mut Connection, tab: &Tab, _open: bool) {
+    fn attach(&mut self, connection: &mut Connection, tab: &Attached, _open: bool) {
         let short = tab::short(&tab.id).to_owned();
         self.tabs.insert(tab.session.clone(), short);
         let enabled = ["Network.enable", "Log.enable"]

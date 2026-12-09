@@ -14,6 +14,7 @@ use serde_json::json;
 
 use crate::cdp::{Connection, Event, field, text};
 use crate::failure::{Code, Result};
+use crate::tab::Attached;
 
 /// How long a command waits for a watch to attach to every tab.
 const READY_WAIT: Duration = Duration::from_secs(10);
@@ -35,7 +36,7 @@ pub(crate) trait Handler: Send + 'static {
 
     /// Turns on what the handler needs in a tab Chromium just attached the watch to: `open`
     /// for one that was open when the watch started.
-    fn attach(&mut self, connection: &mut Connection, tab: &Tab, open: bool);
+    fn attach(&mut self, connection: &mut Connection, tab: &Attached, open: bool);
 
     /// Runs once every tab open at the start is attached, before the watch says it is ready.
     fn ready(&mut self, _connection: &mut Connection) {}
@@ -44,19 +45,11 @@ pub(crate) trait Handler: Send + 'static {
     fn event(&mut self, connection: &mut Connection, event: &Event);
 }
 
-/// A tab Chromium attached a watch to: the watch's session on it, and the tab's id.
-#[derive(Clone)]
-pub(crate) struct Tab {
-    pub(crate) session: String,
-    pub(crate) id: String,
-}
-
-impl Tab {
-    fn of(event: &Event) -> Option<Self> {
-        let session = text(&event.params, "/sessionId")?.to_owned();
-        let id = text(&event.params, "/targetInfo/targetId")?.to_owned();
-        Some(Self { session, id })
-    }
+/// The tab Chromium attached a watch to in `event`: the watch's session on it, and its id.
+fn attached_to(event: &Event) -> Option<Attached> {
+    let session = text(&event.params, "/sessionId")?.to_owned();
+    let id = text(&event.params, "/targetInfo/targetId")?.to_owned();
+    Some(Attached { session, id })
 }
 
 /// A running watch, and `S`: what its handler shares with the commands.
@@ -154,7 +147,7 @@ impl<H: Handler> Watching<H> {
 
     /// Hands the event to the handler; `open` for a tab open when the watch started.
     fn handle(&mut self, event: &Event, open: bool) {
-        match Tab::of(event).filter(|_| attached(event)) {
+        match attached_to(event).filter(|_| attached(event)) {
             Some(tab) => self.handler.attach(&mut self.connection, &tab, open),
             None => self.handler.event(&mut self.connection, event),
         }
