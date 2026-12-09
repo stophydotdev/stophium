@@ -21,6 +21,8 @@ A failed command exits non-zero and reports three things:
 
 `stophium.denied` means the session lacks a capability. Do not retry and do not work around it.
 
+`stophium.challenged` means the site answered with a bot challenge, such as Cloudflare Turnstile, that did not clear by itself within `--challenge-wait` (15s by default); stophium detects challenges and never solves them. Retry later, or `stophium close` and open the page again with another `--persona` or `--proxy`, and never try to solve the challenge yourself.
+
 ## Output
 
 Add `--json` to any command for JSON on stdout, failures included. Parse JSON; read text.
@@ -45,6 +47,7 @@ Keep secrets out of output. Fill a password only into the field the user meant, 
 - `get text|html|value <ref>`, `get attr <ref> <name>`, `get url`, `get title`.
 - `is visible|enabled|checked <ref>` prints true or false.
 - `content --markdown` prints the page as Markdown.
+- `challenge` prints the bot challenge the tab shows, such as `cloudflare (turnstile)`, or `none`. `open`, `back`, `forward` and `reload` check every page they load.
 - `screenshot [path] [--full] [--marks]`. `--marks` numbers each ref in the image. `--full` resizes the page for a moment, which the page can see; leave it out on sites that watch for bots.
 
 A CSS selector works wherever a ref does.

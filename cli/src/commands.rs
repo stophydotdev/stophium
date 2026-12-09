@@ -3,10 +3,12 @@
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::cdp::Connection;
+use crate::challenge;
 use crate::dialog;
 use crate::failure::{Code, Failure, Result};
 use crate::held::Held;
@@ -50,16 +52,26 @@ pub(crate) enum Move {
 }
 
 /// Opens `url` in the session's tab, starting the session's browser first when it is not
-/// running. The dialog guard can only attach once the browser runs, so `open` places its own
-/// guard, after the start and before the page loads.
-pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Output> {
+/// running, and waits up to `wait` for a bot challenge on the page to clear by itself. The
+/// dialog guard can only attach once the browser runs, so `open` places its own guard, after
+/// the start and before the page loads.
+pub(crate) fn open(
+    context: &Context,
+    url: &str,
+    options: &Options,
+    wait: Duration,
+) -> Result<Output> {
     let started = context.browser()?.is_none() && context.store.open(&context.session, options)?.2;
     let mut output = dialog::guarded(context, || {
         let (mut record, mut connection, chosen) = current(context)?;
         let attached = tab::attach(&mut connection, &chosen)?;
         tab::focus(&mut connection, &attached)?;
-        page::goto(&mut connection, &attached, url)?;
-        remember(context, &mut record, &mut connection, &chosen.id)
+        let response = page::goto(&mut connection, &attached, url)?;
+        let landed = challenge::landed(&mut connection, &attached, response, wait);
+        challenge::mention(
+            remember(context, &mut record, &mut connection, &chosen.id)?,
+            landed,
+        )
     })?;
     if let Some(fields) = output.json.as_object_mut() {
         fields.insert("started".to_owned(), started.into());
@@ -67,15 +79,21 @@ pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Ou
     Ok(output)
 }
 
-pub(crate) fn travel(context: &Context, way: Move) -> Result<Output> {
+/// Moves the tab through its history or reloads it, then waits up to `wait` for a bot
+/// challenge on the page to clear by itself.
+pub(crate) fn travel(context: &Context, way: Move, wait: Duration) -> Result<Output> {
     let (mut record, mut connection, chosen) = current(context)?;
     let attached = tab::attach(&mut connection, &chosen)?;
-    match way {
+    let response = match way {
         Move::Back => page::history(&mut connection, &attached, -1)?,
         Move::Forward => page::history(&mut connection, &attached, 1)?,
         Move::Reload => page::reload(&mut connection, &attached)?,
-    }
-    remember(context, &mut record, &mut connection, &chosen.id)
+    };
+    let landed = challenge::landed(&mut connection, &attached, response, wait);
+    challenge::mention(
+        remember(context, &mut record, &mut connection, &chosen.id)?,
+        landed,
+    )
 }
 
 /// The tab's address or title, read from Chromium's tab list without touching the page.
@@ -232,6 +250,7 @@ pub(crate) fn remember(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::time::Duration;
 
     use super::{Context, Move, close, close_tab, get, new_tab, open, screenshot, tabs, travel};
     use crate::failure::Code;
@@ -267,16 +286,15 @@ mod tests {
         let one = "data:text/html,<title>one</title>";
         let two = "data:text/html,<title>two</title><p style='height:3000px'>tall</p>";
 
-        let first = open(&context, one, &options()).unwrap();
+        let first = open(&context, one, &options(), Duration::ZERO).unwrap();
         assert_eq!(first.json["started"], true);
-        let again = open(&context, two, &options()).unwrap();
+        let again = open(&context, two, &options(), Duration::ZERO).unwrap();
         assert_eq!(again.json["started"], false);
         assert_eq!(again.json["tab"], first.json["tab"]);
-        assert_eq!(travel(&context, Move::Back).unwrap().json["title"], "one");
-        assert_eq!(
-            travel(&context, Move::Forward).unwrap().json["title"],
-            "two"
-        );
+        let back = travel(&context, Move::Back, Duration::ZERO).unwrap();
+        assert_eq!(back.json["title"], "one");
+        let forward = travel(&context, Move::Forward, Duration::ZERO).unwrap();
+        assert_eq!(forward.json["title"], "two");
         assert_eq!(get(&context, true).unwrap().text, "two");
 
         let shot = dir.join("full.png");
