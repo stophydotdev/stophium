@@ -155,10 +155,17 @@ impl Store {
         Ok(true)
     }
 
+    /// The folder that holds what the session's commands recorded, such as captured requests.
+    /// It goes with the session.
+    pub(crate) fn folder(&self, name: &str) -> Result<PathBuf> {
+        Ok(self.path(name)?.with_extension(""))
+    }
+
     fn forget(&self, name: &str, record: &Record) -> Result<()> {
         if record.owns_profile {
             launch::remove_profile(&record.profile);
         }
+        fs::remove_dir_all(self.folder(name)?).ok();
         let path = self.path(name)?;
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),

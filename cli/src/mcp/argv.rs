@@ -48,7 +48,7 @@ impl Args<'_> {
         self.0.get(key) == Some(&Value::Bool(true))
     }
 
-    fn texts(&self, key: &str) -> Result<Vec<String>> {
+    pub(super) fn texts(&self, key: &str) -> Result<Vec<String>> {
         let Some(items) = self.0.get(key).filter(|items| !items.is_null()) else {
             return Ok(Vec::new());
         };
@@ -94,6 +94,12 @@ impl Argv {
         self
     }
 
+    fn options(mut self, name: &str, values: Vec<String>) -> Self {
+        let flags = values.into_iter().map(|value| format!("--{name}={value}"));
+        self.words.extend(flags);
+        self
+    }
+
     pub(super) fn value(mut self, value: Option<String>) -> Self {
         self.values.extend(value);
         self
@@ -113,8 +119,13 @@ impl Argv {
     }
 }
 
-/// The argv for the tool `name`, one of those that run a single command on a tab.
+/// The argv for the tool `name`, one of those that run a single command on a tab, with the
+/// `capture` patterns it was given.
 pub(super) fn argv(name: &str, args: &Args<'_>) -> Result<Argv> {
+    Ok(command(name, args)?.options("capture", args.texts("capture")?))
+}
+
+fn command(name: &str, args: &Args<'_>) -> Result<Argv> {
     Ok(match name {
         "snapshot" => Argv::new(&["snapshot"])
             .flag("interactive", args.flag("interactive"))
@@ -155,6 +166,14 @@ pub(super) fn argv(name: &str, args: &Args<'_>) -> Result<Argv> {
             Argv::new(&["dialog", &action]).value(args.text("text")?)
         }
         "close" => Argv::new(&["close"]),
+        "network_requests" => Argv::new(&["network", "requests"])
+            .option("match", args.text("match")?)
+            .flag("clear", args.flag("clear")),
+        "network_responses" => Argv::new(&["network", "responses"])
+            .option("match", args.text("match")?)
+            .flag("body", args.flag("body")),
+        "console" => Argv::new(&["console"]),
+        "errors" => Argv::new(&["errors"]),
         _ => return Err(Failure::new(Code::Usage, format!("no tool `{name}`"))),
     })
 }
@@ -206,5 +225,21 @@ mod tests {
         );
         let open = json!({"action": "open", "ref": "https://example.com"});
         assert_eq!(argv("act", &Args(&open)).err().unwrap().code, Code::Usage);
+        let click = json!({"action": "click", "ref": "@e1abc", "capture": ["*/api/*", "--x"]});
+        assert_eq!(
+            built("act", &click),
+            [
+                "click",
+                "--capture=*/api/*",
+                "--capture=--x",
+                "--",
+                "@e1abc"
+            ]
+        );
+        let responses = json!({"match": "*/items", "body": true});
+        assert_eq!(
+            built("network_responses", &responses),
+            ["network", "responses", "--match=*/items", "--body"]
+        );
     }
 }

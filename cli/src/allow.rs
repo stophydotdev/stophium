@@ -15,6 +15,7 @@ use crate::commands::{Context, Output};
 use crate::dialog;
 use crate::failure::{Code, Failure, Result};
 use crate::input::Pace;
+use crate::network;
 use crate::{SessionCommand, TabAction};
 
 /// Something a session may do only when `--allow` named it as the session started.
@@ -51,8 +52,9 @@ pub(crate) struct Allow {
     pub(crate) allow: Vec<Capability>,
 }
 
-/// Runs a session command beside the dialog guard, once the session allows what it needs.
-/// `open` places its own guard, after it starts the browser.
+/// Runs a session command beside the dialog guard, and one that acts on the page beside the
+/// network recorder too, once the session allows what it needs. `open` places its own guard
+/// and recorder, after it starts the browser.
 pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> {
     if let Some(capability) = needed(&command) {
         check(&command, context, capability)?;
@@ -60,7 +62,15 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
     if matches!(command, SessionCommand::Open { .. }) {
         return crate::session_command(command, context);
     }
-    dialog::guarded(context, || crate::session_command(command, context))
+    let records = network::records(&command);
+    dialog::guarded(context, || {
+        let run = || crate::session_command(command, context);
+        if records {
+            network::recorded(context, run)
+        } else {
+            run()
+        }
+    })
 }
 
 /// Fails with `denied` unless the running session, or else the `open` that starts it, allows
@@ -167,6 +177,7 @@ mod tests {
             session: "allow".to_owned(),
             tab: None,
             held: None,
+            capture: Vec::new(),
         };
         let open = |extra: &[&str]| {
             let mut argv = vec!["open", "--chrome=/bin/false", "FILE:///etc/hosts"];

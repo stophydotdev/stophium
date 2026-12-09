@@ -6,7 +6,8 @@
       "type": "object",
       "properties": {
         "url": { "type": "string", "description": "The address to load." },
-        "tab": { "type": "string", "description": "The tab to load it in. Defaults to the tab used last." }
+        "tab": { "type": "string", "description": "The tab to load it in. Defaults to the tab used last." },
+        "capture": { "type": "array", "items": { "type": "string" }, "description": "Record each request whose address matches one of these patterns, with its body, from now on; * stands for any run of characters. Read them with network_requests and network_responses." }
       },
       "required": ["url"]
     }
@@ -39,7 +40,8 @@
         "values": { "type": "array", "items": { "type": "string" }, "description": "select: option values or labels. upload: file paths." },
         "to": { "type": "string", "description": "drag: the element to drop on." },
         "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "description": "scroll: which way." },
-        "pixels": { "type": "number", "description": "scroll: how far. Default 300." }
+        "pixels": { "type": "number", "description": "scroll: how far. Default 300." },
+        "capture": { "type": "array", "items": { "type": "string" }, "description": "Record each request whose address matches one of these patterns, with its body, from now on; * stands for any run of characters. Read them with network_requests and network_responses." }
       },
       "required": ["action"]
     }
@@ -91,7 +93,8 @@
         "text": { "type": "string", "description": "Until the page shows this text." },
         "url": { "type": "string", "description": "Until the address matches this pattern: * stands for any run without /, ** for any run." },
         "load": { "type": "string", "enum": ["domcontentloaded", "load", "networkidle"] },
-        "timeout": { "type": "integer", "description": "Give up after this many milliseconds. Default 30000." }
+        "timeout": { "type": "integer", "description": "Give up after this many milliseconds. Default 30000." },
+        "capture": { "type": "array", "items": { "type": "string" }, "description": "Record each request whose address matches one of these patterns, with its body, from now on; * stands for any run of characters. Read them with network_requests and network_responses." }
       },
       "required": []
     }
@@ -123,6 +126,40 @@
   {
     "name": "close",
     "description": "Stop the session's browser, with every tab in it.",
+    "inputSchema": { "type": "object", "properties": {}, "required": [] }
+  },
+  {
+    "name": "network_requests",
+    "description": "List the requests that `capture` recorded, in every tab, oldest first: method, status, type, address and size.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "match": { "type": "string", "description": "Only addresses that match this pattern; * stands for any run of characters." },
+        "clear": { "type": "boolean", "description": "Forget every captured request instead." }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "network_responses",
+    "description": "Read the responses that `capture` recorded, in every tab, oldest first. JSON bodies come parsed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "match": { "type": "string", "description": "Only addresses that match this pattern; * stands for any run of characters." },
+        "body": { "type": "boolean", "description": "Include each response's body." }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "console",
+    "description": "What the page reported, in every tab, while tools acted on it: network errors, interventions, violations and deprecations. The page's own console calls are not here yet.",
+    "inputSchema": { "type": "object", "properties": {}, "required": [] }
+  },
+  {
+    "name": "errors",
+    "description": "The requests that failed and the errors the page reported, in every tab, while tools acted on it. Uncaught exceptions are not here yet.",
     "inputSchema": { "type": "object", "properties": {}, "required": [] }
   },
   {
