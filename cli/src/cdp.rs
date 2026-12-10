@@ -15,8 +15,9 @@ use std::net::TcpStream;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
@@ -155,17 +156,14 @@ impl Link {
     /// Sends a command, leaving the calls sent early as they are.
     fn write(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64> {
         self.next_id += 1;
-        let mut command = Map::new();
-        command.insert("id".to_owned(), self.next_id.into());
-        command.insert("method".to_owned(), method.into());
-        command.insert("params".to_owned(), params);
-        if let Some(session) = session {
-            command.insert("sessionId".to_owned(), session.into());
-        }
-        let text = Value::Object(command).to_string();
-        let sent = self.socket.send(Message::text(text));
-        sent.map_err(|error| Failure::new(Code::Connection, error.to_string()))?;
-        Ok(self.next_id)
+        let id = self.next_id;
+        let failed =
+            |error: &dyn std::fmt::Display| Failure::new(Code::Connection, error.to_string());
+        let text = command(id, method, params, session).map_err(|error| failed(&error))?;
+        self.socket
+            .send(Message::text(text))
+            .map_err(|error| failed(&error))?;
+        Ok(id)
     }
 
     fn reply_as<T: DeserializeOwned>(
@@ -228,11 +226,54 @@ impl Link {
     }
 }
 
+/// A command as Chromium reads it, written straight from its parts.
+#[derive(Serialize)]
+struct Command<'a> {
+    id: u64,
+    method: &'a str,
+    params: Value,
+    #[serde(rename = "sessionId", skip_serializing_if = "Option::is_none")]
+    session: Option<&'a str>,
+}
+
+/// The text of the command `id`.
+fn command(
+    id: u64,
+    method: &str,
+    params: Value,
+    session: Option<&str>,
+) -> serde_json::Result<String> {
+    serde_json::to_string(&Command {
+        id,
+        method,
+        params,
+        session,
+    })
+}
+
 /// Repeats `step` until it yields a value or fails.
 fn until<T>(mut step: impl FnMut() -> Result<Option<T>>) -> Result<T> {
     loop {
         if let Some(value) = step()? {
             return Ok(value);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_command_is_written_as_chromium_reads_it() {
+        let params = json!({"expression": "1", "returnByValue": true});
+        let page = super::command(7, "Runtime.evaluate", params, Some("S1")).unwrap();
+        let expected = r#"{"id":7,"method":"Runtime.evaluate","params":{"expression":"1","returnByValue":true},"sessionId":"S1"}"#;
+        assert_eq!(page, expected);
+        let browser = super::command(8, "Target.getTargets", json!({}), None).unwrap();
+        assert_eq!(
+            browser,
+            r#"{"id":8,"method":"Target.getTargets","params":{}}"#
+        );
     }
 }
