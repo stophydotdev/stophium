@@ -3,7 +3,7 @@
 //! that choice's `words`; then each argument whose `argv` is a flag, written `--flag=value`;
 //! then `--` and each argument whose `argv` is a position, in that order, so nothing a tool is
 //! given can pass for a flag. An argument with `for` or `not` goes only with, or only without,
-//! one of those choices.
+//! one of those choices; a boolean left out takes its schema's `default`.
 
 use serde_json::Value;
 
@@ -56,7 +56,8 @@ pub(super) fn argv(tool: &Tool, args: &Value, last: Option<String>) -> Result<Ve
         let values = || values(args, name, kind == "array");
         match field(arg, "argv") {
             Value::String(flag) if kind == "boolean" => {
-                words.extend((args.get(name) == Some(&true.into())).then(|| flag.clone()));
+                let given = args.get(name).unwrap_or(field(arg, "default"));
+                words.extend((given == &Value::Bool(true)).then(|| flag.clone()));
             }
             Value::String(flag) => {
                 words.extend(values()?.iter().map(|value| format!("{flag}={value}")));
@@ -129,6 +130,8 @@ mod tests {
             ["network_responses", {"match": "*/items", "body": true},
                 "network responses --body --match=*/items"],
             ["screenshot", {"full": true}, "screenshot --full"],
+            ["snapshot", {}, "snapshot --interactive"],
+            ["snapshot", {"interactive": false}, "snapshot"],
             ["tabs", {"action": "window", "url": "https://a"}, "window new -- https://a"],
             ["get", {"what": "styles", "ref": "#a", "properties": ["color"], "name": "x"},
                 "get styles -- #a color"],
