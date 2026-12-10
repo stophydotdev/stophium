@@ -22,6 +22,11 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
+    /// The middle of the box.
+    pub(crate) fn center(self) -> (f64, f64) {
+        (self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+
     pub(crate) fn is_empty(self) -> bool {
         self.width <= 0.0 || self.height <= 0.0
     }
@@ -263,6 +268,7 @@ mod tests {
                 height: 10.0
             }
         );
+        assert_eq!(rect.center(), (30.0, 25.0));
         assert_eq!(bounds(&[1.0, 2.0]), None);
     }
 }

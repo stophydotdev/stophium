@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::reference::{Ref, Tag};
+pub(crate) use ax::AxNode;
 use ax::{FullTree, NAME_CHARS, URL_CHARS, clip};
 
 /// How many times a snapshot is read again when the page navigates while it is read.

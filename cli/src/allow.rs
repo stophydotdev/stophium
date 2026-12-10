@@ -3,11 +3,12 @@
 //! and nothing can add one to a running session.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
+use crate::act::ActCommand;
 use crate::commands::{Context, Output};
 use crate::dispatch::{Get, WindowAction};
 use crate::failure::{Code, Failure, Result};
@@ -101,6 +102,8 @@ fn check(command: &SessionCommand, context: &Context, capability: Capability) ->
 fn needed(command: &SessionCommand) -> Vec<Capability> {
     let paths: Vec<&Path> = if let SessionCommand::Screenshot { path, .. } = command {
         vec![path]
+    } else if let SessionCommand::Act(ActCommand::Upload { paths, .. }) = command {
+        paths.iter().map(PathBuf::as_path).collect()
     } else if let SessionCommand::Open { url, .. }
     | SessionCommand::Tab {
         action: Some(TabAction::New { url: Some(url) }),

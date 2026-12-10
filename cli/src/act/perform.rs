@@ -1,18 +1,22 @@
 //! What each action does to its element, once the element is ready for it, and what the mouse
 //! does on its own: dragging, and moving, pressing and turning the wheel by hand.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::MouseAction;
+use super::fields::{select, upload};
 use super::ready::{Aim, Use, attempt, confirm, ready};
 use super::scroll::into_view;
 use crate::cdp::Event;
+use crate::commands::Output;
 use crate::element;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
-use crate::input::Hand;
-use crate::target::{Element, lost};
+use crate::input::{Button, Hand, Point};
+use crate::target::{self, Element, Target, lost};
 
 /// What a click that asked for a file picker prints.
 pub(super) const CHOOSER_KEPT_CLOSED: &str =
@@ -44,6 +48,8 @@ pub(super) enum Action {
     Uncheck,
     Fill(String),
     Type(String),
+    Select(Vec<String>),
+    Upload(Vec<PathBuf>),
     ScrollIntoView,
 }
 
@@ -59,6 +65,8 @@ impl Action {
             Self::Uncheck => "unchecked",
             Self::Fill(_) => "filled",
             Self::Type(_) => "typed into",
+            Self::Select(_) => "selected in",
+            Self::Upload(_) => "uploaded to",
             Self::ScrollIntoView => "scrolled to",
         }
     }
@@ -108,6 +116,8 @@ pub(super) fn perform(
                 hand.type_text(frame, text)?;
             }
         }
+        Action::Select(values) => return select(frame, hand, element, values),
+        Action::Upload(paths) => return upload(frame, element, paths),
         Action::ScrollIntoView => into_view(frame, hand, element, None).map(drop)?,
     }
     Ok(None)
@@ -214,4 +224,66 @@ fn check(
 fn ticked(frame: &mut Frame, element: &Element) -> Result<Option<String>> {
     let state = element::state(frame, element)?;
     Ok(state.checkable().map(str::to_owned))
+}
+
+/// Presses the mouse on `source`, carries it to `target` and lets go there. Both have to be
+/// in view, and may be in different frames; the button is released even when the move fails.
+pub(super) fn drag(
+    frame: &mut Frame,
+    hand: &mut Hand,
+    source: &Target,
+    target: &Target,
+) -> Result<Output> {
+    let from = target::find(frame, source)?;
+    let start = point(frame, hand, &from, Use::Press)?.at;
+    let start = frame.in_tab(start)?;
+    let onto = target::find(frame, target)?;
+    let viewport = frame.viewport()?;
+    let middle = element::border(frame, &onto)?
+        .filter(|rect| !rect.is_empty())
+        .map(element::Rect::center)
+        .filter(|(x, y)| (0.0..viewport.width).contains(x) && (0.0..viewport.height).contains(y));
+    let Some((x, y)) = middle else {
+        let message = format!("{} is not in view: scroll so both ends show", onto.name);
+        return Err(Failure::new(Code::Hidden, message));
+    };
+    let end = frame.in_tab(Point { x, y })?;
+    hand.move_to(frame, start)?;
+    hand.down(frame, Button::Left, 1)?;
+    let nudge = Point {
+        x: start.x + 8.0,
+        y: start.y + 6.0,
+    };
+    let carried = hand
+        .move_to(frame, nudge)
+        .and_then(|()| hand.move_to(frame, end));
+    hand.up(frame, Button::Left, 1)?;
+    carried?;
+    Ok(Output {
+        text: format!("dragged {} onto {}", from.name, onto.name),
+        json: json!({"action": "dragged", "source": from.name, "target": onto.name}),
+    })
+}
+
+/// Moves, presses, releases or turns the mouse with no element involved. A button pressed
+/// here stays held for the next command until `mouse up`.
+pub(super) fn mouse(frame: &mut Frame, hand: &mut Hand, action: MouseAction) -> Result<String> {
+    Ok(match action {
+        MouseAction::Move { x, y } => {
+            hand.move_to(frame, Point { x, y })?;
+            format!("moved the mouse to {x},{y}")
+        }
+        MouseAction::Down { button } => {
+            hand.down(frame, button, 1)?;
+            format!("pressed the {button:?} button").to_lowercase()
+        }
+        MouseAction::Up { button } => {
+            hand.up(frame, button, 1)?;
+            format!("released the {button:?} button").to_lowercase()
+        }
+        MouseAction::Wheel { dy, dx } => {
+            hand.wheel(frame, dx, dy)?;
+            format!("turned the wheel {dx},{dy}")
+        }
+    })
 }

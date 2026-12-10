@@ -50,6 +50,8 @@ pub(super) enum Use {
     Press,
     /// Text goes into it: enabled, editable and not read-only.
     Type,
+    /// An option is chosen in it: enabled.
+    Choose,
 }
 
 /// Waits until the element can be used this way. For [`Use::Hover`] and [`Use::Press`], scrolls
@@ -100,7 +102,7 @@ pub(super) fn attempt(
     if purpose == Use::Type && state.readonly() {
         return blocked(Code::Disabled, "is read-only");
     }
-    if purpose == Use::Type {
+    if matches!(purpose, Use::Type | Use::Choose) {
         return Ok(Ok(None));
     }
     let first = Some((state.rect, seen));
