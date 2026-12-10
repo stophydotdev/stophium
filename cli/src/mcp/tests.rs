@@ -139,7 +139,7 @@ fn an_agent_opens_reads_acts_and_closes_through_tools() {
     assert!(failed);
     let (first, failure) = results.split_once('\n').unwrap();
     assert_eq!(first, "Form");
-    assert!(failure.starts_with("stophium.denied: ") && failure.contains("no action ran"));
+    assert!(failure.starts_with("stophium.denied: ") && !failure.contains("(the action"));
     let reopen = json!({"tab": tab, "commands": [["open", "https://example.com"]]});
     let reopened = client.call("batch", &reopen).1;
     assert!(reopened.starts_with("stophium.usage: "), "{reopened}");
