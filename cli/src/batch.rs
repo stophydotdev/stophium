@@ -170,7 +170,7 @@ mod tests {
         let session = Session::open(
             "<p id=out>waiting</p><button onclick=\"out.textContent = 'clicked'\">go</button>",
         );
-        let unknown = parse(&commands(&[&["get", "url"], &["tap", "button"]]));
+        let unknown = parse(&commands(&[&["click", "button"], &["tap", "button"]]));
         let unknown = unknown.err().unwrap();
         assert_eq!(unknown.code, Code::Usage);
         assert!(
@@ -183,8 +183,10 @@ mod tests {
         let read = commands(&[&["get", "text", "#out"]]);
         let lines = commands(&[
             &["get", "text", "#out"],
+            &["click", "button"],
             &["snapshot", "-i"],
-            &["get", "text", "#missing"],
+            &["get", "text", "#out"],
+            &["click", "#missing"],
             &["get", "url"],
         ]);
         let ran = run(&context, parse(&lines).unwrap());
@@ -193,14 +195,14 @@ mod tests {
             .iter()
             .map(|output| output.text.as_str())
             .collect();
-        assert_eq!((texts[0], texts.len()), ("waiting", 2));
+        assert_eq!((texts[0], texts[3], texts.len()), ("waiting", "clicked", 4));
         assert_eq!(ran.failure.as_ref().unwrap().code, Code::NotFound);
         let json = ran.json();
-        assert_eq!(json.as_array().unwrap().len(), 3);
-        assert_eq!(json[2]["error"]["code"], "stophium.not_found");
+        assert_eq!(json.as_array().unwrap().len(), 5);
+        assert_eq!(json[4]["error"]["code"], "stophium.not_found");
         assert_eq!(
             run(&context, parse(&read).unwrap()).outputs[0].text,
-            "waiting"
+            "clicked"
         );
         testing::open(&context, "<p id=out>next page</p>");
         let next = run(&context, parse(&read).unwrap());

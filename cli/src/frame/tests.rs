@@ -52,7 +52,7 @@ fn open(path: &str) -> (Session, u16) {
 }
 
 #[test]
-fn iframes_read_inline_in_snapshots() {
+fn iframes_read_inline_and_their_refs_act_on_plain_and_held_connections() {
     let (session, _) = open("/");
     let targets = session
         .scope()
@@ -87,18 +87,43 @@ fn iframes_read_inline_in_snapshots() {
     );
     assert!(matches!(named(&before, "Far").document, Tag::Main(_)));
     assert!(matches!(named(&before, "far send").document, Tag::Frame(_)));
+
+    let again = session.command();
+    for context in [&session.context, &again, &again] {
+        for who in ["near", "far"] {
+            let send = named(&before, &format!("{who} send")).to_string();
+            let ran = run(context, &[&["click", &send]]);
+            assert!(ran.failure.is_none(), "{:?}", ran.failure);
+        }
+    }
+    let after = snapshot(&session).text;
+    for who in ["near", "far"] {
+        assert!(
+            after.contains(&format!("button \"{who} send done done done\"")),
+            "{after}"
+        );
+    }
 }
 
 #[test]
-fn iframe_refs_go_stale_when_the_iframe_navigates() {
+fn iframe_refs_respect_overlays_on_the_page_and_go_stale_when_the_iframe_navigates() {
     let (session, port) = open("/");
     let before = snapshot(&session);
     let act = |words: &[&str], name: &str| {
         let target = named(&before, name).to_string();
         run(&session.context, &[&[words, &[target.as_str()]].concat()]).failure
     };
+    session.eval("document.body.insertAdjacentHTML('beforeend', '<div id=veil style=\"position:fixed;inset:0\"></div>')");
+    for who in ["near", "far"] {
+        let covered = act(&["click"], &format!("{who} send")).unwrap();
+        assert!(
+            covered.code == Code::Covered
+                && covered.message.ends_with("is covered by <div id=\"veil\">"),
+            "{covered}"
+        );
+    }
     session.eval(&format!(
-        "document.querySelector('#near').src = '/form?again';
+        "document.querySelector('#veil').remove(); document.querySelector('#near').src = '/form?again';
          document.querySelector('#far').src = 'http://localhost:{port}/form?again'"
     ));
     let again = || (snapshot(&session).text.matches("again send").count() == 2).then_some(());
@@ -107,7 +132,7 @@ fn iframe_refs_go_stale_when_the_iframe_navigates() {
         "both iframes load again"
     );
     for who in ["near", "far"] {
-        let stale = act(&["get", "text"], &format!("{who} send")).unwrap();
+        let stale = act(&["click"], &format!("{who} send")).unwrap();
         assert!(
             stale.code == Code::StaleRef && stale.message.ends_with("is from an earlier page"),
             "{stale}"
@@ -116,7 +141,7 @@ fn iframe_refs_go_stale_when_the_iframe_navigates() {
 }
 
 #[test]
-fn snapshots_read_three_iframes_deep_and_reach_every_process() {
+fn snapshots_read_three_iframes_deep_and_act_through_every_process() {
     let (session, _) = open("/nest/0");
     let nested = snapshot(&session);
     let expected = [
@@ -136,6 +161,6 @@ fn snapshots_read_three_iframes_deep_and_reach_every_process() {
             &[&[words, &[reference.to_string().as_str()]].concat()],
         )
     };
-    let read = act(&["get", "text"], named(&nested, "press 3"));
-    assert_eq!(read.outputs[0].text, "press 3", "{:?}", read.failure);
+    assert!(act(&["click"], named(&nested, "press 3")).failure.is_none());
+    assert!(snapshot(&session).text.contains("button \"press 3 done\""));
 }

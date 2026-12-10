@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::failure::{Code, Result};
+use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::target::{Element, lost};
 
@@ -25,6 +25,18 @@ impl Rect {
     pub(crate) fn is_empty(self) -> bool {
         self.width <= 0.0 || self.height <= 0.0
     }
+}
+
+/// The viewport in an answer to `Page.getLayoutMetrics`.
+pub(crate) fn viewport_of(metrics: Value) -> Result<Rect> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Metrics {
+        css_layout_viewport: Rect,
+    }
+    let metrics: Metrics = serde_json::from_value(metrics)
+        .map_err(|error| Failure::new(Code::Protocol, format!("Page.getLayoutMetrics: {error}")))?;
+    Ok(metrics.css_layout_viewport)
 }
 
 /// An element's accessibility node and border box as they are now.
@@ -54,6 +66,11 @@ impl State {
         self.is("checked")
     }
 
+    /// `true`, `false` or `mixed` for elements that can be checked; `None` for the rest.
+    pub(crate) fn checkable(&self) -> Option<&str> {
+        self.properties.get("checked")?.as_str()
+    }
+
     fn is(&self, name: &str) -> bool {
         self.properties
             .get(name)
@@ -75,6 +92,18 @@ const NATIVE: &str = "function () {
 pub(crate) fn state(frame: &mut Frame, element: &Element) -> Result<State> {
     let [tree, model] = frame.together([tree_call(element), box_call(element)])?;
     state_from(frame, element, tree, model)
+}
+
+/// The element's state, the viewport its box is given in and the device pixels per CSS pixel
+/// of the frame's process, asked together.
+pub(crate) fn placed(frame: &mut Frame, element: &Element) -> Result<(State, Rect, f64)> {
+    let metrics = ("Page.getLayoutMetrics", json!({}));
+    let [tree, model, metrics] =
+        frame.together([tree_call(element), box_call(element), metrics])?;
+    let state = state_from(frame, element, tree, model)?;
+    let metrics = metrics?;
+    let ratio = crate::input::ratio_of(&metrics);
+    Ok((state, viewport_of(metrics)?, ratio))
 }
 
 /// The first element `selector` matches in the frame and its state, asked together with its

@@ -10,8 +10,9 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::cdp::{Connection, field, text};
+use crate::cdp::{Call, Connection, field, text};
 use crate::commands::{Context, current_attached};
+use crate::element::Rect;
 use crate::failure::{Code, Failure, Result};
 use crate::reference::Tag;
 use crate::session::Record;
@@ -103,6 +104,36 @@ impl Frame {
             .call(method, params, Some(&self.place.session))
     }
 
+    /// Sends a command to the frame's session without waiting for its answer; the session's
+    /// later commands run after it.
+    pub(crate) fn send(&mut self, method: &str, params: Value) -> Result<()> {
+        self.document = None;
+        let session = Some(self.place.session.as_str());
+        self.connection.send(method, params, session).map(drop)
+    }
+
+    /// Calls the tab's own session: input goes there, so the page's layers decide what the
+    /// pointer reaches, as for a person.
+    pub(crate) fn top_call(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.document = None;
+        self.connection
+            .call(method, params, Some(&self.tab.session))
+    }
+
+    /// Sends a command to the tab's own session without waiting for its answer; the session's
+    /// later commands run after it.
+    pub(crate) fn top_send(&mut self, method: &str, params: Value) -> Result<()> {
+        self.document = None;
+        let session = Some(self.tab.session.as_str());
+        self.connection.send(method, params, session).map(drop)
+    }
+
+    /// Makes every call in the tab's own session for about the time of one, in order.
+    pub(crate) fn top_calls(&mut self, calls: Vec<Call>) -> Result<()> {
+        self.document = None;
+        self.connection.pipeline(calls, Some(&self.tab.session))
+    }
+
     /// The id of the frame's current document. Every navigation to a new document changes it.
     pub(crate) fn loader(&mut self) -> Result<String> {
         let loader = field(&self.info()?, "/loaderId", "Page.getFrameTree")?;
@@ -115,9 +146,29 @@ impl Frame {
         Ok(Tag::of(&self.loader()?, self.in_main()))
     }
 
+    /// Whether the frame runs in the tab's own process, reached through the tab's session.
+    pub(crate) fn in_tab_session(&self) -> bool {
+        self.place.session == self.tab.session
+    }
+
     /// Whether the frame is the tab's main frame.
     pub(crate) fn in_main(&self) -> bool {
         self.place.id == self.tab.id
+    }
+
+    /// The part of the frame's process's root frame in view, in CSS pixels. Boxes of elements
+    /// in the frame are given in it.
+    pub(crate) fn viewport(&mut self) -> Result<Rect> {
+        let session = self.place.session.clone();
+        self.viewport_in(&session)
+    }
+
+    /// The viewport of the root frame of the process `session` reaches.
+    pub(crate) fn viewport_in(&mut self, session: &str) -> Result<Rect> {
+        let metrics = self
+            .connection
+            .call("Page.getLayoutMetrics", json!({}), Some(session))?;
+        crate::element::viewport_of(metrics)
     }
 
     /// Makes the calls in the frame's session together, and returns each one's result.

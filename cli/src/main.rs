@@ -1,5 +1,6 @@
 //! The `stophium` command line.
 
+mod act;
 mod allow;
 mod batch;
 mod carried;

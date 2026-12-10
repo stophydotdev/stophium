@@ -47,6 +47,10 @@ codes! {
         "Take a new `stophium snapshot`, then check the selector against it or act on the element's ref."
     Hidden "hidden"
         "Scroll to it or open what holds it, then check with `stophium is visible <ref>`."
+    Disabled "disabled" "Do what enables it first, such as filling the fields it needs."
+    Covered "covered" "Close what covers it, such as a dialog or a cookie banner, then retry."
+    NotEditable "not_editable"
+        "Pick an element that takes this action; `stophium snapshot` shows each one's role."
     Denied "denied"
         "Do not retry. Only the user can start a session with the `--allow` this needs."
 }
