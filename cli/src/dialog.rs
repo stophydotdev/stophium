@@ -23,13 +23,15 @@ pub(crate) use guard::{Kept, Rider, guarding, pump, ride, running};
 /// What the guard found in a tab, by the tab's id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Found {
-    /// A dialog it answered, and whether it took an answer `stophium dialog` planned.
+    /// A dialog it answered, whether it took an answer `stophium dialog` planned, and the text
+    /// an accepted prompt was answered with.
     Dialog {
         tab: String,
         kind: String,
         message: String,
         accepted: bool,
         planned: bool,
+        text: Option<String>,
     },
     /// A dialog that opened while no command ran holds the tab. No session can read it, so the
     /// guard dismissed it unread.
@@ -114,14 +116,15 @@ impl Found {
     /// The line that says what the guard found, and its entry in the output's `dialogs`:
     /// none for a crashed tab, which `crashed` lists.
     fn said(&self) -> (String, Option<Value>) {
-        let (tab, kind, message, accepted, planned) = match self {
+        let (tab, kind, message, accepted, planned, text) = match self {
             Self::Dialog {
                 tab,
                 kind,
                 message,
                 accepted,
                 planned,
-            } => (short(tab), kind, message, *accepted, *planned),
+                text,
+            } => (short(tab), kind, message, *accepted, *planned, text),
             Self::Held(tab) => {
                 let entry =
                     json!({"tab": short(tab), "type": null, "message": null, "accepted": false});
@@ -134,16 +137,21 @@ impl Found {
             Self::Crashed(tab) => return (format!("tab {} {CRASHED}", short(tab)), None),
         };
         let how = if accepted { "accepted" } else { "dismissed" };
+        let with = text
+            .as_ref()
+            .map_or_default(|text| format!(" with {text:?}"));
         let hint = if accepted || planned { "" } else { ACCEPT };
-        let entry = json!({"tab": tab, "type": kind, "message": message, "accepted": accepted});
+        let entry = json!({"tab": tab, "type": kind, "message": message, "accepted": accepted,
+            "text": text});
         (
-            format!("dialog {kind} {message:?} {how}{hint}"),
+            format!("dialog {kind} {message:?} {how}{with}{hint}"),
             Some(entry),
         )
     }
 }
 
-const ACCEPT: &str = ": to accept it, run `stophium dialog accept` and repeat the action";
+const ACCEPT: &str = ": plan one answer per dialog, in order, with `stophium dialog accept [text]` \
+    or `dialog dismiss`, then repeat the action";
 const CRASHED: &str =
     "crashed, as when `--limit memory` kills its renderer: `stophium reload` loads it again";
 

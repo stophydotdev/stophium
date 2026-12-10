@@ -22,8 +22,9 @@ pub(crate) enum FlowCommand {
     /// Work inside an iframe, named by a ref or CSS selector, from now on; `main` goes back
     /// to the page.
     Frame { target: String },
-    /// Answer the next confirm or prompt: accept, with text for a prompt, or dismiss.
-    /// Alerts and leave-page prompts are always accepted.
+    /// Plan the answer to a confirm or prompt before the action that opens it: accept, with
+    /// text for a prompt, or dismiss. Plan one per dialog, in order; the last keeps answering
+    /// the rest of that action. Alerts and leave-page prompts are always accepted.
     Dialog {
         #[command(subcommand)]
         answer: DialogAnswer,

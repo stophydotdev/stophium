@@ -258,9 +258,10 @@ impl Dialogs {
         let default = matches!(kind.as_str(), "alert" | "beforeunload");
         let accepted = planned.as_ref().map_or(default, |chosen| chosen.accept);
         let typed = planned.as_ref().and_then(|chosen| chosen.text.as_deref());
-        let reply =
-            json!({"accept": accepted, "promptText": typed.unwrap_or(said("/defaultPrompt"))});
+        let typed = typed.unwrap_or(said("/defaultPrompt"));
+        let reply = json!({"accept": accepted, "promptText": typed});
         let answered = Found::Dialog {
+            text: (accepted && kind == "prompt").then(|| typed.to_owned()),
             tab,
             kind,
             message: said("/message").to_owned(),
