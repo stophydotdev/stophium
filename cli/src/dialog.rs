@@ -1,8 +1,8 @@
 //! Dialogs. A JavaScript dialog stops its page, every page sharing that page's renderer, and
 //! any DevTools call waiting on them, until something answers it. With no daemon, every
 //! command runs beside a guard: a second connection attached to every tab and popup that
-//! accepts `alert` and `beforeunload`, and answers `confirm` and `prompt` as planned, or
-//! dismisses them. A dialog that opened while no command ran is
+//! accepts `alert` and `beforeunload`, and answers `confirm` and `prompt` the way
+//! `stophium dialog` set, or dismisses them. A dialog that opened while no command ran is
 //! dismissed unread by the next command's guard.
 
 mod guard;
@@ -15,12 +15,12 @@ use crate::carried::Answer;
 use crate::commands::{Context, Output};
 use crate::failure::Result;
 use crate::tab::short;
-pub(crate) use guard::running;
+pub(crate) use guard::{guarding, running};
 
 /// What the guard found in a tab, by the tab's id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Found {
-    /// A dialog it answered, with the answer planned for it when this dialog took it.
+    /// A dialog it answered, with the answer `stophium dialog` set when this dialog took it.
     Dialog {
         tab: String,
         kind: String,
@@ -87,14 +87,14 @@ impl Found {
     /// The line that says what the guard found, and its entry in the output's `dialogs`:
     /// none for a crashed tab, which `crashed` lists.
     fn said(&self) -> (String, Option<Value>) {
-        let (tab, kind, message, accepted) = match self {
+        let (tab, kind, message, accepted, planned) = match self {
             Self::Dialog {
                 tab,
                 kind,
                 message,
                 accepted,
-                ..
-            } => (short(tab), kind, message, *accepted),
+                planned,
+            } => (short(tab), kind, message, *accepted, planned),
             Self::Held(tab) => {
                 let entry =
                     json!({"tab": short(tab), "type": null, "message": null, "accepted": false});
@@ -107,9 +107,32 @@ impl Found {
             Self::Crashed(tab) => return (format!("tab {} {CRASHED}", short(tab)), None),
         };
         let how = if accepted { "accepted" } else { "dismissed" };
+        let hint = if accepted || planned.is_some() {
+            ""
+        } else {
+            ACCEPT
+        };
         let entry = json!({"tab": tab, "type": kind, "message": message, "accepted": accepted});
-        (format!("dialog {kind} {message:?} {how}"), Some(entry))
+        (
+            format!("dialog {kind} {message:?} {how}{hint}"),
+            Some(entry),
+        )
     }
 }
 
+const ACCEPT: &str = ": to accept it, run `stophium dialog accept` and repeat the action";
 const CRASHED: &str = "crashed, or its renderer was killed: `stophium reload` loads it again";
+
+/// Sets how the next `confirm` or `prompt` is answered.
+pub(crate) fn plan(context: &Context, answer: Answer) -> Result<Output> {
+    let (mut record, _) = crate::commands::running(context)?;
+    let text = match (&answer.accept, &answer.text) {
+        (true, Some(text)) => format!("the next confirm or prompt will be accepted with {text:?}"),
+        (true, None) => "the next confirm or prompt will be accepted".to_owned(),
+        (false, _) => "the next confirm or prompt will be dismissed".to_owned(),
+    };
+    let json = json!({"accept": answer.accept, "text": answer.text});
+    record.carried.dialog = Some(answer);
+    context.save(&record)?;
+    Ok(Output { text, json })
+}

@@ -62,6 +62,8 @@ pub(crate) enum Ran {
     No,
     /// The action was sent: look at the page before repeating it.
     Maybe,
+    /// The action ran to its end, as a script that threw.
+    Yes,
 }
 
 /// A failed command.
@@ -103,6 +105,7 @@ impl Failure {
         match self.ran {
             Ran::No => ("no", "no action ran"),
             Ran::Maybe => ("maybe", "the action may have run"),
+            Ran::Yes => ("yes", "the action ran"),
         }
     }
 

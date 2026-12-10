@@ -6,7 +6,8 @@ use super::ax::{AxNode, NAME_CHARS, TEXT_CHARS, clip, said, squash, text_line};
 use super::{Document, Line};
 use crate::reference::Ref;
 
-/// Roles an agent acts on. Each gets a ref; an `Iframe`'s document's lines follow it.
+/// Roles an agent acts on. Each gets a ref; an `Iframe`'s ref is what `stophium frame` takes,
+/// and its document's lines follow it.
 const CONTROLS: &str = "Iframe button checkbox combobox link listbox menuitem menuitemcheckbox \
     menuitemradio option radio searchbox slider spinbutton switch tab textbox treeitem";
 

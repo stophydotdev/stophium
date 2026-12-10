@@ -180,9 +180,12 @@ fn hop(frame: &mut Frame, parent: &Place, child: &str) -> Option<Place> {
     frame.attach(parent, child, owner).ok()
 }
 
-/// The failure for a frame that left the page.
+/// The failure for a chosen frame that left the page.
 pub(super) fn gone() -> Failure {
-    Failure::new(Code::NotFound, "the frame is no longer on the page")
+    Failure::new(
+        Code::NotFound,
+        "the chosen frame is no longer on the page; `stophium frame main` goes back to the page",
+    )
 }
 
 /// Every frame in a `Page.getFrameTree` node and below it, parents first.

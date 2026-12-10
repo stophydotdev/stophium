@@ -8,7 +8,7 @@ use crate::tab;
 use crate::testing::{Session, data_url, run, serve};
 
 #[test]
-fn alerts_are_accepted_and_a_confirm_is_dismissed() {
+fn alerts_are_accepted_and_a_confirm_is_dismissed_unless_planned() {
     let session = Session::new();
     let page = data_url("<script>alert('welcome')</script><title>loaded</title>");
     let opened = run(&session.context, &["open", &page]).unwrap().json;
@@ -25,6 +25,14 @@ fn alerts_are_accepted_and_a_confirm_is_dismissed() {
         .json;
     assert_eq!(dismissed["title"], "false");
     assert_eq!(dismissed["dialogs"][0]["type"], "confirm");
+    run(&session.context, &["dialog", "accept"]).unwrap();
+    let accepted = run(&session.context, &["tab", "new", &confirm])
+        .unwrap()
+        .json;
+    assert_eq!(accepted["title"], "true");
+    assert_eq!(accepted["dialogs"][0]["accepted"], true);
+    let record = session.context.store.load("test").unwrap().unwrap();
+    assert_eq!(record.carried.dialog, None, "a planned answer is used once");
 }
 
 #[test]
