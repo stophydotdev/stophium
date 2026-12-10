@@ -22,6 +22,7 @@ use tungstenite::{Message, WebSocket};
 
 use crate::carried::World;
 use crate::failure::{Code, Failure, Result};
+use crate::limit::Budget;
 use incoming::{Incoming, Outcome};
 pub(crate) use incoming::{field, text};
 pub(crate) use inline::{Answered, Inline, Outbox};
@@ -49,6 +50,8 @@ struct Link {
     sessions: HashMap<String, String>,
     /// The isolated world it knows of in each frame's document, oldest first.
     worlds: Vec<World>,
+    /// The command this connection works for, while one does.
+    budget: Option<Rc<Budget>>,
     /// What handles each message as soon as it is read, for a plain command's dialog guard.
     inline: Option<Box<dyn Inline>>,
     /// Calls sent before the command asks for them.
@@ -88,6 +91,7 @@ impl Connection {
             events: VecDeque::new(),
             sessions: HashMap::new(),
             worlds: Vec::new(),
+            budget: None,
             inline: None,
             early: Vec::new(),
             armed: None,

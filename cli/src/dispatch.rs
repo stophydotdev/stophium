@@ -136,6 +136,7 @@ pub(crate) fn session_command(
         } => {
             let options = launch::Options {
                 allowed: allow.allow,
+                limits: allow.limit.unwrap_or_default(),
                 ..launch.options()?
             };
             let open = || commands::open(context, &url, &options);

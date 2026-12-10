@@ -72,7 +72,7 @@ impl Connection {
     }
 
     /// Reads what Chromium sends for `limit` at most, until `done`, keeping the events. Fails
-    /// once the browser has gone.
+    /// once the browser has gone, or the command's budget for `what` runs out.
     pub(crate) fn read_until(
         &mut self,
         limit: Duration,

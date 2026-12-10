@@ -53,6 +53,8 @@ codes! {
         "Pick an element that takes this action; `stophium snapshot` shows each one's role."
     Denied "denied"
         "Do not retry. Only the user can start a session with the `--allow` this needs."
+    Limit "limit"
+        "The page needs more than the session's `--limit` allows. Open a lighter page; only the user can raise the limit."
     NotRecording "not_recording"
         "Start one with `stophium record start` or `stophium trace start`."
     Proxy "proxy"

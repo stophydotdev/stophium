@@ -14,6 +14,7 @@ use crate::commands::{Context, Output};
 use crate::dispatch::{Get, WindowAction};
 use crate::failure::{Code, Failure, Result};
 use crate::flow::FlowCommand;
+use crate::limit::Limits;
 use crate::{SessionCommand, TabAction, cookies, dialog};
 
 /// Something a session may do only when `--allow` named it as the session started.
@@ -37,6 +38,11 @@ pub(crate) struct Allow {
     /// Let the session do more than read and act on the page, for as long as it runs.
     #[arg(long, value_delimiter = ',', value_name = "CAPABILITY,...")]
     pub(crate) allow: Vec<Capability>,
+    /// Cap what each command may spend: `time=30s` of wall clock, `bytes=20mb` from the network
+    /// to its tab, `memory=1gb` resident in any one renderer. Any subset, joined by commas.
+    /// Caps hold while a command runs; between commands the page runs unchecked.
+    #[arg(long, env = "STOPHIUM_LIMIT", value_name = "KEY=VALUE,...")]
+    pub(crate) limit: Option<Limits>,
 }
 
 /// Runs a session command once the session allows what it needs: see [`guarded`]. `open`
@@ -46,7 +52,8 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
         check(&command, context, capability)?;
     }
     if matches!(command, SessionCommand::Open { .. }) {
-        return crate::session_command(command, context);
+        let outcome = crate::session_command(command, context);
+        return context.budget.finish(outcome);
     }
     guarded(command, context)
 }
@@ -56,11 +63,12 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
 pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Output> {
     let pages = calls_pages(&command);
     let run = || crate::session_command(command, context);
-    if pages {
+    let outcome = if pages {
         dialog::guarded(context, run)
     } else {
         run()
-    }
+    };
+    context.budget.finish(outcome)
 }
 
 /// Whether `command` calls a page, which a dialog can hold and which can run script for it.

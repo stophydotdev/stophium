@@ -24,6 +24,7 @@ mod identity;
 mod input;
 mod install;
 mod launch;
+mod limit;
 mod lists;
 #[cfg(test)]
 mod login_site;
@@ -213,6 +214,9 @@ fn serve_browser(launch: Launch) -> Result<(), String> {
     let options = launch.options().map_err(|failure| failure.to_string())?;
     let stop = stop_on_signals()?;
     let mut browser = launch::launch(&options, &stop)?;
+    if options.shared_cache.is_some() && browser.shared_cache.is_none() {
+        writeln!(io::stderr().lock(), "stophium: {}", launch::CACHE_BUSY).ok();
+    }
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{}", browser.ws_url)
         .and_then(|()| stdout.flush())

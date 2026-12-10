@@ -16,20 +16,25 @@ use crate::failure::{Code, Failure, Result};
 const ARMED_WITHIN: Duration = Duration::from_millis(1);
 
 impl Link {
-    /// The next message, read before `deadline`.
+    /// The next message, read before `deadline` and while the budget lasts.
     pub(super) fn next(&mut self, deadline: Instant, what: &str) -> Result<Incoming> {
         until(|| {
+            let tick = match &self.budget {
+                Some(budget) => budget.check(what).map(|()| budget.tick())?,
+                None => None,
+            };
             let left = deadline
                 .checked_duration_since(Instant::now())
                 .filter(|left| !left.is_zero())
                 .ok_or_else(|| Failure::maybe_ran(Code::Timeout, what))?;
-            self.arm(left)?;
+            self.arm(tick.map_or(left, |tick| tick.min(left)))?;
             self.read()
         })
     }
 
     /// One message, or `None` when none came before the read timed out, would have blocked, or
-    /// a signal cut the wait short. Forgets the session Chromium detached.
+    /// a signal cut the wait short. Takes what the byte meter counts and forgets the session
+    /// Chromium detached.
     pub(super) fn read(&mut self) -> Result<Option<Incoming>> {
         let incoming = match self.socket.read() {
             Ok(Message::Text(text)) => Incoming::parse(&text),
@@ -55,6 +60,9 @@ impl Link {
         let Incoming::Event(event) = &incoming else {
             return Ok(Some(incoming));
         };
+        if self.metered(event) {
+            return Ok(Some(Incoming::Other));
+        }
         if event.method == "Target.detachedFromTarget" {
             let gone = event.params.get("sessionId").and_then(Value::as_str);
             self.sessions

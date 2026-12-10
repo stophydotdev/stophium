@@ -6,12 +6,14 @@ mod tests;
 
 use std::fs;
 use std::path::Path;
+use std::rc::Rc;
 
 use serde_json::{Value, json};
 
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
 use crate::launch::Options;
+use crate::limit::Budget;
 use crate::session::{Record, Store};
 use crate::tab::{self, Attached, Tab};
 use crate::{dialog, page};
@@ -36,21 +38,30 @@ pub(crate) struct Context {
     pub(crate) store: Store,
     pub(crate) session: String,
     pub(crate) tab: Option<String>,
+    /// What this command spent against the session's `--limit`.
+    pub(crate) budget: Rc<Budget>,
 }
 
 impl Context {
-    /// A command on `session`, with nothing else chosen: the session's last tab.
+    /// A command on `session`, with nothing else chosen: the session's last tab and a budget of
+    /// its own.
     pub(crate) fn new(store: Store, session: impl Into<String>) -> Self {
         Self {
             store,
             session: session.into(),
             tab: None,
+            budget: Rc::default(),
         }
     }
 
-    /// The session's running browser and record.
+    /// The session's running browser and record, spending this command's budget.
     pub(crate) fn browser(&self) -> Result<Option<(Record, Connection)>> {
-        dialog::running(&self.store, &self.session)
+        let Some((record, mut connection)) = dialog::running(&self.store, &self.session)? else {
+            return Ok(None);
+        };
+        self.budget.begin(&record);
+        connection.spend(Rc::clone(&self.budget));
+        Ok(Some((record, connection)))
     }
 
     /// The session's record, unchecked.
@@ -81,10 +92,10 @@ pub(crate) enum Move {
 /// running. The dialog guard can only attach once the browser runs, so `open` places its own,
 /// after the start and before the page loads.
 pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Output> {
-    let started = context.browser()?.is_none();
-    if started {
-        context.store.open(&context.session, options)?;
-    }
+    let fresh = match context.browser()? {
+        Some(_) => None,
+        None => Some(context.store.open(&context.session, options)?.0),
+    };
     let go = |connection: &mut Connection, tab: &Attached| {
         tab::focus(connection, tab)?;
         page::goto(connection, tab, url)
@@ -92,7 +103,10 @@ pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Ou
     let load = || land(context, go);
     let mut output = dialog::guarded(context, load)?;
     if let Some(fields) = output.json.as_object_mut() {
-        fields.insert("started".to_owned(), started.into());
+        fields.insert("started".to_owned(), fresh.is_some().into());
+    }
+    if let Some(record) = fresh.filter(|_| options.shared_cache.is_some()) {
+        crate::launch::mention_cache(&mut output, record.shared_cache.is_some());
     }
     Ok(output)
 }

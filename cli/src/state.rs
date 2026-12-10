@@ -13,7 +13,7 @@ use crate::cdp::Connection;
 use crate::commands::{Context, Output, running};
 use crate::cookies::{self, Cookie};
 use crate::failure::{Code, Failure, Result};
-use crate::launch::Options;
+use crate::launch::{self, Options};
 use crate::sealed::{self, Key};
 use crate::storage::{Area, Place, at_origin, origin_of};
 use crate::tab;
@@ -74,12 +74,15 @@ pub(crate) fn open(
     open: impl FnOnce() -> Result<Output>,
 ) -> Result<Output> {
     let state = read(path, sealed::key)?;
-    let (_, mut connection, started) = context.store.open(&context.session, options)?;
+    let (record, mut connection, started) = context.store.open(&context.session, options)?;
     let loaded = started
         .then(|| apply(&mut connection, &state))
         .transpose()?;
     drop(connection);
     let mut output = open()?;
+    if started && options.shared_cache.is_some() {
+        launch::mention_cache(&mut output, record.shared_cache.is_some());
+    }
     let text = "state not loaded: the browser was already running".to_owned();
     let loaded = loaded.unwrap_or(Output {
         text,
