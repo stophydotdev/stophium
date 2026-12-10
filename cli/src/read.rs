@@ -43,7 +43,7 @@ pub(crate) enum GetElement {
     Html { target: String },
     /// The value of an input, textarea or select.
     Value { target: String },
-    /// One of its attributes; prints nothing when it has none.
+    /// One of its attributes, or `(no <name> attribute)` when it has none.
     Attr { target: String, name: String },
     /// How many elements match a CSS selector in the frame; a ref counts as one.
     Count { target: String },
@@ -159,10 +159,11 @@ pub(crate) fn get(context: &Context, what: &GetElement) -> Result<Output> {
         )
     };
     scope.save(context)?;
-    Ok(Output {
-        text: shown(&value),
-        json: json!({"target": name, "value": value}),
-    })
+    let text = match (what, &value) {
+        (GetElement::Attr { name: absent, .. }, Value::Null) => format!("(no {absent} attribute)"),
+        _ => shown(&value),
+    };
+    Ok(Output::new(text, json!({"target": name, "value": value})))
 }
 
 /// The function that reads `what` in an isolated world, with its arguments; `None` for what

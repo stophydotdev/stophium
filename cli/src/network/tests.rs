@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::recorder::cut;
-use super::{append, read};
+use super::{Entry, append, read, summary};
 use crate::allow::Capability;
 use crate::cdp::Connection;
 use crate::commands::{Context, Output};
@@ -70,6 +70,15 @@ fn files_keep_whole_entries_and_bodies_are_cut() {
     let long = format!("a{}", "é".repeat(5 << 19));
     let (kept, truncated) = cut(&long);
     assert!(truncated && kept.len() == (5 << 20) - 1, "{}", kept.len());
+}
+
+#[test]
+fn a_response_line_says_when_its_body_is_base64_or_cut() {
+    let entry = json!({"method": "GET", "status": 200, "type": "Image", "url": "https://x/a.png",
+        "size": 9.0, "base64": true, "truncated": true});
+    let entry: Entry = serde_json::from_value(entry).unwrap();
+    let line = "GET 200 Image https://x/a.png 9 bytes base64 truncated";
+    assert_eq!(summary(&entry), line);
 }
 
 #[test]

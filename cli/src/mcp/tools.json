@@ -143,7 +143,7 @@
     "description": "Responses `capture` recorded, all tabs, oldest first.",
     "args": {
       "match": {"type": "string", "description": "URL pattern, * any run.", "argv": "--match"},
-      "body": {"type": "boolean", "description": "With bodies, JSON parsed.", "argv": "--body"}
+      "body": {"type": "boolean", "description": "With bodies.", "argv": "--body"}
     }
   },
   {

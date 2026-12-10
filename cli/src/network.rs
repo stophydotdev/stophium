@@ -110,14 +110,7 @@ pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
     let entries = read(&folder.join(NETWORK), |entry| wanted(field(entry, "url")))?;
     let (mut lines, mut json) = (Vec::new(), Vec::new());
     for mut entry in entries {
-        let status = entry.get("status").filter(|status| status.is_i64());
-        let error = || Some(entry.get("error")?.as_str()?.to_owned());
-        let status = status.map(Value::to_string).or_else(error);
-        let size = entry.get("size").and_then(Value::as_f64);
-        let size = size.map_or_else(String::new, |size| format!(" {size} bytes"));
-        let [method, kind, url] = ["method", "type", "url"].map(|key| field(&entry, key));
-        let status = status.as_deref().unwrap_or("-");
-        lines.push(format!("{method} {status} {kind} {url}{size}"));
+        lines.push(summary(&entry));
         let base64 = entry.get("base64") == Some(&Value::Bool(true));
         if let Some(Value::String(text)) = entry.remove("body").filter(|_| body) {
             lines.push(format!("{}\n", text.trim_end()));
@@ -138,6 +131,25 @@ pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
         text: text.to_owned(),
         json: Value::Array(json),
     })
+}
+
+/// A captured request as one line: method, status or error, type, address, size, and whether
+/// its body is in base64 or cut short.
+fn summary(entry: &Entry) -> String {
+    let status = entry.get("status").filter(|status| status.is_i64());
+    let error = || Some(entry.get("error")?.as_str()?.to_owned());
+    let status = status.map(Value::to_string).or_else(error);
+    let status = status.as_deref().unwrap_or("-");
+    let size = entry.get("size").and_then(Value::as_f64);
+    let size = size.map_or_else(String::new, |size| format!(" {size} bytes"));
+    let [method, kind, url] = ["method", "type", "url"].map(|key| field(entry, key));
+    let mut line = format!("{method} {status} {kind} {url}{size}");
+    for flag in ["base64", "truncated"] {
+        if entry.get(flag) == Some(&Value::Bool(true)) {
+            line = format!("{line} {flag}");
+        }
+    }
+    line
 }
 
 /// Whether `command` acts on the page, and so runs beside a recorder. `open` starts its own,
