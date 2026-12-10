@@ -20,7 +20,6 @@ const SKIPPED: &[&str] = &[
 /// Split each one once a build can verify the change, then delete its line: a line for a file
 /// that is back under the limit, or gone, fails the check.
 const SIZE_EXCEPTIONS: &[&str] = &[
-    "chromium/checks/fonts_check.py",
     "chromium/src/fonts/config.cc",
     "chromium/src/fonts/families.cc",
     "chromium/checks/gpu_check.py",

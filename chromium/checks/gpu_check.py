@@ -3,7 +3,6 @@
 import argparse
 import base64
 import hashlib
-import http.server
 import json
 import os
 import shutil
@@ -12,12 +11,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-with open(os.path.join(HERE, "gpu_test_record.json")) as f:
-    TEST_RECORD = json.load(f)
-with open(os.path.join(HERE, "gpu_probe.js")) as f:
-    PROBE_JS = f.read()
+from harness import serve
+
+HERE = Path(__file__).parent
+TEST_RECORD = json.loads((HERE / "gpu_test_record.json").read_text())
+PROBE_JS = (HERE / "gpu_probe.js").read_text()
 
 ENUMS1 = [3379, 3386, 3408, 33901, 33902, 34024, 34076, 34921, 34930, 35660,
           35661, 36347, 36348, 36349, 34047, 34852, 36063]
@@ -60,46 +60,22 @@ HEADFUL_FLAGS = ["--use-gl=angle", "--use-angle=gl", "--ignore-gpu-blocklist",
 def run_chrome(chrome, mode, cfg, extra_flags, timeout=120):
     result = {}
     done = threading.Event()
-    files = {"/": ("text/html", PAGE_HTML), "/probe.js": ("text/javascript", PROBE_JS),
+    files = {"/": PAGE_HTML, "/probe.js": ("text/javascript", PROBE_JS),
              "/worker.js": ("text/javascript", WORKER_JS),
              "/config.json": ("application/json", json.dumps(cfg))}
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            kind, body = files.get(self.path, ("text/plain", ""))
-            data = body.encode()
-            self.send_response(200 if self.path in files else 404)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def do_POST(self):
-            body = self.rfile.read(int(self.headers["Content-Length"]))
-            result["value"] = json.loads(body)
-            self.send_response(204)
-            self.end_headers()
-            done.set()
-
-        def log_message(self, *args):
-            pass
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = serve(files, lambda value: (result.update(value=value), done.set()))
     profile = tempfile.mkdtemp(prefix="gpu-check-")
-    url = f"http://127.0.0.1:{server.server_address[1]}/"
     command = [chrome, "--no-sandbox", f"--user-data-dir={profile}",
                "--no-first-run", "--enable-unsafe-webgpu", *extra_flags]
     if mode == "headless":
         command = [command[0], "--headless", *command[1:]]
     else:
         command = ["xvfb-run", "-a", *command, *HEADFUL_FLAGS]
+    url = f"http://127.0.0.1:{server.server_port}/"
     chrome_process = subprocess.Popen(command + [url], stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL, start_new_session=True)
     try:
-        if not done.wait(timeout):
-            return {"error": "timed out"}
-        return result["value"]
+        return result["value"] if done.wait(timeout) else {"error": "timed out"}
     finally:
         os.killpg(chrome_process.pid, signal.SIGKILL)
         chrome_process.wait()
@@ -130,7 +106,7 @@ def as_list(value):
     return value if isinstance(value, list) else [value]
 
 
-def compare_gl(stock, seen, record_section, version):
+def compare_gl(stock, seen, record_section):
     if not seen:
         return {"error": "no context"}
     record_exts = record_section.get("extensions")
@@ -189,8 +165,8 @@ def compare(stock, seen, record):
         webgl = record.get("webgl", {})
         unmasked = [webgl.get("unmaskedVendor"), webgl.get("unmaskedRenderer")]
         out[where] = {
-            "webgl1": compare_gl(base["webgl1"], side["webgl1"], webgl, 1),
-            "webgl2": compare_gl(base["webgl2"], side["webgl2"], record.get("webgl2", {}), 2),
+            "webgl1": compare_gl(base["webgl1"], side["webgl1"], webgl),
+            "webgl2": compare_gl(base["webgl2"], side["webgl2"], record.get("webgl2", {})),
             "unmasked_match": all((side[v] or {}).get("unmasked") == unmasked for v in ("webgl1", "webgl2")),
             "webgpu": compare_gpu(base["webgpu"], side["webgpu"], record.get("webgpu", {})),
             "caveat": {"stock": base["caveat"], "record": side["caveat"]},
@@ -233,7 +209,7 @@ def pixels_report(chrome):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--chrome", default="out/dev/chrome")
-    parser.add_argument("--record", help="persona record JSON (default: the test record)")
+    parser.add_argument("--record", help="device record JSON (default: the test record)")
     parser.add_argument("--stock-only", action="store_true")
     args = parser.parse_args()
     record = json.load(open(args.record)) if args.record else TEST_RECORD
@@ -243,7 +219,7 @@ def main():
     enums1 = sorted(set(ENUMS1) | {int(k) for k in record.get("webgl", {}).get("parameters", {})})
     enums2 = sorted(set(ENUMS2) | {int(k) for k in record.get("webgl2", {}).get("parameters", {})})
     record_file = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
-    json.dump(record, record_file)
+    record_file.write(json.dumps(record))
     record_file.close()
     try:
         for mode in modes:
