@@ -4,12 +4,16 @@
 mod place;
 #[cfg(test)]
 mod tests;
+mod world;
+
+use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
 use crate::cdp::{Connection, field, text};
 use crate::commands::{Context, current_attached};
-use crate::failure::Result;
+use crate::failure::{Code, Failure, Result};
+use crate::reference::Tag;
 use crate::session::Record;
 use crate::tab::{self, Tab};
 use place::Place;
@@ -23,6 +27,13 @@ pub(crate) struct Frame {
     pub(crate) place: Place,
     /// The tab's main frame.
     tab: Place,
+    /// The isolated world made, or found still alive, in this frame by this command.
+    world: Option<i64>,
+    /// The elements resolved in that world, by backend node id, as remote object ids.
+    objects: HashMap<u64, String>,
+    /// The loader id of the frame's document as the frame's last call read it, until another
+    /// call goes: the isolated world the next element is resolved in is looked up by it.
+    document: Option<String>,
 }
 
 /// What a page command works on: the session's record, its tab and the frame in that tab.
@@ -36,6 +47,7 @@ impl Scope {
     /// The session's current tab, and the frame chosen in it or else its main frame.
     pub(crate) fn open(context: &Context) -> Result<Self> {
         let (record, mut connection, tab, attached) = current_attached(context)?;
+        connection.know_worlds(&record.carried.worlds);
         tab::enable_sending(&mut connection, &attached)?;
         let main = Place {
             session: attached.session,
@@ -48,6 +60,9 @@ impl Scope {
             connection,
             place: main.clone(),
             tab: main,
+            world: None,
+            objects: HashMap::new(),
+            document: None,
         };
         if let Some(chosen) = record.carried.frames.get(&tab.id) {
             frame.enter(chosen)?;
@@ -55,8 +70,9 @@ impl Scope {
         Ok(Self { record, tab, frame })
     }
 
-    /// Saves this tab as the one later commands use.
+    /// Saves this tab as the one later commands use, with the isolated worlds they can use again.
     pub(crate) fn save(&mut self, context: &Context) -> Result<()> {
+        self.record.carried.worlds = self.frame.connection.worlds();
         context.keep(&mut self.record, &self.tab.id)
     }
 }
@@ -64,7 +80,12 @@ impl Scope {
 impl Frame {
     /// Moves to `place`, a frame this connection reached before.
     pub(crate) fn go(&mut self, place: Place) {
-        self.place = place;
+        if place != self.place {
+            self.place = place;
+            self.world = None;
+            self.objects.clear();
+            self.document = None;
+        }
     }
 
     /// The frame's entry in `Page.getFrameTree`: its id, URL and `loaderId`.
@@ -77,17 +98,61 @@ impl Frame {
     }
 
     pub(crate) fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.document = None;
         self.connection
             .call(method, params, Some(&self.place.session))
     }
 
     /// The id of the frame's current document. Every navigation to a new document changes it.
     pub(crate) fn loader(&mut self) -> Result<String> {
-        field(&self.info()?, "/loaderId", "Page.getFrameTree")
+        let loader = field(&self.info()?, "/loaderId", "Page.getFrameTree")?;
+        self.document = Some(loader.clone());
+        Ok(loader)
+    }
+
+    /// The tag refs to the frame's current document carry.
+    pub(crate) fn tag(&mut self) -> Result<Tag> {
+        Ok(Tag::of(&self.loader()?, self.in_main()))
     }
 
     /// Whether the frame is the tab's main frame.
     pub(crate) fn in_main(&self) -> bool {
         self.place.id == self.tab.id
     }
+
+    /// Makes the calls in the frame's session together, and returns each one's result.
+    pub(crate) fn together<const N: usize>(
+        &mut self,
+        calls: [(&str, Value); N],
+    ) -> Result<[Result<Value>; N]> {
+        self.document = None;
+        self.connection.together(calls, Some(&self.place.session))
+    }
+
+    /// The DOM node id of the frame's document, for `DOM.querySelector` and the like.
+    pub(crate) fn document(&mut self) -> Result<i64> {
+        let document = self.call("DOM.getDocument", json!({"depth": 0}))?;
+        let mut root = document.pointer("/root/nodeId").cloned();
+        if self.place.inner {
+            let owner = self.call("DOM.getFrameOwner", json!({"frameId": self.place.id}))?;
+            let owner = json!({"backendNodeId": owner.get("backendNodeId")});
+            let described = self.call("DOM.describeNode", owner)?;
+            let content = described.pointer("/node/contentDocument/backendNodeId");
+            let content = json!({"backendNodeIds": [content]});
+            let pushed = self.call("DOM.pushNodesByBackendIdsToFrontend", content)?;
+            root = pushed.pointer("/nodeIds/0").cloned();
+        }
+        let root = root.and_then(|root| root.as_i64()).filter(|id| *id != 0);
+        root.ok_or_else(|| Failure::new(Code::Protocol, "the frame has no document"))
+    }
+}
+
+/// The first line of what a script threw, from a `Runtime` reply; `None` when it threw nothing.
+pub(crate) fn thrown(reply: &Value) -> Option<String> {
+    let exception = reply.get("exceptionDetails")?;
+    let said = ["/exception/description", "/exception/value", "/text"]
+        .iter()
+        .find_map(|at| exception.pointer(at)?.as_str());
+    let first = said.and_then(|text| text.lines().next());
+    Some(first.unwrap_or("script threw").to_owned())
 }

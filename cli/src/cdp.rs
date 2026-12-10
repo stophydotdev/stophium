@@ -3,6 +3,7 @@
 mod early;
 mod incoming;
 mod inline;
+mod kept;
 mod pipeline;
 mod sessions;
 mod wire;
@@ -19,6 +20,7 @@ use serde_json::Value;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
+use crate::carried::World;
 use crate::failure::{Code, Failure, Result};
 use incoming::{Incoming, Outcome};
 pub(crate) use incoming::{field, text};
@@ -44,6 +46,8 @@ struct Link {
     /// The session this connection attached to each target, by target id, until Chromium
     /// detaches it.
     sessions: HashMap<String, String>,
+    /// The isolated world it knows of in each frame's document, oldest first.
+    worlds: Vec<World>,
     /// What handles each message as soon as it is read, for a plain command's dialog guard.
     inline: Option<Box<dyn Inline>>,
     /// Calls sent before the command asks for them.
@@ -82,6 +86,7 @@ impl Connection {
             next_id: 0,
             events: VecDeque::new(),
             sessions: HashMap::new(),
+            worlds: Vec::new(),
             inline: None,
             early: Vec::new(),
             armed: None,

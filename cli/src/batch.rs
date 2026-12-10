@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn a_batch_runs_in_order_on_one_connection_and_stops_at_the_first_failure() {
         let session = Session::open(
-            "<title>waiting</title><button onclick=\"document.title = 'clicked'\">go</button>",
+            "<p id=out>waiting</p><button onclick=\"out.textContent = 'clicked'\">go</button>",
         );
         let unknown = parse(&commands(&[&["get", "url"], &["tap", "button"]]));
         let unknown = unknown.err().unwrap();
@@ -180,11 +180,11 @@ mod tests {
         );
 
         let context = session.command();
-        let read = commands(&[&["get", "title"]]);
+        let read = commands(&[&["get", "text", "#out"]]);
         let lines = commands(&[
-            &["get", "title"],
+            &["get", "text", "#out"],
             &["snapshot", "-i"],
-            &["tab", "select", "missing"],
+            &["get", "text", "#missing"],
             &["get", "url"],
         ]);
         let ran = run(&context, parse(&lines).unwrap());
@@ -194,15 +194,15 @@ mod tests {
             .map(|output| output.text.as_str())
             .collect();
         assert_eq!((texts[0], texts.len()), ("waiting", 2));
-        assert_eq!(ran.failure.as_ref().unwrap().code, Code::NoTab);
+        assert_eq!(ran.failure.as_ref().unwrap().code, Code::NotFound);
         let json = ran.json();
         assert_eq!(json.as_array().unwrap().len(), 3);
-        assert_eq!(json[2]["error"]["code"], "stophium.no_tab");
+        assert_eq!(json[2]["error"]["code"], "stophium.not_found");
         assert_eq!(
             run(&context, parse(&read).unwrap()).outputs[0].text,
             "waiting"
         );
-        testing::open(&context, "<title>next page</title>");
+        testing::open(&context, "<p id=out>next page</p>");
         let next = run(&context, parse(&read).unwrap());
         assert_eq!(next.outputs[0].text, "next page", "{:?}", next.failure);
     }

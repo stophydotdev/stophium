@@ -13,6 +13,22 @@ pub(crate) struct Carried {
     /// How to answer the next `confirm` or `prompt`, when one was planned.
     #[serde(default)]
     pub(crate) dialog: Option<Answer>,
+    /// The isolated worlds commands made, which later commands use again while their frame
+    /// shows the same document.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) worlds: Vec<World>,
+}
+
+/// An isolated world in one document: the target whose session reaches its frame, the frame,
+/// the document's loader id and the world's execution context id. Context ids count up in
+/// each renderer process, so once the frame moves to another process the same id can name
+/// another world, even the page's own; a document never moves, so its loader id rules that out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct World {
+    pub(crate) target: String,
+    pub(crate) frame: String,
+    pub(crate) loader: String,
+    pub(crate) id: i64,
 }
 
 /// An answer to a dialog: accept, with text for a `prompt`, or dismiss.
