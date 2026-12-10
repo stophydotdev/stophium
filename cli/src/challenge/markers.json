@@ -13,6 +13,7 @@
   {"vendor": "aws-waf", "kind": "challenge", "status": [202], "element": "script[src$='/challenge.js']"},
   {"vendor": "hcaptcha", "kind": "captcha", "status": [403, 429, 503], "element": "iframe[src*='hcaptcha.com']"},
   {"vendor": "recaptcha", "kind": "captcha", "status": [403, 429, 503], "element": "iframe[src*='/recaptcha/']"},
+  {"vendor": "fastly", "kind": "challenge", "title": "Client Challenge", "element": "link[href^='/_fs-ch-'], script[src^='/_fs-ch-']"},
   {"vendor": "cloudflare", "kind": "block", "status": [403, 429, 503], "header": ["server", "cloudflare"]},
   {"vendor": "datadome", "kind": "block", "status": [403], "header": ["x-datadome", ""]},
   {"vendor": "perimeterx", "kind": "block", "status": [403], "cookie": "_px"},
