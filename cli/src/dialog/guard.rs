@@ -1,5 +1,6 @@
 //! The guard behind [`super::guarded`]: a [`Watch`] that turns on dialog events in every tab
-//! and answers each dialog, while a command runs, or for as long as a long-lived `batch` keeps it.
+//! and answers each dialog, while a command runs, or for as long as a long-lived `batch` or
+//! `mcp` keeps it.
 //!
 //! Chromium reports a dialog only to sessions that had page events on when it opened, and a
 //! later session's calls to that page hang. A tab with a dialog no session saw stays stuck,
@@ -32,7 +33,7 @@ const ANSWER_WAIT: Duration = Duration::from_secs(10);
 /// a new document, is taken to be held by a dialog that opened while no command ran.
 const PROBE: Duration = Duration::from_secs(1);
 
-/// The guard a long-lived `batch` keeps.
+/// The guard a long-lived `batch` or `mcp` keeps.
 pub(crate) type Kept = watch::Kept<Shared>;
 
 /// A guard on every tab of the browser at `ws_url`, answering the next confirm or prompt with

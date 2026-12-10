@@ -42,7 +42,7 @@ pub(crate) struct Context {
     /// The `stophium context` a command works in; `None` for the session's default one.
     pub(crate) within: Option<String>,
     pub(crate) tab: Option<String>,
-    /// What a long-lived `batch` keeps for all its commands; `None` for one command.
+    /// What a long-lived `batch` or `mcp` keeps for all its commands; `None` for one command.
     pub(crate) held: Option<Rc<Held>>,
     /// The `--capture` patterns of a command that acts on the page.
     pub(crate) capture: Vec<String>,

@@ -1,7 +1,7 @@
 //! A watch: a thread with a DevTools connection of its own, attached to every tab of one
 //! browser, that hands what Chromium sends to a [`Handler`] until it is stopped or the browser
 //! goes away. The dialog guard and the network recorder are watches. A plain command runs its
-//! watches beside it; a long-lived `batch` keeps them in [`Kept`] for all its commands.
+//! watches beside it; a long-lived `batch` or `mcp` keeps them in [`Kept`] for all its commands.
 
 mod kept;
 

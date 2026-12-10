@@ -31,6 +31,7 @@ mod limit;
 mod lists;
 #[cfg(test)]
 mod login_site;
+mod mcp;
 mod network;
 mod page;
 mod poll;
@@ -40,6 +41,7 @@ mod recording;
 mod reference;
 mod sealed;
 mod session;
+mod skills;
 mod snapshot;
 mod state;
 mod storage;
@@ -123,11 +125,23 @@ enum Commands {
     },
     #[command(subcommand, hide = true)]
     Block(block::Command),
+    /// Serve the session's commands as MCP tools over stdin and stdout.
+    Mcp {
+        #[command(flatten)]
+        launch: Launch,
+        #[command(flatten)]
+        allow: allow::Allow,
+    },
     /// Run a JSON array of commands, each an argv array, in order; stop at the first failure.
     Batch {
         /// Read the commands from this file instead of stdin.
         #[arg(long)]
         file: Option<PathBuf>,
+    },
+    /// Print instructions for agents, written for this version.
+    Skills {
+        #[command(subcommand)]
+        action: skills::Skills,
     },
     /// Download the stophium browser this CLI needs, unless it is installed, and print its path.
     Install(install::Install),
@@ -171,7 +185,9 @@ fn main() -> ExitCode {
         Commands::Recorder(job) => {
             stop_on_signals().and_then(|stop| recording::recorder(&job, &stop))
         }
+        Commands::Mcp { launch, allow } => mcp::main(launch, allow, session),
         Commands::Batch { file } => return batch::main(file.as_deref(), context(), json),
+        Commands::Skills { action } => return print(&skills::run(&action), json),
         Commands::Session(command) => {
             let ran = context().and_then(|context| allow::run(command, &context));
             return print(&ran, json);

@@ -1,6 +1,6 @@
 //! The recorder behind [`super::recorded`]: a [`Watch`] that turns on `Network` and `Log` in
 //! every tab and writes what they report, while a command runs, or for as long as a long-lived
-//! `batch` keeps it.
+//! `batch` or `mcp` keeps it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -36,7 +36,7 @@ const ENABLE_WAIT: Duration = Duration::from_secs(1);
 /// still decodes.
 const BODY_BYTES: usize = 5 << 20;
 
-/// The recorder a long-lived `batch` keeps.
+/// The recorder a long-lived `batch` or `mcp` keeps.
 pub(crate) type Kept = watch::Kept<Mutex<Shared>>;
 
 type Recorder = Watch<Mutex<Shared>>;

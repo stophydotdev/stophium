@@ -8,7 +8,7 @@ use crate::failure::{Code, Failure};
 use crate::identity::Identity;
 use crate::proxy::{Lookup, Upstream};
 
-/// The flags that start a browser: `serve` and `open` take them.
+/// The flags that start a browser: `serve`, `mcp` and `open` take them.
 #[derive(clap::Args, Clone, Default)]
 pub(crate) struct Launch {
     #[command(flatten)]

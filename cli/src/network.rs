@@ -2,7 +2,7 @@
 //! command runs beside a recorder: a thread with its own DevTools connection, attached to every
 //! tab with Chromium's `Network` and `Log` domains on. It writes each request whose address
 //! matches a `--capture` pattern, with its body, to the session's folder, and also what the
-//! page reported and every request that failed. A long-lived `batch` keeps one
+//! page reported and every request that failed. A long-lived `batch` or `mcp` keeps one
 //! recorder for all its commands, so it records between them too.
 //!
 //! Neither domain shows the page a client: unlike `Runtime` and `Console`, neither reads the
@@ -147,7 +147,8 @@ pub(crate) fn records(command: &SessionCommand) -> bool {
     )
 }
 
-/// Runs `command` beside a recorder of the session's browser: the one a long-lived `batch` keeps, else one of its own. With `--capture` patterns, it then waits briefly for the
+/// Runs `command` beside a recorder of the session's browser: the one a long-lived `batch` or
+/// `mcp` keeps, else one of its own. With `--capture` patterns, it then waits briefly for the
 /// requests they matched to finish.
 pub(crate) fn recorded(
     context: &Context,

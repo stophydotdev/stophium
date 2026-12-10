@@ -1,4 +1,4 @@
-//! A connection kept from one command to the next, as `batch` keeps its. Before
+//! A connection kept from one command to the next, as `batch` and `mcp` keep theirs. Before
 //! each command it drops what Chromium sent since the last one; after each, it detaches the
 //! sessions the command attached, so the page runs between commands as it does between plain
 //! commands. A session holds what its commands turned on: the accessibility tree, which the
