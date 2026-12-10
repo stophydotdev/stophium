@@ -26,6 +26,7 @@ mod home;
 mod identity;
 mod input;
 mod install;
+mod keep;
 mod launch;
 mod limit;
 mod lists;
@@ -56,6 +57,7 @@ mod wait;
 mod watch;
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -153,6 +155,9 @@ enum Commands {
     /// start it.
     #[command(hide = true)]
     Relay,
+    /// Holds a session's connection for its later commands. `open --keep` starts it.
+    #[command(hide = true)]
+    Keep,
     #[command(flatten)]
     Recorder(recording::Recorder),
     #[command(flatten)]
@@ -160,6 +165,10 @@ enum Commands {
 }
 
 fn main() -> ExitCode {
+    let args: Vec<OsString> = std::env::args_os().collect();
+    if let Some(code) = keep::client(&args) {
+        return code;
+    }
     let Cli {
         command,
         globals:
@@ -170,7 +179,7 @@ fn main() -> ExitCode {
                 json,
                 capture,
             },
-    } = parse::cli();
+    } = parse::cli(args);
     let context = || -> Result<Context, Failure> {
         Ok(Context {
             within,
@@ -186,6 +195,9 @@ fn main() -> ExitCode {
         Commands::Block(command) => return print(&block::run(command), json),
         Commands::Install(install) => install.run(),
         Commands::Relay => proxy::relay().map_err(|error| error.to_string()),
+        Commands::Keep => Store::from_env()
+            .map_err(|failure| failure.to_string())
+            .and_then(|store| keep::serve(&store, &session)),
         Commands::Recorder(job) => {
             stop_on_signals().and_then(|stop| recording::recorder(&job, &stop))
         }
@@ -207,18 +219,25 @@ fn main() -> ExitCode {
 /// Prints a command's result, or its failure: to stdout as JSON with `--json`, else to stderr
 /// as text.
 fn print(outcome: &Result<Output, Failure>, json: bool) -> ExitCode {
-    let mut stdout = io::stdout().lock();
+    let (mut stdout, mut stderr) = (io::stdout().lock(), io::stderr().lock());
+    ExitCode::from(write(outcome, json, &mut stdout, &mut stderr))
+}
+
+/// Writes what [`print`] prints to `stdout` and `stderr`, and returns the exit code: 0 once the
+/// command succeeded and its output was written, else 1.
+fn write(
+    outcome: &Result<Output, Failure>,
+    json: bool,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> u8 {
     let printed = match outcome {
         Ok(output) if json => writeln!(stdout, "{}", output.json),
         Ok(output) => writeln!(stdout, "{}", output.text),
         Err(failure) if json => writeln!(stdout, "{}", failure.json()),
-        Err(failure) => writeln!(io::stderr().lock(), "{failure}"),
+        Err(failure) => writeln!(stderr, "{failure}"),
     };
-    if printed.is_ok() && outcome.is_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    u8::from(printed.is_err() || outcome.is_err())
 }
 
 /// A flag that is set once the process is told to stop.

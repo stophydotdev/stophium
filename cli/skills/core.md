@@ -110,6 +110,8 @@ Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer
 
     echo '[["click","@e3abc"],["wait","--load","load"],["snapshot","-i"]]' | stophium batch --json
 
+`open --keep`, or `STOPHIUM_KEEP=1`, keeps the session's connection in a background process, so each later command answers a few milliseconds sooner and, as in `batch`, dialogs, `set` and network recording carry on between commands. It ends with the browser or after 30 idle minutes.
+
 ## Capabilities
 
 Reading and acting on the page are always allowed. The user grants more when the session starts, with `open --allow` or `mcp --allow`: `files` for upload, pdf and screenshot paths outside the working directory, and `file:` pages; `eval`, `downloads` and `route` for the commands that need them. A command that needs a capability the session lacks fails with `stophium.denied`.

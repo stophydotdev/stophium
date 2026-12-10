@@ -89,6 +89,13 @@ pub(crate) struct Set {
     expires: Option<f64>,
 }
 
+impl Set {
+    /// Whether it reads its cookies from stdin, as `--curl -` does.
+    pub(crate) fn reads_stdin(&self) -> bool {
+        self.curl.as_deref() == Some(Path::new("-"))
+    }
+}
+
 pub(crate) fn run(context: &Context, action: Option<Action>) -> Result<Output> {
     let (record, mut connection, chosen) = current(context)?;
     let within = within(context, &record);

@@ -146,6 +146,7 @@ impl Server {
                 allow: self.allow.clone(),
                 challenge: challenge::Wait::default(),
                 state: None,
+                keep: args.get("keep") == Some(&Value::Bool(true)),
             };
             (open, argv::texts(args, "capture")?)
         } else {

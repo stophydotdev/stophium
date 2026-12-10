@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use clap::Subcommand;
+use clap::builder::FalseyValueParser;
 
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
@@ -27,6 +28,10 @@ pub(crate) enum SessionCommand {
         /// Load cookies and localStorage from this state file when this starts the browser.
         #[arg(long)]
         state: Option<PathBuf>,
+        /// Keep the session's connection in a background process, so each later command of
+        /// the session answers sooner. It ends with the browser or after 30 idle minutes.
+        #[arg(long, env = "STOPHIUM_KEEP", value_parser = FalseyValueParser::new())]
+        keep: bool,
     },
     /// Go back one page.
     Back(challenge::Wait),
@@ -157,6 +162,7 @@ pub(crate) fn session_command(
             allow,
             challenge,
             state,
+            keep,
         } => {
             let options = launch::Options {
                 allowed: allow.allow,
@@ -164,10 +170,14 @@ pub(crate) fn session_command(
                 ..launch.options()?
             };
             let open = || commands::open(context, &url, &options, challenge.wait);
-            match state {
+            let opened = match state {
                 Some(path) => state::open(context, &options, &path, open),
                 None => open(),
+            };
+            if keep && opened.is_ok() {
+                crate::keep::start(context);
             }
+            opened
         }
         SessionCommand::Back(wait) => commands::travel(context, Move::Back, wait.wait),
         SessionCommand::Forward(wait) => commands::travel(context, Move::Forward, wait.wait),

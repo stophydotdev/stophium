@@ -1,15 +1,5 @@
 [
   {
-    "name": "open",
-    "description": "Open a page in the session's browser, starting the browser if needed. Returns the tab id that every other tool takes as `tab`.",
-    "args": {
-      "url": { "type": "string", "description": "The address to load." },
-      "tab": { "type": "string", "description": "The tab to load it in. Defaults to the tab used last." },
-      "capture": {}
-    },
-    "required": ["url"]
-  },
-  {
     "name": "snapshot",
     "argv": ["snapshot"],
     "description": "Read the page as text, iframes included, with a ref such as @e12kqv on each element you can act on. Take a new snapshot after anything that changes the page: a navigation makes every earlier ref stale.",

@@ -1,0 +1,13 @@
+[
+  {
+    "name": "open",
+    "description": "Open a page in the session's browser, starting the browser if needed. Returns the tab id that every other tool takes as `tab`.",
+    "args": {
+      "url": { "type": "string", "description": "The address to load." },
+      "tab": { "type": "string", "description": "The tab to load it in. Defaults to the tab used last." },
+      "capture": {},
+      "keep": { "type": "boolean", "description": "Keep the session's connection in a background process, so later `stophium` commands of the session on the command line answer sooner." }
+    },
+    "required": ["url"]
+  }
+]

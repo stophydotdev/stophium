@@ -1,5 +1,5 @@
-//! The tools: `tools.json`, and `overrides.json` for the tools that set what every tab shows,
-//! list each once, with each argument's schema and how it becomes the argv of the tool's
+//! The tools: `open.json` for `open`, which starts the browser, `tools.json`, and
+//! `overrides.json` for the tools that set what every tab shows, list each once, with each argument's schema and how it becomes the argv of the tool's
 //! command ([`super::argv`]). Adding an argument is one entry there.
 
 use serde::Deserialize;
@@ -33,7 +33,11 @@ pub(super) struct Tool {
 /// Every tool: every tool but `contexts` takes `context`, and every tool but `open` and
 /// `contexts` requires `tab`; `tab`, `context` and `capture` get their schemas here.
 pub(super) fn table() -> Vec<Tool> {
-    let files = [include_str!("tools.json"), include_str!("overrides.json")];
+    let files = [
+        include_str!("open.json"),
+        include_str!("tools.json"),
+        include_str!("overrides.json"),
+    ];
     let tools = files.map(|file| serde_json::from_str::<Vec<Tool>>(file).unwrap_or_default());
     tools.into_iter().flatten().map(complete).collect()
 }

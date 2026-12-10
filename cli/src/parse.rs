@@ -18,9 +18,8 @@ use crate::network::ReportCommand;
 use crate::read::ReadCommand;
 use crate::{Cli, Globals, challenge, cookies, eval, storage};
 
-/// The command line, as the whole tree reads it.
-pub(crate) fn cli() -> Cli {
-    let args: Vec<OsString> = std::env::args_os().collect();
+/// The command line `args`, as the whole tree reads it.
+pub(crate) fn cli(args: Vec<OsString>) -> Cli {
     part(&args).unwrap_or_else(|| Cli::parse_from(args))
 }
 
@@ -34,7 +33,7 @@ fn part(args: &[OsString]) -> Option<Cli> {
 
 /// The first word that is neither a global flag nor its value; `None` once another flag
 /// comes first.
-fn word(args: &[OsString]) -> Option<&str> {
+pub(crate) fn word(args: &[OsString]) -> Option<&str> {
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let arg = arg.to_str()?;
