@@ -15,7 +15,7 @@ use crate::dispatch::{Get, WindowAction};
 use crate::failure::{Code, Failure, Result};
 use crate::flow::FlowCommand;
 use crate::limit::Limits;
-use crate::{SessionCommand, TabAction, cookies, dialog};
+use crate::{SessionCommand, TabAction, cookies, dialog, network};
 
 /// Something a session may do only when `--allow` named it as the session started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
@@ -46,28 +46,39 @@ pub(crate) struct Allow {
 }
 
 /// Runs a session command once the session allows what it needs: see [`guarded`]. `open`
-/// places its own dialog guard, after it starts the browser.
+/// places its own dialog guard and network recorder, after it starts the browser.
 pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> {
     for capability in needed(&command) {
         check(&command, context, capability)?;
     }
     if matches!(command, SessionCommand::Open { .. }) {
         let outcome = crate::session_command(command, context);
+        crate::watch::ended();
         return context.budget.finish(outcome);
     }
     guarded(command, context)
 }
 
-/// Runs a session command beside the dialog guard, without checking what the session allows.
-/// A command that calls no page runs without it.
+/// Runs a session command beside the dialog guard, and one that acts on the page beside the
+/// network recorder too, without checking what the session allows.
+/// A command that calls no page runs beside neither.
 pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Output> {
+    let records = network::records(&command);
     let pages = calls_pages(&command);
     let run = || crate::session_command(command, context);
-    let outcome = if pages {
-        dialog::guarded(context, run)
-    } else {
-        run()
+    let recorded = || {
+        if records {
+            network::recorded(context, run)
+        } else {
+            run()
+        }
     };
+    let outcome = if pages {
+        dialog::guarded(context, recorded)
+    } else {
+        recorded()
+    };
+    crate::watch::ended();
     context.budget.finish(outcome)
 }
 
@@ -85,6 +96,7 @@ fn calls_pages(command: &SessionCommand) -> bool {
                 action: None | Some(cookies::Action::Get),
             }
             | SessionCommand::Flow(FlowCommand::Dialog { .. })
+            | SessionCommand::Report(_)
     )
 }
 

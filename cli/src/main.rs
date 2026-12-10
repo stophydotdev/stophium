@@ -30,6 +30,7 @@ mod limit;
 mod lists;
 #[cfg(test)]
 mod login_site;
+mod network;
 mod page;
 mod poll;
 mod proxy;
@@ -46,6 +47,7 @@ mod target;
 #[cfg(test)]
 mod testing;
 mod wait;
+mod watch;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -95,6 +97,11 @@ struct Globals {
     /// Print JSON instead of text.
     #[arg(long, global = true)]
     json: bool,
+    /// While a command acts on the page, record each request whose address matches this
+    /// pattern, with its body; `*` stands for any run of characters. Read them with
+    /// `network requests` and `network responses`.
+    #[arg(long, global = true, value_name = "GLOB")]
+    capture: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -142,12 +149,14 @@ fn main() -> ExitCode {
                 context: within,
                 tab,
                 json,
+                capture,
             },
     } = Cli::parse();
     let context = || -> Result<Context, Failure> {
         Ok(Context {
             within,
             tab,
+            capture,
             ..Context::new(Store::from_env()?, &session)
         })
     };
