@@ -2,10 +2,11 @@
 //! command line would, beside what [`Held`] keeps.
 
 use std::env;
-use std::fs::{self, Permissions};
+use std::fs::{self, Metadata, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::iter;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::rc::Rc;
@@ -14,8 +15,9 @@ use std::{process, thread};
 
 use clap::{CommandFactory, FromArgMatches};
 use rustix::event::{PollFd, PollFlags, poll};
+use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use rustix::net::sockopt::{Timeout, set_socket_timeout};
-use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use rustix::process::{Pid, PidfdFlags, getuid, pidfd_open};
 
 use super::{DECLINED, READY, RUNS, Request, environment, same_user, socket};
 use crate::commands::Context;
@@ -40,16 +42,13 @@ pub(crate) fn serve(store: &Store, session: &str) -> Result<(), String> {
     end_with(pid).map_err(|error| format!("pidfd: {error}"))?;
     let path = socket(store, session).ok_or("the session's folder is a relative path")?;
     let failed = |error: io::Error| format!("{}: {error}", path.display());
-    let (listener, inode) = listen(&path).map_err(failed)?;
+    let (_lock, listener) = listen(&path).map_err(failed)?;
     let idle = set_socket_timeout(&listener, Timeout::Recv, Some(IDLE));
     idle.map_err(|error| failed(error.into()))?;
     writeln!(io::stdout().lock(), "ready").map_err(|error| format!("stdout: {error}"))?;
     let mut keeper = Keeper::new(store, session);
     while let Ok((stream, _)) = listener.accept() {
         keeper.answer(stream).ok();
-    }
-    if fs::metadata(&path).is_ok_and(|now| now.ino() == inode) {
-        fs::remove_file(&path).ok();
     }
     Ok(())
 }
@@ -70,22 +69,37 @@ fn end_with(pid: Pid) -> io::Result<()> {
     Ok(())
 }
 
-/// Listens on `path`, in a folder only this user can open, unless a keeper listens there
-/// already. Returns the socket's inode too, so the keeper removes only its own.
-fn listen(path: &Path) -> io::Result<(UnixListener, u64)> {
+/// Listens on `path` once this keeper holds the session's lock, `keep.lock` beside it, which
+/// it keeps while it runs, so a session has one keeper. The folder must be this user's own, not
+/// a link, and only this user may open it; a socket a dead keeper left is removed, and anything
+/// else at `path` is left alone.
+pub(super) fn listen(path: &Path) -> io::Result<(OwnedFd, UnixListener)> {
     let folder = path.parent().unwrap_or(path);
     fs::create_dir_all(folder)?;
+    let mine = |found: &Metadata| found.uid() == getuid().as_raw();
+    let found = fs::symlink_metadata(folder)?;
+    if !found.is_dir() || !mine(&found) {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "not a folder of this user's",
+        ));
+    }
     fs::set_permissions(folder, Permissions::from_mode(0o700))?;
-    if UnixStream::connect(path).is_ok() {
-        return Err(io::Error::new(ErrorKind::AddrInUse, "a keeper runs"));
+    let flags = OFlags::CREATE | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let lock = open(path.with_extension("lock"), flags, Mode::RUSR | Mode::WUSR)?;
+    flock(&lock, FlockOperation::NonBlockingLockExclusive)?;
+    match fs::symlink_metadata(path) {
+        Ok(left) if left.file_type().is_socket() && mine(&left) => fs::remove_file(path)?,
+        Ok(_) => {
+            return Err(io::Error::new(
+                ErrorKind::AlreadyExists,
+                "not a keeper's socket",
+            ));
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
-    if let Err(error) = fs::remove_file(path)
-        && error.kind() != ErrorKind::NotFound
-    {
-        return Err(error);
-    }
-    let listener = UnixListener::bind(path)?;
-    Ok((listener, fs::metadata(path)?.ino()))
+    Ok((lock, UnixListener::bind(path)?))
 }
 
 /// What a keeper holds for its commands, and the tree it reads them with, built once.

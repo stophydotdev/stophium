@@ -1,12 +1,14 @@
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
-use std::{env, iter, thread};
+use std::{env, fs, iter, thread};
 
 use clap::Parser;
 
 use super::client::ask;
-use super::keeper::{Keeper, reply};
+use super::keeper::{Keeper, listen, reply};
 use super::{ENV, Request, environment};
+use crate::identity::random_seed;
 use crate::testing::Session;
 use crate::{Cli, Commands};
 
@@ -93,4 +95,32 @@ fn a_keeper_prints_what_a_command_prints_in_process() {
     let (argv, cwd) = (argv("get url"), env::current_dir().unwrap());
     let env = vec![None; ENV.len()];
     assert_eq!(asked(&mut keeper, &Request { argv, cwd, env }), None);
+}
+
+#[test]
+fn a_keeper_listens_only_while_it_holds_the_lock_and_removes_only_a_stale_socket() {
+    let dir = env::temp_dir().join(format!("stophium-keep-{:016x}", random_seed()));
+    let path = dir.join("session/keep");
+    let (lock, listener) = listen(&path).unwrap();
+    let mode = fs::metadata(dir.join("session"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700, "only its user may reach the socket");
+    drop(listener);
+    assert!(
+        listen(&path).is_err(),
+        "a second keeper while the first holds the lock"
+    );
+    assert!(path.exists(), "the first keeper's socket stays");
+    drop(lock);
+    drop(listen(&path).expect("a dead keeper's socket is replaced"));
+
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, "not a socket").unwrap();
+    assert!(listen(&path).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "not a socket");
+    symlink(dir.join("session"), dir.join("link")).unwrap();
+    assert!(listen(&dir.join("link/keep")).is_err(), "a linked folder");
+    fs::remove_dir_all(dir).unwrap();
 }
