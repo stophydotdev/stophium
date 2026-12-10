@@ -48,15 +48,18 @@ impl Labelled {
     }
 }
 
-/// One line of a snapshot: an element or a block of text, indented by depth.
+/// One line of a snapshot: an element or a block of text, indented by depth. An element's
+/// states come before its role. On a line with a ref, the name runs to the end of the line, or
+/// to ` = ` and the value; a line without one, such as a section, quotes them, so it cannot pass
+/// for text.
 ///
 /// ```text
 /// page "Sign in" https://example.com/login
 /// # Sign in
 /// form
-///   @e12kqv textbox "Email" = "ada@example.com" required
-///   @e14kqv checkbox "Remember me" checked
-///   @e15kqv button "Continue"
+///   @12kqv required textbox Email = ada@example.com
+///   @14kqv checked checkbox Remember me
+///   @15kqv button Continue
 /// ```
 struct Line {
     /// How many sections, such as `form` or `navigation`, and elements this one is inside.
@@ -88,16 +91,27 @@ impl fmt::Display for Line {
         if let Some(reference) = self.reference {
             write!(f, "{reference} ")?;
         }
+        for state in &self.states {
+            write!(f, "{state} ")?;
+        }
         f.write_str(&self.role)?;
+        let quote = self.reference.is_none();
         if !self.name.is_empty() {
-            write!(f, " {:?}", self.name)?;
+            write!(f, " {}", shown(&self.name, quote))?;
         }
         if let Some(value) = &self.value {
-            write!(f, " = {value:?}")?;
+            write!(f, " = {}", shown(value, quote))?;
         }
-        self.states
-            .iter()
-            .try_for_each(|state| write!(f, " {state}"))
+        Ok(())
+    }
+}
+
+/// A name or value as its line shows it: quoted on a line without a ref.
+fn shown(text: &str, quote: bool) -> String {
+    if quote {
+        format!("{text:?}")
+    } else {
+        text.to_owned()
     }
 }
 

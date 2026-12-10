@@ -171,7 +171,7 @@ mod tests {
         let started = Instant::now();
         let next = run(&session.context, &["next-page"]).unwrap();
         assert_eq!(next.json["changed"], true, "{}", next.text);
-        assert!(next.json["ref"].as_str().unwrap().starts_with("@e"));
+        assert!(next.json["ref"].as_str().unwrap().starts_with('@'));
         assert!(!slow || started.elapsed() > SLOW, "{:?}", started.elapsed());
         assert_eq!(session.eval("document.title"), title, "{}", next.text);
     }

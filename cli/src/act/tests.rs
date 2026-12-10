@@ -241,7 +241,7 @@ fn find_acts_on_what_a_person_would_name() {
     find(&["placeholder", "search", "type", "rust"]).unwrap();
     let sent = find(&["role", "button", "click", "--name", "send"]).unwrap();
     assert!(
-        sent.json["ref"].as_str().unwrap().starts_with("@e"),
+        sent.json["ref"].as_str().unwrap().starts_with('@'),
         "{}",
         sent.json
     );

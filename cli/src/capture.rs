@@ -100,7 +100,7 @@ pub(crate) fn marked(context: &Context, path: &Path, full: bool) -> Result<Outpu
         },
     ) in placed
     {
-        lines.push(format!("{number} {reference} {role} {name:?}"));
+        lines.push(format!("{number} {reference} {role} {name}"));
         let reference = reference.to_string();
         listed.push(json!({"ref": reference, "role": role, "name": name, "number": number}));
     }
@@ -171,7 +171,7 @@ mod tests {
         let legend: Vec<&str> = shot.text.lines().skip(1).collect();
         assert_eq!(legend.len(), 2, "{}", shot.text);
         assert!(
-            legend[0].starts_with("1 @e") && legend[0].ends_with("link \"Go\""),
+            legend[0].starts_with("1 @") && legend[0].ends_with("link Go"),
             "{}",
             legend[0]
         );

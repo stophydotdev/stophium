@@ -75,7 +75,7 @@ pub(super) fn find(frame: &mut Frame, wanted: &Wanted<'_>) -> Result<(Element, R
 }
 
 /// The element an accessibility node stands for, named by a new ref, its role and its
-/// accessible name, such as `@e42kqv button "Send"`.
+/// accessible name, such as `@42kqv button Send`.
 pub(super) fn element(frame: &mut Frame, node: &AxNode) -> Result<(Element, Ref)> {
     let backend = node.backend_dom_node_id;
     let reference = Ref {
@@ -86,7 +86,7 @@ pub(super) fn element(frame: &mut Frame, node: &AxNode) -> Result<(Element, Ref)
     let name = name.trim();
     let element = Element {
         node: reference.node,
-        name: format!("{reference} {role} {name:?}"),
+        name: format!("{reference} {role} {name}"),
     };
     Ok((element, reference))
 }

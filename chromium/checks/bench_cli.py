@@ -44,7 +44,7 @@ class Tool:
 
 
 def stophium_ref(text, role, name):
-    found = re.search(rf'^\s*(@e\d+[a-z]{{3}}) {role} "{name}"', text, re.M)
+    found = re.search(rf'^\s*(@e?\d+[a-z]{{3}}) (?:\S+ )*?{role} "?{name}"?$', text, re.M)
     return found and found.group(1)
 
 

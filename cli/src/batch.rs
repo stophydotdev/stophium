@@ -1,4 +1,4 @@
-//! `batch`: a JSON array of commands, each an argv array such as `["click", "@e3kqv"]`, run in
+//! `batch`: a JSON array of commands, each an argv array such as `["click", "@3kqv"]`, run in
 //! order on one session until one fails.
 
 use std::cell::RefCell;

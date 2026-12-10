@@ -75,14 +75,14 @@ fn iframes_read_inline_and_their_refs_act_on_plain_and_held_connections() {
     let before = snapshot(&session);
     let expected = [
         "# Shop",
-        "@ref Iframe \"Near\"",
-        "  @ref textbox \"near name\"",
-        "  @ref button \"near send\"",
+        "@ref Iframe Near",
+        "  @ref textbox near name",
+        "  @ref button near send",
     ];
     let far = [
-        "@ref Iframe \"Far\"",
-        "  @ref textbox \"far name\"",
-        "  @ref button \"far send\"",
+        "@ref Iframe Far",
+        "  @ref textbox far name",
+        "  @ref button far send",
     ];
     assert_eq!(
         body(&before),
@@ -122,11 +122,11 @@ fn iframes_read_inline_and_their_refs_act_on_plain_and_held_connections() {
     let after = snapshot(&session).text;
     for who in ["near", "far"] {
         assert!(
-            after.contains(&format!("textbox \"{who} name\" = \"Hopper {who}\"")),
+            after.contains(&format!("textbox {who} name = Hopper {who}")),
             "{after}"
         );
         assert!(
-            after.contains(&format!("button \"{who} send done done done\"")),
+            after.contains(&format!("button {who} send done done done")),
             "{after}"
         );
     }
@@ -188,14 +188,14 @@ fn snapshots_read_three_iframes_deep_and_act_through_every_process() {
     let (session, _) = open("/nest/0");
     let nested = snapshot(&session);
     let expected = [
-        "@ref button \"press 0\"",
-        "@ref Iframe \"level 1\"",
-        "  @ref button \"press 1\"",
-        "  @ref Iframe \"level 2\"",
-        "    @ref button \"press 2\"",
-        "    @ref Iframe \"level 3\"",
-        "      @ref button \"press 3\"",
-        "      @ref Iframe \"level 4\"",
+        "@ref button press 0",
+        "@ref Iframe level 1",
+        "  @ref button press 1",
+        "  @ref Iframe level 2",
+        "    @ref button press 2",
+        "    @ref Iframe level 3",
+        "      @ref button press 3",
+        "      @ref Iframe level 4",
     ];
     assert_eq!(body(&nested), expected.join("\n"));
     let act = |words: &[&str], reference: Ref| {
@@ -205,10 +205,10 @@ fn snapshots_read_three_iframes_deep_and_act_through_every_process() {
         )
     };
     assert!(act(&["click"], named(&nested, "press 3")).failure.is_none());
-    assert!(snapshot(&session).text.contains("button \"press 3 done\""));
+    assert!(snapshot(&session).text.contains("button press 3 done"));
     assert!(act(&["frame"], named(&nested, "level 4")).failure.is_none());
     let deepest = snapshot(&session);
-    assert_eq!(body(&deepest), "@ref button \"press 4\"");
+    assert_eq!(body(&deepest), "@ref button press 4");
     assert!(
         act(&["click"], named(&deepest, "press 4"))
             .failure

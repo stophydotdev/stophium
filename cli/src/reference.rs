@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use crate::failure::{Code, Failure};
 
-/// A handle on one element of a snapshot, written `@e42kqv`: Chromium's backend node id `42`,
+/// A handle on one element of a snapshot, written `@42kqv`: Chromium's backend node id `42`,
 /// then a [`Tag`] for the document the snapshot read.
 ///
 /// A ref holds no state, so a later command can act on a ref an earlier one printed. Node ids
@@ -62,34 +62,37 @@ impl Tag {
 impl fmt::Display for Ref {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let letters = String::from_utf8_lossy(self.document.letters());
-        write!(f, "@e{}{letters}", self.node)
+        write!(f, "@{}{letters}", self.node)
     }
 }
 
 impl FromStr for Ref {
     type Err = Failure;
 
-    /// Reads `@e42kqv`, or `e42kqv` without the `@`.
+    /// Reads `@42kqv`, or `42kqv` without the `@`, each also with an `e` before the digits as
+    /// refs were once written.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let body = text.strip_prefix('@').unwrap_or(text).strip_prefix('e');
-        let digits =
-            body.map(|body| body.trim_end_matches(|letter: char| letter.is_ascii_lowercase()));
-        let parsed = body.zip(digits).and_then(|(body, digits)| {
-            let tail = body.strip_prefix(digits)?.as_bytes();
-            let document = match tail.len() {
-                3 => Tag::Main(tail.try_into().ok()?),
-                _ => Tag::Frame(tail.try_into().ok()?),
-            };
-            let digits_only = digits.bytes().all(|digit| digit.is_ascii_digit());
-            let node = digits.parse().ok().filter(|_| digits_only)?;
-            Some(Self { node, document })
-        });
-        parsed.ok_or_else(|| {
-            Failure::new(
-                Code::Usage,
-                format!("{text:?} is not a ref: expected @e, digits and three or five letters, like @e42kqv"),
-            )
-        })
+        let body = text.strip_prefix('@').unwrap_or(text);
+        let body = body.strip_prefix('e').unwrap_or(body);
+        let digits = body.trim_end_matches(|letter: char| letter.is_ascii_lowercase());
+        let tail = body.strip_prefix(digits).unwrap_or_default().as_bytes();
+        let document = match tail.len() {
+            3 => tail.try_into().ok().map(Tag::Main),
+            _ => tail.try_into().ok().map(Tag::Frame),
+        };
+        let digits_only = digits.bytes().all(|digit| digit.is_ascii_digit());
+        let node = digits.parse().ok().filter(|_| digits_only);
+        node.zip(document)
+            .map(|(id, tag)| Self {
+                node: id,
+                document: tag,
+            })
+            .ok_or_else(|| {
+                Failure::new(
+                    Code::Usage,
+                    format!("{text:?} is not a ref: expected @, digits and three or five letters, like @42kqv"),
+                )
+            })
     }
 }
 
@@ -100,20 +103,23 @@ mod tests {
 
     #[test]
     fn refs_print_and_parse_back_and_each_document_gets_its_own_letters() {
-        for (main, length) in [(true, 7), (false, 9)] {
+        for (main, length) in [(true, 6), (false, 8)] {
             let reference = Ref {
                 node: 42,
                 document: Tag::of("CD6D6BE32C7EA53519844C74792F09F8", main),
             };
             let printed = reference.to_string();
             assert!(
-                printed.starts_with("@e42") && printed.len() == length,
+                printed.starts_with("@42") && printed.len() == length,
                 "{printed}"
             );
             assert_eq!(printed.parse::<Ref>().unwrap(), reference);
-            assert_eq!(
-                printed.trim_start_matches('@').parse::<Ref>().unwrap(),
-                reference
+            let once = printed.replacen('@', "@e", 1);
+            let forms = [&printed, printed.trim_start_matches('@'), &once];
+            assert!(
+                forms
+                    .iter()
+                    .all(|form| form.parse().ok() == Some(reference))
             );
             assert_eq!(Tag::of("A1", main), Tag::of("A1", main));
             assert_ne!(Tag::of("A1", main), Tag::of("A2", main));
@@ -121,6 +127,7 @@ mod tests {
         let bad = [
             "",
             "@e",
+            "@42",
             "@e42",
             "@e42ab",
             "@e42abcd",

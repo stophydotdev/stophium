@@ -12,7 +12,7 @@
   {
     "name": "snapshot",
     "argv": ["snapshot"],
-    "description": "The page as text, iframes included; each element you can act on has a ref such as @e12kqv. A navigation makes refs stale: snapshot again after anything that changes the page.",
+    "description": "The page as text, iframes included; each element you can act on has a ref such as @12kqv. A navigation makes refs stale: snapshot again after anything that changes the page.",
     "args": {
       "interactive": {"type": "boolean", "description": "Only lines with refs.", "argv": "--interactive"},
       "max_chars": {"type": "integer", "description": "Default 20000.", "argv": "--max-chars"}
@@ -200,7 +200,7 @@
     "name": "batch",
     "description": "Run commands in order, stopping at the first failure; returns each result, the failure last.",
     "args": {
-      "commands": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "Each a command line's argv, such as [\"click\", \"@e12kqv\"], on `tab` unless it gives --tab. Open pages with open."}
+      "commands": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "Each a command line's argv, such as [\"click\", \"@12kqv\"], on `tab` unless it gives --tab. Open pages with open."}
     },
     "required": ["commands"]
   }

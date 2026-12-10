@@ -63,13 +63,13 @@ fn a_form_reads_as_compact_text() {
         "# Sign in",
         "Welcome back, friend.",
         "form",
-        "  @ref textbox \"Email\" = \"ada@example.com\" required",
-        "  @ref checkbox \"Remember me\" checked",
-        "  @ref combobox = \"Two\" collapsed",
+        "  @ref required textbox Email = ada@example.com",
+        "  @ref checked checkbox Remember me",
+        "  @ref collapsed combobox = Two",
         "    option \"One\"",
-        "    option \"Two\" selected",
-        "  @ref button \"Continue\" disabled",
-        "  @ref link \"Help\"",
+        "    selected option \"Two\"",
+        "  @ref disabled button Continue",
+        "  @ref link Help",
     ];
     assert_eq!(body(&snapshot), expected.join("\n"));
     assert_eq!(snapshot.refs.len(), 5);
@@ -122,7 +122,7 @@ fn interactive_only_lists_refs_flat_and_the_cap_reports_the_cut() {
         .text
         .lines()
         .skip(1)
-        .all(|line| line.starts_with("@e"));
+        .all(|line| line.starts_with('@'));
     assert!(flat, "{}", interactive.text);
 
     let capped = take(&mut frame, true, 500).unwrap();
@@ -130,7 +130,7 @@ fn interactive_only_lists_refs_flat_and_the_cap_reports_the_cut() {
         .text
         .lines()
         .skip(1)
-        .filter(|line| line.starts_with("@e"))
+        .filter(|line| line.starts_with('@'))
         .map(|line| line.len() + 1)
         .sum();
     assert!(kept <= 500 && kept > 450, "{kept}");

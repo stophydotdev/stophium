@@ -73,8 +73,9 @@ fn frames_are_read_and_clicked_in_process_and_out() {
     for (frame, name, other) in [("#near", "near", "far"), (far, "far", "near")] {
         run(&session.context, &["frame", frame]).unwrap();
         let text = snapshot(&session);
-        assert!(text.contains(&format!("button \"{name}\"")), "{text}");
-        assert!(!text.contains(&format!("button \"{other}")), "{text}");
+        let own = format!("button {name}");
+        assert!(text.lines().any(|line| line.ends_with(&own)), "{text}");
+        assert!(!text.contains(&format!("button {other}")), "{text}");
         let button = text.lines().find(|line| line.contains("button")).unwrap();
         run(
             &session.context,
@@ -85,7 +86,7 @@ fn frames_are_read_and_clicked_in_process_and_out() {
         run(&session.context, &["frame", "main"]).unwrap();
     }
     let main = snapshot(&session);
-    let both = main.contains("button \"near clicked\"") && main.contains("button \"far clicked\"");
+    let both = main.contains("button near clicked") && main.contains("button far clicked");
     assert!(both, "the main frame shows both iframes' content: {main}");
     run(&session.context, &["frame", "#near"]).unwrap();
     session.eval("setTimeout(() => frameElement.remove()); 0");
@@ -122,9 +123,9 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
     run(&session.context, &["dialog", "accept", "Ada"]).unwrap();
     run(&session.context, &["click", "#prompt"]).unwrap();
     let text = snapshot(&session);
-    let answered = ["\"after\"", "\"false\"", "\"Ada\""]
+    let answered = ["button after", "button false", "button Ada"]
         .iter()
-        .all(|seen| text.contains(seen));
+        .all(|seen| text.lines().any(|line| line.ends_with(seen)));
     assert!(answered, "{text}");
     let record = session.context.store.load("test").unwrap().unwrap();
     assert_eq!(record.carried.dialog, None, "a planned answer is used once");

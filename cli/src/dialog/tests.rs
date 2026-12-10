@@ -43,7 +43,7 @@ fn a_dialog_between_commands_is_dismissed_by_the_next_command_and_a_loading_tab_
     );
     thread::sleep(Duration::from_millis(3500));
     let next = run(&session.context, &["snapshot"]).unwrap();
-    assert!(next.text.contains("button \"go\""), "{}", next.text);
+    assert!(next.text.contains("button go"), "{}", next.text);
     assert!(next.text.contains("dismissed it unread"), "{}", next.text);
     assert_eq!(next.json["dialogs"][0]["type"], Value::Null);
     assert_eq!(
@@ -93,7 +93,7 @@ fn alerts_in_a_popup_are_answered_during_and_between_commands() {
 
     thread::sleep(Duration::from_millis(2000));
     let next = run(&session.context, &["snapshot"]).unwrap();
-    assert!(next.text.contains("button \"pop\""), "{}", next.text);
+    assert!(next.text.contains("button pop"), "{}", next.text);
     assert!(next.text.contains("dismissed it unread"), "{}", next.text);
 }
 

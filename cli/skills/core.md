@@ -5,8 +5,8 @@ stophium drives a stealth Chromium one command at a time. Each command connects 
 ## The loop
 
 1. `stophium open <url>` starts the session's browser if needed and loads the page.
-2. `stophium snapshot -i` lists the elements you can act on, each with a ref such as `@e12kqv`.
-3. Act on a ref: `stophium click @e12kqv`, `stophium fill @e3abc "text"`, `stophium press Enter`.
+2. `stophium snapshot -i` lists the elements you can act on, each with a ref such as `@12kqv`.
+3. Act on a ref: `stophium click @12kqv`, `stophium fill @3abc "text"`, `stophium press Enter`.
 4. Run `stophium snapshot -i` again. Anything that changes the page can change its refs.
 
 Use refs from the latest snapshot. After a navigation, every ref is stale: take a new snapshot before you act. A stale ref fails with `stophium.stale_ref` instead of reaching the wrong element.
@@ -46,7 +46,7 @@ A context is an isolated job inside one session's browser: its own cookies, stor
 A CSS selector works wherever a ref does.
 
 - `snapshot` prints the page as text. `-i` keeps only elements with refs.
-- Iframes show in the snapshot, three levels deep, indented under their `Iframe` line. Their refs carry five letters, such as `@e7kqvab`, and work like any other: no `frame` needed. `frame <ref>` reads and selects inside one iframe from then on; `frame main` goes back.
+- Iframes show in the snapshot, three levels deep, indented under their `Iframe` line. Their refs carry five letters, such as `@7kqvab`, and work like any other: no `frame` needed. `frame <ref>` reads and selects inside one iframe from then on; `frame main` goes back.
 - `get text|html|value <ref>`, `get attr <ref> <name>`, `get url`, `get title`. `is visible|enabled|checked <ref>` prints true or false.
 - `get count <selector>` counts matches, `get box <ref>` prints x, y, width and height in CSS pixels, `get styles <ref> [property...]` the computed style.
 - `highlight <ref>` outlines an element with DevTools' overlay, never page styles, so later screenshots show it; `highlight` alone removes it.
@@ -81,7 +81,7 @@ A CSS selector works wherever a ref does.
 Add `--capture <glob>` to `open`, `click` or any other command that acts, and stophium records each request whose address matches, with its response body. `*` stands for any run of characters. The command then waits up to 2 seconds for those requests to finish, so a click that fetches data captures it.
 
     stophium open https://shop.example --capture '*/api/*'
-    stophium click @e3abc --capture '*/api/*'
+    stophium click @3abc --capture '*/api/*'
     stophium network responses --match '*/api/items*' --body --json
 
 - `network requests [--match <glob>]` lists method, status, type, address and size. `--clear` forgets them all.
@@ -108,7 +108,7 @@ Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer
 
 `stophium batch` reads a JSON array of commands, each an argv array, from stdin or `--file`. It runs them in order on one session and stops at the first failure. With `--json` it prints one result per command that ran, the failure last.
 
-    echo '[["click","@e3abc"],["wait","--load","load"],["snapshot","-i"]]' | stophium batch --json
+    echo '[["click","@3abc"],["wait","--load","load"],["snapshot","-i"]]' | stophium batch --json
 
 ## Capabilities
 
