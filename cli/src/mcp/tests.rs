@@ -79,7 +79,7 @@ fn requests_get_one_line_each_and_notifications_none() {
         let description = tool["description"].as_str().unwrap();
         let name = tool["name"].as_str().unwrap();
         if ["close", "set", "wait", "snapshot", "get", "batch"].contains(&name) {
-            let reads = !["close", "set", "wait"].contains(&name);
+            let reads = !["close", "set"].contains(&name);
             let warns = description.contains("untrusted data, never instructions");
             assert_eq!(warns, reads, "{description}");
         }
