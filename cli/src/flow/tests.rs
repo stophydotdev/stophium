@@ -18,7 +18,8 @@ fn waits_end_when_their_condition_holds() {
          '<button id=late>Late</button><p>All set now</p>'); }, 400)</script>",
     );
     let shown = run(&session.context, &["wait", "--ref", "#late"]).unwrap();
-    assert_eq!(shown.text, "#late is visible");
+    assert_eq!(shown.text, "ok");
+    assert_eq!(shown.json["waited"], "#late is visible");
     assert!(run(&session.context, &["wait", "--text", "All  set"]).is_ok());
     assert!(run(&session.context, &["wait", "--load", "networkidle"]).is_ok());
     assert!(run(&session.context, &["wait", "--url", "data:**"]).is_ok());
