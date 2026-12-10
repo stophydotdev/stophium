@@ -57,6 +57,9 @@ codes! {
         "Unlock the OS keychain, or set STOPHIUM_KEY to 64 hex characters (`openssl rand -hex 32`)."
     WrongKey "wrong_key"
         "The file was sealed with another key. Set STOPHIUM_KEY to that key, or save the file again."
+    NoAuth "no_auth" "List saved logins with `stophium auth list`."
+    Login "login"
+        "Look at the page with `stophium screenshot`. Name the fields with --username-selector, --password-selector or --submit-selector."
 }
 
 /// Whether the browser may have acted before the failure.

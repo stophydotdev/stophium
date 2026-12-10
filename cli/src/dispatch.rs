@@ -7,7 +7,7 @@ use clap::Subcommand;
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
 use crate::launch::{self, Launch};
-use crate::{act, allow, capture, cookies, flow, read, state, storage};
+use crate::{act, allow, auth, capture, cookies, flow, read, state, storage};
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
@@ -75,6 +75,11 @@ pub(crate) enum SessionCommand {
     State {
         #[command(subcommand)]
         action: state::Action,
+    },
+    /// Save logins in an encrypted vault and log in with them.
+    Auth {
+        #[command(subcommand)]
+        action: auth::Action,
     },
     #[command(flatten)]
     Read(read::ReadCommand),
@@ -162,6 +167,7 @@ pub(crate) fn session_command(
         SessionCommand::Cookies { action } => cookies::run(context, action),
         SessionCommand::Storage { area, action } => storage::run(context, area, action),
         SessionCommand::State { action } => state::run(context, action),
+        SessionCommand::Auth { action } => auth::run(context, action),
         SessionCommand::Read(command) => read::run(context, command),
         SessionCommand::Act(command) => act::run(context, command),
         SessionCommand::Flow(command) => flow::run(context, command),
