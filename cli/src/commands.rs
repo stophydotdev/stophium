@@ -1,7 +1,11 @@
 //! The session commands: each connects to its session's browser, acts and returns what to print.
 
+mod tabs;
 #[cfg(test)]
 mod tests;
+
+use std::fs;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -11,6 +15,7 @@ use crate::launch::Options;
 use crate::page;
 use crate::session::{Record, Store};
 use crate::tab::{self, Attached, Tab};
+pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
 /// What a command prints: text for people and agents, JSON with `--json`.
 #[derive(Debug)]
@@ -59,6 +64,14 @@ impl Context {
     }
 }
 
+/// Where a tab command moves the tab.
+#[derive(Clone, Copy)]
+pub(crate) enum Move {
+    Back,
+    Forward,
+    Reload,
+}
+
 /// Opens `url` in the session's tab, starting the session's browser first when it is not
 /// running.
 pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Output> {
@@ -77,6 +90,15 @@ pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Ou
     Ok(output)
 }
 
+/// Moves the tab through its history or reloads it.
+pub(crate) fn travel(context: &Context, way: Move) -> Result<Output> {
+    land(context, |connection, tab| match way {
+        Move::Back => page::history(connection, tab, -1),
+        Move::Forward => page::history(connection, tab, 1),
+        Move::Reload => page::reload(connection, tab),
+    })
+}
+
 /// Loads a page in the command's tab with `go` and describes the tab.
 fn land(
     context: &Context,
@@ -86,6 +108,29 @@ fn land(
     tab::enable(&mut connection, &attached)?;
     go(&mut connection, &attached)?;
     remember(context, &mut record, &mut connection, &chosen.id)
+}
+
+/// The tab's address or title, read from Chromium's tab list without touching the page.
+pub(crate) fn get(context: &Context, title: bool) -> Result<Output> {
+    let (mut record, _, chosen) = current(context)?;
+    let value = if title { &chosen.title } else { &chosen.url };
+    context.keep(&mut record, &chosen.id)?;
+    Ok(Output::new(
+        value,
+        json!({"tab": chosen.short_id(), "value": value}),
+    ))
+}
+
+pub(crate) fn screenshot(context: &Context, path: &Path, full: bool) -> Result<Output> {
+    let (mut record, mut connection, chosen, attached) = current_attached(context)?;
+    tab::enable(&mut connection, &attached)?;
+    let (png, _) = page::screenshot(&mut connection, &attached, full)?;
+    fs::write(path, &png).map_err(|error| Failure::io(path, error))?;
+    context.keep(&mut record, &chosen.id)?;
+    let (tab, bytes) = (chosen.short_id(), png.len());
+    let text = format!("{} ({bytes} bytes)", path.display());
+    let json = json!({"tab": tab, "path": path, "bytes": bytes});
+    Ok(Output::new(text, json))
 }
 
 pub(crate) fn close(context: &Context) -> Result<Output> {
@@ -98,6 +143,16 @@ pub(crate) fn close(context: &Context) -> Result<Output> {
     };
     let json = json!({"session": session, "closed": closed});
     Ok(Output::new(text, json))
+}
+
+pub(crate) fn sessions(store: &Store) -> Result<Output> {
+    let mut running = Vec::new();
+    for name in store.names()? {
+        if store.running(&name)?.is_some() {
+            running.push(name);
+        }
+    }
+    Ok(Output::new(running.join("\n"), json!(running)))
 }
 
 /// The session's running browser, or `no_session`.
@@ -116,10 +171,18 @@ pub(crate) fn current(context: &Context) -> Result<(Record, Connection, Tab)> {
     Ok((record, connection, chosen))
 }
 
-/// [`current`], with a DevTools session on the tab.
+/// [`current`], with a DevTools session on the tab. A command that names no tab asks for a
+/// session on the session's last tab while it lists the tabs, as that tab is the one picked
+/// while it is open.
 pub(crate) fn current_attached(context: &Context) -> Result<(Record, Connection, Tab, Attached)> {
-    let (record, mut connection, chosen) = current(context)?;
-    let session = connection.attach(&chosen.id)?;
+    let (record, mut connection) = running(context)?;
+    let last = record.tab.as_deref().filter(|_| context.tab.is_none());
+    let (tabs, early) = tab::list_attaching(&mut connection, last)?;
+    let chosen = tab::pick(&tabs, context.tab.as_deref(), record.tab.as_deref())?;
+    let session = match early.filter(|_| Some(chosen.id.as_str()) == last) {
+        Some(session) => session,
+        None => connection.attach(&chosen.id)?,
+    };
     let id = chosen.id.clone();
     Ok((record, connection, chosen, Attached { session, id }))
 }

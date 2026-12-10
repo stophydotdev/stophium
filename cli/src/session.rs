@@ -51,6 +51,11 @@ impl Store {
         write(&self.path(name)?, record)
     }
 
+    /// The names of every session with a record, sorted.
+    pub(crate) fn names(&self) -> Result<Vec<String>> {
+        names(&self.dir)
+    }
+
     /// The running browser for `name`, after clearing a record whose browser is gone.
     pub(crate) fn running(&self, name: &str) -> Result<Option<(Record, Connection)>> {
         let Some(record) = self.load(name)? else {
@@ -167,6 +172,22 @@ fn remove(path: &Path) -> Result<()> {
     }
 }
 
+/// The names of the records in `dir`, sorted.
+fn names(dir: &Path) -> Result<Vec<String>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(Failure::io(dir, error)),
+    };
+    let names = entries.filter_map(|entry| {
+        let name = entry.ok()?.file_name().into_string().ok()?;
+        name.strip_suffix(".json").map(str::to_owned)
+    });
+    let mut names: Vec<String> = names.collect();
+    names.sort();
+    Ok(names)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -181,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn records_round_trip_and_are_cleared_once_their_browser_is_gone() {
+    fn records_round_trip_list_by_name_and_are_cleared_once_their_browser_is_gone() {
         let (store, dir) = store();
         let ws_url = "ws://127.0.0.1:1/devtools/browser/x".to_owned();
         let tab = Some("ABC".to_owned());
@@ -193,7 +214,9 @@ mod tests {
         };
         assert_eq!(store.load("shop").unwrap(), None);
         store.save("shop", &record).unwrap();
+        store.save("a-1", &record).unwrap();
         assert_eq!(store.load("shop").unwrap(), Some(record));
+        assert_eq!(store.names().unwrap(), ["a-1", "shop"]);
         let closed = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr();

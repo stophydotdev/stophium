@@ -1,6 +1,7 @@
 //! One DevTools WebSocket: commands out, responses and events back, all on the caller's thread.
 
 mod incoming;
+mod pipeline;
 mod sessions;
 mod wire;
 
