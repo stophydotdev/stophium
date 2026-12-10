@@ -1,19 +1,18 @@
 //! `localStorage` and `sessionStorage`, read and written through DevTools' `DOMStorage`
 //! domain, never by running script in the page.
 
-use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
-use crate::cdp::Connection;
+use crate::cdp::{Connection, Event};
 use crate::commands::{Context, Output, current_attached};
 use crate::failure::{Code, Failure, Result};
+use crate::state::Item;
+use crate::tab;
 
-/// One storage item. DevTools lists items as `[name, value]` pairs, which read as this too.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Item {
-    pub(crate) name: String,
-    pub(crate) value: String,
-}
+/// How long DevTools may take to show an empty page from an origin.
+const BLANK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Which of a page's two storage areas.
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -128,6 +127,52 @@ pub(crate) fn origin_of(url: &str) -> Option<String> {
         .map_or(authority, |(_, host)| host);
     let host = host.strip_suffix(default_port).unwrap_or(host);
     (!host.is_empty()).then(|| format!("{scheme}://{}", host.to_ascii_lowercase()))
+}
+
+/// Runs `work` on a new tab, showing an empty page from
+/// `origin`, then closes the tab. DevTools serves the page, so no request reaches the network.
+/// `DOMStorage` only reaches origins that a frame shows, which is why loading storage needs this.
+pub(crate) fn at_origin<T>(
+    connection: &mut Connection,
+    origin: &str,
+    work: impl FnOnce(&mut Connection, &str) -> Result<T>,
+) -> Result<T> {
+    let pattern = json!({"patterns": [{"urlPattern": format!("{origin}/*")}]});
+    connection.call("Fetch.enable", pattern, None)?;
+    let outcome = tab::create(connection, &format!("{origin}/"), false).and_then(|blank| {
+        let outcome = serve_empty_page(connection, &blank.id);
+        let outcome = outcome.and_then(|session| work(connection, &session));
+        connection.call("Target.closeTarget", json!({"targetId": blank.id}), None)?;
+        outcome
+    });
+    connection.call("Fetch.disable", json!({}), None)?;
+    outcome
+}
+
+/// Answers the tab's document request with an empty page and waits for it to load. Requests
+/// from other tabs that match the pattern go on to the network unchanged.
+fn serve_empty_page(connection: &mut Connection, target: &str) -> Result<String> {
+    let session = connection.attach(target)?;
+    connection.call("Page.enable", json!({}), Some(&session))?;
+    let is_paused =
+        |event: &Event| event.method == "Fetch.requestPaused" && event.session.is_none();
+    loop {
+        let paused = connection.wait_for(is_paused, BLANK_TIMEOUT, "an empty page")?;
+        let param = |name| paused.params.get(name).and_then(Value::as_str);
+        let request = param("requestId");
+        if param("frameId") == Some(target) && param("resourceType") == Some("Document") {
+            let html = json!([{"name": "Content-Type", "value": "text/html"}]);
+            let page = json!({"requestId": request, "responseCode": 200, "responseHeaders": html, "body": ""});
+            connection.call("Fetch.fulfillRequest", page, None)?;
+            break;
+        }
+        connection.call("Fetch.continueRequest", json!({"requestId": request}), None)?;
+    }
+    let ours = Some(session.as_str());
+    let loaded =
+        |event: &Event| event.method == "Page.loadEventFired" && event.session.as_deref() == ours;
+    connection.wait_for(loaded, BLANK_TIMEOUT, "an empty page")?;
+    Ok(session)
 }
 
 #[cfg(test)]
