@@ -17,8 +17,8 @@ use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
 use crate::allow::Capability;
 use crate::identity::{Identity, random_seed};
-use crate::poll;
 use crate::proxy::{Relay, Upstream};
+use crate::{block, poll};
 pub(crate) use flags::Launch;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -37,6 +37,8 @@ pub(crate) struct Options {
     pub(crate) user_data_dir: Option<PathBuf>,
     /// Kept in the session's record; the browser itself never sees it.
     pub(crate) allowed: Vec<Capability>,
+    /// The compiled `--block` engine file.
+    pub(crate) block: Option<PathBuf>,
 }
 
 /// A running browser. Dropping it stops Chromium and removes a profile it created.
@@ -142,10 +144,31 @@ pub(crate) fn stat(pid: i32, index: usize) -> Option<String> {
     )
 }
 
-/// Makes a fresh profile only once the proxy relay is bound.
+/// Fails unless the browser at `chrome` loads `--stophium-block`: stophium's Chromium keeps
+/// `libstophium_block` beside its binary, and any other browser ignores the switch and blocks
+/// nothing.
+pub(crate) fn can_block(chrome: &Path) -> Result<(), String> {
+    let binary = fs::canonicalize(chrome).unwrap_or_else(|_| chrome.to_owned());
+    let dir = binary.parent().unwrap_or_else(|| Path::new("."));
+    let libraries = ["libstophium_block.so", "libstophium_block.dylib"];
+    if libraries.iter().any(|library| dir.join(library).is_file()) {
+        return Ok(());
+    }
+    Err(format!(
+        "--block needs stophium's Chromium, and {} has no libstophium_block beside it: run \
+         `stophium install`, or drop --block",
+        chrome.display()
+    ))
+}
+
+/// Refuses `--block` before the proxy relay is bound, and makes a fresh profile only once it
+/// is.
 fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
     let device = options.identity.device()?;
     let chrome = options.identity.chrome()?;
+    if options.block.is_some() {
+        can_block(&chrome)?;
+    }
     let login = options.proxy.as_ref().filter(|proxy| proxy.login.is_some());
     let relay = login.map(Relay::bind).transpose()?;
     let fresh = || {
@@ -204,6 +227,7 @@ fn arguments(options: &Options, profile: &Path, device: Option<&Path>) -> Vec<St
     }
     let proxy = options.proxy.as_ref().map(Upstream::server);
     args.extend(proxy.map(|server| format!("--proxy-server={server}")));
+    args.extend(options.block.as_deref().map(block::switch));
     args.extend(options.identity.switches(device));
     args.push("about:blank".to_owned());
     args

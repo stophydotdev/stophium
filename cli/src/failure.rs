@@ -55,6 +55,7 @@ codes! {
         "Do not retry. Only the user can start a session with the `--allow` this needs."
     Proxy "proxy"
         "Check the proxy address and login. --no-geo skips the exit lookup; then set --timezone, --locale and --webrtc-ip yourself."
+    Lists "lists" "Check the network and HTTPS_PROXY, then run `stophium lists update`."
     NoKey "no_key"
         "Unlock the OS keychain, or set STOPHIUM_KEY to 64 hex characters (`openssl rand -hex 32`)."
     WrongKey "wrong_key"

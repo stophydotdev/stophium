@@ -4,6 +4,7 @@ mod act;
 mod allow;
 mod auth;
 mod batch;
+mod block;
 mod capture;
 mod carried;
 mod cdp;
@@ -23,6 +24,7 @@ mod identity;
 mod input;
 mod install;
 mod launch;
+mod lists;
 #[cfg(test)]
 mod login_site;
 mod page;
@@ -96,7 +98,16 @@ enum Commands {
     Args {
         #[command(flatten)]
         identity: Identity,
+        #[command(flatten)]
+        block: block::Flags,
     },
+    /// List the filter lists `--block` uses and their age, or update them.
+    Lists {
+        #[command(subcommand)]
+        action: Option<lists::Action>,
+    },
+    #[command(subcommand, hide = true)]
+    Block(block::Command),
     /// Run a JSON array of commands, each an argv array, in order; stop at the first failure.
     Batch {
         /// Read the commands from this file instead of stdin.
@@ -126,7 +137,9 @@ fn main() -> ExitCode {
     };
     let result = match command {
         Commands::Serve(launch) => serve_browser(launch),
-        Commands::Args { identity } => print_args(&identity),
+        Commands::Args { identity, block } => print_args(&identity, &block),
+        Commands::Lists { action } => return print(&lists::run(action), json),
+        Commands::Block(command) => return print(&block::run(command), json),
         Commands::Install(install) => install.run(),
         Commands::Relay => proxy::relay().map_err(|error| error.to_string()),
         Commands::Batch { file } => return batch::main(file.as_deref(), context(), json),
@@ -235,14 +248,45 @@ struct LaunchArgs {
 }
 
 /// Prints what Playwright's `chromium.launch()` needs for this identity, as JSON.
-fn print_args(identity: &Identity) -> Result<(), String> {
+fn print_args(identity: &Identity, block: &block::Flags) -> Result<(), String> {
     let device = identity.device()?;
+    let chrome = identity.chrome()?;
+    let engine = block::engine(block).map_err(|failure| failure.to_string())?;
+    if engine.is_some() {
+        launch::can_block(&chrome)?;
+    }
+    let mut args = identity.switches(device.as_deref());
+    args.extend(engine.as_deref().map(block::switch));
     let launch = LaunchArgs {
-        executable_path: identity.chrome()?,
-        args: identity.switches(device.as_deref()),
+        executable_path: chrome,
+        args,
         env: identity.env().into_iter().collect(),
         ignore_default_args: PLAYWRIGHT_TELLS,
     };
     let json = serde_json::to_string(&launch).map_err(|error| format!("json: {error}"))?;
     writeln!(io::stdout().lock(), "{json}").map_err(|error| format!("stdout: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{Cli, Commands};
+
+    #[test]
+    fn a_rule_that_starts_with_a_hyphen_is_a_value_not_a_flag() {
+        let args = [
+            "stophium",
+            "args",
+            "--chrome",
+            "c",
+            "--rules",
+            "-ad-x",
+            "--rules=-b-",
+        ];
+        let Commands::Args { block, .. } = Cli::try_parse_from(args).unwrap().command else {
+            panic!("not the args command");
+        };
+        assert_eq!(block.rules, ["-ad-x", "-b-"]);
+    }
 }
