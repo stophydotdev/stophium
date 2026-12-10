@@ -246,12 +246,17 @@ fn find_acts_on_what_a_person_would_name() {
         sent.json
     );
     assert_eq!(sent.json["matches"], 1);
+    let target = sent.json["target"].as_str().unwrap();
+    assert!(target.ends_with(r#" button "Send it""#), "{target}");
+    assert_eq!(sent.text, format!("ok {}", target.replace('"', "")));
     let fields = "[...document.querySelectorAll('input, button')].map((field) => field.value || field.textContent)";
     assert_eq!(session.eval(fields), json!(["a@b.c", "rust", "sent"]));
     find(&["text", "more", "click"]).unwrap();
     assert_eq!(session.eval("document.querySelector('a').id"), "opened");
     let none = find(&["role", "button", "click", "--name", "cancel"]).unwrap_err();
     assert_eq!(none.code, Code::NotFound);
+    let first = find(&["role", "textbox", "focus"]).unwrap().text;
+    assert!(first.starts_with("ok (first of 2 matches) @"), "{first}");
 }
 
 #[test]

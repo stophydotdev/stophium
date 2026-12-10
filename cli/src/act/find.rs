@@ -13,7 +13,7 @@ use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::input::Hand;
 use crate::reference::Ref;
-use crate::snapshot::{AxNode, full_tree};
+use crate::snapshot::{AxNode, full_tree, unmistakable};
 use crate::target::{self, Element, Target};
 
 /// Roles whose accessible name is the text they show, so a phrase split across inline
@@ -51,9 +51,8 @@ pub(crate) struct Wanted<'w> {
     pub(crate) name: Option<&'w str>,
 }
 
-/// The first element in page order that matches, named by a ref the agent can use next, and
-/// how many matched.
-pub(super) fn find(frame: &mut Frame, wanted: &Wanted<'_>) -> Result<(Element, Ref, usize)> {
+/// The first element in page order that matches, and how many matched.
+fn find(frame: &mut Frame, wanted: &Wanted<'_>) -> Result<(AxNode, usize)> {
     let nodes = full_tree(frame)?.nodes;
     let by_id: HashMap<&str, &AxNode> = nodes.iter().map(|node| (&*node.node_id, node)).collect();
     let mut found: Vec<&AxNode> = nodes
@@ -70,12 +69,12 @@ pub(super) fn find(frame: &mut Frame, wanted: &Wanted<'_>) -> Result<(Element, R
         let message = format!("no element has the {by} {:?}{named}", wanted.value);
         return Err(Failure::new(Code::NotFound, message));
     };
-    let (element, reference) = element(frame, first)?;
-    Ok((element, reference, found.len()))
+    Ok(((*first).clone(), found.len()))
 }
 
-/// The element an accessibility node stands for, named by a new ref, its role and its
-/// accessible name, such as `@42kqv button Send`.
+/// The element an accessibility node stands for, named by a new ref, its role and its quoted
+/// accessible name, such as `@42kqv button "Send"`, so a name with a line break in it keeps a
+/// failure about the element on one line.
 pub(super) fn element(frame: &mut Frame, node: &AxNode) -> Result<(Element, Ref)> {
     let backend = node.backend_dom_node_id;
     let reference = Ref {
@@ -86,7 +85,7 @@ pub(super) fn element(frame: &mut Frame, node: &AxNode) -> Result<(Element, Ref)
     let name = name.trim();
     let element = Element {
         node: reference.node,
-        name: format!("{reference} {role} {name}"),
+        name: format!("{reference} {role} {name:?}"),
     };
     Ok((element, reference))
 }
@@ -210,25 +209,30 @@ pub(super) fn chosen(action: FindAction, text: Option<String>) -> Result<Action>
     })
 }
 
-/// Acts on what `find` matched, and names it by a ref the agent can use next.
+/// Acts on what `find` matched, and names it by a ref the agent can use next, as a snapshot
+/// line does: `ok @42kqv button Send`, or `ok (first of 2 matches) @42kqv button Send`.
 pub(super) fn act(
     frame: &mut Frame,
     hand: &mut Hand,
     wanted: &Wanted<'_>,
     action: &Action,
 ) -> Result<Output> {
-    let (element, reference, matches) = find(frame, wanted)?;
+    let (node, matches) = find(frame, wanted)?;
+    let (element, reference) = element(frame, &node)?;
     let detail = perform(frame, hand, &element, action)?;
     let named = [
         ("ref", reference.to_string().into()),
         ("matches", matches.into()),
     ];
+    let first = if matches > 1 {
+        format!("(first of {matches} matches) ")
+    } else {
+        String::new()
+    };
+    let name = unmistakable(node.raw_text().trim());
+    let shown = format!("{first}{reference} {} {name}", node.role());
     let details = detail.into_iter().chain(named);
-    let mut output = done(action, &element.name, Some(&element.name), details);
-    if matches > 1 {
-        output.text = format!("{} (first of {matches} matches)", output.text);
-    }
-    Ok(output)
+    Ok(done(action, &element.name, Some(&shown), details))
 }
 
 #[cfg(test)]
