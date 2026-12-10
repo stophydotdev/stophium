@@ -144,6 +144,14 @@ pub(crate) fn stat(pid: i32, index: usize) -> Option<String> {
     )
 }
 
+/// Whether the command line of the process `pid` holds `text`, in one argument or across them.
+pub(crate) fn runs_with(pid: i32, text: &str) -> bool {
+    let words = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    words
+        .windows(text.len())
+        .any(|part| part == text.as_bytes())
+}
+
 /// Fails unless the browser at `chrome` loads `--stophium-block`: stophium's Chromium keeps
 /// `libstophium_block` beside its binary, and any other browser ignores the switch and blocks
 /// nothing.

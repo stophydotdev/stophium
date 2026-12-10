@@ -112,6 +112,8 @@ fn needed(command: &SessionCommand) -> Vec<Capability> {
         vec![path]
     } else if let SessionCommand::Act(ActCommand::Upload { paths, .. }) = command {
         paths.iter().map(PathBuf::as_path).collect()
+    } else if let SessionCommand::Recording(command) = command {
+        command.path().into_iter().collect()
     } else if let SessionCommand::Eval(eval) = command {
         let file = eval.file.as_deref().filter(|path| !inside(path));
         return [Some(Capability::Eval), file.map(|_| Capability::Files)]
@@ -188,12 +190,12 @@ mod tests {
         assert!(inner.iter().all(|path| inside(Path::new(path))));
         let outer = ["../shot.png", "not/../../shot.png", "/shot.png"];
         assert!(!outer.iter().any(|path| inside(Path::new(path))));
-        let free = "screenshot,screenshot out/a.png,pdf a.pdf";
+        let free = "record start,record start out/a.mp4,record stop,trace start";
         assert!(
             free.split(',')
                 .all(|words| needed(&command(words)).is_empty())
         );
-        let files = "screenshot ../a.png,pdf /tmp/a.pdf,tab new view-source:FILE:///a";
+        let files = "record start ../a.webm,trace stop /tmp/t.json,tab new view-source:FILE:///a";
         let files = files.split(',').map(|words| needed(&command(words)));
         assert!(files.into_iter().all(|needs| needs == [Capability::Files]));
         let (eval, file) = (Capability::Eval, Capability::Files);
