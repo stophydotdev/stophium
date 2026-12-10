@@ -89,15 +89,36 @@ fn iframes_read_inline_and_their_refs_act_on_plain_and_held_connections() {
     assert!(matches!(named(&before, "far send").document, Tag::Frame(_)));
 
     let again = session.command();
-    for context in [&session.context, &again, &again] {
+    for (context, text) in [
+        (&session.context, "Ada"),
+        (&again, "Grace"),
+        (&again, "Hopper"),
+    ] {
         for who in ["near", "far"] {
-            let send = named(&before, &format!("{who} send")).to_string();
-            let ran = run(context, &[&["click", &send]]);
+            let (field, send) = (
+                named(&before, &format!("{who} name")),
+                named(&before, &format!("{who} send")),
+            );
+            let (field, send, typed) =
+                (field.to_string(), send.to_string(), format!("{text} {who}"));
+            let ran = run(
+                context,
+                &[
+                    &["fill", &field, &typed],
+                    &["click", &send],
+                    &["get", "value", &field],
+                ],
+            );
             assert!(ran.failure.is_none(), "{:?}", ran.failure);
+            assert_eq!(ran.outputs[2].text, typed);
         }
     }
     let after = snapshot(&session).text;
     for who in ["near", "far"] {
+        assert!(
+            after.contains(&format!("textbox \"{who} name\" = \"Hopper {who}\"")),
+            "{after}"
+        );
         assert!(
             after.contains(&format!("button \"{who} send done done done\"")),
             "{after}"

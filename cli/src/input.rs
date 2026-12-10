@@ -1,5 +1,9 @@
-//! Real input: trusted mouse events, sent as fast as the page takes them. Each press follows a
-//! move onto its spot, which lands on a whole device pixel near the element's middle.
+//! Real input: trusted mouse and keyboard events, sent as fast as the page takes them. Each
+//! press follows a move onto its spot, which lands on a whole device pixel near the element's
+//! middle. [`keyboard`] holds the keyboard's half of the hand, and [`keys`] the keys.
+
+mod keyboard;
+mod keys;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -55,6 +59,9 @@ pub(crate) struct Hand {
     pub(crate) mouse: Point,
     /// The button held down, which stays held between commands until `mouse up`.
     pub(crate) held: Option<Button>,
+    /// The keys held down, by name, which stay held between commands until `keyup`. Held
+    /// modifiers go with every mouse and key event, as Shift does with a click.
+    pub(crate) keys: Vec<String>,
     /// Device pixels per CSS pixel, read once the mouse is first used. A real pointer only
     /// ever lands on whole device pixels.
     scale: Option<f64>,
@@ -72,6 +79,7 @@ impl Hand {
         let mut hand = Self {
             mouse: Point { x: 0.0, y: 0.0 },
             held: None,
+            keys: Vec::new(),
             scale: None,
             rng: (crate::identity::random_seed() ^ nanos) | 1,
         };
@@ -113,6 +121,12 @@ impl Hand {
         let moved = self.moved(frame, to)?;
         frame.top_call("Input.dispatchMouseEvent", moved)?;
         Ok(())
+    }
+
+    /// [`Hand::move_to`], without waiting: the press that follows goes after it.
+    pub(crate) fn move_sending(&mut self, frame: &mut Frame, to: Point) -> Result<()> {
+        let moved = self.moved(frame, to)?;
+        frame.top_send("Input.dispatchMouseEvent", moved)
     }
 
     /// The event that moves the mouse to `to`, landing on a whole device pixel; the mouse is
@@ -164,10 +178,12 @@ impl Hand {
         json!({"type": kind, "x": x, "y": y, "button": button, "clickCount": count})
     }
 
-    /// `event` with the `buttons` held, and the force of a held button when one is.
+    /// `event` with the `buttons` held, the modifiers held, and the force of a held button
+    /// when one is.
     fn mouse_event(&self, mut event: Value, buttons: u8) -> Value {
         if let Some(fields) = event.as_object_mut() {
             fields.insert("buttons".to_owned(), buttons.into());
+            fields.insert("modifiers".to_owned(), self.modifiers().into());
             let force = self
                 .held
                 .map(|_| ("force".to_owned(), PRESSED_FORCE.into()));
@@ -187,8 +203,8 @@ impl Hand {
         while turned < across.abs().max(down.abs()) {
             let (x, y) = (self.mouse.x, self.mouse.y);
             let (step_x, step_y) = (notch(across, turned), notch(down, turned));
-            let wheel =
-                json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": step_x, "deltaY": step_y});
+            let wheel = json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": step_x,
+                "deltaY": step_y, "modifiers": self.modifiers()});
             frame.top_call("Input.dispatchMouseEvent", wheel)?;
             turned += 1.0;
         }

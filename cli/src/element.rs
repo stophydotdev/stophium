@@ -71,6 +71,15 @@ impl State {
         self.properties.get("checked")?.as_str()
     }
 
+    /// Holds text a user can type into: a text field, a textarea or `contenteditable`.
+    pub(crate) fn editable(&self) -> bool {
+        self.properties.contains_key("editable")
+    }
+
+    pub(crate) fn readonly(&self) -> bool {
+        self.is("readonly")
+    }
+
     fn is(&self, name: &str) -> bool {
         self.properties
             .get(name)

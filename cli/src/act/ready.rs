@@ -48,6 +48,8 @@ pub(super) enum Use {
     Hover,
     /// The pointer presses it, so it must be enabled too.
     Press,
+    /// Text goes into it: enabled, editable and not read-only.
+    Type,
 }
 
 /// Waits until the element can be used this way. For [`Use::Hover`] and [`Use::Press`], scrolls
@@ -73,7 +75,7 @@ pub(super) fn ready(
 
 /// One check, without waiting: the point when the element is ready, else the failure that
 /// names what blocks it.
-fn attempt(
+pub(super) fn attempt(
     frame: &mut Frame,
     hand: &mut Hand,
     element: &Element,
@@ -90,6 +92,16 @@ fn attempt(
     }
     if purpose != Use::Hover && state.disabled() {
         return blocked(Code::Disabled, "is disabled");
+    }
+    if purpose == Use::Type && !state.editable() {
+        let message = format!("{name} is a {}, not a text field", state.role);
+        return Err(Failure::new(Code::NotEditable, message));
+    }
+    if purpose == Use::Type && state.readonly() {
+        return blocked(Code::Disabled, "is read-only");
+    }
+    if purpose == Use::Type {
+        return Ok(Ok(None));
     }
     let first = Some((state.rect, seen));
     let (mut now, mut viewport, rested) = into_view(frame, hand, element, first)?;

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::ready::{Aim, Use, confirm, ready};
+use super::ready::{Aim, Use, attempt, confirm, ready};
 use super::scroll::into_view;
 use crate::cdp::Event;
 use crate::element;
@@ -23,6 +23,16 @@ pub(super) const CHOOSER_KEPT_CLOSED: &str =
 /// asked for before this answer, so the click waits for this, not for a set time.
 const SETTLED: &str = "function () {}";
 
+/// Whether the element has the focus, looking through shadow roots, or for an editable region
+/// whether the focus is inside it; and whether the browser presents itself as a Mac's, where
+/// shortcuts take Meta for Control.
+const FOCUSED: &str = "function () {
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  const focused = active === this || (this.isContentEditable && this.contains(active));
+  return [focused, navigator.platform.startsWith('Mac')];
+}";
+
 /// Something to do to one element.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Action {
@@ -32,6 +42,8 @@ pub(super) enum Action {
     Focus,
     Check,
     Uncheck,
+    Fill(String),
+    Type(String),
     ScrollIntoView,
 }
 
@@ -45,6 +57,8 @@ impl Action {
             Self::Focus => "focused",
             Self::Check => "checked",
             Self::Uncheck => "unchecked",
+            Self::Fill(_) => "filled",
+            Self::Type(_) => "typed into",
             Self::ScrollIntoView => "scrolled to",
         }
     }
@@ -85,6 +99,15 @@ pub(super) fn perform(
         Action::Check | Action::Uncheck => {
             return check(frame, hand, element, *action == Action::Check);
         }
+        Action::Fill(text) | Action::Type(text) => {
+            ready(frame, hand, element, Use::Type)?;
+            let mac = click_into(frame, hand, element)?;
+            if matches!(action, Action::Fill(_)) {
+                hand.replace(frame, mac, text)?;
+            } else {
+                hand.type_text(frame, text)?;
+            }
+        }
         Action::ScrollIntoView => into_view(frame, hand, element, None).map(drop)?,
     }
     Ok(None)
@@ -110,6 +133,50 @@ fn press(frame: &mut Frame, hand: &mut Hand, element: &Element, count: u8) -> Re
     hand.move_to(frame, to)?;
     confirm(frame, element, aim)?;
     hand.clicks(frame, count)
+}
+
+/// Puts the text cursor in the element as a person does, with a click, unless it has the
+/// focus already. Nothing is checked between the move and the click, so the move is not waited
+/// for: Chromium answers a move only at the next frame, and dispatches a queued move as soon as
+/// a press follows it, so the page still sees the move first. An element no pointer reaches right now, such as a field drawn off screen
+/// under a custom control, is focused directly instead. Fails when the page moves the focus
+/// elsewhere as the element takes it, so text never goes into another field. Says whether the
+/// browser presents itself as a Mac's.
+fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<bool> {
+    let (focused, mac) = focused(frame, element)?;
+    if focused {
+        return Ok(mac);
+    }
+    if let Some(aim) = attempt(frame, hand, element, Use::Press)?.ok().flatten() {
+        let to = frame.in_tab(aim.at)?;
+        hand.move_sending(frame, to)?;
+        hand.clicks(frame, 1)?;
+    } else {
+        focus(frame, element)?;
+    }
+    keeps_focus(frame, element)
+}
+
+/// Fails unless the element has the focus; says whether the browser presents itself as a
+/// Mac's.
+pub(super) fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<bool> {
+    let (focused, mac) = focused(frame, element)?;
+    if focused {
+        return Ok(mac);
+    }
+    let message = format!(
+        "{} lost the focus to another element as it took it",
+        element.name
+    );
+    Err(Failure::new(Code::Covered, message))
+}
+
+/// Whether the element has the focus, and whether the browser presents itself as a Mac's.
+fn focused(frame: &mut Frame, element: &Element) -> Result<(bool, bool)> {
+    let focused = frame.call_on(element.node, FOCUSED, &[]);
+    let focused = focused.map_err(|failure| lost(element, failure))?;
+    let yes = |index: usize| focused.get(index) == Some(&Value::Bool(true));
+    Ok((yes(0), yes(1)))
 }
 
 pub(super) fn focus(frame: &mut Frame, element: &Element) -> Result<()> {

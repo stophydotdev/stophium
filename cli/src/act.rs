@@ -25,6 +25,17 @@ pub(crate) enum ActCommand {
     Click { target: String },
     /// Double-click an element.
     Dblclick { target: String },
+    /// Replace the text in a field.
+    Fill { target: String, text: String },
+    /// Type into a field one key at a time, at the cursor, keeping what is there.
+    Type { target: String, text: String },
+    /// Press a key in the focused element, such as Enter, Tab or Control+a.
+    Press { key: String },
+    /// Press a key down and hold it, for later commands too, until `keyup`: a held modifier
+    /// goes with the clicks and keys that follow, as Shift does.
+    Keydown { key: String },
+    /// Let go of a key that `keydown` holds.
+    Keyup { key: String },
     /// Move the mouse onto an element.
     Hover { target: String },
     /// Focus an element.
@@ -41,11 +52,25 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
     match command {
         ActCommand::Click { target } => on(context, &target, &Action::Click),
         ActCommand::Dblclick { target } => on(context, &target, &Action::Dblclick),
+        ActCommand::Fill { target, text } => on(context, &target, &Action::Fill(text)),
+        ActCommand::Type { target, text } => on(context, &target, &Action::Type(text)),
         ActCommand::Hover { target } => on(context, &target, &Action::Hover),
         ActCommand::Focus { target } => on(context, &target, &Action::Focus),
         ActCommand::Check { target } => on(context, &target, &Action::Check),
         ActCommand::Uncheck { target } => on(context, &target, &Action::Uncheck),
         ActCommand::Scrollintoview { target } => on(context, &target, &Action::ScrollIntoView),
+        ActCommand::Press { key } => freehand(context, |frame, hand| {
+            hand.press(frame, &key)?;
+            Ok(format!("pressed {key}"))
+        }),
+        ActCommand::Keydown { key } => freehand(context, |frame, hand| {
+            hand.key_down(frame, &key)?;
+            Ok(format!("holding {key}"))
+        }),
+        ActCommand::Keyup { key } => freehand(context, |frame, hand| {
+            hand.key_up(frame, &key)?;
+            Ok(format!("let go of {key}"))
+        }),
     }
 }
 
@@ -59,15 +84,21 @@ fn with_hand(
     let tab = scope.tab.id.clone();
     let last = scope.record.carried.mouse.take();
     let last = last.filter(|pointer| pointer.tab == tab);
-    let last = last.map(|pointer| (pointer.at, pointer.held));
-    let mut hand = Hand::new(&mut scope.frame, last)?;
+    let last_at = last.as_ref().map(|pointer| (pointer.at, pointer.held));
+    let mut hand = Hand::new(&mut scope.frame, last_at)?;
+    hand.keys = last.map_or_default(|pointer| pointer.keys);
     let intercept = json!({"enabled": true});
     scope
         .frame
         .top_send("Page.setInterceptFileChooserDialog", intercept)?;
     let outcome = act(&mut scope.frame, &mut hand);
-    let (at, held) = (hand.mouse, hand.held);
-    scope.record.carried.mouse = Some(Pointer { tab, at, held });
+    let (at, held, keys) = (hand.mouse, hand.held, hand.keys);
+    scope.record.carried.mouse = Some(Pointer {
+        tab,
+        at,
+        held,
+        keys,
+    });
     match (outcome, scope.save(context)) {
         (outcome, Ok(())) => outcome,
         (Ok(_), Err(failure)) => Err(Failure {
@@ -76,6 +107,21 @@ fn with_hand(
         }),
         (Err(failure), Err(_)) => Err(failure),
     }
+}
+
+/// Input that needs no element: `act` says what it did, and the output adds where the mouse is.
+fn freehand(
+    context: &Context,
+    act: impl FnOnce(&mut Frame, &mut Hand) -> Result<String>,
+) -> Result<Output> {
+    with_hand(context, |frame, hand| {
+        let text = act(frame, hand)?;
+        let mouse = json!({"x": hand.mouse.x, "y": hand.mouse.y});
+        Ok(Output {
+            json: json!({"action": text, "mouse": mouse}),
+            text,
+        })
+    })
 }
 
 /// Does `action` to the element `target` names.
