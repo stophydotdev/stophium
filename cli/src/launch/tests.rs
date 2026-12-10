@@ -25,7 +25,7 @@ fn serve_adds_its_own_switches_around_the_identity_and_headed_drops_headless_and
         proxy: Some("http://127.0.0.1:8080".to_owned()),
         ..Options::default()
     };
-    let args = arguments(&options, Path::new("/tmp/profile"));
+    let args = arguments(&options, Path::new("/tmp/profile"), None);
     for expected in [
         "--remote-debugging-port=0",
         "--user-data-dir=/tmp/profile",
@@ -41,7 +41,7 @@ fn serve_adds_its_own_switches_around_the_identity_and_headed_drops_headless_and
         headed: true,
         ..options
     };
-    let shown = arguments(&headed, Path::new("/tmp/profile"));
+    let shown = arguments(&headed, Path::new("/tmp/profile"), None);
     let windowless = |arg: &String| arg == "--headless" || arg.starts_with("--window-size");
     assert!(!shown.iter().any(windowless));
 }
