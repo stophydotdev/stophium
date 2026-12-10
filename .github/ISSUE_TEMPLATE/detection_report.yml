@@ -61,7 +61,7 @@ body:
     id: setup
     attributes:
       label: Setup
-      description: stophium version, persona, headless or headed, and the tool driving it (Playwright, Puppeteer, browser-use...).
+      description: stophium version, --os or --device, headless or headed, and the tool driving it (Playwright, Puppeteer, browser-use...).
       render: text
     validations:
       required: true

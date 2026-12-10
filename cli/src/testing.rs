@@ -1,6 +1,10 @@
-//! A real session for browser tests, closed and removed when it is dropped.
+//! A real session for browser tests, closed and removed when it is dropped, and a local web
+//! server for pages that need real addresses.
 
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread;
 
 use crate::commands::{self, Context};
 use crate::identity::{Identity, random_seed};
@@ -34,9 +38,24 @@ pub(crate) fn options() -> Options {
         .expect("set STOPHIUM_CHROME to a stophium or Chromium binary to run browser tests");
     Options {
         identity: Identity {
-            chrome: chrome.into(),
+            chrome: Some(chrome.into()),
             ..Identity::default()
         },
         ..Options::default()
     }
+}
+
+/// Answers each connection to a free port of 127.0.0.1 on a thread of its own, for the rest
+/// of the test run, as Chromium opens some connections it never sends a request on.
+pub(crate) fn listen(answer: impl Fn(TcpStream) + Send + Sync + 'static) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let answer = Arc::new(answer);
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let answer = Arc::clone(&answer);
+            thread::spawn(move || answer(stream));
+        }
+    });
+    address
 }

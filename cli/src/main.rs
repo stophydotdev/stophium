@@ -6,6 +6,7 @@ mod dispatch;
 mod failure;
 mod home;
 mod identity;
+mod install;
 mod launch;
 mod page;
 mod poll;
@@ -70,6 +71,8 @@ enum Commands {
         #[command(flatten)]
         identity: Identity,
     },
+    /// Download the stophium browser this CLI needs, unless it is installed, and print its path.
+    Install(install::Install),
     #[command(flatten)]
     Session(SessionCommand),
 }
@@ -88,6 +91,7 @@ fn main() -> ExitCode {
     let result = match command {
         Commands::Serve(launch) => serve_browser(launch),
         Commands::Args { identity } => print_args(&identity),
+        Commands::Install(install) => install.run(),
         Commands::Session(command) => {
             let ran = context().and_then(|context| session_command(command, &context));
             return print(&ran, json);
@@ -194,9 +198,10 @@ struct LaunchArgs {
 
 /// Prints what Playwright's `chromium.launch()` needs for this identity, as JSON.
 fn print_args(identity: &Identity) -> Result<(), String> {
+    let device = identity.device()?;
     let launch = LaunchArgs {
-        executable_path: identity.chrome.clone(),
-        args: identity.switches(),
+        executable_path: identity.chrome()?,
+        args: identity.switches(device.as_deref()),
         env: identity.env().into_iter().collect(),
         ignore_default_args: PLAYWRIGHT_TELLS,
     };

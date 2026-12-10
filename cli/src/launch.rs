@@ -139,7 +139,8 @@ pub(crate) fn stat(pid: i32, index: usize) -> Option<String> {
 }
 
 fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
-    let chrome = &options.identity.chrome;
+    let device = options.identity.device()?;
+    let chrome = options.identity.chrome()?;
     let fresh = || {
         let dir = std::env::temp_dir().join(format!("stophium-{:016x}", random_seed()));
         fs::create_dir(&dir).map(|()| (dir, true))
@@ -149,8 +150,8 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
     let (profile, owns_profile) = made.map_err(|error| format!("profile: {error}"))?;
     let ready_file = profile.join("DevToolsActivePort");
     fs::remove_file(&ready_file).ok();
-    let mut command = Command::new(chrome);
-    let arguments = arguments(options, &profile);
+    let mut command = Command::new(&chrome);
+    let arguments = arguments(options, &profile, device.as_deref());
     command
         .args(arguments)
         .envs(options.identity.env())
@@ -178,7 +179,7 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
     Ok(browser)
 }
 
-fn arguments(options: &Options, profile: &Path) -> Vec<String> {
+fn arguments(options: &Options, profile: &Path, device: Option<&Path>) -> Vec<String> {
     let mut args = vec![
         "--remote-debugging-port=0".to_owned(),
         format!("--user-data-dir={}", profile.display()),
@@ -187,11 +188,11 @@ fn arguments(options: &Options, profile: &Path) -> Vec<String> {
     ];
     if !options.headed {
         args.push("--headless".to_owned());
-        args.extend(window::switches(options.identity.persona.as_deref()));
+        args.extend(window::switches(device));
     }
     let proxy = options.proxy.as_ref();
     args.extend(proxy.map(|server| format!("--proxy-server={server}")));
-    args.extend(options.identity.switches());
+    args.extend(options.identity.switches(device));
     args.push("about:blank".to_owned());
     args
 }

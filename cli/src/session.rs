@@ -74,6 +74,10 @@ impl Store {
         if let Some((record, connection)) = self.running(name)? {
             return Ok((record, connection, false));
         }
+        options
+            .identity
+            .device()
+            .map_err(|error| Failure::new(Code::Usage, error))?;
         let browser = launch::launch_detached(options);
         let browser = browser.map_err(|error| Failure::new(Code::Launch, error))?;
         let connection = Connection::open(&browser.ws_url)?;
