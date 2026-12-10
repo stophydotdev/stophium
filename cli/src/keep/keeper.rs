@@ -76,7 +76,7 @@ fn listen(path: &Path) -> io::Result<(UnixListener, u64)> {
 }
 
 /// Waits for a connection on `listener`: `false` once the browser `pid` exited or [`IDLE`]
-/// passed. Linux wakes on the browser's pidfd; elsewhere it looks every second.
+/// passed. It wakes on the browser's pidfd, or looks every second when there is none.
 fn waiting(listener: &UnixListener, exited: Option<&OwnedFd>, pid: Pid) -> bool {
     let idle = Instant::now() + IDLE;
     let every = if exited.is_some() {
@@ -101,14 +101,8 @@ fn waiting(listener: &UnixListener, exited: Option<&OwnedFd>, pid: Pid) -> bool 
     }
 }
 
-#[cfg(target_os = "linux")]
 fn pidfd(pid: Pid) -> Option<OwnedFd> {
     rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).ok()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn pidfd(_: Pid) -> Option<OwnedFd> {
-    None
 }
 
 /// What a keeper holds for its commands, and the tree it reads them with, built once.
@@ -201,7 +195,7 @@ pub(super) fn reply(
 fn kept(command: &SessionCommand) -> bool {
     let stdin = matches!(command, SessionCommand::Cookies {
         action: Some(cookies::Action::Set(set)),
-    } if set.reads_stdin());
+    } if set.curl.as_deref() == Some(Path::new("-")));
     let own = matches!(
         command,
         SessionCommand::Open { .. }

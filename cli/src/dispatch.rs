@@ -3,7 +3,6 @@
 use std::path::PathBuf;
 
 use clap::Subcommand;
-use clap::builder::FalseyValueParser;
 
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
@@ -30,7 +29,9 @@ pub(crate) enum SessionCommand {
         state: Option<PathBuf>,
         /// Keep the session's connection in a background process, so each later command of
         /// the session answers sooner. It ends with the browser or after 30 idle minutes.
-        #[arg(long, env = "STOPHIUM_KEEP", value_parser = FalseyValueParser::new())]
+        /// Linux only.
+        #[cfg(target_os = "linux")]
+        #[arg(long, env = "STOPHIUM_KEEP", value_parser = clap::builder::FalseyValueParser::new())]
         keep: bool,
     },
     /// Go back one page.
@@ -162,6 +163,7 @@ pub(crate) fn session_command(
             allow,
             challenge,
             state,
+            #[cfg(target_os = "linux")]
             keep,
         } => {
             let options = launch::Options {
@@ -174,6 +176,7 @@ pub(crate) fn session_command(
                 Some(path) => state::open(context, &options, &path, open),
                 None => open(),
             };
+            #[cfg(target_os = "linux")]
             if keep && opened.is_ok() {
                 crate::keep::start(context);
             }

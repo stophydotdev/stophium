@@ -1,6 +1,8 @@
 //! `open --keep` through the real binary: the keeper is a process of its own, which only the
 //! binary itself can start.
 
+#![cfg(target_os = "linux")]
+
 #[cfg(test)]
 mod tests {
     use std::fs;

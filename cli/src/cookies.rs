@@ -68,7 +68,7 @@ pub(crate) struct Set {
     value: Option<String>,
     /// A file of cookies: a JSON list, a Cookie header, or DevTools' "Copy as cURL". `-` reads stdin.
     #[arg(long, conflicts_with = "name")]
-    curl: Option<PathBuf>,
+    pub(crate) curl: Option<PathBuf>,
     /// The address the cookies belong to. Defaults to the cURL command's address, then the tab's.
     #[arg(long)]
     url: Option<String>,
@@ -87,13 +87,6 @@ pub(crate) struct Set {
     /// When the cookies expire, in seconds since 1970. They end with the session otherwise.
     #[arg(long)]
     expires: Option<f64>,
-}
-
-impl Set {
-    /// Whether it reads its cookies from stdin, as `--curl -` does.
-    pub(crate) fn reads_stdin(&self) -> bool {
-        self.curl.as_deref() == Some(Path::new("-"))
-    }
 }
 
 pub(crate) fn run(context: &Context, action: Option<Action>) -> Result<Output> {

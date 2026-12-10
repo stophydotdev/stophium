@@ -6,7 +6,7 @@
       "url": { "type": "string", "description": "The address to load." },
       "tab": { "type": "string", "description": "The tab to load it in. Defaults to the tab used last." },
       "capture": {},
-      "keep": { "type": "boolean", "description": "Keep the session's connection in a background process, so later `stophium` commands of the session on the command line answer sooner." }
+      "keep": { "type": "boolean", "description": "Keep the session's connection in a background process, so later `stophium` commands of the session on the command line answer sooner. Linux only." }
     },
     "required": ["url"]
   }

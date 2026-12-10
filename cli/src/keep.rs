@@ -5,6 +5,7 @@
 //! prints what the keeper printed for it, with the same exit code. A command the keeper cannot
 //! run as the command itself would, and every command while no keeper answers, runs in-process,
 //! as without `--keep`. The keeper exits once its browser does, or after 30 minutes unused.
+//! Linux only: the keeper and its commands check each other's user with `SO_PEERCRED`.
 
 mod client;
 mod keeper;
@@ -76,17 +77,10 @@ fn connect(path: &Path) -> Option<UnixStream> {
     UnixStream::connect(path).ok().filter(same_user)
 }
 
-/// Whether the process at the other end of `stream` runs as this user. Only Linux tells, so
-/// elsewhere no keeper starts and every command runs in-process.
-#[cfg(target_os = "linux")]
+/// Whether the process at the other end of `stream` runs as this user.
 fn same_user(stream: &UnixStream) -> bool {
     let peer = rustix::net::sockopt::socket_peercred(stream);
     peer.is_ok_and(|peer| peer.uid == rustix::process::getuid())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn same_user(_: &UnixStream) -> bool {
-    false
 }
 
 /// Starts the session's keeper unless one runs, and waits until it listens. Without a keeper
@@ -95,7 +89,7 @@ pub(crate) fn start(context: &Context) {
     let Some(path) = socket(&context.store, &context.session) else {
         return;
     };
-    if !cfg!(target_os = "linux") || connect(&path).is_some() {
+    if connect(&path).is_some() {
         return;
     }
     let Ok(exe) = env::current_exe() else {

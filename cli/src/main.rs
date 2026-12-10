@@ -26,6 +26,7 @@ mod home;
 mod identity;
 mod input;
 mod install;
+#[cfg(target_os = "linux")]
 mod keep;
 mod launch;
 mod limit;
@@ -156,6 +157,7 @@ enum Commands {
     #[command(hide = true)]
     Relay,
     /// Holds a session's connection for its later commands. `open --keep` starts it.
+    #[cfg(target_os = "linux")]
     #[command(hide = true)]
     Keep,
     #[command(flatten)]
@@ -166,6 +168,7 @@ enum Commands {
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
+    #[cfg(target_os = "linux")]
     if let Some(code) = keep::client(&args) {
         return code;
     }
@@ -195,6 +198,7 @@ fn main() -> ExitCode {
         Commands::Block(command) => return print(&block::run(command), json),
         Commands::Install(install) => install.run(),
         Commands::Relay => proxy::relay().map_err(|error| error.to_string()),
+        #[cfg(target_os = "linux")]
         Commands::Keep => Store::from_env()
             .map_err(|failure| failure.to_string())
             .and_then(|store| keep::serve(&store, &session)),
