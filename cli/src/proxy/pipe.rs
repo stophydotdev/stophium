@@ -4,9 +4,14 @@ use std::io;
 use std::net::{Shutdown, TcpStream};
 use std::thread;
 
-/// Copies both ways until each side finishes, passing each end-of-stream along, each way on a
-/// thread of its own.
+/// Copies both ways until each side finishes, passing each end-of-stream along. On Linux one
+/// thread moves both ways through the kernel; elsewhere, or where the kernel cannot splice
+/// these sockets, each way copies on a thread of its own.
 pub(crate) fn pipe(client: &TcpStream, site: &TcpStream) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if splice::both(client, site)? {
+        return Ok(());
+    }
     let (from_client, to_site) = (client.try_clone()?, site.try_clone()?);
     let upload = thread::spawn(move || pass(&from_client, &to_site));
     pass(site, client);
@@ -19,6 +24,9 @@ fn pass(mut from: &TcpStream, mut to: &TcpStream) {
     io::copy(&mut from, &mut to).ok();
     to.shutdown(Shutdown::Write).ok();
 }
+
+#[cfg(target_os = "linux")]
+mod splice;
 
 #[cfg(test)]
 mod tests {
