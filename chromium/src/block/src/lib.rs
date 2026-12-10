@@ -93,6 +93,11 @@ pub unsafe extern "C" fn stophium_block_open(path: *const c_char) -> *const Engi
 
 /// Whether `engine` blocks the request. False for text that is not UTF-8.
 ///
+/// Ask from one thread only: the engine is `adblock`'s single-threaded one, whose regex cache
+/// is a `RefCell`, so two threads asking at once abort the browser. Chromium asks on its UI
+/// thread alone, where `WillCreateURLLoaderFactory` runs and the proxy binds its receivers;
+/// `block.cc` checks that in builds with DCHECKs.
+///
 /// # Safety
 ///
 /// `engine` came from [`stophium_block_open`] and is not null; the strings are NUL-terminated
