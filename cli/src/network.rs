@@ -20,6 +20,7 @@ mod tests;
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
@@ -216,6 +217,8 @@ fn reports(folder: &Path, keep: impl Fn(&str, &str) -> bool, none: &str) -> Resu
 }
 
 /// Appends `entry` as one line, first moving the file aside once it passed [`ROTATE_BYTES`].
+/// Only this user may read the file: a recorder writes it between commands too, whatever the
+/// file mode mask of the command that started it.
 fn append(path: &Path, entry: &Value) -> std::io::Result<()> {
     if fs::metadata(path).is_ok_and(|file| file.len() > ROTATE_BYTES) {
         fs::rename(path, aside(path))?;
@@ -228,6 +231,7 @@ fn append(path: &Path, entry: &Value) -> std::io::Result<()> {
     OpenOptions::new()
         .create(true)
         .append(true)
+        .mode(0o600)
         .open(path)?
         .write_all(&line)
 }

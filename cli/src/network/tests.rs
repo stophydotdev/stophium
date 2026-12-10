@@ -1,3 +1,4 @@
+use std::os::unix::fs::PermissionsExt;
 use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
@@ -55,6 +56,8 @@ fn files_keep_whole_entries_and_bodies_are_cut() {
     let path = dir.join("console.jsonl");
     append(&path, &json!({"text": "one"})).unwrap();
     append(&path, &json!({"text": "two"})).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "only its user may read it");
     std::fs::write(dir.join("console.old.jsonl"), "{\"half\n").unwrap();
     let entries = read(&path, |_| true).unwrap();
     assert_eq!(
