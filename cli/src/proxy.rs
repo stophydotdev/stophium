@@ -2,6 +2,7 @@
 //! the proxy's exit; and the relay that lets Chromium use a proxy that needs a login.
 
 mod exit;
+mod owner;
 mod relay;
 mod tunnel;
 
