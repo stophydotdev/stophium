@@ -1,0 +1,21 @@
+<!doctype html><meta charset=utf-8><title>The Daily Ledger</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:560px;margin:40px auto}#consent{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}#consent div{background:#fff;padding:20px;max-width:380px}</style>
+<h1>Markets close higher as rates hold</h1>
+<p>Stocks ended the week up after the central bank left rates unchanged, citing steady inflation.</p>
+<h2>Get the morning briefing</h2>
+<p><label>Email <input id=email type=email></label> <button id=sub>Subscribe</button></p><p id=msg></p>
+<div id=consent><div><h2>Your privacy</h2><p>We use cookies for essential features and, with your consent, for analytics and ads.</p>
+<button id=accept>Accept all</button> <button id=manage>Manage options</button> <button id=reject>Reject all</button></div></div>
+<script>
+let cookies = '';
+const decide = choice => { cookies = choice; consent.remove(); };
+accept.onclick = () => decide('accepted');
+reject.onclick = () => decide('rejected');
+manage.onclick = () => consent.firstChild.innerHTML = '<p>Analytics and ads are off unless you accept them.</p><button onclick="decide(\'rejected\')">Save choices</button>';
+consent.onclick = event => { if (event.target === consent) report('wrong', {why: 'clicked behind the consent dialog'}); };
+sub.onclick = () => {
+  if (!email.value.includes('@')) { msg.textContent = 'Enter your email.'; return report('wrong', {why: 'no email'}); }
+  report('done', {email: email.value, cookies});
+  msg.textContent = 'Subscribed ' + email.value + '.';
+};
+</script>

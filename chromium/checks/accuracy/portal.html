@@ -1,0 +1,17 @@
+<!doctype html><meta charset=utf-8><title>Dashboard · Ledgerly</title>
+<style>body{font:15px system-ui;max-width:640px;margin:0 auto}nav{display:flex;gap:24px;padding:12px;background:#223;color:#fff}nav a{color:#fff}.menu{position:relative}.menu ul{display:none;position:absolute;top:100%;left:0;background:#fff;list-style:none;padding:8px;margin:0;border:1px solid #999;min-width:120px}.menu:hover ul{display:block}.menu ul a{color:#223}td{padding:4px 10px;border-bottom:1px solid #ddd}</style>
+<nav><a href=#home>Home</a><a href=#reports>Reports</a><div class=menu><span>Account ▾</span><ul><li><a href=#profile>Profile</a></li><li><a href=#billing>Billing</a></li><li><a href=#security>Security</a></li></ul></div></nav>
+<main id=view></main>
+<script>
+const unpaid = {{unpaid}}, invoices = Array.from({length: 11}, (_, n) => ['INV-' + (2201 + n), '$' + (120 + n * 35), n * 7 % 11 < unpaid ? 'Unpaid' : 'Paid']);
+const views = {
+  home: '<h1>Welcome back</h1><p>You have no new notifications.</p>',
+  reports: '<h1>Reports</h1><p>No reports yet.</p>',
+  profile: '<h1>Profile</h1><p>Name: Dana Lee</p>',
+  security: '<h1>Security</h1><p>Two-factor authentication is on.</p>',
+  billing: '<h1>Billing</h1><h2>Invoices</h2><table>' + invoices.map(row => '<tr><td>' + row.join('</td><td>') + '</td></tr>').join('') + '</table>',
+};
+const route = () => view.innerHTML = views[location.hash.slice(1)] || views.home;
+onhashchange = route;
+route();
+</script>

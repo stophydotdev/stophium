@@ -1,0 +1,21 @@
+<!doctype html><meta charset=utf-8><title>Logs · Fleetwatch</title>
+<style>body{font:14px system-ui;max-width:640px;margin:40px auto}#viewer{height:300px;overflow:auto;border:1px solid #999;position:relative;font:13px monospace}#spacer{position:relative}.row{position:absolute;left:6px;right:6px;height:20px;line-height:20px;white-space:nowrap}</style>
+<h1>Cluster logs</h1>
+<p>Last 400 lines, oldest first. Scroll the viewer to read more.</p>
+<div id=viewer tabindex=0 aria-label="Log viewer"><div id=spacer></div></div>
+<script>
+const nodes = ['n-11', 'n-12', 'n-14', 'n-17', 'n-21', 'n-23'];
+const lines = Array.from({length: 400}, (_, n) => {
+  const time = new Date(Date.UTC(2026, 11, 1, 3, 0, n * 9)).toISOString().slice(11, 19), node = nodes[(n * 5) % 6];
+  if (n % 37 === 5) return time + ' WARN disk usage at 85% on node ' + node;
+  return time + ' INFO ' + ['heartbeat ok', 'synced 12 shards', 'gc pause 4ms', 'lease renewed'][n % 4] + ' on node ' + node;
+});
+lines[287] = lines[287].slice(0, 8) + ' ERROR disk quota exceeded on node {{node}}';
+spacer.style.height = lines.length * 20 + 'px';
+function draw() {
+  const first = Math.floor(viewer.scrollTop / 20);
+  spacer.innerHTML = lines.slice(first, first + 16).map((line, i) => '<div class=row style="top:' + (first + i) * 20 + 'px">' + line + '</div>').join('');
+}
+viewer.onscroll = draw;
+draw();
+</script>

@@ -1,0 +1,15 @@
+<!doctype html><meta charset=utf-8><title>Volt X2 headphones · Sonora</title>
+<style>body{font:15px system-ui;max-width:560px;margin:40px auto}[role=tab]{padding:6px 12px}[aria-selected=true]{font-weight:bold;border-bottom:2px solid #225}</style>
+<h1>Volt X2 wireless headphones</h1>
+<div role=tablist><button role=tab id=t1 aria-selected=true aria-controls=p1>Overview</button><button role=tab id=t2 aria-selected=false aria-controls=p2>Specs</button><button role=tab id=t3 aria-selected=false aria-controls=p3>Reviews</button></div>
+<div role=tabpanel id=p1 aria-labelledby=t1><p>Up to 40 hours of listening with adaptive noise cancelling. The charging case holds a 500 mAh cell.</p></div>
+<div role=tabpanel id=p2 aria-labelledby=t2 hidden><table><tr><td>Weight</td><td>254 g</td></tr><tr><td>Battery</td><td>{{battery}} mAh</td></tr><tr><td>Bluetooth</td><td>5.4</td></tr></table></div>
+<div role=tabpanel id=p3 aria-labelledby=t3 hidden><p>“Battery lasts forever.” ★★★★★</p></div>
+<script>
+for (const tab of document.querySelectorAll('[role=tab]')) tab.onclick = () => {
+  for (const other of document.querySelectorAll('[role=tab]')) {
+    other.setAttribute('aria-selected', other === tab);
+    document.getElementById(other.getAttribute('aria-controls')).hidden = other !== tab;
+  }
+};
+</script>

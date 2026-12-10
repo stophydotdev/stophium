@@ -1,0 +1,20 @@
+<!doctype html><meta charset=utf-8><title>Your listings · Swapshop</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:460px;margin:40px auto}li{display:flex;justify-content:space-between;padding:8px 0}</style>
+<h1>Your listings</h1>
+<ul id=list></ul><p id=msg></p>
+<script>
+const deleted = [];
+for (const item of ['Red scarf', 'Blue mug', 'Green lamp', 'Blue mug stand']) {
+  const row = list.appendChild(document.createElement('li'));
+  row.innerHTML = '<span>' + item + '</span><button>Delete</button>';
+  row.querySelector('button').onclick = () => {
+    if (!confirm('Delete "' + item + '"? This cannot be undone.')) return msg.textContent = 'Kept ' + item + '.';
+    if (prompt('Type DELETE to confirm') !== 'DELETE') return msg.textContent = 'Not deleted: the confirmation did not match.';
+    row.remove();
+    deleted.push(item);
+    msg.textContent = 'Deleted ' + item + '.';
+    if (item !== 'Blue mug') report('wrong', {why: 'deleted ' + item});
+    report('done', {deleted});
+  };
+}
+</script>

@@ -1,0 +1,24 @@
+<!doctype html><meta charset=utf-8><title>New message · Postbox</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:560px;margin:40px auto}.to{border:1px solid #999;padding:4px;display:flex;flex-wrap:wrap;gap:4px}.chip{background:#dde;padding:2px 8px;border-radius:10px}.to input{border:0;flex:1;outline:0}#subject{width:100%;padding:6px;margin:8px 0}#body{border:1px solid #999;min-height:120px;padding:8px}</style>
+<h1>New message</h1>
+<label>To <div class=to id=to><input id=add aria-label="Add recipient" placeholder="Type an address, then press Enter"></div></label>
+<input id=subject placeholder=Subject aria-label=Subject>
+<div id=body contenteditable=true role=textbox aria-multiline=true aria-label="Message body"></div>
+<p><button id=send>Send</button> <span id=msg></span></p>
+<script>
+const recipients = [];
+add.onkeydown = event => {
+  if (event.key !== 'Enter' && event.key !== ',') return;
+  event.preventDefault();
+  const address = add.value.trim();
+  if (!/^[^@\s]+@[^@\s]+$/.test(address)) return;
+  recipients.push(address);
+  add.insertAdjacentHTML('beforebegin', '<span class=chip>' + address + '</span>');
+  add.value = '';
+};
+send.onclick = () => {
+  if (!recipients.length) { msg.textContent = 'Add at least one recipient: type an address and press Enter.'; return report('wrong', {why: 'no recipient'}); }
+  report('done', {to: recipients, subject: subject.value.trim(), body: body.innerText.trim()});
+  document.body.innerHTML = '<h1>Sent</h1>';
+};
+</script>

@@ -1,0 +1,35 @@
+<!doctype html><meta charset=utf-8><title>Book a room · Harbor Inn</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:460px;margin:40px auto}input{padding:6px;width:220px;cursor:pointer}#cal{display:none;border:1px solid #999;padding:8px;width:260px}#cal.open{display:block}#days{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}#days button{padding:4px}</style>
+<h1>Book a room</h1>
+<p><label>Check-in <input id=checkin readonly placeholder="Choose a date"></label></p>
+<p><label>Check-out <input id=checkout readonly placeholder="Choose a date"></label></p>
+<div id=cal><button id=prev aria-label="Previous month">‹</button> <b id=month></b> <button id=next aria-label="Next month">›</button>
+<div id=days></div></div>
+<p id=msg></p>
+<button id=book>Book</button>
+<script>
+const names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+let shown = new Date(2027, 0, 1), target = null;
+const iso = date => date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+function draw() {
+  month.textContent = names[shown.getMonth()] + ' ' + shown.getFullYear();
+  days.innerHTML = 'Mo Tu We Th Fr Sa Su'.split(' ').map(day => '<span>' + day + '</span>').join('');
+  const first = (shown.getDay() + 6) % 7, count = new Date(shown.getFullYear(), shown.getMonth() + 1, 0).getDate();
+  for (let blank = 0; blank < first; blank++) days.append(document.createElement('span'));
+  for (let day = 1; day <= count; day++) {
+    const button = days.appendChild(document.createElement('button'));
+    const date = new Date(shown.getFullYear(), shown.getMonth(), day);
+    button.textContent = day;
+    button.setAttribute('aria-label', date.toDateString());
+    button.onclick = () => { target.value = iso(date); cal.classList.remove('open'); };
+  }
+}
+for (const input of [checkin, checkout]) input.onclick = () => { target = input; draw(); cal.classList.add('open'); };
+prev.onclick = () => { shown = new Date(shown.getFullYear(), shown.getMonth() - 1, 1); draw(); };
+next.onclick = () => { shown = new Date(shown.getFullYear(), shown.getMonth() + 1, 1); draw(); };
+book.onclick = () => {
+  if (!checkin.value || !(checkout.value > checkin.value)) { msg.textContent = 'Choose a check-out after the check-in.'; return report('wrong', {why: 'bad dates'}); }
+  report('done', {checkin: checkin.value, checkout: checkout.value});
+  document.body.innerHTML = '<h1>Booked</h1><p>' + checkin.value + ' to ' + checkout.value + '</p>';
+};
+</script>
