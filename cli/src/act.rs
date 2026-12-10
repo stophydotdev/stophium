@@ -3,6 +3,7 @@
 
 mod fields;
 mod find;
+mod focus;
 mod next;
 mod perform;
 mod ready;
