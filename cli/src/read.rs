@@ -159,9 +159,10 @@ pub(crate) fn get(context: &Context, what: &GetElement) -> Result<Output> {
         )
     };
     scope.save(context)?;
-    let text = match what {
-        GetElement::Attr { .. } => value.to_string(),
-        _ => shown(&value),
+    let text = if matches!(what, GetElement::Attr { .. }) {
+        value.to_string()
+    } else {
+        shown(&value)
     };
     Ok(Output::new(text, json!({"target": name, "value": value})))
 }
