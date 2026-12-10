@@ -1,0 +1,149 @@
+diff --git a/third_party/blink/public/devtools_protocol/domains/DOM.pdl b/third_party/blink/public/devtools_protocol/domains/DOM.pdl
+index 5862a6b..0564481 100644
+--- a/third_party/blink/public/devtools_protocol/domains/DOM.pdl
++++ b/third_party/blink/public/devtools_protocol/domains/DOM.pdl
+@@ -446,6 +446,25 @@ domain DOM
+       # Id of the node at given coordinates, only when enabled and requested document.
+       optional NodeId nodeId
+ 
++  # Reads a node as a script in an isolated world would, without one: the node with the given
++  # backend id, or the first element a CSS selector matches in the document of the frame, as
++  # document.querySelector finds it.
++  experimental command readNode
++    parameters
++      optional BackendNodeId backendNodeId
++      optional string selector
++      # The frame whose document the selector searches; the session's main frame when absent.
++      optional Page.FrameId frameId
++      # `connected`: whether it is in a document. `text`: its innerText, else its textContent.
++      # `html`: its innerHTML. `value`: the value of an input, textarea or select, absent for other
++      # elements. `focused`: whether it has the focus, or holds it as an editable region does, and
++      # whether navigator.platform names a Mac, as a list of two booleans.
++      optional string what
++    returns
++      # The node, absent when the selector matches nothing.
++      optional BackendNodeId nodeId
++      optional any value
++
+   # Returns node's HTML markup.
+   command getOuterHTML
+     parameters
+diff --git a/third_party/blink/renderer/core/inspector/inspector_dom_agent.cc b/third_party/blink/renderer/core/inspector/inspector_dom_agent.cc
+index d00e220..1403c4b 100644
+--- a/third_party/blink/renderer/core/inspector/inspector_dom_agent.cc
++++ b/third_party/blink/renderer/core/inspector/inspector_dom_agent.cc
+@@ -76,12 +76,16 @@
+ #include "third_party/blink/renderer/core/editing/serializers/serialization.h"
+ #include "third_party/blink/renderer/core/fileapi/file.h"
+ #include "third_party/blink/renderer/core/frame/frame.h"
++#include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/core/frame/navigator.h"
+ #include "third_party/blink/renderer/core/frame/location.h"
+ #include "third_party/blink/renderer/core/frame/remote_frame.h"
+ #include "third_party/blink/renderer/core/html/forms/html_button_element.h"
+ #include "third_party/blink/renderer/core/html/forms/html_form_control_element.h"
+ #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
++#include "third_party/blink/renderer/core/html/forms/html_select_element.h"
++#include "third_party/blink/renderer/core/html/forms/html_text_area_element.h"
+ #include "third_party/blink/renderer/core/html/forms/text_control_element.h"
+ #include "third_party/blink/renderer/core/html/html_collection.h"
+ #include "third_party/blink/renderer/core/html/html_document.h"
+@@ -1914,6 +1918,80 @@ protocol::Response InspectorDOMAgent::getNodeForLocation(
+   return protocol::Response::Success();
+ }
+ 
++protocol::Response InspectorDOMAgent::readNode(
++    std::optional<int> backend_node_id,
++    std::optional<String> selector,
++    std::optional<String> frame_id,
++    std::optional<String> what,
++    std::optional<int>* node_id,
++    std::unique_ptr<protocol::Value>* value) {
++  Node* node = nullptr;
++  if (backend_node_id.has_value()) {
++    node = DOMNodeIds::NodeForId(*backend_node_id);
++    if (!node) {
++      return protocol::Response::ServerError("No node with given id found");
++    }
++  } else if (selector.has_value()) {
++    LocalFrame* frame =
++        frame_id.has_value()
++            ? IdentifiersFactory::FrameById(inspected_frames_, *frame_id)
++            : inspected_frames_->Root();
++    if (!frame || !frame->GetDocument()) {
++      return protocol::Response::ServerError("Frame not found");
++    }
++    DummyExceptionStateForTesting exception_state;
++    node = frame->GetDocument()->QuerySelector(AtomicString(*selector),
++                                               exception_state);
++    if (exception_state.HadException()) {
++      return protocol::Response::ServerError("DOM Error while querying");
++    }
++    if (!node) {
++      return protocol::Response::Success();
++    }
++  } else {
++    return protocol::Response::InvalidParams(
++        "Either backendNodeId or selector must be specified.");
++  }
++  *node_id = IdentifiersFactory::IntIdForNode(node);
++  String read = what.value_or(String());
++  auto* element = DynamicTo<Element>(node);
++  auto* html = DynamicTo<HTMLElement>(node);
++  if (read == "connected") {
++    *value = protocol::FundamentalValue::create(node->isConnected());
++  } else if (read == "text") {
++    *value = protocol::StringValue::create(
++        html ? html->innerTextForBinding() : node->textContentForBinding());
++  } else if (read == "html" && element) {
++    *value = protocol::StringValue::create(element->innerHTML());
++  } else if (read == "value") {
++    if (auto* input = DynamicTo<HTMLInputElement>(node)) {
++      *value = protocol::StringValue::create(input->Value());
++    } else if (auto* area = DynamicTo<HTMLTextAreaElement>(node)) {
++      *value = protocol::StringValue::create(area->Value());
++    } else if (auto* select = DynamicTo<HTMLSelectElement>(node)) {
++      *value = protocol::StringValue::create(select->Value());
++    }
++  } else if (read == "focused") {
++    Element* active = node->GetDocument().activeElement();
++    while (active && active->OpenShadowRoot() &&
++           active->OpenShadowRoot()->activeElement()) {
++      active = active->OpenShadowRoot()->activeElement();
++    }
++    bool focused = active == node || (html && html->isContentEditableForBinding() &&
++                                      node->contains(active));
++    LocalDOMWindow* window = node->GetDocument().domWindow();
++    bool mac = window && window->navigator()->platform().starts_with("Mac");
++    auto pair = protocol::ListValue::create();
++    pair->pushValue(protocol::FundamentalValue::create(focused));
++    pair->pushValue(protocol::FundamentalValue::create(mac));
++    *value = std::move(pair);
++  } else if (!read.empty()) {
++    return protocol::Response::InvalidParams("Cannot read " +
++                                             read.Utf8());
++  }
++  return protocol::Response::Success();
++}
++
+ protocol::Response InspectorDOMAgent::resolveNode(
+     std::optional<int> node_id,
+     std::optional<int> backend_node_id,
+diff --git a/third_party/blink/renderer/core/inspector/inspector_dom_agent.h b/third_party/blink/renderer/core/inspector/inspector_dom_agent.h
+index 55aaaf6..a5b25e6 100644
+--- a/third_party/blink/renderer/core/inspector/inspector_dom_agent.h
++++ b/third_party/blink/renderer/core/inspector/inspector_dom_agent.h
+@@ -228,6 +228,12 @@ class CORE_EXPORT InspectorDOMAgent final
+       int* backend_node_id,
+       String* frame_id,
+       std::optional<int>* node_id) override;
++  protocol::Response readNode(std::optional<int> backend_node_id,
++                              std::optional<String> selector,
++                              std::optional<String> frame_id,
++                              std::optional<String> what,
++                              std::optional<int>* node_id,
++                              std::unique_ptr<protocol::Value>* value) override;
+   protocol::Response getRelayoutBoundary(int node_id,
+                                          int* out_node_id) override;
+   protocol::Response describeNode(

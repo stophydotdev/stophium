@@ -30,6 +30,7 @@
 0703-cdp-wheel.patch
 0704-cdp-error-preview.patch
 0705-cdp-stack-depth.patch
+0706-cdp-read-node.patch
 0801-webgl-parameters.patch
 0802-webgl-extensions.patch
 0803-webgpu-features.patch
