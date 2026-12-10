@@ -85,6 +85,11 @@ impl State {
         self.is("readonly")
     }
 
+    /// Shows its popup or the part it can hide, as an open `<select>` or menu button does.
+    pub(crate) fn expanded(&self) -> bool {
+        self.is("expanded")
+    }
+
     fn is(&self, name: &str) -> bool {
         self.properties
             .get(name)

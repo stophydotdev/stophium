@@ -1,5 +1,6 @@
 mod hints;
 mod named;
+mod opened;
 mod shadow;
 
 use std::thread;
