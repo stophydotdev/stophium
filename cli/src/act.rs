@@ -22,7 +22,8 @@ use crate::commands::{Context, Output};
 use crate::failure::{Code, Failure, Result};
 use crate::input::Button;
 use crate::target::Target;
-use find::{By, Wanted};
+pub(crate) use find::By;
+use find::Wanted;
 use hand::{Watched, done, freehand, on, with_hand};
 use perform::Action;
 
@@ -293,4 +294,17 @@ impl Direction {
             Self::Right => (pixels, 0.0),
         }
     }
+}
+
+/// The element `find` would act on: the first in page order that shows the text `value`, or
+/// has the role `value`, with `name` in its name.
+pub(crate) fn locate(
+    frame: &mut crate::frame::Frame,
+    by: By,
+    value: &str,
+    name: Option<&str>,
+) -> Result<crate::target::Element> {
+    let wanted = Wanted { by, value, name };
+    let (node, _) = find::find(frame, &wanted)?;
+    Ok(find::element(frame, &node)?.0)
 }
