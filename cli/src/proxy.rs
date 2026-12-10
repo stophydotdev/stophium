@@ -3,6 +3,7 @@
 
 mod exit;
 mod owner;
+mod pipe;
 mod relay;
 mod tunnel;
 
@@ -17,9 +18,11 @@ use ureq::config::AutoHeaderValue;
 use ureq::{Agent, Proxy};
 
 pub(crate) use exit::Lookup;
+#[cfg(test)]
+pub(crate) use pipe::pipe;
 pub(crate) use relay::{Relay, run as relay};
 #[cfg(test)]
-pub(crate) use relay::{pipe, read_target, serve};
+pub(crate) use relay::{read_target, serve};
 #[cfg(test)]
 pub(crate) use tunnel::read_array;
 

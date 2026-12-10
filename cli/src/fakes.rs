@@ -174,7 +174,7 @@ fn forward(
         return;
     };
     targets.lock().unwrap().push(target);
-    pipe(client, TcpStream::connect(origin).unwrap()).ok();
+    pipe(&client, &TcpStream::connect(origin).unwrap()).ok();
 }
 
 fn read_head(client: &mut TcpStream) -> String {

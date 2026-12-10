@@ -9,7 +9,7 @@
 //! apart: see [`opened_by`].
 
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -19,6 +19,7 @@ use std::time::Duration;
 use rustix::process::{geteuid, getpgrp};
 
 use super::owner::opened_by;
+use super::pipe::pipe;
 use super::tunnel::{self, read_array};
 use super::{Scheme, Upstream};
 use crate::{launch, poll};
@@ -105,6 +106,7 @@ fn relay(mut client: TcpStream, upstream: &Upstream, user: u32) -> io::Result<()
         let other = "another user's connection";
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, other));
     }
+    client.set_nodelay(true)?;
     let [version, count] = read_array(&mut client)?;
     let mut methods = vec![0; usize::from(count)];
     client.read_exact(&mut methods)?;
@@ -116,7 +118,7 @@ fn relay(mut client: TcpStream, upstream: &Upstream, user: u32) -> io::Result<()
     let (host, port) = read_target(&mut client)?;
     let site = tunnel::open(upstream, &host, port);
     client.write_all(&[5, u8::from(site.is_err()), 0, 1, 0, 0, 0, 0, 0, 0])?;
-    pipe(client, site?)
+    pipe(&client, &site?)
 }
 
 /// Reads an RFC 1928 CONNECT request and returns its host and port.
@@ -137,20 +139,6 @@ pub(crate) fn read_target(client: &mut TcpStream) -> io::Result<(String, u16)> {
         _ => return Err(io::Error::other("unknown SOCKS5 address type")),
     };
     Ok((host, u16::from_be_bytes(read_array(client)?)))
-}
-
-/// Copies both ways until each side finishes, passing each end-of-stream along.
-pub(crate) fn pipe(client: TcpStream, site: TcpStream) -> io::Result<()> {
-    let (mut from_client, mut to_site) = (client.try_clone()?, site.try_clone()?);
-    let upload = thread::spawn(move || {
-        io::copy(&mut from_client, &mut to_site).ok();
-        to_site.shutdown(Shutdown::Write).ok();
-    });
-    let (mut from_site, mut to_client) = (site, client);
-    io::copy(&mut from_site, &mut to_client).ok();
-    to_client.shutdown(Shutdown::Write).ok();
-    upload.join().ok();
-    Ok(())
 }
 
 #[cfg(test)]
