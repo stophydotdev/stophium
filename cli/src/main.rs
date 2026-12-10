@@ -1,7 +1,9 @@
 //! The `stophium` command line.
 
+mod carried;
 mod cdp;
 mod commands;
+mod dialog;
 mod dispatch;
 mod failure;
 mod home;
@@ -28,7 +30,7 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use crate::commands::{Context, Output};
-use crate::dispatch::{SessionCommand, session_command};
+use crate::dispatch::SessionCommand;
 use crate::failure::Failure;
 use crate::identity::Identity;
 use crate::launch::Launch;
@@ -93,7 +95,7 @@ fn main() -> ExitCode {
         Commands::Args { identity } => print_args(&identity),
         Commands::Install(install) => install.run(),
         Commands::Session(command) => {
-            let ran = context().and_then(|context| session_command(command, &context));
+            let ran = context().and_then(|context| dispatch::run(command, &context));
             return print(&ran, json);
         }
     };

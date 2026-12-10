@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use clap::Subcommand;
 
 use crate::commands::{self, Context, Move, Output};
+use crate::dialog;
 use crate::failure::Failure;
 use crate::launch::Launch;
 
@@ -75,6 +76,28 @@ pub(crate) enum TabAction {
 pub(crate) enum WindowAction {
     /// Open a window, optionally at an address, and use its tab from now on.
     New { url: Option<String> },
+}
+
+/// Runs a session command beside the dialog guard. A command that calls no page runs without
+/// it, and `open` places its own, after it starts the browser.
+pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output, Failure> {
+    if matches!(command, SessionCommand::Open { .. }) || !calls_pages(&command) {
+        return session_command(command, context);
+    }
+    dialog::guarded(context, || session_command(command, context))
+}
+
+/// Whether `command` calls a page, which a dialog can hold and which can run script for it.
+/// The rest call only the browser, or read the session's files.
+fn calls_pages(command: &SessionCommand) -> bool {
+    !matches!(
+        command,
+        SessionCommand::Get {
+            what: Get::Url | Get::Title,
+        } | SessionCommand::Tab {
+            action: None | Some(TabAction::List),
+        } | SessionCommand::Sessions
+    )
 }
 
 /// Runs one session command.

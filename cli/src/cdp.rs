@@ -1,6 +1,8 @@
 //! One DevTools WebSocket: commands out, responses and events back, all on the caller's thread.
 
+mod early;
 mod incoming;
+mod inline;
 mod pipeline;
 mod sessions;
 mod wire;
@@ -20,6 +22,7 @@ use tungstenite::{Message, WebSocket};
 use crate::failure::{Code, Failure, Result};
 use incoming::{Incoming, Outcome};
 pub(crate) use incoming::{field, text};
+pub(crate) use inline::{Answered, Inline, Outbox};
 
 /// How long a DevTools command may take before it fails.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -41,6 +44,10 @@ struct Link {
     /// The session this connection attached to each target, by target id, until Chromium
     /// detaches it.
     sessions: HashMap<String, String>,
+    /// What handles each message as soon as it is read, for a plain command's dialog guard.
+    inline: Option<Box<dyn Inline>>,
+    /// Calls sent before the command asks for them.
+    early: Vec<early::Early>,
     /// The read timeout the socket has, once one is set.
     armed: Option<Duration>,
 }
@@ -75,6 +82,8 @@ impl Connection {
             next_id: 0,
             events: VecDeque::new(),
             sessions: HashMap::new(),
+            inline: None,
+            early: Vec::new(),
             armed: None,
         };
         Ok(Self {
@@ -96,6 +105,9 @@ impl Connection {
         session: Option<&str>,
     ) -> Result<T> {
         let link = &mut *self.link.borrow_mut();
+        if let Some(early) = link.take_early(method, &params, session) {
+            return early;
+        }
         let id = link.send(method, params, session)?;
         link.reply_as(id, method, COMMAND_TIMEOUT)
     }
@@ -104,6 +116,12 @@ impl Connection {
     /// waits for it next.
     pub(crate) fn send(&mut self, method: &str, params: Value, at: Option<&str>) -> Result<u64> {
         self.link.borrow_mut().send(method, params, at)
+    }
+
+    /// The result of the command [`Connection::send`] numbered `id`, or a `timeout` failure
+    /// once `limit` passes.
+    pub(crate) fn reply(&mut self, id: u64, method: &str, limit: Duration) -> Result<Value> {
+        self.link.borrow_mut().reply_as(id, method, limit)
     }
 
     /// Returns the first event, queued or new, that `wanted` accepts.
@@ -119,6 +137,12 @@ impl Connection {
 
 impl Link {
     fn send(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64> {
+        self.spoil_early(method, session);
+        self.write(method, params, session)
+    }
+
+    /// Sends a command, leaving the calls sent early as they are.
+    fn write(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64> {
         self.next_id += 1;
         let id = self.next_id;
         let failed =

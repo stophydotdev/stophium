@@ -40,4 +40,15 @@ impl Connection {
         (self.link.borrow_mut().sessions).insert(target.to_owned(), session.clone());
         Ok(session)
     }
+
+    /// Detaches `session` and forgets it, with the calls sent to it early: Chromium does not
+    /// report a detach it was asked for.
+    pub(crate) fn detach(&mut self, session: &str) -> Result<()> {
+        let detach = json!({"sessionId": session});
+        self.call("Target.detachFromTarget", detach, None)?;
+        let link = &mut *self.link.borrow_mut();
+        link.sessions.retain(|_, kept| kept != session);
+        link.forget_early(Some(session));
+        Ok(())
+    }
 }

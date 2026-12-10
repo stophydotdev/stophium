@@ -50,6 +50,8 @@ impl Link {
             }
             Err(error) => return Err(Failure::maybe_ran(Code::Connection, error.to_string())),
         };
+        let incoming = self.keep_early(incoming);
+        let incoming = self.inline(incoming);
         let Incoming::Event(event) = &incoming else {
             return Ok(Some(incoming));
         };
@@ -57,6 +59,8 @@ impl Link {
             let gone = event.params.get("sessionId").and_then(Value::as_str);
             self.sessions
                 .retain(|_, session| Some(session.as_str()) != gone);
+            let gone = gone.map(str::to_owned);
+            self.forget_early(gone.as_deref());
         }
         Ok(Some(incoming))
     }
