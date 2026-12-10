@@ -1,8 +1,18 @@
 //! The `stophium` command line.
 
+mod cdp;
+mod commands;
+mod dispatch;
+mod failure;
+mod home;
 mod identity;
 mod launch;
+mod page;
 mod poll;
+mod session;
+mod tab;
+#[cfg(test)]
+mod testing;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -16,8 +26,12 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
+use crate::commands::{Context, Output};
+use crate::dispatch::{SessionCommand, session_command};
+use crate::failure::Failure;
 use crate::identity::Identity;
 use crate::launch::Launch;
+use crate::session::Store;
 
 /// The open-source stealth browser for scrapers and AI agents.
 #[derive(Parser)]
@@ -25,6 +39,26 @@ use crate::launch::Launch;
 struct Cli {
     #[command(subcommand)]
     command: Commands,
+    #[command(flatten)]
+    globals: Globals,
+}
+
+#[derive(clap::Args)]
+struct Globals {
+    /// The session to use. Each session is its own browser.
+    #[arg(
+        long,
+        global = true,
+        env = "STOPHIUM_SESSION",
+        default_value = "default"
+    )]
+    session: String,
+    /// The tab to use, by any unique start of its id. Defaults to the tab used last.
+    #[arg(long, global = true)]
+    tab: Option<String>,
+    /// Print JSON instead of text.
+    #[arg(long, global = true)]
+    json: bool,
 }
 
 #[derive(Subcommand)]
@@ -36,18 +70,51 @@ enum Commands {
         #[command(flatten)]
         identity: Identity,
     },
+    #[command(flatten)]
+    Session(SessionCommand),
 }
 
 fn main() -> ExitCode {
-    let result = match Cli::parse().command {
+    let Cli {
+        command,
+        globals: Globals { session, tab, json },
+    } = Cli::parse();
+    let context = || -> Result<Context, Failure> {
+        Ok(Context {
+            tab,
+            ..Context::new(Store::from_env()?, &session)
+        })
+    };
+    let result = match command {
         Commands::Serve(launch) => serve_browser(launch),
         Commands::Args { identity } => print_args(&identity),
+        Commands::Session(command) => {
+            let ran = context().and_then(|context| session_command(command, &context));
+            return print(&ran, json);
+        }
     };
     if let Err(message) = result {
         writeln!(io::stderr().lock(), "stophium: {message}").ok();
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// Prints a command's result, or its failure: to stdout as JSON with `--json`, else to stderr
+/// as text.
+fn print(outcome: &Result<Output, Failure>, json: bool) -> ExitCode {
+    let mut stdout = io::stdout().lock();
+    let printed = match outcome {
+        Ok(output) if json => writeln!(stdout, "{}", output.json),
+        Ok(output) => writeln!(stdout, "{}", output.text),
+        Err(failure) if json => writeln!(stdout, "{}", failure.json()),
+        Err(failure) => writeln!(io::stderr().lock(), "{failure}"),
+    };
+    if printed.is_ok() && outcome.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 /// A flag that is set once the process is told to stop.
