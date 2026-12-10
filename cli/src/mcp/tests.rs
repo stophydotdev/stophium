@@ -4,9 +4,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use super::{Server, serve};
+use super::{Server, results, serve};
 use crate::Launch;
 use crate::allow::Allow;
+use crate::batch::Ran;
+use crate::commands::Output;
 use crate::testing::{Session, data_url, options};
 
 /// An MCP server on a test session, which the session closes when dropped.
@@ -99,6 +101,23 @@ fn requests_get_one_line_each_and_notifications_none() {
 }
 
 #[test]
+fn a_batch_gives_each_command_its_own_text() {
+    let texts = |printed: [&str; 2]| {
+        let outputs = printed.map(|text| Output::new(text, Value::Null)).into();
+        let ran = Ran {
+            outputs,
+            failure: None,
+        };
+        let blocks = results(&ran).into_iter();
+        blocks
+            .map(|block| block["text"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(texts(["A\nB", "C"]), ["A\nB", "C"]);
+    assert_eq!(texts(["A", "B\nC"]), ["A", "B\nC"]);
+}
+
+#[test]
 fn an_agent_opens_reads_acts_and_closes_through_tools() {
     let launch = Launch {
         identity: options().identity,
@@ -135,10 +154,15 @@ fn an_agent_opens_reads_acts_and_closes_through_tools() {
     assert!(png.starts_with(b"\x89PNG"));
 
     let denied = json!({"tab": tab, "commands": [["get", "title"], ["screenshot", "/shot.png"]]});
-    let (failed, results) = client.call("batch", &denied);
-    assert!(failed);
-    let (first, failure) = results.split_once('\n').unwrap();
-    assert_eq!(first, "Form");
+    let ran = client
+        .server
+        .call(&json!({"name": "batch", "arguments": denied}))
+        .unwrap();
+    assert!(
+        ran["isError"] == true && ran["content"][0]["text"] == "Form",
+        "{ran}"
+    );
+    let failure = ran["content"][1]["text"].as_str().unwrap();
     assert!(failure.starts_with("stophium.denied: ") && !failure.contains("(the action"));
     let reopen = json!({"tab": tab, "commands": [["open", "https://example.com"]]});
     let reopened = client.call("batch", &reopen).1;

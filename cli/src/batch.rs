@@ -96,13 +96,6 @@ impl Ran {
             .chain(self.failure.iter().map(Failure::json))
             .collect()
     }
-
-    /// What each command that ran printed, a line apart, and the failure last.
-    pub(crate) fn text(&self) -> String {
-        let outputs = self.outputs.iter().map(|output| output.text.clone());
-        let failure = self.failure.iter().map(Failure::to_string);
-        outputs.chain(failure).collect::<Vec<_>>().join("\n")
-    }
 }
 
 /// Reads every command before running any, so a mistake in one leaves the page untouched.

@@ -122,7 +122,7 @@ impl Server {
         let args = params.get("arguments").unwrap_or(&Value::Null);
         let (content, failed) = if name == "batch" {
             let ran = self.batch(args).unwrap_or_else(Ran::refused);
-            (vec![text(&ran.text())], ran.failure.is_some())
+            (results(&ran), ran.failure.is_some())
         } else {
             match self.run(&tool, args) {
                 Ok(content) => (content, false),
@@ -201,6 +201,14 @@ fn screenshot(tool: &Tool, args: &Value, context: &Context) -> Result<Vec<Value>
     let image = json!({"type": "image", "data": STANDARD.encode(png), "mimeType": "image/png"});
     let marks = output.text.split_once('\n').map(|(_, marks)| text(marks));
     Ok([image].into_iter().chain(marks).collect())
+}
+
+/// A batch's result: a text for each command that ran, the failure's last, so a text with
+/// lines of its own stays one command's.
+fn results(ran: &Ran) -> Vec<Value> {
+    let outputs = ran.outputs.iter().map(|output| text(&output.text));
+    let failure = ran.failure.iter().map(|failure| text(&failure.to_string()));
+    outputs.chain(failure).collect()
 }
 
 fn text(text: &str) -> Value {
