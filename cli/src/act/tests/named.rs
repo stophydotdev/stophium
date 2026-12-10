@@ -14,6 +14,9 @@ fn text_and_role_targets_work_wherever_a_ref_does() {
         "@5 textbox \"Email\"".replace("@5", &ref_of(&filled))
     );
     assert_eq!(cli(&["get", "value", "#email"]).unwrap().text, "a@b.c");
+    cli(&["type", "!"]).unwrap();
+    let typed = cli(&["get", "value", "#email"]).unwrap().text;
+    assert_eq!(typed, "a@b.c!", "type with no target types at the focus");
     assert_eq!(
         cli(&["click", "text=Send it"]).unwrap().text,
         "the page changed: \"sent\""

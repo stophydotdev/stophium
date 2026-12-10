@@ -37,8 +37,12 @@ pub(crate) enum ActCommand {
     Dblclick { target: String },
     /// Replace the text in a field.
     Fill { target: String, text: String },
-    /// Type into a field one key at a time, at the cursor, keeping what is there.
-    Type { target: String, text: String },
+    /// Type into a field one key at a time, at the cursor, keeping what is there; with no
+    /// target, into the element that has the focus.
+    Type {
+        #[arg(num_args = 1..=2, required = true, value_name = "[TARGET] TEXT")]
+        words: Vec<String>,
+    },
     /// Press a key in the focused element, such as Enter, Tab or Control+a.
     Press { key: String },
     /// Press a key down and hold it, for later commands too, until `keyup`: a held modifier
@@ -162,7 +166,10 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
         ActCommand::Click { target } => on(context, &target, &Action::Click),
         ActCommand::Dblclick { target } => on(context, &target, &Action::Dblclick),
         ActCommand::Fill { target, text } => on(context, &target, &Action::Fill(text)),
-        ActCommand::Type { target, text } => on(context, &target, &Action::Type(text)),
+        ActCommand::Type { mut words } => match (words.pop(), words.pop()) {
+            (Some(text), Some(target)) => on(context, &target, &Action::Type(text)),
+            (text, _) => typed(context, &text.unwrap_or_default()),
+        },
         ActCommand::Hover { target } => on(context, &target, &Action::Hover),
         ActCommand::Focus { target } => on(context, &target, &Action::Focus),
         ActCommand::Select { target, values } => on(context, &target, &Action::Select(values)),
@@ -204,10 +211,7 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
         ActCommand::Keyup { key } => held(context, &key, false),
         ActCommand::Keyboard {
             action: KeyboardAction::Type { text },
-        } => freehand(context, Watched::Typing, |frame, hand| {
-            hand.type_text(frame, &text)?;
-            Ok(format!("typed {} characters", text.chars().count()))
-        }),
+        } => typed(context, &text),
         ActCommand::Mouse { action } => freehand(context, Watched::Acting, |frame, hand| {
             mouse::by_hand(frame, hand, action)
         }),
@@ -308,4 +312,12 @@ pub(crate) fn locate(
     let wanted = Wanted { by, value, name };
     let (node, _) = find::find(frame, &wanted)?;
     Ok(find::element(frame, &node)?.0)
+}
+
+/// Types `text` into the element that has the focus.
+fn typed(context: &Context, text: &str) -> Result<Output> {
+    freehand(context, Watched::Typing, |frame, hand| {
+        hand.type_text(frame, text)?;
+        Ok(format!("typed {} characters", text.chars().count()))
+    })
 }

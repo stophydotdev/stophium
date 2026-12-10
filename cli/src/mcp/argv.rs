@@ -128,6 +128,7 @@ mod tests {
                 "scroll -- down 500"],
             ["act", {"action": "scroll", "ref": "@e1", "until_end": true}, "scroll --until-end -- @e1"],
             ["act", {"action": "scroll", "ref": "#log", "direction": "up"}, "scroll -- #log up"],
+            ["act", {"action": "type", "text": "-x"}, "type -- -x"],
             ["tabs", {"action": "select", "tab": "AB12", "url": "x"}, "tab select -- AB12"],
             ["network_responses", {"match": "*/items", "body": true},
                 "network responses --body --match=*/items"],

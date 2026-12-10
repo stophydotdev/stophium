@@ -25,7 +25,7 @@
     "args": {
       "action": {"type": "string", "enum": ["click", "dblclick", "fill", "type", "press", "keydown", "keyup", "hover", "focus", "select", "check", "uncheck", "scroll", "scrollintoview", "drag", "upload"]},
       "ref": {"type": "string", "description": "A ref, text=<words it shows>, role=<role>[name=<name>] or CSS selector. Not for press, keydown, keyup; for scroll, the element to scroll inside.", "argv": 1, "not": ["press", "keydown", "keyup"]},
-      "text": {"type": "string", "description": "fill: the new text. type: text typed at the cursor.", "argv": 2, "not": ["press", "keydown", "keyup", "scroll"]},
+      "text": {"type": "string", "description": "fill: the new text. type: text typed at the cursor, in the focused element when there is no ref.", "argv": 2, "not": ["press", "keydown", "keyup", "scroll"]},
       "key": {"type": "string", "description": "Such as Enter or Control+a. keydown holds it until keyup.", "argv": 1, "for": ["press", "keydown", "keyup"]},
       "values": {"type": "array", "items": {"type": "string"}, "description": "select: values or labels. upload: file paths.", "argv": 3, "not": ["press", "keydown", "keyup", "scroll"]},
       "to": {"type": "string", "description": "drag: the drop target.", "argv": 4, "not": ["press", "keydown", "keyup", "scroll"]},
