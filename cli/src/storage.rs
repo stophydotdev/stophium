@@ -8,11 +8,15 @@ use serde_json::{Value, json};
 use crate::cdp::{Connection, Event};
 use crate::commands::{Context, Output, current_attached};
 use crate::failure::{Code, Failure, Result};
+use crate::poll;
 use crate::state::Item;
 use crate::tab;
 
 /// How long DevTools may take to show an empty page from an origin.
 const BLANK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often [`at_origin`] asks whether the tab it closed has left Chromium's tab list.
+const CLOSE_POLL: Duration = Duration::from_millis(5);
 
 /// Which of a page's two storage areas.
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -144,6 +148,10 @@ pub(crate) fn at_origin<T>(
         let outcome = serve_empty_page(connection, &blank.id);
         let outcome = outcome.and_then(|session| work(connection, &session));
         connection.call("Target.closeTarget", json!({"targetId": blank.id}), None)?;
+        poll::until(BLANK_TIMEOUT, CLOSE_POLL, || {
+            let open = tab::list(connection, None).ok()?;
+            open.iter().all(|shown| shown.id != blank.id).then_some(())
+        });
         outcome
     });
     connection.call("Fetch.disable", json!({}), None)?;
@@ -178,7 +186,19 @@ fn serve_empty_page(connection: &mut Connection, target: &str) -> Result<String>
 
 #[cfg(test)]
 mod tests {
-    use super::origin_of;
+    use super::{at_origin, origin_of};
+    use crate::commands::running;
+    use crate::tab;
+    use crate::testing::Session;
+
+    #[test]
+    fn the_tab_at_an_origin_is_gone_from_the_tab_list_when_the_work_is_done() {
+        let session = Session::open("<p>default</p>");
+        let (_, mut connection) = running(&session.context).unwrap();
+        let before = tab::list(&mut connection, None).unwrap();
+        at_origin(&mut connection, None, "http://127.0.0.1:1", |_, _| Ok(())).unwrap();
+        assert_eq!(tab::list(&mut connection, None).unwrap(), before);
+    }
 
     #[test]
     fn origins_are_scheme_host_and_any_other_port() {
