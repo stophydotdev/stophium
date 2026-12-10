@@ -100,7 +100,8 @@ pub(crate) fn marked(context: &Context, path: &Path, full: bool) -> Result<Outpu
         },
     ) in placed
     {
-        lines.push(format!("{number} {reference} {role} {name}"));
+        let shown = snapshot::unmistakable(&name);
+        lines.push(format!("{number} {reference} {role} {shown}"));
         let reference = reference.to_string();
         listed.push(json!({"ref": reference, "role": role, "name": name, "number": number}));
     }

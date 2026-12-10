@@ -1,4 +1,4 @@
-use super::{MAX_CHARS, Rendered, take};
+use super::{Line, MAX_CHARS, Rendered, take};
 use crate::batch::{self, Ran};
 use crate::commands::Context;
 use crate::element;
@@ -73,6 +73,29 @@ fn a_form_reads_as_compact_text() {
     ];
     assert_eq!(body(&snapshot), expected.join("\n"));
     assert_eq!(snapshot.refs.len(), 5);
+}
+
+#[test]
+fn a_name_that_could_pass_for_a_value_is_quoted() {
+    let line = |name: &str, value: Option<&str>| {
+        let line = Line {
+            depth: 0,
+            reference: "@3nwi".parse().ok(),
+            role: "textbox".to_owned(),
+            name: name.to_owned(),
+            value: value.map(str::to_owned),
+            states: Vec::new(),
+        };
+        line.to_string()
+    };
+    assert_eq!(line("Plan", Some("Pro")), "@3nwi textbox Plan = Pro");
+    assert_eq!(line("Plan = Pro", None), r#"@3nwi textbox "Plan = Pro""#);
+    assert_eq!(line("", Some("Filled")), "@3nwi textbox = Filled");
+    assert_eq!(line("= Filled", None), r#"@3nwi textbox "= Filled""#);
+    assert_eq!(
+        line("Plan", Some("= Pro")),
+        r#"@3nwi textbox Plan = "= Pro""#
+    );
 }
 
 #[test]

@@ -50,8 +50,8 @@ impl Labelled {
 
 /// One line of a snapshot: an element or a block of text, indented by depth. An element's
 /// states come before its role. On a line with a ref, the name runs to the end of the line, or
-/// to ` = ` and the value; a line without one, such as a section, quotes them, so it cannot pass
-/// for text.
+/// to ` = ` and the value, quoted only when it could be misread ([`unmistakable`]); a line
+/// without one, such as a section, quotes them, so it cannot pass for text.
 ///
 /// ```text
 /// page "Sign in" https://example.com/login
@@ -95,20 +95,31 @@ impl fmt::Display for Line {
             write!(f, "{state} ")?;
         }
         f.write_str(&self.role)?;
-        let quote = self.reference.is_none();
+        let shown = |text: &str| match self.reference {
+            Some(_) => unmistakable(text),
+            None => format!("{text:?}"),
+        };
         if !self.name.is_empty() {
-            write!(f, " {}", shown(&self.name, quote))?;
+            write!(f, " {}", shown(&self.name))?;
         }
         if let Some(value) = &self.value {
-            write!(f, " = {}", shown(value, quote))?;
+            write!(f, " = {}", shown(value))?;
         }
         Ok(())
     }
 }
 
-/// A name or value as its line shows it: quoted on a line without a ref.
-fn shown(text: &str, quote: bool) -> String {
-    if quote {
+/// A name or value at the end of a line, bare, or quoted when it could be misread: when it
+/// holds ` = ` or ends in ` =`, so it could pass for a name and a value; starts with `=`, as a
+/// value after no name does; starts with a quote, as a quoted name does; or has a line break or
+/// spaces at either end.
+pub(crate) fn unmistakable(text: &str) -> String {
+    let unclear = text.contains(" = ")
+        || text.ends_with(" =")
+        || text.starts_with(['=', '"'])
+        || text.contains(char::is_control)
+        || text.trim() != text;
+    if unclear {
         format!("{text:?}")
     } else {
         text.to_owned()
