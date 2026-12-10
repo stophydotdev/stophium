@@ -17,11 +17,17 @@ fn white(width: u32, height: u32) -> Vec<u8> {
     encode(width, height, ColorType::Rgba, &samples).unwrap()
 }
 
-/// The colour of each of `points` once `marks` are drawn into `png`.
+/// The colour of each of `points` once `marks` are drawn into `png`, opaque when the image
+/// has no alpha channel.
 fn drawn(png: &[u8], marks: &[(usize, Rect)], scale: f64, points: &[(i64, i64)]) -> Vec<[u8; 4]> {
     let canvas = Canvas::decode(&draw(png, marks, scale).unwrap()).unwrap();
-    let at = |&(x, y): &(i64, i64)| usize::try_from((y * canvas.width + x) * 4).unwrap();
-    let pixel = |point| canvas.rgba[at(point)..at(point) + 4].try_into().unwrap();
+    let channels = canvas.channels;
+    let at = |&(x, y): &(i64, i64)| usize::try_from(y * canvas.width + x).unwrap() * channels;
+    let pixel = |point| {
+        let mut colour = [255; 4];
+        colour[..channels].copy_from_slice(&canvas.samples[at(point)..at(point) + channels]);
+        colour
+    };
     points.iter().map(pixel).collect()
 }
 
@@ -82,7 +88,7 @@ fn boxes_outside_change_nothing_and_crossing_ones_are_clipped() {
         mark(4, [20.0, -50.0, 60.0, 40.0]),
     ];
     let unchanged = Canvas::decode(&draw(&png, &outside, 1.0).unwrap()).unwrap();
-    assert_eq!(unchanged.rgba, Canvas::decode(&png).unwrap().rgba);
+    assert_eq!(unchanged.samples, Canvas::decode(&png).unwrap().samples);
     let crossing = [
         mark(12, [-10.0, -10.0, 30.0, 30.0]),
         mark(345, [190.0, 90.0, 40.0, 40.0]),
@@ -93,7 +99,7 @@ fn boxes_outside_change_nothing_and_crossing_ones_are_clipped() {
 }
 
 #[test]
-fn images_without_alpha_come_back_as_rgba_and_other_bytes_fail_as_protocol_errors() {
+fn images_without_alpha_are_drawn_on_and_stay_without_it_and_other_bytes_fail() {
     for (colour_type, samples) in [(ColorType::Rgb, 3), (ColorType::Grayscale, 1)] {
         let png = encode(20, 20, colour_type, &vec![255; 20 * 20 * samples]).unwrap();
         let points = [(2, 10), (16, 10), (15, 10)];
@@ -102,10 +108,11 @@ fn images_without_alpha_come_back_as_rgba_and_other_bytes_fail_as_protocol_error
             drawn(&png, &[mark(4, [2.0, 2.0, 16.0, 16.0])], 1.0, &points),
             expected
         );
-        let canvas = Canvas::decode(&png).unwrap();
+        let marked = draw(&png, &[mark(4, [2.0, 2.0, 16.0, 16.0])], 1.0).unwrap();
+        let canvas = Canvas::decode(&marked).unwrap();
         assert_eq!(
-            (canvas.width, canvas.height, canvas.rgba.len()),
-            (20, 20, 1600)
+            (canvas.width, canvas.height, canvas.samples.len()),
+            (20, 20, 1200)
         );
     }
     let failure = draw(b"not a png", &[], 1.0).unwrap_err();

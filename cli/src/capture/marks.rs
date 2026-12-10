@@ -3,7 +3,7 @@
 use std::fmt::Display;
 use std::io::Cursor;
 
-use png::{BitDepth, ColorType, Transformations};
+use png::{BitDepth, ColorType, DeflateCompression, Filter, Transformations};
 
 use crate::element::Rect;
 use crate::failure::{Code, Failure, Result};
@@ -28,7 +28,8 @@ const DIGITS: [u32; 10] = [
 
 /// Decodes `png`, outlines each numbered box, given in CSS pixels from the image's top left,
 /// puts its number in a filled tag at the box's top-left corner, and encodes the result as
-/// PNG. `scale` is image pixels per CSS pixel.
+/// PNG, with an alpha channel only when the screenshot had one. `scale` is image pixels per
+/// CSS pixel.
 pub(crate) fn draw(png: &[u8], marks: &[(usize, Rect)], scale: f64) -> Result<Vec<u8>> {
     let mut canvas = Canvas::decode(png)?;
     for (number, rect) in marks {
@@ -36,14 +37,24 @@ pub(crate) fn draw(png: &[u8], marks: &[(usize, Rect)], scale: f64) -> Result<Ve
     }
     let size = |value: i64| u32::try_from(value).map_err(protocol);
     let (width, height) = (size(canvas.width)?, size(canvas.height)?);
-    encode(width, height, ColorType::Rgba, &canvas.rgba)
+    let colour = if canvas.channels == 4 {
+        ColorType::Rgba
+    } else {
+        ColorType::Rgb
+    };
+    encode(width, height, colour, &canvas.samples)
 }
 
+/// Encodes with zlib's fastest level and the Paeth filter: about six times faster than the
+/// default level on a full-window screenshot, in a file about the size Chromium's own
+/// screenshot of the page takes.
 fn encode(width: u32, height: u32, colour: ColorType, samples: &[u8]) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(colour);
     encoder.set_depth(BitDepth::Eight);
+    encoder.set_deflate_compression(DeflateCompression::Level(1));
+    encoder.set_filter(Filter::Paeth);
     let mut writer = encoder.write_header().map_err(protocol)?;
     writer.write_image_data(samples).map_err(protocol)?;
     writer.finish().map_err(protocol)?;
@@ -83,32 +94,39 @@ fn cells(number: usize) -> impl Iterator<Item = (i64, i64)> {
     })
 }
 
-/// An image as RGBA rows, and its size in pixels.
+/// An image as RGB or RGBA rows, as the screenshot came, and its size in pixels.
 struct Canvas {
     width: i64,
     height: i64,
-    rgba: Vec<u8>,
+    channels: usize,
+    samples: Vec<u8>,
 }
 
 impl Canvas {
     fn decode(bytes: &[u8]) -> Result<Self> {
         let mut decoder = png::Decoder::new(Cursor::new(bytes));
-        decoder.set_transformations(Transformations::ALPHA | Transformations::STRIP_16);
+        decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
         let mut reader = decoder.read_info().map_err(protocol)?;
         let size = reader.output_buffer_size();
-        let mut rgba = vec![0; size.ok_or_else(|| protocol("image too large"))?];
-        let info = reader.next_frame(&mut rgba).map_err(protocol)?;
-        rgba.truncate(info.buffer_size());
-        if info.color_type != ColorType::Rgba {
-            let pairs = rgba.as_chunks::<2>().0.iter();
-            rgba = pairs
-                .flat_map(|&[grey, alpha]| [grey, grey, grey, alpha])
-                .collect();
-        }
+        let mut samples = vec![0; size.ok_or_else(|| protocol("image too large"))?];
+        let info = reader.next_frame(&mut samples).map_err(protocol)?;
+        samples.truncate(info.buffer_size());
+        let (channels, samples) = match info.color_type {
+            ColorType::Rgb => (3, samples),
+            ColorType::Rgba => (4, samples),
+            ColorType::Grayscale => (3, samples.iter().flat_map(|&grey| [grey; 3]).collect()),
+            ColorType::GrayscaleAlpha => {
+                let pairs = samples.as_chunks::<2>().0.iter();
+                let rgba = pairs.flat_map(|&[grey, alpha]| [grey, grey, grey, alpha]);
+                (4, rgba.collect())
+            }
+            ColorType::Indexed => return Err(protocol("a palette the decoder did not expand")),
+        };
         Ok(Self {
             width: i64::from(info.width),
             height: i64::from(info.height),
-            rgba,
+            channels,
+            samples,
         })
     }
 
@@ -118,10 +136,15 @@ impl Canvas {
             left.clamp(0, self.width),
             (left + width).clamp(0, self.width),
         );
+        let (channels, image_width) = (self.channels, self.width);
+        let colour = colour.get(..channels).unwrap_or_default();
+        let at = |row: i64, column: i64| {
+            usize::try_from(row * image_width + column).unwrap_or_default() * channels
+        };
         for row in top.clamp(0, self.height)..(top + height).clamp(0, self.height) {
-            let at = |column| usize::try_from((row * self.width + column) * 4).unwrap_or_default();
-            let span = self.rgba.get_mut(at(start)..at(end)).unwrap_or_default();
-            span.as_chunks_mut::<4>().0.fill(colour);
+            let span = self.samples.get_mut(at(row, start)..at(row, end));
+            let pixels = span.unwrap_or_default().chunks_exact_mut(channels);
+            pixels.for_each(|pixel| pixel.copy_from_slice(colour));
         }
     }
 
