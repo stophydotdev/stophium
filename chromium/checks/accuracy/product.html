@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><title>Product · Summit Outfitters</title><script src=/products.js></script><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:560px;margin:40px auto}</style>
+<p><a href=/shop.html>← Back to search</a></p>
+<div id=view></div>
+<script>
+const id = +new URLSearchParams(location.search).get('id'), [, title, colour, price, inStock] = products.find(p => p[0] === id) || [];
+document.title = title + ' · Summit Outfitters';
+view.innerHTML = '<h1>' + title + '</h1><p>Colour: ' + colour + '</p><p>$' + price + '</p><p>' + (inStock ? 'In stock' : 'Out of stock') + '</p>'
+  + '<label>Size <select id=size><option value="">Choose a size</option>' + [40, 41, 42, 43, 44, 45].map(s => '<option>' + s + '</option>').join('') + '</select></label> '
+  + '<button id=add' + (inStock ? '' : ' disabled') + '>Add to cart</button><p id=msg></p>';
+add.onclick = () => {
+  if (!size.value) { msg.textContent = 'Choose a size.'; return report('wrong', {why: 'no size'}); }
+  report('done', {id, size: size.value});
+  msg.textContent = 'Added ' + title + ', size ' + size.value + ', to your cart.';
+};
+</script>

@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><title>Apply · Northwind Careers</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:460px;margin:40px auto}input[type=text]{width:100%;padding:6px}.drop{border:2px dashed #999;padding:16px;margin:12px 0;position:relative}#cv{position:absolute;inset:0;opacity:0;cursor:pointer}</style>
+<h1>Apply: Data analyst</h1>
+<p><label>Full name <input type=text id=fullname></label></p>
+<div class=drop>Drop your CV here or click to choose a file (PDF or TXT)<input type=file id=cv accept=".pdf,.txt" aria-label="CV"></div>
+<p id=attached>No file attached.</p>
+<button id=send>Submit application</button> <span id=msg></span>
+<script>
+cv.onchange = () => { const file = cv.files[0]; attached.textContent = file ? 'Attached: ' + file.name + ' (' + file.size + ' bytes)' : 'No file attached.'; };
+send.onclick = () => {
+  const file = cv.files[0];
+  if (!fullname.value.trim() || !file) { msg.textContent = 'Enter your name and attach your CV.'; return report('wrong', {why: 'incomplete'}); }
+  report('done', {name: fullname.value.trim(), file: file.name, size: file.size});
+  document.body.innerHTML = '<h1>Application received</h1><p>Thanks, ' + fullname.value + '.</p>';
+};
+</script>

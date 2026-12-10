@@ -1,0 +1,19 @@
+<!doctype html><meta charset=utf-8><title>Notifications · Settings</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:460px;margin:40px auto}label{display:block;margin:6px 0}[role=switch]{width:44px;height:24px;border-radius:12px;border:1px solid #999;background:#ccc}[role=switch][aria-checked=true]{background:#2a6}</style>
+<h1>Notifications</h1>
+<fieldset><legend>Email me about</legend>
+<label><input type=checkbox id=news checked> Product news</label>
+<label><input type=checkbox id=digest> Weekly digest</label>
+<label>Digest day <select id=day><option>Monday</option><option>Wednesday</option><option>Friday</option></select></label>
+<label><input type=checkbox id=security checked> Security alerts</label>
+<label><input type=checkbox id=marketing checked> Offers and marketing</label>
+</fieldset>
+<p>Dark mode <button id=dark role=switch aria-checked=false aria-label="Dark mode"></button></p>
+<button id=save>Save changes</button> <span id=msg></span>
+<script>
+dark.onclick = () => dark.setAttribute('aria-checked', dark.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
+save.onclick = () => {
+  report('done', {news: news.checked, digest: digest.checked, day: day.value, security: security.checked, marketing: marketing.checked, dark: dark.getAttribute('aria-checked') === 'true'});
+  msg.textContent = 'Saved.';
+};
+</script>

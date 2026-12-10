@@ -1,0 +1,18 @@
+<!doctype html><meta charset=utf-8><title>Search · Summit Outfitters</title><script src=/products.js></script>
+<style>body{font:15px system-ui;max-width:560px;margin:40px auto}.result{border-bottom:1px solid #ddd;padding:10px 0}</style>
+<h1>Summit Outfitters</h1>
+<form action=/shop.html><input name=q aria-label=Search placeholder="Search products"> <button>Search</button></form>
+<p><label><input type=checkbox id=stock> In stock only</label></p>
+<div id=results></div>
+<script>
+const q = new URLSearchParams(location.search).get('q') || '';
+document.querySelector('[name=q]').value = q;
+function draw() {
+  if (!q) return results.innerHTML = '<p>Search for a product.</p>';
+  const hits = products.filter(p => p[1].toLowerCase().includes(q.toLowerCase().trim()) && (!stock.checked || p[4]));
+  results.innerHTML = '<p>' + hits.length + ' results for “' + q + '”</p>' + hits.map(([id, name, colour, price, inStock]) =>
+    '<div class=result><a href="/product.html?id=' + id + '">' + name + '</a><br>' + colour + ' · $' + price + (inStock ? '' : ' · Out of stock') + '</div>').join('');
+}
+stock.onchange = draw;
+draw();
+</script>

@@ -1,0 +1,26 @@
+<!doctype html><meta charset=utf-8><title>Newsletter · Field Notes</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:460px;margin:40px auto}</style>
+<h1>Field Notes</h1>
+<p>Stories from the field, in your inbox.</p>
+<news-box></news-box>
+<script>
+customElements.define('email-field', class extends HTMLElement {
+  constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<label>Email address <input type=email></label>'; }
+  get value() { return this.shadowRoot.querySelector('input').value; }
+});
+customElements.define('news-box', class extends HTMLElement {
+  constructor() {
+    super();
+    const root = this.attachShadow({mode: 'open'});
+    root.innerHTML = '<h2>Subscribe</h2><email-field></email-field><fieldset><legend>How often</legend>'
+      + ['Daily', 'Weekly', 'Monthly'].map(f => '<label><input type=radio name=f value=' + f.toLowerCase() + (f === 'Daily' ? ' checked' : '') + '>' + f + '</label>').join(' ')
+      + '</fieldset><button>Subscribe</button><p></p>';
+    root.querySelector('button').onclick = () => {
+      const email = root.querySelector('email-field').value, often = root.querySelector(':checked').value;
+      if (!email.includes('@')) { root.querySelector('p').textContent = 'Enter your email address.'; return report('wrong', {why: 'no email'}); }
+      report('done', {email, often});
+      root.innerHTML = '<p>Subscribed ' + email + ', ' + often + '.</p>';
+    };
+  }
+});
+</script>

@@ -1,0 +1,31 @@
+<!doctype html><meta charset=utf-8><title>Create your account · Lumen</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:420px;margin:40px auto}label{display:block;margin-top:12px}input,select{display:block;width:100%;padding:6px}.hint{color:#666;font-size:13px}#msg{color:#b00}</style>
+<h1>Create your account</h1>
+<p>Already a member? <a href=# onclick="report('wrong',{why:'sign in'});return false">Sign in</a></p>
+<form id=f novalidate>
+<label>Full name <input name=name autocomplete=name></label>
+<label>Email <input name=email type=email></label>
+<label>Password <input name=password type=password></label>
+<div class=hint>At least 10 characters, with an uppercase letter and a digit.</div>
+<label>Confirm password <input name=confirm type=password></label>
+<label>Country <select name=country><option value="">Select…</option><option value=CA>Canada</option><option value=DE>Germany</option><option value=IE>Ireland</option><option value=GB>United Kingdom</option><option value=UA>Ukraine</option><option value=US>United States</option></select></label>
+<label><input type=checkbox name=terms style="display:inline;width:auto"> I agree to the terms</label>
+<p id=msg></p>
+<button>Create account</button>
+</form>
+<script>
+f.onsubmit = event => {
+  event.preventDefault();
+  const v = Object.fromEntries(new FormData(f)), p = v.password, problems = [];
+  if (!v.name.trim()) problems.push('Enter your name.');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) problems.push('Enter a valid email.');
+  if (p.length < 10 || !/[A-Z]/.test(p) || !/\d/.test(p)) problems.push('The password does not meet the rules.');
+  if (p !== v.confirm) problems.push('The passwords do not match.');
+  if (!v.country) problems.push('Choose a country.');
+  if (!v.terms) problems.push('Accept the terms.');
+  msg.textContent = problems.join(' ');
+  if (problems.length) return report('wrong', {why: problems.join(' ')});
+  report('done', {name: v.name.trim(), email: v.email, country: v.country});
+  document.body.innerHTML = '<h1>Welcome to Lumen, ' + v.name + '</h1><p>Your account is ready.</p>';
+};
+</script>

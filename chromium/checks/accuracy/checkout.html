@@ -1,0 +1,34 @@
+<!doctype html><meta charset=utf-8><title>Checkout · Hearth & Home</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:460px;margin:40px auto}input{display:block;width:100%;padding:6px;margin-bottom:8px}section[hidden]{display:none}#msg{color:#b00}</style>
+<h1>Checkout</h1>
+<section id=s1><h2>1. Address</h2>
+<label>Full name <input id=who></label><label>Street <input id=street></label>
+<label>City <input id=city></label><label>ZIP code <input id=zip inputmode=numeric></label>
+<button onclick=step1()>Next</button></section>
+<section id=s2 hidden><h2>2. Shipping</h2>
+<label><input type=radio name=ship value=standard checked> Standard (5–7 days, free)</label><br>
+<label><input type=radio name=ship value=express> Express (2 days, $9)</label><br>
+<label><input type=radio name=ship value=overnight> Overnight ($25)</label><br>
+<label><input type=checkbox id=gift checked> Gift wrap ($4)</label><br>
+<button onclick=show(1)>Back</button> <button onclick=show(3)>Next</button></section>
+<section id=s3 hidden><h2>3. Review</h2><p id=summary></p>
+<button onclick=show(2)>Back</button> <button onclick=place()>Place order</button></section>
+<p id=msg></p>
+<script>
+const state = () => ({name: who.value.trim(), street: street.value.trim(), city: city.value.trim(), zip: zip.value.trim(), ship: document.querySelector('[name=ship]:checked').value, gift: gift.checked});
+function show(n) {
+  [s1, s2, s3].forEach((section, i) => section.hidden = i !== n - 1);
+  const s = state();
+  summary.textContent = `${s.name}, ${s.street}, ${s.city} ${s.zip}. Shipping: ${s.ship}. Gift wrap: ${s.gift ? 'yes' : 'no'}.`;
+}
+function step1() {
+  const s = state();
+  msg.textContent = s.name && s.street && s.city && /^\d{5}$/.test(s.zip) ? '' : 'Fill every field; the ZIP code has 5 digits.';
+  if (msg.textContent) return report('wrong', {why: 'address'});
+  show(2);
+}
+function place() {
+  report('done', state());
+  document.body.innerHTML = '<h1>Order placed</h1><p>Thank you.</p>';
+}
+</script>
