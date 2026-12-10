@@ -1,20 +1,28 @@
 //! Starting Chromium with a stophium identity and finding its DevTools address.
 
+mod flags;
+#[cfg(test)]
+mod tests;
+mod window;
+
 use std::fs;
-use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process_group};
 
 use crate::identity::{Identity, random_seed};
+use crate::poll;
+pub(crate) use flags::Launch;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
-const READY_POLL: Duration = Duration::from_millis(50);
+/// How often a wait for Chromium to start, to exit or to let go of its profile checks again.
+/// Each check is a file read or a signal, so checking often costs little and ends the wait
+/// sooner.
+const POLL: Duration = Duration::from_millis(5);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 /// How to start the browser.
@@ -39,71 +47,72 @@ impl Browser {
     pub(crate) fn running(&mut self) -> bool {
         self.child.try_wait().is_ok_and(|status| status.is_none())
     }
+
+    /// Chromium's process id.
+    pub(crate) fn pid(&self) -> Pid {
+        Pid::from_child(&self.child)
+    }
 }
 
+/// Asks Chromium and its helper processes to shut down, then forces them after a grace
+/// period. Chromium runs in its own process group, so signalling the group reaches the
+/// network service and renderers, which would otherwise outlive a killed browser process and
+/// keep writing to the profile. A group that already exited is the goal, so delivery errors
+/// are ignored.
 impl Drop for Browser {
     fn drop(&mut self) {
-        self.stop();
+        let group = Pid::from_child(&self.child);
+        kill_process_group(group, Signal::TERM).ok();
+        poll::until(SHUTDOWN_GRACE, POLL, || (!self.running()).then_some(()));
+        kill_process_group(group, Signal::KILL).ok();
+        self.child.wait().ok();
         if self.owns_profile {
             remove_profile(&self.profile);
         }
     }
 }
 
-impl Browser {
-    /// Asks Chromium and its helper processes to shut down, then forces them after a grace
-    /// period. Chromium runs in its own process group, so signalling the group reaches the
-    /// network service and renderers, which would otherwise outlive a killed browser
-    /// process and keep writing to the profile.
-    fn stop(&mut self) {
-        let group = Pid::from_child(&self.child);
-        signal_group(group, Signal::TERM);
-        let started = Instant::now();
-        while self.running() && started.elapsed() < SHUTDOWN_GRACE {
-            thread::sleep(READY_POLL);
-        }
-        signal_group(group, Signal::KILL);
-        self.child.wait().ok();
-    }
-}
-
-/// A group that already exited is the goal, so delivery errors are ignored.
-fn signal_group(group: Pid, signal: Signal) {
-    kill_process_group(group, signal).ok();
-}
-
 /// Starts Chromium and returns once its DevTools endpoint is listening, or with an error once
 /// `stop` is set.
 pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, String> {
-    let (profile, owns_profile) = match &options.user_data_dir {
-        Some(dir) => (dir.clone(), false),
-        None => (
-            fresh_profile_dir().map_err(|error| format!("profile: {error}"))?,
-            true,
-        ),
+    start(options, false, stop)
+}
+
+fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
+    let chrome = &options.identity.chrome;
+    let fresh = || {
+        let dir = std::env::temp_dir().join(format!("stophium-{:016x}", random_seed()));
+        fs::create_dir(&dir).map(|()| (dir, true))
     };
+    let given = options.user_data_dir.clone().map(|dir| (dir, false));
+    let made = given.map_or_else(fresh, Ok);
+    let (profile, owns_profile) = made.map_err(|error| format!("profile: {error}"))?;
     let ready_file = profile.join("DevToolsActivePort");
     fs::remove_file(&ready_file).ok();
-    let chrome = &options.identity.chrome;
-    let spawned = Command::new(chrome)
-        .args(arguments(options, &profile))
+    let mut command = Command::new(chrome);
+    let arguments = arguments(options, &profile);
+    command
+        .args(arguments)
         .envs(options.identity.env())
-        .process_group(0)
-        .spawn();
-    let child = match spawned {
-        Ok(child) => child,
-        Err(error) => {
-            if owns_profile {
-                remove_profile(&profile);
-            }
-            return Err(format!("{}: {error}", chrome.display()));
+        .process_group(0);
+    if quiet {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    }
+    let child = command.spawn().map_err(|error| {
+        if owns_profile {
+            remove_profile(&profile);
         }
-    };
+        format!("{}: {error}", chrome.display())
+    })?;
+    let ws_url = String::new();
     let mut browser = Browser {
         child,
         profile,
         owns_profile,
-        ws_url: String::new(),
+        ws_url,
     };
     browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file, stop)?;
     Ok(browser)
@@ -118,10 +127,10 @@ fn arguments(options: &Options, profile: &Path) -> Vec<String> {
     ];
     if !options.headed {
         args.push("--headless".to_owned());
+        args.extend(window::switches(options.identity.persona.as_deref()));
     }
-    if let Some(proxy) = &options.proxy {
-        args.push(format!("--proxy-server={proxy}"));
-    }
+    let proxy = options.proxy.as_ref();
+    args.extend(proxy.map(|server| format!("--proxy-server={server}")));
     args.extend(options.identity.switches());
     args.push("about:blank".to_owned());
     args
@@ -129,32 +138,21 @@ fn arguments(options: &Options, profile: &Path) -> Vec<String> {
 
 /// Chromium writes `DevToolsActivePort` only when it picks the port itself, so the port is
 /// always 0.
-fn wait_for_endpoint(
-    child: &mut Child,
-    ready_file: &Path,
-    stop: &AtomicBool,
-) -> Result<String, String> {
-    let started = Instant::now();
-    loop {
+fn wait_for_endpoint(child: &mut Child, ready: &Path, stop: &AtomicBool) -> Result<String, String> {
+    let endpoint = poll::until(READY_TIMEOUT, POLL, || {
         if stop.load(Ordering::SeqCst) {
-            return Err("stopped before chromium was ready".to_owned());
+            return Some(Err("stopped before chromium was ready".to_owned()));
         }
-        if let Ok(text) = fs::read_to_string(ready_file)
-            && let Some(url) = endpoint_from(&text)
-        {
-            return Ok(url);
+        let written = fs::read_to_string(ready).ok();
+        if let Some(url) = written.as_deref().and_then(endpoint_from) {
+            return Some(Ok(url));
         }
-        if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!("chromium exited before it was ready: {status}"));
-        }
-        if started.elapsed() > READY_TIMEOUT {
-            return Err(format!(
-                "chromium did not open DevTools within {} seconds",
-                READY_TIMEOUT.as_secs()
-            ));
-        }
-        thread::sleep(READY_POLL);
-    }
+        let exited = child.try_wait().ok().flatten();
+        exited.map(|status| Err(format!("chromium exited before it was ready: {status}")))
+    });
+    let seconds = READY_TIMEOUT.as_secs();
+    let late = format!("chromium did not open DevTools within {seconds} seconds");
+    endpoint.unwrap_or(Err(late))
 }
 
 /// Reads Chromium's `DevToolsActivePort` file: the port, then the browser target path.
@@ -168,69 +166,9 @@ fn endpoint_from(text: &str) -> Option<String> {
 
 /// Chromium's helper processes can still write to the profile for a moment after the
 /// browser process exits, so removal retries until the folder is gone.
-fn remove_profile(profile: &Path) {
-    let started = Instant::now();
-    while profile.exists() && started.elapsed() < Duration::from_secs(5) {
-        if fs::remove_dir_all(profile).is_err() {
-            thread::sleep(READY_POLL);
-        }
-    }
-}
-
-fn fresh_profile_dir() -> io::Result<PathBuf> {
-    let dir = std::env::temp_dir().join(format!("stophium-{:016x}", random_seed()));
-    fs::create_dir(&dir)?;
-    Ok(dir)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use super::{Options, arguments, endpoint_from};
-    use crate::identity::Identity;
-
-    #[test]
-    fn endpoint_needs_a_port_and_a_browser_path() {
-        assert_eq!(
-            endpoint_from("9222\n/devtools/browser/abc\n").as_deref(),
-            Some("ws://127.0.0.1:9222/devtools/browser/abc")
-        );
-        assert_eq!(endpoint_from("9222\n"), None);
-        assert_eq!(endpoint_from("x\n/devtools/browser/abc"), None);
-        assert_eq!(endpoint_from("9222\n/json/version"), None);
-    }
-
-    #[test]
-    fn serve_adds_its_own_switches_around_the_identity() {
-        let options = Options {
-            identity: Identity {
-                seed: Some(7),
-                ..Identity::default()
-            },
-            proxy: Some("http://127.0.0.1:8080".to_owned()),
-            ..Options::default()
-        };
-        let args = arguments(&options, Path::new("/tmp/profile"));
-        for expected in [
-            "--remote-debugging-port=0",
-            "--user-data-dir=/tmp/profile",
-            "--headless",
-            "--proxy-server=http://127.0.0.1:8080",
-            "--stophium-seed=7",
-        ] {
-            assert!(args.iter().any(|arg| arg == expected), "missing {expected}");
-        }
-        assert_eq!(args.last().map(String::as_str), Some("about:blank"));
-    }
-
-    #[test]
-    fn headed_drops_headless() {
-        let options = Options {
-            headed: true,
-            ..Options::default()
-        };
-        let args = arguments(&options, Path::new("/tmp/profile"));
-        assert!(!args.iter().any(|arg| arg == "--headless"));
-    }
+pub(crate) fn remove_profile(profile: &Path) {
+    poll::until(SHUTDOWN_GRACE, POLL, || {
+        fs::remove_dir_all(profile).ok();
+        (!profile.exists()).then_some(())
+    });
 }

@@ -30,18 +30,15 @@ pub(crate) struct Identity {
 impl Identity {
     /// The stophium switches for this identity, with a random seed when none was given.
     pub(crate) fn switches(&self) -> Vec<String> {
-        let mut switches = vec![format!(
-            "--stophium-seed={}",
-            self.seed.unwrap_or_else(random_seed)
-        )];
-        if let Some(persona) = &self.persona {
-            switches.push(format!("--stophium-persona={}", persona.display()));
-        }
-        if let Some(ip) = &self.webrtc_ip {
-            switches.push(format!("--stophium-webrtc-ip={ip}"));
-        }
-        switches.extend(self.extra.iter().cloned());
-        switches
+        let seed = self.seed.unwrap_or_else(random_seed);
+        let switches = [
+            Some(format!("--stophium-seed={seed}")),
+            (self.persona.as_ref())
+                .map(|persona| format!("--stophium-persona={}", persona.display())),
+            (self.webrtc_ip.as_ref()).map(|ip| format!("--stophium-webrtc-ip={ip}")),
+        ];
+        let switches = switches.into_iter().flatten();
+        switches.chain(self.extra.iter().cloned()).collect()
     }
 
     /// Environment variables Chromium needs. The time zone is read from `TZ` at startup,
@@ -67,7 +64,7 @@ mod tests {
     use super::Identity;
 
     #[test]
-    fn identity_becomes_stophium_switches_and_tz() {
+    fn identity_becomes_stophium_switches_and_tz_and_the_seed_is_random_when_left_out() {
         let identity = Identity {
             seed: Some(7),
             persona: Some(PathBuf::from("/p/windows.json")),
@@ -85,13 +82,9 @@ mod tests {
                 "--lang=en-US",
             ]
         );
-        assert_eq!(identity.env(), [("TZ", "America/New_York".to_owned())]);
-    }
-
-    #[test]
-    fn seed_is_random_when_left_out() {
+        let zone = "America/New_York".to_owned();
+        assert_eq!(identity.env(), [("TZ", zone)]);
         let switches = Identity::default().switches();
-        assert_eq!(switches.len(), 1);
-        assert!(switches[0].starts_with("--stophium-seed="));
+        assert!(matches!(&switches[..], [seed] if seed.starts_with("--stophium-seed=")));
     }
 }

@@ -2,20 +2,22 @@
 
 mod identity;
 mod launch;
+mod poll;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use crate::identity::Identity;
+use crate::launch::Launch;
 
 /// The open-source stealth browser for scrapers and AI agents.
 #[derive(Parser)]
@@ -28,24 +30,73 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// Start the browser and print its DevTools address for Playwright, Puppeteer or any CDP client.
-    Serve(Serve),
+    Serve(Launch),
     /// Print the binary, switches and environment for Playwright's own `launch()`, as JSON.
-    Args(Identity),
+    Args {
+        #[command(flatten)]
+        identity: Identity,
+    },
 }
 
-#[derive(clap::Args)]
-struct Serve {
-    #[command(flatten)]
-    identity: Identity,
-    /// Show a window instead of running headless.
-    #[arg(long)]
-    headed: bool,
-    /// Proxy server, such as http://host:port. Send credentials from your CDP client.
-    #[arg(long)]
-    proxy: Option<String>,
-    /// Keep the profile in this folder. A fresh profile is made and removed otherwise.
-    #[arg(long)]
-    user_data_dir: Option<PathBuf>,
+fn main() -> ExitCode {
+    let result = match Cli::parse().command {
+        Commands::Serve(launch) => serve_browser(launch),
+        Commands::Args { identity } => print_args(&identity),
+    };
+    if let Err(message) = result {
+        writeln!(io::stderr().lock(), "stophium: {message}").ok();
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+/// A flag that is set once the process is told to stop.
+fn stop_on_signals() -> Result<Arc<AtomicBool>, String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    for signal in STOP_SIGNALS {
+        signal_hook::flag::register(signal, Arc::clone(&stop))
+            .map_err(|error| format!("signal handler: {error}"))?;
+    }
+    Ok(stop)
+}
+
+/// The signals that stop a command that waits: SIGTERM, SIGINT, SIGQUIT and SIGHUP.
+const STOP_SIGNALS: [i32; 4] = [
+    signal_hook::consts::SIGTERM,
+    signal_hook::consts::SIGINT,
+    signal_hook::consts::SIGQUIT,
+    signal_hook::consts::SIGHUP,
+];
+
+/// A socket that has something to read once the process is told to stop, to wake a wait.
+fn woken_by_signals() -> Result<UnixStream, String> {
+    let failed = |error: io::Error| format!("signal handler: {error}");
+    let (wake, woken) = UnixStream::pair().map_err(failed)?;
+    for signal in STOP_SIGNALS {
+        let woken = woken.try_clone().map_err(failed)?;
+        signal_hook::low_level::pipe::register(signal, woken).map_err(failed)?;
+    }
+    Ok(wake)
+}
+
+/// Starts the browser and prints its DevTools address, then waits for it to exit or for a
+/// signal to stop it.
+fn serve_browser(launch: Launch) -> Result<(), String> {
+    let options = launch.options();
+    let stop = stop_on_signals()?;
+    let mut browser = launch::launch(&options, &stop)?;
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "{}", browser.ws_url)
+        .and_then(|()| stdout.flush())
+        .map_err(|error| format!("stdout: {error}"))?;
+    let wake = woken_by_signals()?;
+    poll::exit(
+        browser.pid(),
+        Some(&wake),
+        Duration::from_millis(100),
+        || !browser.running() || stop.load(Ordering::SeqCst),
+    );
+    Ok(())
 }
 
 /// Switches Playwright adds by default that change what a page can observe, so stophium
@@ -74,25 +125,7 @@ struct LaunchArgs {
     ignore_default_args: &'static [&'static str],
 }
 
-fn main() -> ExitCode {
-    let result = match Cli::parse().command {
-        Commands::Serve(serve) => serve_browser(&launch::Options {
-            identity: serve.identity,
-            headed: serve.headed,
-            proxy: serve.proxy,
-            user_data_dir: serve.user_data_dir,
-        }),
-        Commands::Args(identity) => print_args(&identity),
-    };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            writeln!(io::stderr().lock(), "stophium: {message}").ok();
-            ExitCode::FAILURE
-        }
-    }
-}
-
+/// Prints what Playwright's `chromium.launch()` needs for this identity, as JSON.
 fn print_args(identity: &Identity) -> Result<(), String> {
     let launch = LaunchArgs {
         executable_path: identity.chrome.clone(),
@@ -102,24 +135,4 @@ fn print_args(identity: &Identity) -> Result<(), String> {
     };
     let json = serde_json::to_string(&launch).map_err(|error| format!("json: {error}"))?;
     writeln!(io::stdout().lock(), "{json}").map_err(|error| format!("stdout: {error}"))
-}
-
-fn serve_browser(options: &launch::Options) -> Result<(), String> {
-    let stop = Arc::new(AtomicBool::new(false));
-    for signal in signal_hook::consts::TERM_SIGNALS
-        .iter()
-        .chain([&signal_hook::consts::SIGHUP])
-    {
-        signal_hook::flag::register(*signal, Arc::clone(&stop))
-            .map_err(|error| format!("signal handler: {error}"))?;
-    }
-    let mut browser = launch::launch(options, &stop)?;
-    let mut stdout = io::stdout().lock();
-    writeln!(stdout, "{}", browser.ws_url)
-        .and_then(|()| stdout.flush())
-        .map_err(|error| format!("stdout: {error}"))?;
-    while browser.running() && !stop.load(Ordering::SeqCst) {
-        thread::sleep(Duration::from_millis(100));
-    }
-    Ok(())
 }
