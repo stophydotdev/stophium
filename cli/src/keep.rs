@@ -52,7 +52,7 @@ const RUNS: u8 = b'R';
 const DECLINED: u8 = b'-';
 
 /// A command as a keeper runs it: its argv without the binary, and where and how it was run.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 struct Request {
     argv: Vec<String>,
     cwd: PathBuf,

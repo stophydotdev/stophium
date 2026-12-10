@@ -18,7 +18,8 @@ use crate::session::Store;
 /// `None` to run it in-process: no keeper listens, or it declined the command and let go of
 /// what it holds. A session's commands, `batch` and `mcp` go to the keeper and wait while it
 /// runs another, as one run beside it would race its dialog guard; `close`, which ends the
-/// keeper, and every other command do not.
+/// keeper, and every other command do not. A line the keeper cannot be handed as it is, as
+/// one that is not text, goes as an empty one, which it declines.
 pub(crate) fn client(line: &[OsString]) -> Option<ExitCode> {
     let words = line.get(1..)?;
     let first = crate::parse::word(words)?;
@@ -26,14 +27,16 @@ pub(crate) fn client(line: &[OsString]) -> Option<ExitCode> {
     if !sessions && !matches!(first, "batch" | "mcp") {
         return None;
     }
-    let words = words.iter().map(|word| word.to_str().map(str::to_owned));
-    let argv: Vec<String> = words.collect::<Option<_>>()?;
+    let text = words.iter().all(|word| word.to_str().is_some());
+    let words = words.iter().map(|word| word.to_string_lossy().into_owned());
+    let argv: Vec<String> = words.collect();
     let stream = connect(&socket(&Store::from_env().ok()?, &session(&argv))?)?;
     let json = argv
         .iter()
         .take_while(|word| *word != "--")
         .any(|word| word == "--json");
-    let reply = ask(stream, &Request::here(argv)?)?;
+    let request = text.then(|| Request::here(argv)).flatten();
+    let reply = ask(stream, &request.unwrap_or_default())?;
     Some(ExitCode::from(print(&reply, json)))
 }
 
