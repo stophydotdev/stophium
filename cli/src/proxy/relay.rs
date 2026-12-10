@@ -88,8 +88,10 @@ pub(crate) fn run() -> io::Result<()> {
     listener.local_addr()?;
     let upstream: Upstream = serde_json::from_reader(io::stdin().lock())?;
     thread::spawn(move || serve(&listener, &upstream, geteuid().as_raw()));
-    let gone = || (!launch::alive(getpgrp())).then_some(());
-    poll::until(Duration::MAX, Duration::from_millis(500), gone);
+    let browser = getpgrp();
+    poll::exit(browser, None, Duration::from_millis(500), || {
+        !launch::alive(browser)
+    });
     Ok(())
 }
 

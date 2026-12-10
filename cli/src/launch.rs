@@ -63,6 +63,11 @@ impl Browser {
     pub(crate) fn running(&mut self) -> bool {
         self.child.try_wait().is_ok_and(|status| status.is_none())
     }
+
+    /// Chromium's process id.
+    pub(crate) fn pid(&self) -> Pid {
+        Pid::from_child(&self.child)
+    }
 }
 
 /// Asks Chromium and its helper processes to shut down, then forces them after a grace

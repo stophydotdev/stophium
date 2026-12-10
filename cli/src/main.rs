@@ -57,6 +57,7 @@ mod watch;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -223,12 +224,30 @@ fn print(outcome: &Result<Output, Failure>, json: bool) -> ExitCode {
 /// A flag that is set once the process is told to stop.
 fn stop_on_signals() -> Result<Arc<AtomicBool>, String> {
     let stop = Arc::new(AtomicBool::new(false));
-    let signals = signal_hook::consts::TERM_SIGNALS.iter();
-    for signal in signals.chain([&signal_hook::consts::SIGHUP]) {
-        signal_hook::flag::register(*signal, Arc::clone(&stop))
+    for signal in STOP_SIGNALS {
+        signal_hook::flag::register(signal, Arc::clone(&stop))
             .map_err(|error| format!("signal handler: {error}"))?;
     }
     Ok(stop)
+}
+
+/// The signals that stop a command that waits: SIGTERM, SIGINT, SIGQUIT and SIGHUP.
+const STOP_SIGNALS: [i32; 4] = [
+    signal_hook::consts::SIGTERM,
+    signal_hook::consts::SIGINT,
+    signal_hook::consts::SIGQUIT,
+    signal_hook::consts::SIGHUP,
+];
+
+/// A socket that has something to read once the process is told to stop, to wake a wait.
+fn woken_by_signals() -> Result<UnixStream, String> {
+    let failed = |error: io::Error| format!("signal handler: {error}");
+    let (wake, woken) = UnixStream::pair().map_err(failed)?;
+    for signal in STOP_SIGNALS {
+        let woken = woken.try_clone().map_err(failed)?;
+        signal_hook::low_level::pipe::register(signal, woken).map_err(failed)?;
+    }
+    Ok(wake)
 }
 
 /// Starts the browser and prints its DevTools address, then waits for it to exit or for a
@@ -244,8 +263,13 @@ fn serve_browser(launch: Launch) -> Result<(), String> {
     writeln!(stdout, "{}", browser.ws_url)
         .and_then(|()| stdout.flush())
         .map_err(|error| format!("stdout: {error}"))?;
-    let gone = || (!browser.running() || stop.load(Ordering::SeqCst)).then_some(());
-    poll::until(Duration::MAX, Duration::from_millis(100), gone);
+    let wake = woken_by_signals()?;
+    poll::exit(
+        browser.pid(),
+        Some(&wake),
+        Duration::from_millis(100),
+        || !browser.running() || stop.load(Ordering::SeqCst),
+    );
     Ok(())
 }
 
