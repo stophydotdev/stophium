@@ -4,12 +4,16 @@
 //!
 //! ```text
 //! cargo run --release -p stophium-block --example bench -- \
-//!     [--views 8] [--interleave] [--rounds 7] [--urls capture.tsv] easylist.txt easyprivacy.txt
+//!     [--views 8] [--interleave] [--warm] [--rounds 7] [--urls capture.tsv] \
+//!     easylist.txt easyprivacy.txt
 //! ```
 //!
 //! Prints one line per round (nanoseconds and allocations per call), the median and slowest
 //! round, per-call percentiles, and a checksum of every answer so two builds can be shown to
-//! block the same requests.
+//! block the same requests. Each pass runs on a new thread, so answers the library keeps per
+//! thread help only with requests that come back within one pass, as in a browser. `--warm`
+//! first asks about every request with `#warm` added to its URL on the same thread, so the
+//! timed pass finds the thread's kept answers full of other requests, as a busy browser would.
 
 mod corpus;
 
@@ -52,6 +56,7 @@ static GLOBAL: Counting = Counting;
 struct Options {
     views: usize,
     interleave: bool,
+    warm: bool,
     rounds: usize,
     urls: Option<String>,
     lists: Vec<String>,
@@ -61,6 +66,7 @@ fn options() -> Result<Options, String> {
     let mut options = Options {
         views: 8,
         interleave: false,
+        warm: false,
         rounds: 7,
         urls: None,
         lists: Vec::new(),
@@ -76,6 +82,7 @@ fn options() -> Result<Options, String> {
             "--rounds" => options.rounds = number()?,
             "--urls" => options.urls = args.next(),
             "--interleave" => options.interleave = true,
+            "--warm" => options.warm = true,
             _ => options.lists.push(arg),
         }
     }
@@ -103,8 +110,29 @@ fn main() -> ExitCode {
     }
 }
 
+/// An engine from `stophium_block_open`, which lives for the rest of the process.
+#[derive(Clone, Copy)]
+struct Opened(*const Engine);
+
+#[expect(
+    unsafe_code,
+    reason = "one thread at a time asks the engine, which is never freed"
+)]
+unsafe impl Send for Opened {}
+
+#[expect(
+    unsafe_code,
+    reason = "one thread at a time asks the engine, which is never freed"
+)]
+unsafe impl Sync for Opened {}
+
+/// Runs `pass` on a new thread, which starts with nothing kept.
+fn fresh<T: Send>(pass: impl FnOnce() -> T + Send) -> Result<T, String> {
+    std::thread::scope(|scope| scope.spawn(pass).join()).map_err(|_| "a pass panicked".to_owned())
+}
+
 /// Compiles the lists into an engine file and opens it through the C ABI.
-fn engine(texts: &[String]) -> Result<*const Engine, String> {
+fn engine(texts: &[String]) -> Result<Opened, String> {
     let mut set = FilterSet::new(false);
     for text in texts {
         set.add_filter_list(text.clone(), ParseOptions::default());
@@ -120,18 +148,18 @@ fn engine(texts: &[String]) -> Result<*const Engine, String> {
     let engine = unsafe { stophium_block_open(c_path.as_ptr()) };
     std::fs::remove_file(&path).ok();
     (!engine.is_null())
-        .then_some(engine)
+        .then_some(Opened(engine))
         .ok_or_else(|| "the engine did not open".to_owned())
 }
 
-fn matches(engine: *const Engine, ask: &Asked) -> bool {
+fn matches(engine: Opened, ask: &Asked) -> bool {
     let (url, source, kind) = (ask.url.as_ptr(), ask.source.as_ptr(), ask.kind.as_ptr());
     #[expect(
         unsafe_code,
         reason = "the bench calls the library as the browser does"
     )]
     unsafe {
-        stophium_block_matches(engine, url, source, kind)
+        stophium_block_matches(engine.0, url, source, kind)
     }
 }
 
@@ -163,24 +191,36 @@ fn bench() -> Result<(), String> {
         .max(1);
     let mut out = io::stdout().lock();
     let mut write = |line: String| writeln!(out, "{line}").map_err(|error| error.to_string());
-    let (mut blocked, mut answers) = (0, DefaultHasher::new());
-    for ask in &asked {
-        let block = matches(engine, ask);
-        blocked += usize::from(block);
-        block.hash(&mut answers);
-    }
-    let answers = answers.finish();
+    let (blocked, answers) = fresh(|| {
+        let (mut blocked, mut answers) = (0, DefaultHasher::new());
+        for ask in &asked {
+            let block = matches(engine, ask);
+            blocked += usize::from(block);
+            block.hash(&mut answers);
+        }
+        (blocked, answers.finish())
+    })?;
     write(format!(
         "calls={} blocked={blocked} answers={answers:016x}",
         asked.len()
     ))?;
+    let warm = if options.warm {
+        warmed(&asked)?
+    } else {
+        Vec::new()
+    };
     let mut rounds = Vec::new();
     for round in 0..options.rounds {
-        let allocations = ALLOCATIONS.load(Ordering::Relaxed);
-        let started = Instant::now();
-        let hits = asked.iter().filter(|ask| matches(engine, ask)).count();
-        let picos = started.elapsed().as_nanos() * 1000 / calls;
-        let made = u128::from(ALLOCATIONS.load(Ordering::Relaxed) - allocations);
+        let (hits, picos, made) = fresh(|| {
+            asked_about(engine, &warm);
+            let allocations = ALLOCATIONS.load(Ordering::Relaxed);
+            let started = Instant::now();
+            let hits = asked.iter().filter(|ask| matches(engine, ask)).count();
+            let picos = started.elapsed().as_nanos() * 1000 / calls;
+            let made = ALLOCATIONS.load(Ordering::Relaxed) - allocations;
+            (hits, picos, made)
+        })?;
+        let made = u128::from(made);
         let per_call = format!("{}.{:02}", made / calls, made * 100 / calls % 100);
         let line = format!("ns_per_call={} allocations_per_call={per_call}", ns(picos));
         write(format!("round={round} {line} blocked={hits}"))?;
@@ -192,11 +232,31 @@ fn bench() -> Result<(), String> {
     write(format!(
         "median_ns_per_call={median} slowest_round_ns_per_call={slowest}"
     ))?;
-    write(percentiles(engine, &asked))
+    write(fresh(|| {
+        asked_about(engine, &warm);
+        percentiles(engine, &asked)
+    })?)
+}
+
+/// The same requests with `#warm` after each URL: new to the thread, as long as the others.
+fn warmed(asked: &[Asked]) -> Result<Vec<Asked>, String> {
+    let warm = |ask: &Asked| {
+        let url = [ask.url.as_bytes(), b"#warm"].concat();
+        let url = CString::new(url).map_err(|error| error.to_string())?;
+        let (source, kind) = (ask.source.clone(), ask.kind.clone());
+        Ok(Asked { url, source, kind })
+    };
+    asked.iter().map(warm).collect()
+}
+
+fn asked_about(engine: Opened, asked: &[Asked]) {
+    for ask in asked {
+        std::hint::black_box(matches(engine, ask));
+    }
 }
 
 /// Each call timed on its own, at the 50th, 95th and 99th percentile.
-fn percentiles(engine: *const Engine, asked: &[Asked]) -> String {
+fn percentiles(engine: Opened, asked: &[Asked]) -> String {
     let time = |ask| {
         let started = Instant::now();
         std::hint::black_box(matches(engine, ask));

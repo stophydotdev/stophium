@@ -107,96 +107,83 @@ pub unsafe extern "C" fn stophium_block_matches(
 ) -> bool {
     let text = |text| unsafe { CStr::from_ptr(text) }.to_str();
     match (text(url), text(source), text(kind)) {
-        (Ok(url), Ok(source), Ok(kind)) => blocks(unsafe { &*engine }, url, source, kind),
+        (Ok(url), Ok(source), Ok(kind)) => kept_answer(unsafe { &*engine }, url, source, kind),
         _ => false,
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::fs;
+/// How many answers each thread keeps, one in each slot, picked by a hash of the request.
+const KEPT: usize = 1024;
 
-    use adblock::Engine;
-    use adblock::lists::{FilterSet, ParseOptions};
-    use adblock::request::Request;
+/// The longest URL and origin, together, whose answer is kept. Longer ones, such as `data:`
+/// URLs, are rare and would keep their bytes for the life of the thread.
+const LONGEST_KEPT: usize = 2048;
 
-    use super::{blocks, open, request};
-
-    #[test]
-    fn a_request_reads_as_request_new_reads_it_whatever_source_came_before() {
-        let read = |request: &Request| {
-            let Request {
-                request_type,
-                is_http,
-                is_https,
-                is_supported,
-                is_third_party,
-                url,
-                hostname,
-                hostname_hashes,
-                source_hostname_hashes,
-                ..
-            } = request;
-            format!(
-                "{request_type:?} {is_http} {is_https} {is_supported} {is_third_party} {url} \
-                 {hostname} {hostname_hashes:?} {source_hostname_hashes:?} {:?}",
-                request.get_tokens()
-            )
-        };
-        let urls = [
-            "https://Ads.Example.com:8443/A.js?x=1#f",
-            "http://127.0.0.1:8080/pixel.gif",
-            "https://[::1]/x",
-            "wss://socket.example/feed",
-            "https://bücher.example/b",
-            "https://cdn.news.co.uk/app.js",
-            "blob:https://x.example/0b1c",
-            "data:text/plain,hi",
-            "//no-scheme.example/x",
-            "no-scheme.example:8080/x",
-        ];
-        let sources = [
-            "https://news.example/",
-            "https://sub.news.co.uk/",
-            "https://news.example/",
-            "",
-            "null",
-            "file:///tmp/page.html",
-            "https://cdn.news.co.uk/",
-        ];
-        let asks = sources
-            .iter()
-            .flat_map(|source| urls.map(|url| (url, *source)));
-        for (url, source) in asks {
-            let expected = Request::new(url, source, "script", "GET").ok();
-            let built = request(url, source, "script");
-            let (built, expected) = (built.as_ref().map(read), expected.as_ref().map(read));
-            assert_eq!(built, expected, "{url} from {source}");
-        }
-    }
-
-    #[test]
-    fn an_engine_file_blocks_by_rule_and_by_resource_type_and_nothing_else_opens() {
-        let path = std::env::temp_dir().join(format!("stophium-block-{}", std::process::id()));
-        let mut set = FilterSet::new(false);
-        let rules = "||ads.example^\n*$image,third-party".to_owned();
-        set.add_filter_list(rules, ParseOptions::default());
-        fs::write(&path, Engine::new_with_filter_set(set).serialize()).expect("write the engine");
-        let engine = open(&path).expect("the engine opens");
-        let page = "https://news.example/story";
-        assert!(blocks(&engine, "https://ads.example/a.js", page, "script"));
-        assert!(blocks(&engine, "https://cdn.other/cat.png", page, "image"));
-        assert!(!blocks(&engine, "https://cdn.other/app.js", page, "script"));
-        assert!(!blocks(
-            &engine,
-            "https://news.example/logo.png",
-            page,
-            "image"
-        ));
-
-        fs::write(&path, b"not an engine").expect("write the file");
-        assert!(open(&path).is_none());
-        fs::remove_file(&path).ok();
-        assert!(open(&path).is_none());
-    }
+/// The answer to a request asked before, and the engine that gave it.
+#[derive(Default)]
+struct Kept {
+    engine: usize,
+    url: String,
+    source: String,
+    kind: String,
+    blocks: bool,
 }
+
+thread_local! {
+    static ANSWERS: RefCell<Vec<Kept>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The slot of a request: `FxHash`'s multiply and rotate over 8 bytes at a time, which spreads
+/// requests well enough, as an answer is used only once its request is compared in full.
+fn slot(parts: [&[u8]; 3], engine: usize) -> usize {
+    let step =
+        |hash: u64, word: u64| (hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    let mut hash = step(0, u64::try_from(engine).unwrap_or_default());
+    for part in parts {
+        let (words, rest) = part.as_chunks::<8>();
+        for word in words {
+            hash = step(hash, u64::from_le_bytes(*word));
+        }
+        let mut last = [0xff; 8];
+        last.iter_mut().zip(rest).for_each(|(to, from)| *to = *from);
+        hash = step(hash, u64::from_le_bytes(last));
+    }
+    usize::try_from(hash >> 54).unwrap_or_default() % KEPT
+}
+
+/// [`blocks`], answering a request asked before from the thread's kept answers: a site's
+/// scripts, styles, fonts and tags come back on every page of it. Only for engines from
+/// [`stophium_block_open`], which live for the rest of the process, so an engine's address
+/// names it for good.
+fn kept_answer(engine: &'static Engine, url: &str, source: &str, kind: &str) -> bool {
+    if url.len() + source.len() > LONGEST_KEPT {
+        return blocks(engine, url, source, kind);
+    }
+    let address = std::ptr::from_ref(engine).addr();
+    let slot = slot([url, source, kind].map(str::as_bytes), address);
+    let asked = |kept: &&Kept| {
+        (kept.engine, kept.url.as_str(), kept.source.as_str()) == (address, url, source)
+            && kept.kind == kind
+    };
+    let known = ANSWERS.with_borrow(|answers| answers.get(slot).filter(asked).map(|k| k.blocks));
+    if let Some(blocks) = known {
+        return blocks;
+    }
+    let answer = blocks(engine, url, source, kind);
+    ANSWERS.with_borrow_mut(|answers| {
+        if answers.is_empty() {
+            answers.resize_with(KEPT, Kept::default);
+        }
+        if let Some(kept) = answers.get_mut(slot) {
+            kept.engine = address;
+            kept.url.replace_range(.., url);
+            kept.source.replace_range(.., source);
+            kept.kind.replace_range(.., kind);
+            kept.blocks = answer;
+        }
+    });
+    answer
+}
+
+#[cfg(test)]
+mod tests;
