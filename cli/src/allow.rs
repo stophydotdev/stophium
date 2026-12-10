@@ -9,6 +9,7 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::act::ActCommand;
+use crate::capture::CaptureCommand;
 use crate::commands::{Context, Output};
 use crate::dispatch::{Get, WindowAction};
 use crate::failure::{Code, Failure, Result};
@@ -102,7 +103,9 @@ fn check(command: &SessionCommand, context: &Context, capability: Capability) ->
 
 /// The capabilities `command` needs, in the order they are checked.
 fn needed(command: &SessionCommand) -> Vec<Capability> {
-    let paths: Vec<&Path> = if let SessionCommand::Screenshot { path, .. } = command {
+    let paths: Vec<&Path> = if let SessionCommand::Screenshot { path, .. }
+    | SessionCommand::Capture(CaptureCommand::Pdf { path }) = command
+    {
         vec![path]
     } else if let SessionCommand::Act(ActCommand::Upload { paths, .. }) = command {
         paths.iter().map(PathBuf::as_path).collect()
@@ -182,12 +185,12 @@ mod tests {
         assert!(inner.iter().all(|path| inside(Path::new(path))));
         let outer = ["../shot.png", "not/../../shot.png", "/shot.png"];
         assert!(!outer.iter().any(|path| inside(Path::new(path))));
-        let free = "screenshot,screenshot out/a.png,screenshot --full a.png";
+        let free = "screenshot,screenshot out/a.png,pdf a.pdf";
         assert!(
             free.split(',')
                 .all(|words| needed(&command(words)).is_empty())
         );
-        let files = "screenshot ../a.png,screenshot /tmp/a.png,tab new view-source:FILE:///a";
+        let files = "screenshot ../a.png,pdf /tmp/a.pdf,tab new view-source:FILE:///a";
         let files = files.split(',').map(|words| needed(&command(words)));
         assert!(files.into_iter().all(|needs| needs == [Capability::Files]));
         let (eval, file) = (Capability::Eval, Capability::Files);
