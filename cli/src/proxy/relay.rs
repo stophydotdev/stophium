@@ -13,6 +13,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -20,7 +21,7 @@ use rustix::process::{geteuid, getpgrp};
 
 use super::owner::opened_by;
 use super::pipe::pipe;
-use super::tunnel::{self, read_array};
+use super::tunnel::{self, Resolved, read_array};
 use super::{Scheme, Upstream};
 use crate::{launch, poll};
 
@@ -95,13 +96,14 @@ pub(crate) fn run() -> io::Result<()> {
 /// Accepts SOCKS5 clients without a login, each on its own thread. A client the user `user`
 /// did not open is dropped without an answer.
 pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream, user: u32) {
+    let upstream = Arc::new(Resolved::new(upstream.clone()));
     for client in listener.incoming().flatten() {
-        let upstream = upstream.clone();
+        let upstream = Arc::clone(&upstream);
         thread::spawn(move || relay(client, &upstream, user));
     }
 }
 
-fn relay(mut client: TcpStream, upstream: &Upstream, user: u32) -> io::Result<()> {
+fn relay(mut client: TcpStream, upstream: &Resolved, user: u32) -> io::Result<()> {
     if !opened_by(&client, user) {
         let other = "another user's connection";
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, other));
