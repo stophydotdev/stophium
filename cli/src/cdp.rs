@@ -35,6 +35,12 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// Events nobody waited for are kept for a later wait, up to this many.
 const KEPT_EVENTS: usize = 1_000;
 
+/// Whether a call failed because the browser does not know its method, as Chromium without
+/// stophium's patches does not know stophium's own.
+pub(crate) fn unknown(failure: &Failure) -> bool {
+    failure.code == Code::Protocol && failure.message.ends_with("wasn't found")
+}
+
 /// A DevTools connection. Every call blocks until its answer arrives; events that arrive
 /// meanwhile are queued for [`Connection::wait_for`]. Clones share one WebSocket, which lets a
 /// long-lived `batch` or `mcp` keep one connection for all its commands.
@@ -60,6 +66,9 @@ struct Link {
     early: Vec<early::Early>,
     /// The read timeout the socket has, once one is set.
     armed: Option<Duration>,
+    /// Methods this browser does not know, such as stophium's own in another Chromium: a
+    /// call to one fails at once.
+    unknown: Vec<String>,
 }
 
 /// An event Chromium sent, with the session it belongs to.
@@ -97,6 +106,7 @@ impl Connection {
             inline: None,
             early: Vec::new(),
             armed: None,
+            unknown: Vec::new(),
         };
         Ok(Self {
             link: Rc::new(RefCell::new(link)),
@@ -120,8 +130,16 @@ impl Connection {
         if let Some(early) = link.take_early(method, &params, session) {
             return early;
         }
+        if link.unknown.iter().any(|unknown| unknown == method) {
+            let message = format!("{method}: '{method}' wasn't found");
+            return Err(Failure::new(Code::Protocol, message));
+        }
         let id = link.send(method, params, session)?;
-        link.reply_as(id, method, COMMAND_TIMEOUT)
+        let reply = link.reply_as(id, method, COMMAND_TIMEOUT);
+        if reply.as_ref().is_err_and(unknown) {
+            link.unknown.push(method.to_owned());
+        }
+        reply
     }
 
     /// Sends a command without waiting. Its answer is dropped unless [`Connection::reply`]

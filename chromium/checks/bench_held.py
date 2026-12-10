@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Times commands one by one, in a batch and over MCP, in stophium and in agent-browser.
 
-Each tool opens one local page in its own session, then each round times `get text #out`,
-`snapshot -i`, `get title`, `click`, `fill` and `press` three ways: a process per command,
+Each tool opens one local page in its own session, then each round times every command in
+COMMANDS three ways: a process per command,
 `batch` (the time of a batch of N commands less a batch of one, over N - 1), and an MCP server
 answering N tool calls in a row. The tools take turns each round. Every reply is checked against
 the page, so a sample is a command that did its work.
@@ -25,23 +25,49 @@ from harness import serve
 
 PAGE = b"""<!doctype html><title>Form</title><main><h1>Sign up</h1>
 <label>Name <input id=name></label> <button id=go type=button>Go</button>
-<p id=out>Hello Ada</p><label>Email <input type=email></label></main>"""
+<p id=out>Hello Ada</p><label>Email <input type=email></label>
+<label><input type=checkbox id=agree> I agree</label></main>"""
 
+# name: command line, what the reply holds, and the MCP call of stophium and of agent-browser
 COMMANDS = {
-    "get text": (["get", "text", "#out"], "Hello Ada"),
-    "snapshot -i": (["snapshot", "-i"], "Go"),
-    "get title": (["get", "title"], "Form"),
-    "click": (["click", "#go"], ""),
-    "fill": (["fill", "#name", "Ada"], ""),
-    "press": (["press", "Tab"], ""),
+    "get text": (["get", "text", "#out"], "Hello Ada", ("get", {"what": "text", "ref": "#out"}),
+                 ("agent_browser_get_text", {"selector": "#out"})),
+    "snapshot -i": (["snapshot", "-i"], "Go", ("snapshot", {"interactive": True}),
+                    ("agent_browser_snapshot", {"interactive": True})),
+    "get title": (["get", "title"], "Form", ("get", {"what": "title"}),
+                  ("agent_browser_get_title", {})),
+    "click": (["click", "#go"], "", ("act", {"action": "click", "ref": "#go"}),
+              ("agent_browser_click", {"selector": "#go"})),
+    "fill": (["fill", "#name", "Ada"], "", ("act", {"action": "fill", "ref": "#name", "text": "Ada"}),
+             ("agent_browser_fill", {"selector": "#name", "text": "Ada"})),
+    "press": (["press", "Tab"], "", ("act", {"action": "press", "key": "Tab"}),
+              ("agent_browser_press", {"key": "Tab"})),
+    "dblclick": (["dblclick", "#go"], "", ("act", {"action": "dblclick", "ref": "#go"}),
+                 ("agent_browser_dblclick", {"selector": "#go"})),
+    "hover": (["hover", "#go"], "", ("act", {"action": "hover", "ref": "#go"}),
+              ("agent_browser_hover", {"selector": "#go"})),
+    "type": (["type", "#name", "x"], "", ("act", {"action": "type", "ref": "#name", "text": "x"}),
+             ("agent_browser_type", {"selector": "#name", "text": "x"})),
+    "check": (["check", "#agree"], "", ("act", {"action": "check", "ref": "#agree"}),
+              ("agent_browser_check", {"selector": "#agree"})),
+    "get html": (["get", "html", "#out"], "Hello", ("get", {"what": "html", "ref": "#out"}),
+                 ("agent_browser_get_html", {"selector": "#out"})),
+    "get value": (["get", "value", "#name"], "", ("get", {"what": "value", "ref": "#name"}),
+                  ("agent_browser_get_value", {"selector": "#name"})),
+    "is visible": (["is", "visible", "#go"], "true", ("get", {"what": "visible", "ref": "#go"}),
+                   ("agent_browser_is_visible", {"selector": "#go"})),
+    "get count": (["get", "count", "input"], "3", ("get", {"what": "count", "ref": "input"}),
+                  ("agent_browser_get_count", {"selector": "input"})),
+    "get box": (["get", "box", "#go"], "", ("get", {"what": "box", "ref": "#go"}),
+                ("agent_browser_get_box", {"selector": "#go"})),
 }
 
 
 class Mcp:
     """An MCP server on pipes, one JSON-RPC line each way."""
 
-    def __init__(self, argv, env):
-        self.process = subprocess.Popen(argv + ["mcp"], env=env, stdin=subprocess.PIPE,
+    def __init__(self, argv, env, *flags):
+        self.process = subprocess.Popen([*argv, "mcp", *flags], env=env, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, text=True)
         self.asked = 0
         self.ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -99,12 +125,8 @@ class Stophium(Tool):
     def mcp(self, url):
         server = Mcp(self.argv, self.env)
         tab = server.call("open", {"url": url}).split()[0]
-        calls = {"get text": ("get", {"tab": tab, "what": "text", "ref": "#out"}),
-                 "snapshot -i": ("snapshot", {"tab": tab, "interactive": True}),
-                 "get title": ("get", {"tab": tab, "what": "title"}),
-                 "click": ("act", {"tab": tab, "action": "click", "ref": "#go"}),
-                 "fill": ("act", {"tab": tab, "action": "fill", "ref": "#name", "text": "Ada"}),
-                 "press": ("act", {"tab": tab, "action": "press", "key": "Tab"})}
+        calls = {name: (call[0], {"tab": tab, **call[1]})
+                 for name, (_, _, call, _) in COMMANDS.items()}
         return server, calls
 
 
@@ -113,16 +135,13 @@ class AgentBrowser(Tool):
         return reply.get("error") is not None
 
     def mcp(self, url):
-        """Tools name their session, so they drive the one `close` ends."""
-        server = Mcp(self.argv, self.env)
+        """Tools name their session, so they drive the one `close` ends. Its default profile
+        leaves out tools such as dblclick, so all of them are on."""
+        server = Mcp(self.argv, self.env, "--tools", "all")
         session = {"session": self.argv[-1]}
         server.call("agent_browser_open", {"url": url, **session})
-        calls = {"get text": ("agent_browser_get_text", {"selector": "#out", **session}),
-                 "snapshot -i": ("agent_browser_snapshot", {"interactive": True, **session}),
-                 "get title": ("agent_browser_get_title", session),
-                 "click": ("agent_browser_click", {"selector": "#go", **session}),
-                 "fill": ("agent_browser_fill", {"selector": "#name", "text": "Ada", **session}),
-                 "press": ("agent_browser_press", {"key": "Tab", **session})}
+        calls = {name: (call[0], {**call[1], **session})
+                 for name, (_, _, _, call) in COMMANDS.items()}
         return server, calls
 
 
@@ -135,7 +154,7 @@ def timed(samples, key, expected, run):
 
 
 def round_of(tool, url, calls, samples):
-    for name, (argv, expected) in COMMANDS.items():
+    for name, (argv, expected, _, _) in COMMANDS.items():
         for _ in range(calls):
             timed(samples, (tool.name, "cli", name), expected, lambda: tool.run(argv))
         one, _ = tool.batch(argv, 1)

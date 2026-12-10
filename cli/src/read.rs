@@ -6,6 +6,7 @@ mod tests;
 use clap::Subcommand;
 use serde_json::{Value, json};
 
+use crate::cdp::unknown;
 use crate::commands::{Context, Output};
 use crate::element;
 use crate::failure::Result;
@@ -131,7 +132,10 @@ pub(crate) fn get(context: &Context, what: &GetElement) -> Result<Output> {
     let (name, value) = if let (GetElement::Count { .. }, Target::Css(selector)) = (what, &target) {
         (selector.clone(), json!(count(frame, selector)?))
     } else if let (Some((function, arguments)), Target::Css(selector)) = (script(what), &target) {
-        let value = frame.call_on_first(selector, function, &arguments)?;
+        let value = match readable(what) {
+            Some(read) => read_first(frame, selector, read, function)?,
+            None => frame.call_on_first(selector, function, &arguments)?,
+        };
         (
             selector.clone(),
             value.ok_or_else(|| target::unmatched(selector))?,
@@ -139,9 +143,9 @@ pub(crate) fn get(context: &Context, what: &GetElement) -> Result<Output> {
     } else {
         let element = target::find(frame, &target)?;
         let value = match what {
-            GetElement::Text { .. } => frame.call_on(element.node, TEXT, &[]),
-            GetElement::Html { .. } => frame.call_on(element.node, HTML, &[]),
-            GetElement::Value { .. } => frame.call_on(element.node, VALUE, &[]),
+            GetElement::Text { .. } => read(frame, element.node, "text", TEXT),
+            GetElement::Html { .. } => read(frame, element.node, "html", HTML),
+            GetElement::Value { .. } => read(frame, element.node, "value", VALUE),
             GetElement::Attr { name, .. } => {
                 let node = json!({"backendNodeId": element.node});
                 let described = frame.call("DOM.describeNode", node);
@@ -165,6 +169,45 @@ pub(crate) fn get(context: &Context, what: &GetElement) -> Result<Output> {
         shown(&value)
     };
     Ok(Output::new(text, json!({"target": name, "value": value})))
+}
+
+/// What `DOM.readNode` reads for `what` without a script; `None` for what it does not read.
+fn readable(what: &GetElement) -> Option<&'static str> {
+    match what {
+        GetElement::Text { .. } => Some("text"),
+        GetElement::Html { .. } => Some("html"),
+        GetElement::Value { .. } => Some("value"),
+        GetElement::Attr { .. }
+        | GetElement::Count { .. }
+        | GetElement::Box { .. }
+        | GetElement::Styles { .. } => None,
+    }
+}
+
+/// Reads `what` of the element with `DOM.readNode` where the browser can, else calls
+/// `function` on it in an isolated world.
+fn read(frame: &mut Frame, node: u64, what: &str, function: &str) -> Result<Value> {
+    match frame.read_node(json!({"backendNodeId": node}), what) {
+        Ok(Some((_, Some(value)))) => Ok(value),
+        Err(failure) if !unknown(&failure) => Err(failure),
+        _ => frame.call_on(node, function, &[]),
+    }
+}
+
+/// [`read`] on the first element `selector` matches in the frame; `None` when none does.
+fn read_first(
+    frame: &mut Frame,
+    selector: &str,
+    what: &str,
+    function: &str,
+) -> Result<Option<Value>> {
+    match frame.read_node(frame.first(selector), what) {
+        Ok(None) => Ok(None),
+        Ok(Some((_, Some(value)))) => Ok(Some(value)),
+        Ok(Some((node, None))) => frame.call_on(node, function, &[]).map(Some),
+        Err(failure) if unknown(&failure) => frame.call_on_first(selector, function, &[]),
+        Err(failure) => Err(target::invalid(selector, failure)),
+    }
 }
 
 /// The function that reads `what` in an isolated world, with its arguments; `None` for what

@@ -287,7 +287,11 @@ fn freehand(
 fn on(context: &Context, target: &str, action: &Action) -> Result<Output> {
     let target = Target::parse(target)?;
     with_hand(context, |frame, hand| {
-        let element = target::find(frame, &target)?;
+        let element = if action.places() {
+            target::find_placing(frame, &target)?
+        } else {
+            target::find(frame, &target)?
+        };
         let detail = perform(frame, hand, &element, action)?;
         Ok(done(action, &element.name, None, detail))
     })

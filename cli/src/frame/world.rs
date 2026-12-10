@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 
 use super::{Frame, thrown};
 use crate::carried::World;
-use crate::cdp::field;
+use crate::cdp::{field, unknown};
 use crate::failure::{Code, Failure, Result};
+use crate::target;
 
 impl Frame {
     /// Calls `function` with the element as `this` in the frame's isolated world, and returns
@@ -96,9 +97,17 @@ impl Frame {
     }
 
     /// The backend node id of the first element `selector` matches in the frame's document,
-    /// in document order, found from its isolated world; `None` when none does. Fails with
+    /// in document order, found without a script where the browser can, else from its
+    /// isolated world; `None` when none does. Fails with
     /// `usage` for a selector that is not valid CSS.
     pub(crate) fn query(&mut self, selector: &str) -> Result<Option<u64>> {
+        match self.read_node(self.first(selector), "") {
+            Err(failure) if unknown(&failure) => {}
+            read => {
+                let found = read.map_err(|failure| target::invalid(selector, failure))?;
+                return Ok(found.map(|(node, _)| node));
+            }
+        }
         let Some(object) = self.query_object(selector)? else {
             return Ok(None);
         };

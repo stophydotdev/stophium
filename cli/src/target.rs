@@ -2,6 +2,10 @@
 
 use std::fmt;
 
+use serde_json::json;
+
+use crate::cdp::unknown;
+use crate::element;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::reference::Ref;
@@ -48,9 +52,19 @@ pub(crate) struct Element {
 /// The element `target` names. A ref moves the frame to the frame it belongs to, anywhere in
 /// the tab, and must be from that frame's current document and still on the page: a removed
 /// element can live on detached, and the DOM domain answers for it as for any other, so the
-/// element itself says whether it is connected, from an isolated world. A selector takes the
-/// first match in the frame, in document order.
+/// browser reads whether it is connected, or else the element says so from an isolated world.
+/// A selector takes the first match in the frame, in document order.
 pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
+    find_reading(frame, target, false)
+}
+
+/// [`find`] for an action that reads the element's state and box next: a ref's check goes
+/// with that read, in one round trip, and [`element::placed`] takes its answers.
+pub(crate) fn find_placing(frame: &mut Frame, target: &Target) -> Result<Element> {
+    find_reading(frame, target, true)
+}
+
+fn find_reading(frame: &mut Frame, target: &Target, placing: bool) -> Result<Element> {
     let selector = match target {
         Target::Css(selector) => selector,
         Target::Ref(reference) => {
@@ -62,11 +76,29 @@ pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
                 let stale = format!("{reference} is from an earlier page");
                 return Err(Failure::new(Code::StaleRef, stale));
             }
-            let connected = frame.call_on(
-                element.node,
-                "function () { return this.isConnected; }",
-                &[],
-            );
+            let read = json!({"backendNodeId": element.node, "what": "connected"});
+            let read = ("DOM.readNode", read);
+            let connected = if placing {
+                let metrics = ("Page.getLayoutMetrics", json!({}));
+                let [connected, tree, model, metrics] = frame.together([
+                    read,
+                    element::tree_call(&element),
+                    element::box_call(&element),
+                    metrics,
+                ])?;
+                frame.primed = Some((element.node, [tree, model, metrics]));
+                connected
+            } else {
+                frame.call(read.0, read.1)
+            };
+            let connected = match connected {
+                Err(failure) if unknown(&failure) => frame.call_on(
+                    element.node,
+                    "function () { return this.isConnected; }",
+                    &[],
+                ),
+                answer => answer.map(|reply| reply.get("value").cloned().unwrap_or_default()),
+            };
             if connected.map_err(|failure| lost(&element, failure))? != true {
                 let gone = format!("{reference} is no longer on the page");
                 return Err(Failure::new(Code::StaleRef, gone));

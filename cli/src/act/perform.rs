@@ -10,7 +10,7 @@ use super::MouseAction;
 use super::fields::{select, upload};
 use super::ready::{Aim, Use, attempt, confirm, ready};
 use super::scroll::into_view;
-use crate::cdp::Event;
+use crate::cdp::{Event, unknown};
 use crate::commands::Output;
 use crate::element;
 use crate::failure::{Code, Failure, Result};
@@ -22,9 +22,7 @@ use crate::target::{self, Element, Target, lost};
 pub(super) const CHOOSER_KEPT_CLOSED: &str =
     "the page asked for a file picker, which stays closed: use `stophium upload <ref> <paths>`";
 
-/// A call that answers once the element's frame has run what the click started at once,
-/// such as an `input.click()` in its handler. Chromium reports a file picker such a handler
-/// asked for before this answer, so the click waits for this, not for a set time.
+/// What [`settled`] calls in an isolated world in a browser without stophium's patches.
 const SETTLED: &str = "function () {}";
 
 /// Whether the element has the focus, looking through shadow roots, or for an editable region
@@ -54,6 +52,12 @@ pub(super) enum Action {
 }
 
 impl Action {
+    /// Whether it reads the element's state and box first, as every action with the pointer
+    /// or the keyboard does.
+    pub(super) fn places(&self) -> bool {
+        !matches!(self, Self::Focus | Self::Upload(_) | Self::ScrollIntoView)
+    }
+
     /// What the command prints it did, such as `clicked`.
     pub(super) fn done(&self) -> &'static str {
         match self {
@@ -91,7 +95,7 @@ pub(super) fn perform(
                 element,
                 if *action == Action::Click { 1 } else { 2 },
             )?;
-            frame.call_on(element.node, SETTLED, &[]).ok();
+            settled(frame, element);
             let chooser = |event: &Event| event.method == "Page.fileChooserOpened";
             let opened = frame.connection.wait_for(chooser, Duration::ZERO, "");
             return Ok(opened
@@ -121,6 +125,20 @@ pub(super) fn perform(
         Action::ScrollIntoView => into_view(frame, hand, element, None).map(drop)?,
     }
     Ok(None)
+}
+
+/// Waits for the element's frame to run what a click started at once, such as an
+/// `input.click()` in its handler: Chromium reports a file picker such a handler asked for
+/// before it answers a call to the frame. The call reads the element without a script where
+/// the browser can.
+fn settled(frame: &mut Frame, element: &Element) {
+    let node = json!({"backendNodeId": element.node});
+    if frame
+        .read_node(node, "")
+        .is_err_and(|failure| unknown(&failure))
+    {
+        frame.call_on(element.node, SETTLED, &[]).ok();
+    }
 }
 
 /// Where the pointer goes to use the element, once it is ready.
@@ -183,7 +201,11 @@ pub(super) fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<bool> 
 
 /// Whether the element has the focus, and whether the browser presents itself as a Mac's.
 fn focused(frame: &mut Frame, element: &Element) -> Result<(bool, bool)> {
-    let focused = frame.call_on(element.node, FOCUSED, &[]);
+    let node = json!({"backendNodeId": element.node});
+    let focused = match frame.read_node(node, "focused") {
+        Err(failure) if unknown(&failure) => frame.call_on(element.node, FOCUSED, &[]),
+        read => read.map(|read| read.and_then(|(_, value)| value).unwrap_or_default()),
+    };
     let focused = focused.map_err(|failure| lost(element, failure))?;
     let yes = |index: usize| focused.get(index) == Some(&Value::Bool(true));
     Ok((yes(0), yes(1)))
