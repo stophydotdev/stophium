@@ -54,6 +54,11 @@ fn an_action_says_what_it_did_to_the_page_once_the_page_settles() {
         "the page changed: \"changed\""
     );
     assert_eq!(said(&["click", "#nothing"]).text, "no visible change");
+    assert_eq!(
+        said(&["focus", "#nothing"]).text,
+        "ok",
+        "focus need not show"
+    );
     assert_eq!(effect(&["click", "#later"]), "changed", "within the wait");
     assert_eq!(
         effect(&["hover", "#menu span"]),
