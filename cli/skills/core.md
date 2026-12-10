@@ -13,7 +13,7 @@ Use refs from the latest snapshot. After a navigation, every ref is stale: take 
 
 ## Errors
 
-A failed command exits non-zero and prints its code, a stable name such as `stophium.stale_ref` to branch on, then `next:`, what to do now. Follow it. `(the action may have run)` after the message means check the page before you repeat the action; without it nothing reached the page, so a retry is safe. With `--json` these are `code`, `ran` (`no`, `maybe` or `yes`) and `next`.
+A failed command exits non-zero and prints its code, a stable name such as `stophium.stale_ref` to branch on, then `next:`, what to do now. Follow it. `(the action may have run)` or `(the action ran)` after the message means check the page before you repeat the action; with neither, nothing reached the page, so a retry is safe. With `--json` these are `code`, `ran` (`no`, `maybe` or `yes`) and `next`.
 
 `stophium.denied` means the session lacks a capability. Do not retry and do not work around it.
 

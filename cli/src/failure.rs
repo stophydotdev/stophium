@@ -146,7 +146,7 @@ impl fmt::Display for Failure {
 mod tests {
     use serde_json::json;
 
-    use super::{Code, Failure};
+    use super::{Code, Failure, Ran};
 
     #[test]
     fn a_failure_says_its_code_whether_it_ran_and_what_next() {
@@ -164,5 +164,18 @@ mod tests {
             nothing_ran.to_string(),
             format!("stophium.no_session: x\nnext: {start}")
         );
+    }
+
+    #[test]
+    fn the_skill_and_mcp_instructions_name_every_note_that_an_action_ran() {
+        for ran in [Ran::Maybe, Ran::Yes] {
+            let failure = Failure {
+                ran,
+                ..Failure::new(Code::Timeout, "x")
+            };
+            let note = failure.ran().1.trim();
+            assert!(include_str!("../skills/core.md").contains(note), "{note}");
+            assert!(crate::mcp::INSTRUCTIONS.contains(note), "{note}");
+        }
     }
 }
