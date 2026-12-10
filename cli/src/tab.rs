@@ -21,6 +21,8 @@ pub(crate) struct Tab {
     pub(crate) title: String,
     #[serde(rename = "type")]
     kind: String,
+    #[serde(rename = "browserContextId", default)]
+    pub(crate) context: Option<String>,
 }
 
 impl Tab {
@@ -38,25 +40,27 @@ pub(crate) fn short(id: &str) -> &str {
     id.get(..SHORT_ID).unwrap_or(id)
 }
 
-/// The open tabs, in Chromium's order.
-pub(crate) fn list(connection: &mut Connection) -> Result<Vec<Tab>> {
+/// The open tabs in the browser context `id`, or in every context for `None`, in Chromium's
+/// order.
+pub(crate) fn list(connection: &mut Connection, id: Option<&str>) -> Result<Vec<Tab>> {
     let targets = connection.call_as("Target.getTargets", json!({}), None)?;
-    Ok(pages(targets))
+    Ok(pages(targets, id))
 }
 
 /// [`list`], with a session attached to the tab `target` at the same time when there is one:
 /// `None` when that failed, as for a tab that closed.
 pub(crate) fn list_attaching(
     connection: &mut Connection,
+    id: Option<&str>,
     target: Option<&str>,
 ) -> Result<(Vec<Tab>, Option<String>)> {
     let Some(target) = target else {
-        return Ok((list(connection)?, None));
+        return Ok((list(connection, id)?, None));
     };
     let (targets, session) = connection.attach_with(target, ("Target.getTargets", json!({})))?;
     let targets = serde_json::from_value(targets)
         .map_err(|error| Failure::new(Code::Protocol, format!("Target.getTargets: {error}")))?;
-    Ok((pages(targets), session.ok()))
+    Ok((pages(targets, id), session.ok()))
 }
 
 #[derive(Deserialize)]
@@ -65,10 +69,10 @@ struct Targets {
     tabs: Vec<Tab>,
 }
 
-/// The tabs among `targets`.
-fn pages(targets: Targets) -> Vec<Tab> {
+/// The tabs among `targets` in the browser context `id`, or in every context for `None`.
+fn pages(targets: Targets, id: Option<&str>) -> Vec<Tab> {
     let mut tabs = targets.tabs;
-    tabs.retain(|tab| tab.kind == "page");
+    tabs.retain(|tab| tab.kind == "page" && (id.is_none() || tab.context.as_deref() == id));
     tabs
 }
 
@@ -133,12 +137,23 @@ pub(crate) fn watch_lifecycle(connection: &mut Connection, tab: &Attached) -> Re
     Ok(())
 }
 
-/// Opens a tab, in a window of its own when `window`.
-pub(crate) fn create(connection: &mut Connection, url: &str, window: bool) -> Result<Tab> {
-    let params = json!({"url": url, "newWindow": window});
+/// Opens a tab in the browser context `within`, or in the default one for `None`, in a
+/// window of its own when `window`. Chromium reads `newWindow: false` as a tab in a window the
+/// context has, which a new context lacks, so it goes only when true.
+pub(crate) fn create(
+    connection: &mut Connection,
+    url: &str,
+    within: Option<&str>,
+    window: bool,
+) -> Result<Tab> {
+    let mut params = json!({"url": url});
+    if let Some(fields) = params.as_object_mut() {
+        fields.extend(within.map(|context| ("browserContextId".to_owned(), context.into())));
+        fields.extend(window.then(|| ("newWindow".to_owned(), true.into())));
+    }
     let created = connection.call("Target.createTarget", params, None)?;
     let id = field(&created, "/targetId", "Target.createTarget")?;
-    let tab = list(connection)?.into_iter().find(|tab| tab.id == id);
+    let tab = list(connection, None)?.into_iter().find(|tab| tab.id == id);
     tab.ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the new tab closed at once"))
 }
 
@@ -149,7 +164,7 @@ pub(crate) fn close(connection: &mut Connection, tab: &Tab) -> Result<()> {
     let what = format!("close tab {}", tab.short_id());
     let every = Duration::from_millis(20);
     poll::wait(Duration::from_secs(5), every, &what, || {
-        let open = list(connection)?.iter().any(|open| open.id == tab.id);
+        let open = list(connection, None)?.iter().any(|open| open.id == tab.id);
         Ok((!open).then_some(()))
     })
 }
@@ -174,6 +189,7 @@ mod tests {
             url: "about:blank".to_owned(),
             title: String::new(),
             kind: "page".to_owned(),
+            context: None,
         });
         assert_eq!(pick(&tabs, Some("c0f"), None).unwrap().id, "C0FFEE");
         assert_eq!(pick(&tabs, None, Some("AB99")).unwrap().id, "AB99");

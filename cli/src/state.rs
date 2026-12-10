@@ -1,4 +1,5 @@
-//! Session state: the browser's cookies plus each origin's localStorage, moved between a browser and a state file. The format is Playwright's
+//! Session state: the cookies of the command's browser context plus each origin's
+//! localStorage, moved between a browser and a state file. The format is Playwright's
 //! `storageState`. State files are plain JSON, or sealed when a key is available, and readable
 //! by their owner only either way.
 
@@ -11,10 +12,11 @@ use serde_json::{Value, json};
 
 use crate::cdp::Connection;
 use crate::commands::{Context, Output, running};
-use crate::cookies::{self, Cookie};
+use crate::cookies::{self, Cookie, within};
 use crate::failure::{Code, Failure, Result};
 use crate::launch::{self, Options};
 use crate::sealed::{self, Key};
+use crate::session::Record;
 use crate::storage::{Area, Place, at_origin, origin_of};
 use crate::tab;
 
@@ -52,13 +54,16 @@ pub(crate) enum Action {
 pub(crate) fn run(context: &Context, action: Action) -> Result<Output> {
     let (path, state) = match action {
         Action::Save { path } => {
-            let (_, mut connection) = running(context)?;
-            (path, capture(&mut connection)?)
+            let (record, mut connection) = running(context)?;
+            (
+                path,
+                capture(&mut connection, &record, within(context, &record))?,
+            )
         }
         Action::Load { path } => {
             let state = read(&path, sealed::key)?;
-            let (_, mut connection) = running(context)?;
-            return apply(&mut connection, &state);
+            let (record, mut connection) = running(context)?;
+            return apply(&mut connection, within(context, &record), &state);
         }
         Action::Import(args) => (args.path.clone(), import::from_chrome(&args)?),
     };
@@ -76,7 +81,7 @@ pub(crate) fn open(
     let state = read(path, sealed::key)?;
     let (record, mut connection, started) = context.store.open(&context.session, options)?;
     let loaded = started
-        .then(|| apply(&mut connection, &state))
+        .then(|| apply(&mut connection, None, &state))
         .transpose()?;
     drop(connection);
     let mut output = open()?;
@@ -96,11 +101,16 @@ pub(crate) fn open(
     Ok(output)
 }
 
-/// The browser's cookies, and the localStorage of each web origin a tab shows.
-pub(crate) fn capture(connection: &mut Connection) -> Result<State> {
-    let cookies = cookies::all(connection)?;
+/// The cookies of the browser context `within`, and the localStorage of each web origin a tab
+/// of the record's context shows.
+pub(crate) fn capture(
+    connection: &mut Connection,
+    record: &Record,
+    within: Option<&str>,
+) -> Result<State> {
+    let cookies = cookies::all(connection, within)?;
     let mut origins: Vec<Origin> = Vec::new();
-    for shown in tab::list(connection)? {
+    for shown in tab::list(connection, record.context_id.as_deref())? {
         let new = |origin: &String| origins.iter().all(|known| known.origin != *origin);
         let Some(origin) = origin_of(&shown.url).filter(new) else {
             continue;
@@ -114,11 +124,16 @@ pub(crate) fn capture(connection: &mut Connection) -> Result<State> {
     Ok(State { cookies, origins })
 }
 
-/// Sets every cookie, then writes each origin's localStorage on an empty page from that
-/// origin. An origin that is not http or https, or whose page fails, is skipped.
-pub(crate) fn apply(connection: &mut Connection, state: &State) -> Result<Output> {
+/// Sets every cookie in the browser context `within`, then writes each origin's localStorage
+/// on an empty page from that origin. An origin that is not http or https, or whose page
+/// fails, is skipped.
+pub(crate) fn apply(
+    connection: &mut Connection,
+    within: Option<&str>,
+    state: &State,
+) -> Result<Output> {
     if !state.cookies.is_empty() {
-        cookies::put(connection, &state.cookies)?;
+        cookies::put(connection, within, &state.cookies)?;
     }
     let (mut origins, mut skipped) = (Vec::new(), Vec::new());
     for saved in &state.origins {
@@ -129,7 +144,7 @@ pub(crate) fn apply(connection: &mut Connection, state: &State) -> Result<Output
             items.try_for_each(|item| place.set(cdp, &item.name, &item.value))
         };
         let web = origin_of(origin).as_deref() == Some(origin);
-        if web && at_origin(connection, origin, write).is_ok() {
+        if web && at_origin(connection, within, origin, write).is_ok() {
             origins.push(origin);
         } else {
             skipped.push(origin);
@@ -195,6 +210,7 @@ mod tests {
 
     use super::{Item, Origin, apply, capture, read, save};
     use crate::commands::{Context, running};
+    use crate::cookies::within;
     use crate::sealed::{self, Key};
     use crate::testing::{Session, run, serve};
 
@@ -208,21 +224,28 @@ mod tests {
     }
 
     #[test]
-    fn cookies_and_state_reach_a_new_browser() {
+    fn cookies_and_state_follow_the_context_and_reach_a_new_browser() {
         let site = format!(
             "http://127.0.0.1:{}",
             serve(|_, _| "<p>site</p>".to_owned())
         );
         let session = Session::open("<p>default</p>");
-        let default = session.command();
-        run(&default, &["open", &site]).unwrap();
-        run(&default, &["cookies", "set", "sid", "s3cret"]).unwrap();
-        run(&default, &["storage", "local", "set", "token", "t1"]).unwrap();
+        let named = |name: &str| Context {
+            within: Some(name.to_owned()),
+            ..session.command()
+        };
+        let (default, a, b) = (session.command(), named("a"), named("b"));
+        run(&default, &["context", "new", "a"]).unwrap();
+        run(&default, &["context", "new", "b"]).unwrap();
+        run(&a, &["open", &site]).unwrap();
+        run(&a, &["cookies", "set", "sid", "s3cret"]).unwrap();
+        run(&a, &["storage", "local", "set", "token", "t1"]).unwrap();
         let sid = vec![json!("sid")];
-        assert_eq!(cookie_names(&default), sid);
+        assert_eq!([cookie_names(&a), cookie_names(&b)], [sid.clone(), vec![]]);
+        assert_eq!(cookie_names(&default), Vec::<Value>::new());
 
-        let (_, mut cdp) = running(&default).unwrap();
-        let state = capture(&mut cdp).unwrap();
+        let (a_record, mut a_cdp) = running(&a).unwrap();
+        let state = capture(&mut a_cdp, &a_record, within(&a, &a_record)).unwrap();
         let token = Item {
             name: "token".to_owned(),
             value: "t1".to_owned(),
@@ -240,10 +263,15 @@ mod tests {
         assert!(sealed::is_sealed(&bytes) && !String::from_utf8_lossy(&bytes).contains("s3cret"));
 
         let mut loaded = read(&file, || Ok(key())).unwrap();
-        run(&default, &["cookies", "clear"]).unwrap();
-        assert_eq!(cookie_names(&default), Vec::<Value>::new());
-        apply(&mut cdp, &loaded).unwrap();
-        assert_eq!(cookie_names(&default), sid);
+        let (b_record, mut b_cdp) = running(&b).unwrap();
+        apply(&mut b_cdp, within(&b, &b_record), &loaded).unwrap();
+        run(&a, &["cookies", "clear"]).unwrap();
+        assert_eq!([cookie_names(&a), cookie_names(&b)], [vec![], sid.clone()]);
+        run(&b, &["open", &site]).unwrap();
+        assert_eq!(
+            run(&b, &["storage", "local", "get", "token"]).unwrap().text,
+            "t1"
+        );
 
         run(&default, &["close"]).unwrap();
         let null = Origin {

@@ -41,6 +41,8 @@ codes! {
         "It may still finish. Check `stophium get url` before you repeat the action."
     NoSession "no_session" "Start one with `stophium open <url>`."
     NoTab "no_tab" "Pick a tab from `stophium tab list`."
+    NoContext "no_context"
+        "Make it with `stophium context new <name>`; `stophium context list` lists them."
     Io "io" "Check the path and its permissions."
     StaleRef "stale_ref" "Take a new `stophium snapshot` and use its refs."
     NotFound "not_found"

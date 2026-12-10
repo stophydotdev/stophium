@@ -122,7 +122,7 @@ fn a_popup_held_for_a_guard_that_was_killed_runs_at_the_next_command() {
     thread::sleep(Duration::from_millis(500));
     let mut look = Connection::open(&record.ws_url).unwrap();
     let titles = |connection: &mut Connection| -> Vec<String> {
-        tab::list(connection)
+        tab::list(connection, None)
             .unwrap()
             .into_iter()
             .map(|tab| tab.title)

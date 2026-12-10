@@ -16,7 +16,7 @@ use crate::launch::Options;
 use crate::limit::Budget;
 use crate::session::{Record, Store};
 use crate::tab::{self, Attached, Tab};
-use crate::{dialog, page};
+use crate::{contexts, dialog, page};
 pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
 /// What a command prints: text for people and agents, JSON with `--json`.
@@ -33,50 +33,48 @@ impl Output {
     }
 }
 
-/// Which session and tab a command works on.
+/// Which session, browser context and tab a command works on.
 pub(crate) struct Context {
     pub(crate) store: Store,
     pub(crate) session: String,
+    /// The `stophium context` a command works in; `None` for the session's default one.
+    pub(crate) within: Option<String>,
     pub(crate) tab: Option<String>,
     /// What this command spent against the session's `--limit`.
     pub(crate) budget: Rc<Budget>,
 }
 
 impl Context {
-    /// A command on `session`, with nothing else chosen: the session's last tab and a budget of
-    /// its own.
+    /// A command on `session`, with nothing else chosen: the session's own browser context and
+    /// last tab and a budget of its own.
     pub(crate) fn new(store: Store, session: impl Into<String>) -> Self {
         Self {
             store,
             session: session.into(),
+            within: None,
             tab: None,
             budget: Rc::default(),
         }
     }
 
-    /// The session's running browser and record, spending this command's budget.
+    /// The session's running browser, with the record of the context the command works in,
+    /// spending this command's budget.
     pub(crate) fn browser(&self) -> Result<Option<(Record, Connection)>> {
-        let Some((record, mut connection)) = dialog::running(&self.store, &self.session)? else {
+        let Some((session, mut connection)) = self.session_browser()? else {
             return Ok(None);
         };
-        self.budget.begin(&record);
+        self.budget.begin(&session);
         connection.spend(Rc::clone(&self.budget));
+        let record = match &self.within {
+            Some(name) => contexts::find(self, name, &session)?,
+            None => session,
+        };
         Ok(Some((record, connection)))
     }
 
-    /// The session's record, unchecked.
-    pub(crate) fn record(&self) -> Result<Option<Record>> {
-        self.store.load(&self.session)
-    }
-
-    pub(crate) fn save(&self, record: &Record) -> Result<()> {
-        self.store.save(&self.session, record)
-    }
-
-    /// Saves the tab `id` as the one later commands use when they name none.
-    pub(crate) fn keep(&self, record: &mut Record, id: &str) -> Result<()> {
-        record.tab = Some(id.to_owned());
-        self.save(record)
+    /// The session's running browser and record.
+    pub(crate) fn session_browser(&self) -> Result<Option<(Record, Connection)>> {
+        dialog::running(&self.store, &self.session)
     }
 }
 
@@ -187,7 +185,7 @@ pub(crate) fn running(context: &Context) -> Result<(Record, Connection)> {
 /// The session's browser and the tab this command works on.
 pub(crate) fn current(context: &Context) -> Result<(Record, Connection, Tab)> {
     let (record, mut connection) = running(context)?;
-    let tabs = tab::list(&mut connection)?;
+    let tabs = tab::list(&mut connection, record.context_id.as_deref())?;
     let chosen = tab::pick(&tabs, context.tab.as_deref(), record.tab.as_deref())?;
     Ok((record, connection, chosen))
 }
@@ -198,7 +196,8 @@ pub(crate) fn current(context: &Context) -> Result<(Record, Connection, Tab)> {
 pub(crate) fn current_attached(context: &Context) -> Result<(Record, Connection, Tab, Attached)> {
     let (record, mut connection) = running(context)?;
     let last = record.tab.as_deref().filter(|_| context.tab.is_none());
-    let (tabs, early) = tab::list_attaching(&mut connection, last)?;
+    let within = record.context_id.as_deref();
+    let (tabs, early) = tab::list_attaching(&mut connection, within, last)?;
     let chosen = tab::pick(&tabs, context.tab.as_deref(), record.tab.as_deref())?;
     let session = match early.filter(|_| Some(chosen.id.as_str()) == last) {
         Some(session) => session,
@@ -216,7 +215,7 @@ pub(crate) fn remember(
     id: &str,
 ) -> Result<Output> {
     context.keep(record, id)?;
-    let tabs = tab::list(connection)?;
+    let tabs = tab::list(connection, None)?;
     let now = tabs.into_iter().find(|tab| tab.id == id);
     let now = now.ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the tab closed"))?;
     let text = format!("{}  {}  {}", now.short_id(), now.title, now.url);

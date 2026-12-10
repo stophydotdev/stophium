@@ -1,4 +1,4 @@
-//! `tab`: list, open, select and close the browser's tabs.
+//! `tab`: list, open, select and close the tabs of the command's browser context.
 
 use serde_json::json;
 
@@ -9,7 +9,7 @@ use crate::tab;
 
 pub(crate) fn tabs(context: &Context) -> Result<Output> {
     let (record, mut connection) = running(context)?;
-    let tabs = tab::list(&mut connection)?;
+    let tabs = tab::list(&mut connection, record.context_id.as_deref())?;
     let selected = tab::pick(&tabs, None, record.tab.as_deref()).map(|tab| tab.id);
     let (mut text, mut json) = (Vec::new(), Vec::new());
     for tab in &tabs {
@@ -25,7 +25,8 @@ pub(crate) fn tabs(context: &Context) -> Result<Output> {
 /// Opens a tab, in a window of its own when `window`, and uses it from now on.
 pub(crate) fn new_tab(context: &Context, url: Option<&str>, window: bool) -> Result<Output> {
     let (mut record, mut connection) = running(context)?;
-    let created = tab::create(&mut connection, "about:blank", window)?;
+    let within = record.context_id.as_deref();
+    let created = tab::create(&mut connection, "about:blank", within, window)?;
     let attached = tab::attach(&mut connection, &created)?;
     tab::focus(&mut connection, &attached)?;
     if let Some(url) = url {
@@ -36,7 +37,7 @@ pub(crate) fn new_tab(context: &Context, url: Option<&str>, window: bool) -> Res
 
 pub(crate) fn select_tab(context: &Context, wanted: &str) -> Result<Output> {
     let (mut record, mut connection) = running(context)?;
-    let tabs = tab::list(&mut connection)?;
+    let tabs = tab::list(&mut connection, record.context_id.as_deref())?;
     let chosen = tab::pick(&tabs, Some(wanted), None)?;
     let attached = tab::attach(&mut connection, &chosen)?;
     tab::focus(&mut connection, &attached)?;

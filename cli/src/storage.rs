@@ -129,17 +129,18 @@ pub(crate) fn origin_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| format!("{scheme}://{}", host.to_ascii_lowercase()))
 }
 
-/// Runs `work` on a new tab, showing an empty page from
+/// Runs `work` on a new tab in the browser context `within`, showing an empty page from
 /// `origin`, then closes the tab. DevTools serves the page, so no request reaches the network.
 /// `DOMStorage` only reaches origins that a frame shows, which is why loading storage needs this.
 pub(crate) fn at_origin<T>(
     connection: &mut Connection,
+    within: Option<&str>,
     origin: &str,
     work: impl FnOnce(&mut Connection, &str) -> Result<T>,
 ) -> Result<T> {
     let pattern = json!({"patterns": [{"urlPattern": format!("{origin}/*")}]});
     connection.call("Fetch.enable", pattern, None)?;
-    let outcome = tab::create(connection, &format!("{origin}/"), false).and_then(|blank| {
+    let outcome = tab::create(connection, &format!("{origin}/"), within, false).and_then(|blank| {
         let outcome = serve_empty_page(connection, &blank.id);
         let outcome = outcome.and_then(|session| work(connection, &session));
         connection.call("Target.closeTarget", json!({"targetId": blank.id}), None)?;
