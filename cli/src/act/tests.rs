@@ -51,7 +51,7 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
 
     assert_eq!(
         run(&session.context, &["click", "#far"]).unwrap().text,
-        "the page changed"
+        "the page changed: \"true\""
     );
     assert_eq!(
         session.eval("document.querySelector('#far').textContent"),
@@ -252,7 +252,7 @@ fn find_acts_on_what_a_person_would_name() {
     assert_eq!(sent.json["matches"], 1);
     let target = sent.json["target"].as_str().unwrap();
     assert!(target.ends_with(r#" button "Send it""#), "{target}");
-    let said = format!("ok {}\nthe page changed", target.replace('"', ""));
+    let said = format!("ok {}\nthe page changed: \"sent\"", target.replace('"', ""));
     assert_eq!(sent.text, said);
     let fields = "[...document.querySelectorAll('input, button')].map((field) => field.value || field.textContent)";
     assert_eq!(session.eval(fields), json!(["a@b.c", "rust", "sent"]));

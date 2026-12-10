@@ -16,7 +16,7 @@ fn text_and_role_targets_work_wherever_a_ref_does() {
     assert_eq!(cli(&["get", "value", "#email"]).unwrap().text, "a@b.c");
     assert_eq!(
         cli(&["click", "text=Send it"]).unwrap().text,
-        "the page changed"
+        "the page changed: \"sent\""
     );
     assert_eq!(cli(&["get", "text", "text=sent"]).unwrap().text, "sent");
     let wrong = cli(&["click", "button:has-text('x')"]).unwrap_err();

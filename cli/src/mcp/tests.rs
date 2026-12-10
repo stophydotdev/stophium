@@ -143,7 +143,7 @@ fn an_agent_opens_reads_acts_and_closes_through_tools() {
     assert_eq!(client.content("act", &fill), "ok", "nothing new to see");
     let click = json!({"tab": tab, "action": "click", "ref": send});
     let clicked = client.content("act", &click);
-    let after = clicked.strip_prefix("the page changed\npage \"Form\" ");
+    let after = clicked.strip_prefix("the page changed: \"sent\"\npage \"Form\" ");
     assert!(
         after.is_some_and(|after| after.ends_with("button sent")),
         "{clicked}"
