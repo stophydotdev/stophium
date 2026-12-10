@@ -31,7 +31,7 @@ enum Found {
     /// A dialog that opened while no command ran holds the tab. No session can read it, so the
     /// guard dismissed it unread.
     Held(String),
-    /// The tab's renderer is gone, as when it crashed or was killed.
+    /// The tab's renderer is gone, as when `--limit memory` kills it.
     Crashed(String),
 }
 
@@ -121,7 +121,8 @@ impl Found {
 }
 
 const ACCEPT: &str = ": to accept it, run `stophium dialog accept` and repeat the action";
-const CRASHED: &str = "crashed, or its renderer was killed: `stophium reload` loads it again";
+const CRASHED: &str =
+    "crashed, as when `--limit memory` kills its renderer: `stophium reload` loads it again";
 
 /// Sets how the next `confirm` or `prompt` is answered.
 pub(crate) fn plan(context: &Context, answer: Answer) -> Result<Output> {

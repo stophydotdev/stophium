@@ -1,5 +1,6 @@
 //! Starting Chromium with a stophium identity and finding its DevTools address.
 
+mod cache;
 mod flags;
 #[cfg(test)]
 mod tests;
@@ -17,8 +18,10 @@ use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
 use crate::allow::Capability;
 use crate::identity::{Identity, random_seed};
+use crate::limit::Limits;
 use crate::proxy::{Relay, Upstream};
 use crate::{block, poll};
+pub(crate) use cache::{CACHE_BUSY, mention_cache, wait_free};
 pub(crate) use flags::Launch;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -37,6 +40,10 @@ pub(crate) struct Options {
     pub(crate) user_data_dir: Option<PathBuf>,
     /// Kept in the session's record; the browser itself never sees it.
     pub(crate) allowed: Vec<Capability>,
+    /// Kept in the session's record; each command keeps to them.
+    pub(crate) limits: Limits,
+    /// The HTTP cache folder every session shares, used when no other browser holds it.
+    pub(crate) shared_cache: Option<PathBuf>,
     /// The compiled `--block` engine file.
     pub(crate) block: Option<PathBuf>,
 }
@@ -47,6 +54,8 @@ pub(crate) struct Browser {
     profile: PathBuf,
     owns_profile: bool,
     pub(crate) ws_url: String,
+    /// The shared cache it holds, if it got it.
+    pub(crate) shared_cache: Option<PathBuf>,
 }
 
 impl Browser {
@@ -92,6 +101,7 @@ pub(crate) struct Detached {
     pub(crate) profile: PathBuf,
     pub(crate) owns_profile: bool,
     pub(crate) ws_url: String,
+    pub(crate) shared_cache: Option<PathBuf>,
 }
 
 /// Starts Chromium in its own process group with no terminal output, so it outlives the
@@ -105,6 +115,7 @@ pub(crate) fn launch_detached(options: &Options) -> Result<Detached, String> {
         profile: browser.profile.clone(),
         owns_profile: browser.owns_profile,
         ws_url: browser.ws_url.clone(),
+        shared_cache: browser.shared_cache.clone(),
     })
 }
 
@@ -169,8 +180,8 @@ pub(crate) fn can_block(chrome: &Path) -> Result<(), String> {
     ))
 }
 
-/// Refuses `--block` before the proxy relay is bound, and makes a fresh profile only once it
-/// is.
+/// Refuses `--block` before the proxy relay or the shared cache is taken, and makes a fresh
+/// profile only once both are.
 fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
     let device = options.identity.device()?;
     let chrome = options.identity.chrome()?;
@@ -179,6 +190,9 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
     }
     let login = options.proxy.as_ref().filter(|proxy| proxy.login.is_some());
     let relay = login.map(Relay::bind).transpose()?;
+    let shared = options.shared_cache.as_deref();
+    let lock = shared.map(cache::take).transpose()?.flatten();
+    let shared_cache = options.shared_cache.clone().filter(|_| lock.is_some());
     let fresh = || {
         let dir = std::env::temp_dir().join(format!("stophium-{:016x}", random_seed()));
         fs::create_dir(&dir).map(|()| (dir, true))
@@ -190,8 +204,9 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
     fs::remove_file(&ready_file).ok();
     let mut options = options.clone();
     options.proxy = relay.as_ref().map(Relay::local).or(options.proxy);
+    let cache = shared_cache.as_deref();
     let mut command = Command::new(&chrome);
-    let arguments = arguments(&options, &profile, device.as_deref());
+    let arguments = arguments(&options, &profile, device.as_deref(), cache);
     command
         .args(arguments)
         .envs(options.identity.env())
@@ -201,6 +216,9 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+    }
+    if let Some(lock) = lock {
+        command.stdin(lock);
     }
     let child = command.spawn().map_err(|error| {
         if owns_profile {
@@ -214,6 +232,7 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
         profile,
         owns_profile,
         ws_url,
+        shared_cache,
     };
     if let Some(relay) = relay {
         relay.start(browser.child.id())?;
@@ -222,13 +241,19 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
     Ok(browser)
 }
 
-fn arguments(options: &Options, profile: &Path, device: Option<&Path>) -> Vec<String> {
+fn arguments(
+    options: &Options,
+    profile: &Path,
+    device: Option<&Path>,
+    cache: Option<&Path>,
+) -> Vec<String> {
     let mut args = vec![
         "--remote-debugging-port=0".to_owned(),
         format!("--user-data-dir={}", profile.display()),
         "--no-first-run".to_owned(),
         "--no-default-browser-check".to_owned(),
     ];
+    args.extend(cache.map(|cache| format!("--disk-cache-dir={}", cache.display())));
     if !options.headed {
         args.push("--headless".to_owned());
         args.extend(window::switches(device));

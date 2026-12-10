@@ -15,6 +15,7 @@ use crate::carried::Carried;
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
 use crate::launch::{self, Options};
+use crate::limit::Limits;
 
 /// What a later command needs to reach a session's browser and clean up after it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -31,6 +32,12 @@ pub(crate) struct Record {
     /// What `--allow` let this session do beyond reading and acting on the page.
     #[serde(default)]
     pub(crate) allowed: Vec<Capability>,
+    /// What `--limit` lets each command spend.
+    #[serde(default)]
+    pub(crate) limits: Limits,
+    /// The shared HTTP cache the browser holds, if it got it.
+    #[serde(default)]
+    pub(crate) shared_cache: Option<PathBuf>,
 }
 
 /// The folder that holds one file per session.
@@ -94,6 +101,8 @@ impl Store {
             profile: browser.profile,
             owns_profile: browser.owns_profile,
             allowed: options.allowed.clone(),
+            limits: options.limits,
+            shared_cache: browser.shared_cache,
             ..Record::default()
         };
         self.save(name, &record)?;
@@ -104,7 +113,8 @@ impl Store {
     /// whether there was a session to close.
     ///
     /// `Browser.close` comes first because it lets Chromium write cookies and storage to
-    /// the profile. Signals alone stop the network service before it flushes them.
+    /// the profile. Signals alone stop the network service before it flushes them. A browser
+    /// that held the shared cache counts as closed once the cache is free for the next one.
     pub(crate) fn close(&self, name: &str) -> Result<bool> {
         crate::recording::end_all(self, name);
         let Some(record) = self.load(name)? else {
@@ -114,6 +124,9 @@ impl Store {
             connection.call("Browser.close", json!({}), None).ok();
         }
         launch::stop_group(record.pid);
+        if let Some(cache) = &record.shared_cache {
+            launch::wait_free(cache);
+        }
         self.forget(name, &record)?;
         Ok(true)
     }

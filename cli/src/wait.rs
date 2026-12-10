@@ -1,6 +1,6 @@
 //! `wait`: for a time, an element, text, an address or a load state, one per call.
 
-use std::thread;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use clap::{ArgGroup, ValueEnum};
@@ -92,12 +92,17 @@ pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
 /// dialogs as they open.
 fn pause(context: &Context, time: Duration) -> Result<()> {
     let (record, begun) = (context.store.load(&context.session)?, Instant::now());
-    if let Some(mut connection) = record.and_then(|record| dialog::guarding(&record.ws_url)) {
-        let left = time.saturating_sub(begun.elapsed());
-        return connection.read_until(left, "wait", || false);
+    if let Some(record) = &record {
+        context.budget.begin(record);
     }
-    thread::sleep(time);
-    Ok(())
+    match record.and_then(|record| dialog::guarding(&record.ws_url)) {
+        Some(mut connection) => {
+            connection.spend(Rc::clone(&context.budget));
+            let left = time.saturating_sub(begun.elapsed());
+            connection.read_until(left, "wait", || false)
+        }
+        None => context.budget.sleep(time),
+    }
 }
 
 /// Waits until the element `--ref` names is visible, `--fn` is truthy, or else until the page

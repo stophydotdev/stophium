@@ -115,7 +115,7 @@ pub(crate) fn watch_responses(connection: &mut Connection, tab: &Attached) -> Re
 
 /// Waits for `done`, and returns the response of the main frame's new document when it came
 /// first. Network events stop once it came, as the page's own requests would flood the
-/// connection.
+/// connection, unless a byte cap is counting them.
 fn arrive(
     connection: &mut Connection,
     tab: &Attached,
@@ -125,7 +125,9 @@ fn arrive(
     let deadline = Instant::now() + LOAD_TIMEOUT;
     let wanted = |event: &Event| is_document(event, tab) || done(event);
     let first = connection.wait_for(wanted, LOAD_TIMEOUT, what)?;
-    connection.send("Network.disable", json!({}), Some(&tab.session))?;
+    if !connection.metering() {
+        connection.send("Network.disable", json!({}), Some(&tab.session))?;
+    }
     if !is_document(&first, tab) {
         return Ok(None);
     }
