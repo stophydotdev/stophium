@@ -1,7 +1,8 @@
 //! The guard of a plain command, run on the command's own connection rather than on a thread
 //! and connection of its own: the connection attaches to every tab as the watch would, then
 //! answers dialogs and arms new tabs as it reads, whatever call it waits for. The command uses
-//! the sessions the guard attached, and its other connections share this one.
+//! the sessions the guard attached, and its other connections share this one. Riders, such as
+//! the network recorder, run on it too.
 
 mod shared;
 
@@ -13,27 +14,64 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::{ANSWER_WAIT, Dialogs, Found, PROBE, Planned};
-use crate::cdp::{Connection, Event, Outbox, field};
+use crate::cdp::{Answered, Call, Connection, Event, Outbox, field};
 use crate::failure::Result;
 use crate::session::{Record, Store};
+use crate::tab::Attached;
 use crate::watch::{self, Handler, RUN};
 use shared::Shared;
+
+/// How often [`pump`] looks again at what it waits for.
+const TICK: Duration = Duration::from_millis(10);
 
 thread_local! {
     /// The guard of the command this thread runs.
     static GUARD: RefCell<Option<Guard>> = const { RefCell::new(None) };
 }
 
+/// What else runs on a plain command's connection beside its guard: a watch that turns
+/// something on in each tab before the command acts, reads what Chromium sends as the
+/// connection reads it, and is done once the answers it waits for came.
+pub(crate) trait Rider {
+    /// The calls each tab takes before it runs.
+    fn calls(&self) -> Vec<Call>;
+    /// Takes note of a tab the guard attached.
+    fn attach(&mut self, tab: &Attached);
+    /// Reads an event as soon as the connection reads it, sending what it needs without
+    /// waiting.
+    fn event(&mut self, out: &mut dyn Outbox, event: &Event);
+    /// Takes the answer to a command it sent, as JSON text or Chromium's error; true when it
+    /// was one.
+    fn answer(&mut self, id: u64, result: Answered<'_>) -> bool;
+    /// Whether answers it waits for are still on their way.
+    fn busy(&self) -> bool;
+}
+
+/// A rider the command keeps a hold of too.
+pub(crate) type Ridden = Rc<RefCell<dyn Rider>>;
+
 /// A plain command's guard: waiting for the command to connect, with the plan for the next
-/// confirm or prompt, or running on the connection.
+/// confirm or prompt and its riders, or running on the connection.
 enum Guard {
-    Waiting(Option<Planned>),
+    Waiting(Option<Planned>, Vec<Ridden>),
     On(Connection, Shared),
 }
 
 /// Guards the connection the command opens next: see [`running`].
 pub(in crate::dialog) fn wait(plan: Option<Planned>) {
-    GUARD.set(Some(Guard::Waiting(plan)));
+    GUARD.set(Some(Guard::Waiting(plan, Vec::new())));
+}
+
+/// Runs `rider` on the connection of the command's guard once it starts; false when no guard
+/// waits for the command to connect.
+pub(crate) fn ride(rider: Ridden) -> bool {
+    GUARD.with_borrow_mut(|guard| match guard {
+        Some(Guard::Waiting(_, riders)) => {
+            riders.push(rider);
+            true
+        }
+        Some(Guard::On(..)) | None => false,
+    })
 }
 
 /// The connection the command's guard runs on, once it runs.
@@ -66,21 +104,35 @@ pub(crate) fn guarding(ws_url: &str) -> Option<Connection> {
     Some(connection)
 }
 
+/// Reads the guard's connection for `limit` at most, until `done`.
+pub(crate) fn pump(limit: Duration, done: impl Fn() -> bool) {
+    let Some(mut connection) = connection() else {
+        return;
+    };
+    let deadline = Instant::now() + limit;
+    while !done() && Instant::now() < deadline {
+        if connection.read_until(TICK, "requests", &done).is_err() {
+            return;
+        }
+    }
+}
+
 /// Starts the waiting guard on `connection`. One that cannot attach guards nothing.
 fn start(connection: &Connection) {
     let waiting = GUARD.with_borrow_mut(|guard| match guard.take() {
-        Some(Guard::Waiting(plan)) => Some(plan),
+        Some(Guard::Waiting(plan, riders)) => Some((plan, riders)),
         other => {
             *guard = other;
             None
         }
     });
-    let Some(plan) = waiting else {
+    let Some((plan, riders)) = waiting else {
         return;
     };
     let mut connection = connection.clone();
     let shared = Shared {
         dialogs: Rc::new(RefCell::new(Dialogs::new(plan))),
+        riders,
         releasing: Rc::new(Cell::new(false)),
     };
     if attach(&mut connection, &shared).is_ok() {
@@ -89,8 +141,8 @@ fn start(connection: &Connection) {
     }
 }
 
-/// Attaches the guard to every tab, as a watch would, with the command's first calls sent
-/// early beside it: the tab list, and each tab's frame tree. The command uses
+/// Attaches the guard to every tab, as a watch would, with the riders' calls and the command's
+/// first calls sent early beside it: the tab list, and each tab's frame tree. The command uses
 /// the guard's sessions. Every tab is armed before any is probed, so their round trips overlap.
 fn attach(connection: &mut Connection, shared: &Shared) -> Result<()> {
     connection.early("Target.getTargets", json!({}), None)?;
@@ -106,30 +158,40 @@ fn attach(connection: &mut Connection, shared: &Shared) -> Result<()> {
         connection.adopt(&tab.id, &tab.session);
         let session = Some(tab.session.as_str());
         let enable = connection.early("Page.enable", json!({}), session)?;
+        let mut riding = Vec::new();
+        for (method, params) in shared.calls(&tab) {
+            riding.push(connection.early(method, params, session)?);
+        }
         connection.send(RUN, json!({}), session)?;
         connection.early("Page.getFrameTree", json!({}), session)?;
         let dialogs = &mut shared.dialogs.borrow_mut();
         dialogs.tabs.insert(tab.session.clone(), tab.id.clone());
-        open.push((tab, enable));
+        open.push((tab, enable, riding));
     }
     let started = Instant::now();
     let left = || PROBE.saturating_sub(started.elapsed());
-    for (tab, enable) in open {
+    for (tab, enable, riding) in open {
         let reply = connection.answered_early(enable, left());
         shared.dialogs.borrow_mut().probe(connection, &tab, reply);
+        for id in riding {
+            connection.answered_early(id, left()).ok();
+        }
     }
     shared.dialogs.borrow_mut().ready(connection);
     Ok(())
 }
 
-/// Stops the command's guard once the answers it sent are taken: stops holding
+/// Stops the command's guard once the answers it and its riders sent are taken: stops holding
 /// new tabs, which detaches every session the guard made, and lets each tab held since then
 /// run through a session of its own. Returns what the guard found.
 pub(in crate::dialog) fn finish() -> Vec<Found> {
     let Some(Guard::On(mut connection, shared)) = GUARD.take() else {
         return Vec::new();
     };
-    let busy = || shared.dialogs.borrow().answering();
+    let busy = || {
+        let riding = shared.riders.iter().any(|rider| rider.borrow().busy());
+        riding || shared.dialogs.borrow().answering()
+    };
     let settled = connection.read_until(ANSWER_WAIT, "dialogs", || !busy());
     shared.releasing.set(true);
     let off = json!({"autoAttach": false, "waitForDebuggerOnStart": false, "flatten": true});

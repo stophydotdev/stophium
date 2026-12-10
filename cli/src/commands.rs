@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
+use crate::held::Held;
 use crate::launch::Options;
 use crate::limit::Budget;
 use crate::session::{Record, Store};
@@ -41,6 +42,8 @@ pub(crate) struct Context {
     /// The `stophium context` a command works in; `None` for the session's default one.
     pub(crate) within: Option<String>,
     pub(crate) tab: Option<String>,
+    /// What a long-lived `batch` keeps for all its commands; `None` for one command.
+    pub(crate) held: Option<Rc<Held>>,
     /// The `--capture` patterns of a command that acts on the page.
     pub(crate) capture: Vec<String>,
     /// What this command spent against the session's `--limit`.
@@ -56,6 +59,7 @@ impl Context {
             session: session.into(),
             within: None,
             tab: None,
+            held: None,
             capture: Vec::new(),
             budget: Rc::default(),
         }
@@ -76,10 +80,13 @@ impl Context {
         Ok(Some((record, connection)))
     }
 
-    /// The session's running browser and record, once the watches the command runs beside
-    /// are ready.
+    /// The session's running browser and record, through the connection [`Held`] kept when
+    /// there is one, once the watches the command runs beside are ready.
     pub(crate) fn session_browser(&self) -> Result<Option<(Record, Connection)>> {
-        let running = dialog::running(&self.store, &self.session);
+        let running = match &self.held {
+            Some(held) => held.running(&self.store, &self.session),
+            None => dialog::running(&self.store, &self.session),
+        };
         crate::watch::ready();
         running
     }

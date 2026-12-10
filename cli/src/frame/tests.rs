@@ -1,9 +1,12 @@
+use std::rc::Rc;
 use std::time::Duration;
 
 use serde_json::json;
 
 use crate::allow::Capability;
+use crate::commands::Context;
 use crate::failure::Code;
+use crate::held::Held;
 use crate::poll;
 use crate::reference::{Ref, Tag};
 use crate::snapshot::tests::{body, named, run, snapshot};
@@ -88,11 +91,14 @@ fn iframes_read_inline_and_their_refs_act_on_plain_and_held_connections() {
     assert!(matches!(named(&before, "Far").document, Tag::Main(_)));
     assert!(matches!(named(&before, "far send").document, Tag::Frame(_)));
 
-    let again = session.command();
+    let held = Context {
+        held: Some(Rc::new(Held::default())),
+        ..session.command()
+    };
     for (context, text) in [
         (&session.context, "Ada"),
-        (&again, "Grace"),
-        (&again, "Hopper"),
+        (&held, "Grace"),
+        (&held, "Hopper"),
     ] {
         for who in ["near", "far"] {
             let (field, send) = (

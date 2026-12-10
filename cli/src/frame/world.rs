@@ -1,8 +1,8 @@
 //! The frame's isolated world: the elements commands resolve in it and the functions they call
 //! on them, which the page's own scripts cannot see. Chromium makes a new world for every
 //! `Page.createIsolatedWorld`, even under a name it was given before, and each lives as long as
-//! its document, so a world made in the frame's current document by an earlier command is used
-//! again; once the frame shows another document, a new one is made.
+//! its document, so a world made in the frame's current document by an earlier command, or on
+//! a kept connection, is used again; once the frame shows another document, a new one is made.
 
 use serde_json::{Value, json};
 

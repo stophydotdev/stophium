@@ -2,7 +2,8 @@
 //! command runs beside a recorder: a thread with its own DevTools connection, attached to every
 //! tab with Chromium's `Network` and `Log` domains on. It writes each request whose address
 //! matches a `--capture` pattern, with its body, to the session's folder, and also what the
-//! page reported and every request that failed.
+//! page reported and every request that failed. A long-lived `batch` keeps one
+//! recorder for all its commands, so it records between them too.
 //!
 //! Neither domain shows the page a client: unlike `Runtime` and `Console`, neither reads the
 //! page's objects. The page's own console calls and uncaught exceptions reach a client only
@@ -146,8 +147,7 @@ pub(crate) fn records(command: &SessionCommand) -> bool {
     )
 }
 
-/// Runs `command` beside a recorder of the session's browser. With `--capture` patterns, it
-/// then waits briefly for the
+/// Runs `command` beside a recorder of the session's browser: the one a long-lived `batch` keeps, else one of its own. With `--capture` patterns, it then waits briefly for the
 /// requests they matched to finish.
 pub(crate) fn recorded(
     context: &Context,
@@ -157,7 +157,19 @@ pub(crate) fn recorded(
     let (Ok(Some(record)), Ok(folder)) = (found, context.store.folder(&context.session)) else {
         return command();
     };
-    let kept = Kept::default();
+    let riding = context
+        .held
+        .is_none()
+        .then(|| recorder::Riding::start(folder.clone(), &context.capture));
+    if let Some(riding) = riding.flatten() {
+        let outcome = command();
+        if !context.capture.is_empty() {
+            riding.settle();
+        }
+        return outcome;
+    }
+    let own = Kept::default();
+    let kept = context.held.as_ref().map_or(&own, |held| &held.recorder);
     let start = || recorder::start(&record.ws_url, folder);
     kept.on(&record.ws_url, start, |recorder| {
         recorder::add(recorder, &context.capture);
@@ -166,7 +178,7 @@ pub(crate) fn recorded(
     if !context.capture.is_empty() {
         kept.with(recorder::settle);
     }
-    kept.end();
+    own.end();
     outcome
 }
 
