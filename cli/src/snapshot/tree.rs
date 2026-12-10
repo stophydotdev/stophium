@@ -111,7 +111,8 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// The node's lines and those inside it. A section with nothing inside to read is left out.
+    /// The node's lines and those inside it. A section with no name and nothing inside to read
+    /// is left out.
     fn element(&mut self, node: &'t AxNode, scope: Scope<'_>) {
         let (role, name) = (node.role(), node.name());
         if node.ignored {
@@ -142,7 +143,7 @@ impl<'t> Reader<'t> {
                 },
             );
             self.flush();
-            let empty = self.lines.len() == section;
+            let empty = name.is_empty() && self.lines.len() == section;
             self.lines.truncate(self.lines.len() - usize::from(empty));
         } else if role == "image" && !name.is_empty() && !said(&name, scope.inside) {
             self.lines.push(node.line(None, scope.depth));

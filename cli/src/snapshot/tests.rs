@@ -99,6 +99,14 @@ fn a_name_that_could_pass_for_a_value_is_quoted() {
 }
 
 #[test]
+fn a_named_section_shows_with_nothing_inside() {
+    let session = Session::open(
+        "<div role=alertdialog aria-label='Session expired'><span aria-hidden=true>x</span></div><nav></nav>",
+    );
+    assert_eq!(body(&snapshot(&session)), "alertdialog \"Session expired\"");
+}
+
+#[test]
 fn stale_refs_fail_instead_of_reaching_another_element() {
     let session = Session::open("<button>Keep</button><button>Drop</button><button>Hide</button>");
     let mut frame = session.scope().frame;
