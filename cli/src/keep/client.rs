@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 
-use super::{DECLINED, READY, RUNS, Request, connect, environment, socket};
+use super::{DECLINED, READY, RUNS, Request, connect, socket};
 use crate::dispatch::SessionCommand;
 use crate::failure::{Code, Failure};
 use crate::session::Store;
@@ -33,9 +33,7 @@ pub(crate) fn client(line: &[OsString]) -> Option<ExitCode> {
         .iter()
         .take_while(|word| *word != "--")
         .any(|word| word == "--json");
-    let cwd = env::current_dir().ok()?;
-    let env = environment()?;
-    let reply = ask(stream, &Request { argv, cwd, env })?;
+    let reply = ask(stream, &Request::here(argv)?)?;
     Some(ExitCode::from(print(&reply, json)))
 }
 

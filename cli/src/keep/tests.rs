@@ -6,7 +6,7 @@ use clap::Parser;
 
 use super::client::{ask, frame};
 use super::keeper::{Keeper, listen, reply};
-use super::{ENV, Request, environment};
+use super::{ENV, Request};
 use crate::identity::random_seed;
 use crate::testing::Session;
 use crate::{Cli, Commands};
@@ -31,9 +31,7 @@ fn asked(keeper: &mut Keeper, request: &Request) -> Option<Vec<u8>> {
 
 /// What `keeper` printed for `line`, or `None` when it declined it.
 fn kept(keeper: &mut Keeper, line: &str) -> Option<Vec<u8>> {
-    let (argv, cwd, env) = (argv(line), env::current_dir().unwrap(), environment());
-    let env = env.unwrap();
-    asked(keeper, &Request { argv, cwd, env })
+    asked(keeper, &Request::here(argv(line)).unwrap())
 }
 
 /// What `line` prints in-process.
@@ -86,6 +84,13 @@ fn a_keeper_prints_what_a_command_prints_in_process() {
         "open about:blank",
         "close",
         "cookies set --curl -",
+        "cookies set --curl cookies.txt",
+        "screenshot",
+        "pdf page.pdf",
+        "upload #name name.txt",
+        "eval --file page.js",
+        "network route * --body @body.json",
+        "state save state.json",
         "--session other get url",
         "get",
         "get url --help",
@@ -93,9 +98,9 @@ fn a_keeper_prints_what_a_command_prints_in_process() {
     for line in declined {
         assert_eq!(kept(&mut keeper, line), None, "{line}");
     }
-    let (argv, cwd) = (argv("get url"), env::current_dir().unwrap());
     let env = vec![None; ENV.len()];
-    assert_eq!(asked(&mut keeper, &Request { argv, cwd, env }), None);
+    let elsewhere = Request::here(argv("get url")).unwrap();
+    assert_eq!(asked(&mut keeper, &Request { env, ..elsewhere }), None);
 }
 
 #[test]

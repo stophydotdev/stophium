@@ -17,12 +17,15 @@ use clap::{CommandFactory, FromArgMatches};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use rustix::net::sockopt::{Timeout, set_socket_timeout};
-use rustix::process::{Pid, PidfdFlags, getuid, pidfd_open};
+use rustix::process::{Pid, PidfdFlags, getuid, pidfd_open, umask};
 
 use super::{DECLINED, READY, RUNS, Request, environment, same_user, socket};
+use crate::act::ActCommand;
+use crate::capture::CaptureCommand;
 use crate::commands::Context;
 use crate::dispatch::SessionCommand;
 use crate::held::Held;
+use crate::network::{NetworkCommand, ReportCommand, route};
 use crate::session::Store;
 use crate::{Cli, Commands, Globals, allow, cookies};
 
@@ -155,6 +158,7 @@ impl Keeper {
             return None;
         }
         env::set_current_dir(&request.cwd).ok()?;
+        umask(Mode::from_raw_mode(request.umask));
         let args = iter::once("stophium".to_owned()).chain(request.argv);
         let mut matches = self.tree.try_get_matches_from_mut(args).ok()?;
         let Cli {
@@ -202,18 +206,45 @@ pub(super) fn reply(
     [std::slice::from_ref(&code), &out, &err, &stdout, &stderr].concat()
 }
 
-/// Whether `command` may run in a keeper: not one that starts or stops the session, reads
-/// stdin, or starts a recorder process of its own.
+/// Whether `command` may run in a keeper: it reads or writes no file its caller names, reads
+/// no stdin, and neither starts nor stops the browser or any other process, so it does the
+/// same in either process. The rest run in the caller's. Every command is listed, so a new one
+/// is sorted here before it builds.
 fn kept(command: &SessionCommand) -> bool {
-    let stdin = matches!(command, SessionCommand::Cookies {
-        action: Some(cookies::Action::Set(set)),
-    } if set.curl.as_deref() == Some(Path::new("-")));
-    let own = matches!(
-        command,
-        SessionCommand::Open { .. }
-            | SessionCommand::Close
-            | SessionCommand::Auth { .. }
-            | SessionCommand::Recording(_)
-    );
-    !stdin && !own
+    use SessionCommand as S;
+    match command {
+        S::Cookies {
+            action: Some(cookies::Action::Set(set)),
+        } => set.curl.is_none(),
+        S::Eval(eval) => eval.file.is_none(),
+        S::Report(ReportCommand::Network(NetworkCommand::Route(route))) => {
+            route::body_file(route).is_none()
+        }
+        S::Act(ActCommand::Upload { .. })
+        | S::Capture(CaptureCommand::Pdf { .. })
+        | S::Open { .. }
+        | S::Close
+        | S::Screenshot { .. }
+        | S::State { .. }
+        | S::Auth { .. }
+        | S::Recording(_) => false,
+        S::Back(_)
+        | S::Forward(_)
+        | S::Reload(_)
+        | S::Challenge
+        | S::Get { .. }
+        | S::Tab { .. }
+        | S::Window { .. }
+        | S::Context { .. }
+        | S::Sessions
+        | S::Cookies { .. }
+        | S::Storage { .. }
+        | S::Read(_)
+        | S::Act(_)
+        | S::Flow(_)
+        | S::Capture(_)
+        | S::Set { .. }
+        | S::Highlight { .. }
+        | S::Report(_) => true,
+    }
 }

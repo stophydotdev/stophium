@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
+use rustix::fs::Mode;
+use rustix::process::umask;
 use serde::{Deserialize, Serialize};
 
 use crate::commands::Context;
@@ -55,6 +57,22 @@ struct Request {
     argv: Vec<String>,
     cwd: PathBuf,
     env: Vec<Option<String>>,
+    umask: u32,
+}
+
+impl Request {
+    /// `argv` as this process would run it; `None` when its working directory or a variable of
+    /// [`ENV`] cannot be read.
+    fn here(argv: Vec<String>) -> Option<Self> {
+        let mask = umask(Mode::empty());
+        umask(mask);
+        Some(Self {
+            argv,
+            cwd: env::current_dir().ok()?,
+            env: environment()?,
+            umask: mask.as_raw_mode(),
+        })
+    }
 }
 
 /// The values of [`ENV`]; `None` when one is not text.
