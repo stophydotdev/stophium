@@ -46,6 +46,8 @@ pub(crate) struct Options {
     pub(crate) shared_cache: Option<PathBuf>,
     /// The compiled `--block` engine file.
     pub(crate) block: Option<PathBuf>,
+    /// How long Chromium may take to open DevTools; 30 seconds when unset.
+    pub(crate) ready: Option<Duration>,
 }
 
 /// A running browser. Dropping it stops Chromium and removes a profile it created.
@@ -237,7 +239,8 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
     if let Some(relay) = relay {
         relay.start(browser.child.id())?;
     }
-    browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file, stop)?;
+    let ready = options.ready.unwrap_or(READY_TIMEOUT);
+    browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file, stop, ready)?;
     Ok(browser)
 }
 
@@ -268,8 +271,13 @@ fn arguments(
 
 /// Chromium writes `DevToolsActivePort` only when it picks the port itself, so the port is
 /// always 0.
-fn wait_for_endpoint(child: &mut Child, ready: &Path, stop: &AtomicBool) -> Result<String, String> {
-    let endpoint = poll::until(READY_TIMEOUT, POLL, || {
+fn wait_for_endpoint(
+    child: &mut Child,
+    ready: &Path,
+    stop: &AtomicBool,
+    limit: Duration,
+) -> Result<String, String> {
+    let endpoint = poll::until(limit, POLL, || {
         if stop.load(Ordering::SeqCst) {
             return Some(Err("stopped before chromium was ready".to_owned()));
         }
@@ -280,8 +288,7 @@ fn wait_for_endpoint(child: &mut Child, ready: &Path, stop: &AtomicBool) -> Resu
         let exited = child.try_wait().ok().flatten();
         exited.map(|status| Err(format!("chromium exited before it was ready: {status}")))
     });
-    let seconds = READY_TIMEOUT.as_secs();
-    let late = format!("chromium did not open DevTools within {seconds} seconds");
+    let late = format!("chromium did not open DevTools within {limit:?}");
     endpoint.unwrap_or(Err(late))
 }
 

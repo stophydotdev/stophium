@@ -75,6 +75,15 @@ impl Relay {
         let mut input = child.stdin.take().ok_or_else(|| failed("no pipe"))?;
         input.write_all(&upstream).map_err(failed)
     }
+
+    /// Serves on a thread of this process until it exits, for a program that uses stophium as
+    /// a library: it cannot start `stophium relay`, and one relay serves all its browsers.
+    pub(crate) fn spawn(self) -> Upstream {
+        let local = self.local();
+        let user = geteuid().as_raw();
+        thread::spawn(move || serve(&self.listener, &self.upstream, user));
+        local
+    }
 }
 
 fn failed(error: impl std::fmt::Display) -> String {

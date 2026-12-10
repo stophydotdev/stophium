@@ -1,0 +1,202 @@
+use std::time::{Duration, Instant};
+
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, WaitOptions, kill_process_group, waitpid};
+
+use super::{Lease, Options, Pool, state};
+use crate::poll;
+use crate::testing::{data_url, serve};
+
+/// A pool on `STOPHIUM_CHROME` with room for slow starts on a busy machine and no load ceiling.
+fn options() -> Options {
+    Options {
+        launch_timeout: Duration::from_secs(30),
+        open_timeout: Duration::from_secs(30),
+        max_memory: None,
+        max_cpu: None,
+        ..Options::default()
+    }
+}
+
+/// Waits until `count` browsers are open.
+fn open_browsers(pool: &Pool, count: usize) {
+    let every = Duration::from_millis(50);
+    let open = poll::until(Duration::from_secs(30), every, || {
+        (pool.browsers() == count).then_some(())
+    });
+    assert!(
+        open.is_some(),
+        "{} browsers open, not {count}",
+        pool.browsers()
+    );
+}
+
+/// Sets a `job` cookie from the query and shows the page's cookies; `/blocked` answers 403 and
+/// `/challenge` shows Cloudflare's challenge title.
+fn pages(path: &str, _: u16) -> String {
+    let page = match path {
+        "/blocked" => "HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno",
+        "/challenge" => "<title>Just a moment...</title>",
+        _ => {
+            "<p id=out></p><script>if (location.search) document.cookie = 'job=' + \
+             location.search.slice(1); out.textContent = document.cookie || 'none'</script>"
+        }
+    };
+    page.to_owned()
+}
+
+#[test]
+fn jobs_fill_a_browser_then_open_another_wait_at_the_cap_and_idle_browsers_close() {
+    let pool = Pool::new(Options {
+        browsers: 2,
+        contexts: 2,
+        wait_timeout: Duration::from_millis(500),
+        idle: Duration::from_secs(2),
+        ..options()
+    })
+    .unwrap();
+    let shared = |_: &(dyn Send + Sync)| {};
+    shared(&pool);
+    let mut leases: Vec<Lease<'_>> = ["a", "b", "c", "d"]
+        .into_iter()
+        .map(|key| pool.lease(key).unwrap())
+        .collect();
+    let browsers: Vec<u64> = leases.iter().map(|lease| lease.slot.browser).collect();
+    assert!(browsers[0] == browsers[1] && browsers[2] == browsers[3]);
+    assert_ne!(browsers[1], browsers[2]);
+    assert_eq!(pool.browsers(), 2);
+
+    let started = Instant::now();
+    let full = pool.lease("e").err().unwrap();
+    assert_eq!(full.code(), "stophium.timeout");
+    assert!(started.elapsed() >= Duration::from_millis(500));
+    for (lease, text) in leases.iter().zip(["a", "b", "c", "d"]) {
+        lease
+            .run(["open", &data_url(&format!("<p id=out>{text}</p>"))])
+            .unwrap();
+    }
+    let read = |lease: &Lease<'_>| lease.run(["get", "text", "#out"]).unwrap().text;
+    assert_eq!(
+        leases.iter().map(read).collect::<Vec<_>>(),
+        ["a", "b", "c", "d"]
+    );
+    let outside = leases[0]
+        .run(["--context", "j2", "get", "url"])
+        .err()
+        .unwrap();
+    assert_eq!(outside.code(), "stophium.usage");
+
+    drop(leases.pop());
+    assert_eq!(pool.lease("e").unwrap().slot.browser, browsers[3]);
+    drop(leases);
+    open_browsers(&pool, 0);
+}
+
+#[test]
+fn a_browser_retires_after_its_jobs_once_lost_and_when_it_starts_or_opens_too_slowly() {
+    let pool = Pool::new(Options {
+        jobs: 2,
+        ..options()
+    })
+    .unwrap();
+    let first = pool.lease("a").unwrap();
+    let (browser, persona) = (first.slot.browser, first.slot.persona.clone());
+    drop(first);
+    let second = pool.lease("a").unwrap();
+    assert_eq!(second.slot.browser, browser);
+    drop(second);
+    let third = pool.lease("a").unwrap();
+    assert_ne!(third.slot.browser, browser);
+    assert!(
+        third.slot.persona == persona,
+        "a new browser shows the identity's persona"
+    );
+    open_browsers(&pool, 1);
+
+    let session = state::session(third.slot.browser);
+    let pid = pool.shared.store.load(&session).unwrap().unwrap().pid;
+    kill_process_group(Pid::from_raw(pid).unwrap(), Signal::KILL).unwrap();
+    let every = Duration::from_millis(10);
+    let lost = poll::until(Duration::from_secs(10), every, || {
+        third.run(["get", "url"]).err()
+    });
+    let code = lost.unwrap().code();
+    assert!(
+        ["stophium.connection", "stophium.no_session"].contains(&code),
+        "{code}"
+    );
+    drop(third);
+    open_browsers(&pool, 0);
+    let reaped = waitpid(Pid::from_raw(pid), WaitOptions::NOHANG);
+    assert_eq!(
+        reaped.err(),
+        Some(Errno::CHILD),
+        "the pool reaps the browsers it closes"
+    );
+
+    let late = Duration::from_millis(1);
+    let slow = Pool::new(Options {
+        launch_timeout: late,
+        ..options()
+    })
+    .unwrap();
+    let failure = slow.lease("a").err().unwrap();
+    assert_eq!(failure.code(), "stophium.launch", "{failure}");
+    assert_eq!(slow.browsers(), 0);
+    let stuck = Pool::new(Options {
+        open_timeout: late,
+        ..options()
+    })
+    .unwrap();
+    assert_eq!(stuck.lease("a").err().unwrap().code(), "stophium.timeout");
+    open_browsers(&stuck, 0);
+}
+
+#[test]
+fn an_identity_keeps_its_cookies_and_browser_until_blocks_retire_it() {
+    let site = format!("http://127.0.0.1:{}", serve(pages));
+    let pool = Pool::new(Options {
+        max_errors: 2.0,
+        ..options()
+    })
+    .unwrap();
+    let shown = |lease: &Lease<'_>, path: &str| {
+        lease.run(["open", &format!("{site}{path}")]).unwrap();
+        lease.run(["get", "text", "#out"]).unwrap().text
+    };
+    let first = pool.lease("shop").unwrap();
+    assert_eq!(shown(&first, "/?visit"), "job=visit");
+    let (browser, persona) = (first.slot.browser, first.slot.persona.clone());
+    drop(first);
+    let other = pool.lease("other").unwrap();
+    assert_eq!(shown(&other, "/"), "none");
+    let again = pool.lease("shop").unwrap();
+    assert_eq!(shown(&again, "/"), "job=visit");
+    assert_eq!(again.slot.browser, browser);
+    drop((again, other));
+
+    let blocked = pool.lease("shop").unwrap();
+    let opened = blocked.run(["open", &format!("{site}/blocked")]).unwrap();
+    assert_eq!(opened.json["status"], 403);
+    drop(blocked);
+    let challenged = pool.lease("shop").unwrap();
+    let wait = [
+        "open",
+        "--challenge-wait",
+        "100ms",
+        &format!("{site}/challenge"),
+    ];
+    assert_eq!(
+        challenged.run(wait).err().unwrap().code(),
+        "stophium.challenged"
+    );
+    drop(challenged);
+
+    let fresh = pool.lease("shop").unwrap();
+    assert_eq!(shown(&fresh, "/"), "none");
+    assert_ne!(fresh.slot.browser, browser);
+    assert!(
+        fresh.slot.persona != persona,
+        "a new device seed for a new identity"
+    );
+}

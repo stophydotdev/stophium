@@ -143,7 +143,8 @@ pub(crate) fn travel(context: &Context, way: Move, wait: Duration) -> Result<Out
 }
 
 /// Loads a page in the command's tab with `go`, waits up to `wait` for a bot challenge on it
-/// to clear by itself, and describes the tab.
+/// to clear by itself, and describes the tab, with the HTTP status its document came with
+/// when Chromium reported one.
 fn land(
     context: &Context,
     wait: Duration,
@@ -152,8 +153,15 @@ fn land(
     let (mut record, mut connection, chosen, attached) = current_attached(context)?;
     tab::enable(&mut connection, &attached)?;
     let response = go(&mut connection, &attached)?;
+    let status = response
+        .as_ref()
+        .and_then(|response| response.get("status"));
+    let status = status.cloned();
     let landed = challenge::landed(&mut connection, &attached, response, wait);
-    let output = remember(context, &mut record, &mut connection, &chosen.id)?;
+    let mut output = remember(context, &mut record, &mut connection, &chosen.id)?;
+    if let (Some(fields), Some(status)) = (output.json.as_object_mut(), status) {
+        fields.insert("status".to_owned(), status);
+    }
     challenge::mention(output, landed)
 }
 

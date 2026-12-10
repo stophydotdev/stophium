@@ -1,5 +1,6 @@
-//! The `stophium` command line, and the library behind it: each command returns an [`Output`]
-//! or a [`Failure`].
+//! The `stophium` command line, and the library behind it. A program drives many browsers
+//! through a [`Pool`]: each job takes a [`Lease`] on a browser context and runs the same
+//! commands an agent runs on the command line, each returning an [`Output`] or a [`Failure`].
 
 mod act;
 mod allow;
@@ -38,6 +39,7 @@ mod overrides;
 mod page;
 mod parse;
 mod poll;
+mod pool;
 mod proxy;
 mod read;
 mod recording;
@@ -76,6 +78,7 @@ use crate::launch::Launch;
 use crate::session::Store;
 pub use commands::Output;
 pub use failure::Failure;
+pub use pool::{Lease, Options, Pool};
 
 /// The open-source stealth browser for scrapers and AI agents.
 #[derive(Parser)]

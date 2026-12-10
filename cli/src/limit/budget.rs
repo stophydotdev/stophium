@@ -186,11 +186,13 @@ fn renderers(group: i32) -> impl Iterator<Item = (i32, u64)> {
         move |pid: &i32| launch::stat(*pid, 2) == group && launch::runs_with(*pid, RENDERER);
     pids.filter(renderer).filter_map(|pid| {
         let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-        let kb = |field: &str| {
-            let line = status.lines().find_map(|line| line.strip_prefix(field))?;
-            line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()
-        };
-        let held = kb("VmRSS:")?.checked_add(kb("VmSwap:").unwrap_or(0))?;
+        let held = kb(&status, "VmRSS:")?.checked_add(kb(&status, "VmSwap:").unwrap_or(0))?;
         Some((pid, held.checked_mul(1024)?))
     })
+}
+
+/// The kB a `/proc` file such as `status` or `meminfo` gives on its line for `field`.
+pub(crate) fn kb(text: &str, field: &str) -> Option<u64> {
+    let line = text.lines().find_map(|line| line.strip_prefix(field))?;
+    line.trim().strip_suffix("kB")?.trim().parse().ok()
 }
