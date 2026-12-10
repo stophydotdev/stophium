@@ -6,6 +6,7 @@ and memory per session (PSS of browser and daemon; one command's peak RSS, polle
 Each round opens the page, takes `snapshot -i` for refs and runs COMMANDS in order; the tools
 take turns going first. A command that fails, or prints other than the page shows, is an error.
 `+set` rows run under `set media dark`, which stophium holds while each command runs.
+`--keep` adds `kept`, --stophium with STOPHIUM_KEEP=1; its CPU and memory count its keeper.
 
   STOPHIUM_CHROME=/usr/lib/chromium/chromium chromium/checks/bench_commands.py \\
     --stophium target/release/stophium --agent-browser agent-browser
@@ -106,6 +107,7 @@ class Tool:
     def __init__(self, name, argv, env, ours):
         self.name, self.argv, self.env, self.ours = name, argv, env, ours
         self.hwm = self.spent = 0
+        self.keepers = []
 
     def root(self):
         """Stophium's browser, or agent-browser's daemon, which started its browser."""
@@ -118,7 +120,7 @@ class Tool:
 
     def run(self, words, cwd, poll=False):
         """One command's milliseconds, output and CPU nanoseconds."""
-        pids = tree(self.root())
+        pids = tree(self.root()) + self.keepers
         before = on_cpu(pids)
         started = time.perf_counter()
         child = subprocess.Popen([*self.argv, *words], cwd=cwd, env=self.env, text=True,
@@ -171,8 +173,10 @@ def flow(tool, urls, cwd, poll=False):
 def tools(args, work):
     env = lambda **more: dict(os.environ, **more)
     chosen = [Tool(name, [os.path.abspath(binary), "--session", "bench"],
-                   env(STOPHIUM_HOME=f"{work}/{name}", STOPHIUM_CHROME=args.chrome), True)
-              for name, binary in (("stophium", args.stophium), ("baseline", args.baseline))
+                   env(STOPHIUM_HOME=f"{work}/{name}", STOPHIUM_CHROME=args.chrome, **keep), True)
+              for name, binary, keep in (("stophium", args.stophium, {}),
+                                         ("kept", args.keep and args.stophium, {"STOPHIUM_KEEP": "1"}),
+                                         ("baseline", args.baseline, {}))
               if binary]
     if args.agent_browser:
         binary = shutil.which(args.agent_browser) or os.path.abspath(args.agent_browser)
@@ -205,6 +209,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--stophium", default="target/release/stophium")
     parser.add_argument("--baseline", help="an earlier stophium build to time beside it")
+    parser.add_argument("--keep", action="store_true", help="time --stophium with a keeper too")
     parser.add_argument("--agent-browser")
     parser.add_argument("--chrome", default=os.environ.get("STOPHIUM_CHROME"))
     parser.add_argument("--json", help="write the samples here")
@@ -223,6 +228,9 @@ def main():
             with open(f"{cwd(tool)}/upload.txt", "w") as upload:
                 upload.write("hello")
             tool.run(["open", urls["form"]] + ["--allow", "eval,route"] * tool.ours, cwd(tool))
+            home = f"STOPHIUM_HOME={tool.env.get('STOPHIUM_HOME')}\0"
+            tool.keepers = [int(p) for p in filter(str.isdigit, os.listdir("/proc")) if "\0keep\0"
+                            in read(f"/proc/{p}/cmdline") and home in read(f"/proc/{p}/environ")]
         for number in range(args.rounds + 1):
             for tool in chosen[number % len(chosen):] + chosen[:number % len(chosen)]:
                 try:
@@ -237,7 +245,7 @@ def main():
         for tool in chosen:
             flow(tool, urls, cwd(tool), poll=True)
             root = tool.root()
-            daemon = [] if tool.ours else [root]
+            daemon = tool.keepers if tool.ours else [root]
             browser = [pid for pid in tree(root) if pid not in daemon]
             memory[tool.name] = {"browser": pss(browser), "daemon": pss(daemon),
                                  "command": round(tool.hwm / 1024, 1)}
