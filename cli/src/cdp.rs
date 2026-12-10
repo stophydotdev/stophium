@@ -6,6 +6,7 @@ mod inline;
 mod kept;
 mod pipeline;
 mod sessions;
+mod watching;
 mod wire;
 
 use std::cell::RefCell;

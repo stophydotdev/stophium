@@ -17,7 +17,7 @@ use crate::launch::Options;
 use crate::limit::Budget;
 use crate::session::{Record, Store};
 use crate::tab::{self, Attached, Tab};
-use crate::{challenge, contexts, dialog, page};
+use crate::{challenge, contexts, dialog, network, page};
 pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
 /// What a command prints: text for people and agents, JSON with `--json`.
@@ -41,19 +41,22 @@ pub(crate) struct Context {
     /// The `stophium context` a command works in; `None` for the session's default one.
     pub(crate) within: Option<String>,
     pub(crate) tab: Option<String>,
+    /// The `--capture` patterns of a command that acts on the page.
+    pub(crate) capture: Vec<String>,
     /// What this command spent against the session's `--limit`.
     pub(crate) budget: Rc<Budget>,
 }
 
 impl Context {
     /// A command on `session`, with nothing else chosen: the session's own browser context and
-    /// last tab and a budget of its own.
+    /// last tab, no capture, a budget of its own and nothing held from an earlier command.
     pub(crate) fn new(store: Store, session: impl Into<String>) -> Self {
         Self {
             store,
             session: session.into(),
             within: None,
             tab: None,
+            capture: Vec::new(),
             budget: Rc::default(),
         }
     }
@@ -73,9 +76,12 @@ impl Context {
         Ok(Some((record, connection)))
     }
 
-    /// The session's running browser and record.
+    /// The session's running browser and record, once the watches the command runs beside
+    /// are ready.
     pub(crate) fn session_browser(&self) -> Result<Option<(Record, Connection)>> {
-        dialog::running(&self.store, &self.session)
+        let running = dialog::running(&self.store, &self.session);
+        crate::watch::ready();
+        running
     }
 }
 
@@ -89,8 +95,8 @@ pub(crate) enum Move {
 
 /// Opens `url` in the session's tab, starting the session's browser first when it is not
 /// running, and waits up to `wait` for a bot challenge on the page to clear by itself. The
-/// dialog guard can only attach once the browser runs, so `open` places its own, after the
-/// start and before the page loads.
+/// dialog guard and the network recorder can only attach once the browser runs, so `open`
+/// places its own, after the start and before the page loads.
 pub(crate) fn open(
     context: &Context,
     url: &str,
@@ -106,7 +112,7 @@ pub(crate) fn open(
         page::goto(connection, tab, url)
     };
     let load = || land(context, wait, go);
-    let mut output = dialog::guarded(context, load)?;
+    let mut output = dialog::guarded(context, || network::recorded(context, load))?;
     if let Some(fields) = output.json.as_object_mut() {
         fields.insert("started".to_owned(), fresh.is_some().into());
     }

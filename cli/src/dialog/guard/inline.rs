@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::{ANSWER_WAIT, Dialogs, Found, PROBE, Planned, RUN, attached_to};
+use super::{ANSWER_WAIT, Dialogs, Found, PROBE, Planned};
 use crate::cdp::{Connection, Event, Outbox, field};
 use crate::failure::Result;
 use crate::session::{Record, Store};
+use crate::watch::{self, Handler, RUN};
 use shared::Shared;
 
 thread_local! {
@@ -88,7 +89,8 @@ fn start(connection: &Connection) {
     }
 }
 
-/// Attaches the guard to every tab, with the command's first calls sent early beside it: the tab list, and each tab's frame tree. The command uses
+/// Attaches the guard to every tab, as a watch would, with the command's first calls sent
+/// early beside it: the tab list, and each tab's frame tree. The command uses
 /// the guard's sessions. Every tab is armed before any is probed, so their round trips overlap.
 fn attach(connection: &mut Connection, shared: &Shared) -> Result<()> {
     connection.early("Target.getTargets", json!({}), None)?;
@@ -98,7 +100,7 @@ fn attach(connection: &mut Connection, shared: &Shared) -> Result<()> {
     let attached = |event: &Event| event.method == "Target.attachedToTarget";
     let mut open = Vec::new();
     while let Ok(event) = connection.wait_for(attached, Duration::ZERO, "tabs") {
-        let Some(tab) = attached_to(&event) else {
+        let Some(tab) = watch::attached_to(&event) else {
             continue;
         };
         connection.adopt(&tab.id, &tab.session);

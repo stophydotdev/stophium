@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 
-use super::super::{RUN, attached_to};
 use super::Dialogs;
 use crate::cdp::{Answered, Event, Inline, Outbox};
+use crate::watch::{self, RUN};
 
 /// The guard, held both by the connection, as it reads, and by the command.
 #[derive(Clone)]
@@ -22,7 +22,7 @@ impl Shared {
     /// The command uses its session too. False for any other attach.
     fn arm_held(&self, out: &mut dyn Outbox, event: &Event) -> bool {
         let held = event.params.get("waitingForDebugger") == Some(&Value::Bool(true));
-        let Some(tab) = attached_to(event).filter(|_| held) else {
+        let Some(tab) = watch::attached_to(event).filter(|_| held) else {
             return false;
         };
         out.adopt(&tab.id, &tab.session);
@@ -37,7 +37,8 @@ impl Shared {
 }
 
 impl Inline for Shared {
-    /// Answers a dialog in one of the guard's tabs, and arms a tab Chromium holds at its start.
+    /// Answers a dialog in one of the guard's tabs, and arms a tab Chromium holds at its start,
+    /// as the watch's thread would.
     fn event(&mut self, out: &mut dyn Outbox, event: &Event) -> bool {
         match event.method.as_str() {
             "Page.javascriptDialogOpening" => {

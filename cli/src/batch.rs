@@ -22,6 +22,9 @@ pub(crate) struct Line {
     /// The tab for this command instead of the batch's.
     #[arg(long, global = true)]
     pub(crate) tab: Option<String>,
+    /// Patterns for requests to record, as on the command line.
+    #[arg(long, global = true, value_name = "GLOB")]
+    pub(crate) capture: Vec<String>,
     /// The browser context for this command instead of the batch's.
     #[arg(long, global = true)]
     pub(crate) context: Option<String>,
@@ -52,11 +55,13 @@ impl Line {
         })
     }
 
-    /// Runs the command in its own `--context` and `--tab`, or else the context's.
+    /// Runs the command in its own `--context` and `--tab`, or else the context's, adding its
+    /// `--capture` patterns to the context's.
     pub(crate) fn run(self, context: &Context) -> Result<Output> {
         let context = Context {
             within: self.context.or_else(|| context.within.clone()),
             tab: self.tab.or_else(|| context.tab.clone()),
+            capture: [context.capture.clone(), self.capture].concat(),
             ..Context::new(context.store.clone(), &context.session)
         };
         allow::run(self.command, &context)

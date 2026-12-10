@@ -24,9 +24,7 @@ use crate::carried::Answer as Planned;
 use crate::cdp::{Connection, Event, Outbox, text};
 use crate::failure::{Code, Result};
 use crate::tab::Attached;
-
-/// Lets a tab that Chromium holds at its start run.
-const RUN: &str = "Runtime.runIfWaitingForDebugger";
+use crate::watch::{Handler, RUN};
 
 /// How long a command waits for its guard to finish answering a dialog.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
@@ -88,11 +86,28 @@ struct Answer {
     planned: Option<Planned>,
 }
 
-impl Dialogs {
-    /// Dismisses the dialogs holding the tabs found stuck as the guard started.
+impl Handler for Dialogs {
+    const HOLD: bool = true;
+
+    /// Arms the tab, and probes it when it was open as the guard started.
+    fn attach(&mut self, connection: &mut Connection, tab: &Attached, open: bool) {
+        if let Ok(enable) = self.arm(connection, tab)
+            && open
+        {
+            let reply = connection.reply(enable, "Page.enable", PROBE);
+            self.probe(connection, tab, reply.map(drop));
+        }
+    }
+
     fn ready(&mut self, connection: &mut Connection) {
         for id in std::mem::take(&mut self.stuck) {
             self.unstick(connection, &id).ok();
+        }
+    }
+
+    fn event(&mut self, connection: &mut Connection, event: &Event) {
+        if event.method == "Page.javascriptDialogOpening" {
+            self.answer(connection, event);
         }
     }
 }
@@ -201,6 +216,17 @@ impl Dialogs {
         Ok(())
     }
 
+    /// Accepts `alert` and `beforeunload`; answers `confirm` and `prompt` with the plan, once,
+    /// or dismisses them. When Chromium refuses the answer, as when another client answered
+    /// first, the plan is kept for the next dialog. A command asking what the guard found
+    /// waits while it answers, so a dialog that held the command is listed with it.
+    fn answer(&mut self, connection: &mut Connection, event: &Event) {
+        if let Some((session, reply, answer)) = self.prepare(event) {
+            let handled = connection.call("Page.handleJavaScriptDialog", reply, Some(&session));
+            self.settle(answer, handled.is_ok());
+        }
+    }
+
     /// The session, `Page.handleJavaScriptDialog` parameters and answer for a dialog in one of
     /// the guard's tabs; it counts as being answered from now on.
     fn prepare(&mut self, event: &Event) -> Option<(String, Value, Answer)> {
@@ -255,11 +281,4 @@ impl Dialogs {
         }
         self.shared.settled.notify_all();
     }
-}
-
-/// The tab Chromium attached the guard to in `event`: the guard's session on it, and its id.
-fn attached_to(event: &Event) -> Option<Attached> {
-    let session = text(&event.params, "/sessionId")?.to_owned();
-    let id = text(&event.params, "/targetInfo/targetId")?.to_owned();
-    Some(Attached { session, id })
 }
