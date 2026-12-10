@@ -7,10 +7,10 @@ mod kept;
 mod pipeline;
 mod sessions;
 mod watching;
+mod wire;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::io::ErrorKind;
 use std::net::TcpStream;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -57,6 +57,8 @@ struct Link {
     inline: Option<Box<dyn Inline>>,
     /// Calls sent before the command asks for them.
     early: Vec<early::Early>,
+    /// The read timeout the socket has, once one is set.
+    armed: Option<Duration>,
 }
 
 /// An event Chromium sent, with the session it belongs to.
@@ -93,6 +95,7 @@ impl Connection {
             budget: None,
             inline: None,
             early: Vec::new(),
+            armed: None,
         };
         Ok(Self {
             link: Rc::new(RefCell::new(link)),
@@ -222,65 +225,6 @@ impl Link {
         }
         self.events.push_back(event);
         None
-    }
-
-    /// The next message, read before `deadline` and while the budget lasts.
-    fn next(&mut self, deadline: Instant, what: &str) -> Result<Incoming> {
-        until(|| {
-            let tick = match &self.budget {
-                Some(budget) => budget.check(what).map(|()| budget.tick())?,
-                None => None,
-            };
-            let left = deadline
-                .checked_duration_since(Instant::now())
-                .filter(|left| !left.is_zero())
-                .ok_or_else(|| Failure::maybe_ran(Code::Timeout, what))?;
-            let wait = Some(tick.map_or(left, |tick| tick.min(left)));
-            let set = self.socket.get_mut().set_read_timeout(wait);
-            set.map_err(|error| Failure::maybe_ran(Code::Connection, error.to_string()))?;
-            self.read()
-        })
-    }
-
-    /// One message, or `None` when none came before the read timed out, would have blocked, or
-    /// a signal cut the wait short. Takes what the byte meter counts and forgets the session
-    /// Chromium detached.
-    fn read(&mut self) -> Result<Option<Incoming>> {
-        let incoming = match self.socket.read() {
-            Ok(Message::Text(text)) => Incoming::parse(&text),
-            Ok(Message::Binary(_) | Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
-                Incoming::Other
-            }
-            Ok(Message::Close(_)) => {
-                let closed = Failure::maybe_ran(Code::Connection, "the browser closed it");
-                return Err(closed);
-            }
-            Err(tungstenite::Error::Io(error))
-                if matches!(
-                    error.kind(),
-                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                ) =>
-            {
-                return Ok(None);
-            }
-            Err(error) => return Err(Failure::maybe_ran(Code::Connection, error.to_string())),
-        };
-        let incoming = self.keep_early(incoming);
-        let incoming = self.inline(incoming);
-        let Incoming::Event(event) = &incoming else {
-            return Ok(Some(incoming));
-        };
-        if self.metered(event) {
-            return Ok(Some(Incoming::Other));
-        }
-        if event.method == "Target.detachedFromTarget" {
-            let gone = event.params.get("sessionId").and_then(Value::as_str);
-            self.sessions
-                .retain(|_, session| Some(session.as_str()) != gone);
-            let gone = gone.map(str::to_owned);
-            self.forget_early(gone.as_deref());
-        }
-        Ok(Some(incoming))
     }
 }
 
