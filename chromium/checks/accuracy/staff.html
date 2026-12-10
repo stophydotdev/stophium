@@ -1,0 +1,20 @@
+<!doctype html><meta charset=utf-8><title>People · Northwind</title>
+<style>body{font:14px system-ui;max-width:760px;margin:40px auto}td,th{padding:4px 8px;text-align:left;border-bottom:1px solid #ddd}td:last-child{text-align:right}</style>
+<h1>People directory</h1>
+<table><thead><tr><th>Name</th><th>Department</th><th>Title</th><th>Location</th><th>Salary</th></tr></thead><tbody id=rows></tbody></table>
+<script>
+const people = [
+  ['Ana Ruiz', 'Engineering', 'Senior engineer', 'Madrid', 128000], ['Hana Sato', 'Sales', 'Account executive', 'Tokyo', 96000],
+  ['Ivo Petrov', 'Support', 'Support engineer', 'Sofia', 71000], ['Ben Okafor', 'Engineering', 'Staff engineer', 'Lagos', 142500],
+  ['Jade Moreau', 'Product', 'Engineering manager', 'Paris', 155000], ['Chloé Martin', 'Engineering', 'Engineer', 'Lyon', 118000],
+  ['Kofi Mensah', 'Finance', 'Controller', 'Accra', 112000], ['Lena Vogel', 'Sales', 'Sales lead', 'Berlin', 121000],
+  ['Dev Patel', 'Engineering', 'Principal engineer', 'Pune', 151000], ['Mia Rossi', 'Support', 'Support lead', 'Milan', 83500],
+  ['Noah Kim', 'Product', 'Product manager', 'Seoul', 134000], ['Eli Novak', 'Engineering', 'Engineer', 'Prague', 99500],
+  ['Omar Aziz', 'Finance', 'Analyst', 'Cairo', 78000], ['Pia Berg', 'Sales', 'Account executive', 'Oslo', 98500],
+  ['Farah Haddad', 'Engineering', 'Senior engineer', 'Beirut', 133250], ['Quinn Walsh', 'Support', 'Support engineer', 'Dublin', 69000],
+  ['Rosa Lima', 'Product', 'Designer', 'Lisbon', 104000], ['Sam Carter', 'Sales', 'Sales engineer', 'Denver', 117000],
+  ['Gus Lindqvist', 'Engineering', 'Engineer', 'Malmö', 121750], ['Tara Singh', 'Support', 'Support engineer', 'Delhi', 64500],
+  ['Uma Reddy', 'Finance', 'Accountant', 'Hyderabad', 72000], ['Vic Duarte', 'Sales', 'Account executive', 'Porto', 91000],
+  ['Wen Zhao', 'Product', 'Researcher', 'Shanghai', 101500], ['Yara Nunes', 'Support', 'Support engineer', 'Recife', 66000]];
+rows.innerHTML = people.map(person => '<tr>' + person.map((cell, n) => '<td>' + (n === 4 ? '$' + cell.toLocaleString('en-US') : cell) + '</td>').join('') + '</tr>').join('');
+</script>

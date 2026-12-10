@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><title>Contact support</title><script src=/lib.js></script>
+<style>body{font:15px system-ui}textarea,select{display:block;width:90%;margin:6px 0 12px}</style>
+<form id=f>
+<label>Subject <select name=subject><option value="">Choose…</option><option>General</option><option>Billing</option><option>Technical</option></select></label>
+<label>Message <textarea name=message rows=4></textarea></label>
+<button>Send message</button> <span id=msg></span>
+</form>
+<script>
+f.onsubmit = event => {
+  event.preventDefault();
+  const v = Object.fromEntries(new FormData(f));
+  if (!v.subject || !v.message.trim()) { msg.textContent = 'Choose a subject and write a message.'; return report('wrong', {why: 'empty'}); }
+  report('done', {subject: v.subject, message: v.message.trim()});
+  document.body.innerHTML = '<p>Thanks, we got your message about ' + v.subject + '.</p>';
+};
+</script>

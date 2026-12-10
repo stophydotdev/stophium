@@ -1,0 +1,23 @@
+<!doctype html><meta charset=utf-8><title>Orders · Ledgerly</title>
+<style>body{font:14px system-ui;max-width:640px;margin:40px auto}td,th{padding:4px 10px;text-align:left;border-bottom:1px solid #ddd}th button{font:inherit;font-weight:bold;border:0;background:none;cursor:pointer}</style>
+<h1>Orders</h1>
+<table><thead><tr><th>Order</th><th><button id=sort>Placed ↕</button></th><th>Customer</th><th>Total</th></tr></thead><tbody id=rows></tbody></table>
+<p><button id=prev>Previous</button> <span id=at></span> <button id=next>Next</button></p>
+<script>
+let seed = 7;
+const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+const names = ['Acme', 'Birch & Co', 'Cobalt', 'Dune', 'Ember', 'Fable', 'Grove', 'Harbor'];
+const day = n => new Date(Date.UTC(2026, 0, 1) + n * 864e5).toISOString().slice(0, 10);
+const orders = Array.from({length: 45}, (_, n) => ['ORD-' + (5100 + Math.floor(random() * 4000)), day(Math.floor(random() * 300)), names[n % 8], '$' + Math.floor(20 + random() * 900)]);
+orders[36] = ['{{oldest}}', '2025-11-03', 'Ember', '$318'];
+let page = 0, order = 0;
+function draw() {
+  const view = order ? [...orders].sort((a, b) => order * a[1].localeCompare(b[1])) : orders;
+  rows.innerHTML = view.slice(page * 10, page * 10 + 10).map(row => '<tr><td>' + row.join('</td><td>') + '</td></tr>').join('');
+  at.textContent = 'Page ' + (page + 1) + ' of 5';
+}
+sort.onclick = () => { order = order === -1 ? 1 : -1; page = 0; draw(); };
+prev.onclick = () => { page = Math.max(0, page - 1); draw(); };
+next.onclick = () => { page = Math.min(4, page + 1); draw(); };
+draw();
+</script>

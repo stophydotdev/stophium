@@ -1,0 +1,19 @@
+<!doctype html><meta charset=utf-8><title>New arrivals · Hearth & Home</title>
+<style>body{font:15px system-ui;max-width:520px;margin:40px auto}.item{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:18px 4px}#more{padding:20px;color:#666}</style>
+<h1>New arrivals</h1>
+<div id=list></div><div id=more>Loading more…</div>
+<script>
+const looks = ['Linen', 'Oak', 'Stoneware', 'Wool', 'Brass', 'Walnut', 'Ceramic', 'Cotton', 'Glass', 'Bamboo', 'Marble'];
+const things = ['throw', 'side table', 'mug set', 'lamp', 'tray', 'vase', 'planter', 'cushion', 'bowl', 'clock', 'shelf', 'rug', 'candle'];
+const items = Array.from({length: 96}, (_, n) => [looks[n % 11] + ' ' + things[(n * 7) % 13], '$' + (12 + (n * 37) % 140) + '.' + String((n * 13) % 100).padStart(2, '0')]);
+items[69] = ['Copper kettle', '{{price}}'];
+items[30] = ['Copper kettle stand', '$24.00'];
+let shown = 0;
+function load() {
+  for (const [name, price] of items.slice(shown, shown + 12)) list.insertAdjacentHTML('beforeend', '<div class=item><span>' + name + '</span><b>' + price + '</b></div>');
+  shown += 12;
+  if (shown >= items.length) more.textContent = 'You have seen everything.';
+}
+load();
+new IntersectionObserver(([entry]) => { if (entry.isIntersecting && shown < items.length) setTimeout(load, 700); }).observe(more);
+</script>

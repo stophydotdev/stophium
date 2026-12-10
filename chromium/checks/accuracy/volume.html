@@ -1,0 +1,18 @@
+<!doctype html><meta charset=utf-8><title>Display & sound · Settings</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:460px;margin:40px auto}#track{position:relative;height:8px;background:#ccc;border-radius:4px;margin:16px 0;width:300px;cursor:pointer}#thumb{position:absolute;top:-6px;width:20px;height:20px;border-radius:50%;background:#225;margin-left:-10px}</style>
+<h1>Display & sound</h1>
+<p><label>Volume <input type=range id=volume min=0 max=100 step=5 value=50></label> <output id=vout>50</output></p>
+<p>Brightness <span id=bout>40</span></p>
+<div id=track><div id=thumb role=slider tabindex=0 aria-label=Brightness aria-valuemin=0 aria-valuemax=100 aria-valuenow=40></div></div>
+<button id=save>Save</button> <span id=msg></span>
+<script>
+let bright = 40;
+volume.oninput = () => vout.textContent = volume.value;
+const set = value => { bright = Math.max(0, Math.min(100, Math.round(value / 5) * 5)); thumb.style.left = bright * 3 + 'px'; thumb.setAttribute('aria-valuenow', bright); bout.textContent = bright; };
+const at = event => set((event.clientX - track.getBoundingClientRect().left) / 3);
+track.onpointerdown = event => { at(event); track.setPointerCapture(event.pointerId); track.onpointermove = at; };
+track.onpointerup = () => track.onpointermove = null;
+thumb.onkeydown = event => { const step = {ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5}[event.key]; if (step) { set(bright + step); event.preventDefault(); } };
+set(40);
+save.onclick = () => { report('done', {volume: +volume.value, brightness: bright}); msg.textContent = 'Saved.'; };
+</script>

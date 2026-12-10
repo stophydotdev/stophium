@@ -1,0 +1,32 @@
+<!doctype html><meta charset=utf-8><title>Sprint board · Trackwise</title><script src=/lib.js></script>
+<style>body{font:14px system-ui;margin:30px}#board{display:flex;gap:16px}.col{background:#eee;padding:8px;width:200px;min-height:260px}.card{background:#fff;padding:8px;margin:6px 0;border:1px solid #bbb;cursor:grab;position:relative}.card button{float:right}.card ul{position:absolute;right:0;top:100%;background:#fff;border:1px solid #999;list-style:none;padding:4px;margin:0;z-index:1}</style>
+<h1>Sprint board</h1>
+<div id=board></div>
+<script>
+const where = {'Write tests': 'To do', 'Fix login bug': 'Doing', 'Update docs': 'To do', 'Write release notes': 'To do', 'Ship v2': 'Done'};
+let dragged = null;
+function move(card, column) { where[card] = column; draw(); report('done', {where}); if (card !== 'Write tests') report('wrong', {why: 'moved ' + card}); }
+function draw() {
+  board.innerHTML = '';
+  for (const column of ['To do', 'Doing', 'Done']) {
+    const col = board.appendChild(document.createElement('div'));
+    col.className = 'col';
+    col.innerHTML = '<h2>' + column + '</h2>';
+    col.ondragover = event => event.preventDefault();
+    col.ondrop = event => { event.preventDefault(); if (dragged && where[dragged] !== column) move(dragged, column); };
+    for (const card of Object.keys(where).filter(card => where[card] === column)) {
+      const el = col.appendChild(document.createElement('div'));
+      el.className = 'card';
+      el.draggable = true;
+      el.innerHTML = '<span>' + card + '</span><button aria-label="Card actions">⋯</button>';
+      el.ondragstart = () => dragged = card;
+      el.querySelector('button').onclick = () => {
+        el.querySelector('ul')?.remove();
+        el.insertAdjacentHTML('beforeend', '<ul>' + ['To do', 'Doing', 'Done'].filter(c => c !== column).map(c => '<li><button>Move to ' + c + '</button></li>').join('') + '</ul>');
+        el.querySelectorAll('li button').forEach(b => b.onclick = () => move(card, b.textContent.slice(8)));
+      };
+    }
+  }
+}
+draw();
+</script>

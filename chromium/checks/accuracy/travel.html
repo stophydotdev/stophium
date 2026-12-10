@@ -1,0 +1,40 @@
+<!doctype html><meta charset=utf-8><title>Flights · Skyway</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:460px;margin:40px auto}.field{position:relative;margin:12px 0}input{width:100%;padding:6px}[role=listbox]{position:absolute;left:0;right:0;background:#fff;border:1px solid #999;z-index:1}[role=option]{padding:6px;cursor:pointer}[role=option]:hover{background:#eef}</style>
+<h1>Search flights</h1>
+<div class=field><label>From <input id=from role=combobox aria-autocomplete=list autocomplete=off placeholder="City or airport"></label></div>
+<div class=field><label>To <input id=to role=combobox aria-autocomplete=list autocomplete=off placeholder="City or airport"></label></div>
+<p id=msg></p>
+<button id=go>Search flights</button>
+<script>
+const cities = [['San Jose, CA, United States', 'SJC'], ['San Juan, Puerto Rico', 'SJU'], ['San José, Costa Rica', 'SJO'],
+  ['San Diego, CA, United States', 'SAN'], ['San Francisco, CA, United States', 'SFO'], ['San Antonio, TX, United States', 'SAT'],
+  ['Santiago, Chile', 'SCL'], ['Santo Domingo, Dominican Republic', 'SDQ'], ['Lisbon, Portugal', 'LIS'], ['Lima, Peru', 'LIM'],
+  ['Lyon, France', 'LYS'], ['Leeds, United Kingdom', 'LBA'], ['Lisle, IL, United States', 'LIS1'], ['Liverpool, United Kingdom', 'LPL']];
+const plain = text => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+const codes = {};
+for (const input of [from, to]) {
+  let timer, list;
+  input.oninput = () => {
+    codes[input.id] = '';
+    clearTimeout(timer);
+    list?.remove();
+    if (input.value.length < 2) return;
+    timer = setTimeout(() => {
+      list = document.createElement('div');
+      list.setAttribute('role', 'listbox');
+      for (const [name, code] of cities.filter(([name]) => plain(name).includes(plain(input.value))).slice(0, 6)) {
+        const option = list.appendChild(document.createElement('div'));
+        option.setAttribute('role', 'option');
+        option.textContent = name;
+        option.onclick = () => { input.value = name; codes[input.id] = code; list.remove(); };
+      }
+      input.parentNode.after(list);
+    }, 400);
+  };
+}
+go.onclick = () => {
+  if (!codes.from || !codes.to) { msg.textContent = 'Pick both cities from the suggestions.'; return report('wrong', {why: 'no suggestion picked'}); }
+  report('done', {from: codes.from, to: codes.to});
+  document.body.innerHTML = '<h1>Flights from ' + from.value + ' to ' + to.value + '</h1><p>3 results.</p>';
+};
+</script>

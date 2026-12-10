@@ -1,0 +1,17 @@
+<!doctype html><meta charset=utf-8><title>Sign in · Helpdesk</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:360px;margin:40px auto}input{display:block;width:100%;padding:6px;margin-bottom:10px}</style>
+<h1>Sign in to Helpdesk</h1>
+<form id=f><label>Username <input name=user autocomplete=username></label>
+<label>Password <input name=pass type=password autocomplete=current-password></label>
+<label><input type=checkbox name=keep style="display:inline;width:auto"> Keep me signed in</label>
+<button>Sign in</button> <a href=#forgot onclick="report('wrong',{why:'forgot password'})">Forgot password?</a></form>
+<p id=msg></p>
+<script>
+f.onsubmit = event => {
+  event.preventDefault();
+  const v = Object.fromEntries(new FormData(f));
+  if (v.user !== 'demo' || v.pass !== 'hunter2-demo') { msg.textContent = 'Wrong username or password.'; return report('wrong', {why: 'bad login'}); }
+  sessionStorage.signedIn = '1';
+  location.href = '/dashboard.html';
+};
+</script>
