@@ -1,11 +1,67 @@
+use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::carried::Answer;
 use crate::cdp::{Connection, Event};
+use crate::commands::Context;
 use crate::tab;
 use crate::testing::{Session, data_url, run, serve};
+
+/// A delete button that asks to confirm, then to type DELETE, as the `dialogs` eval page does;
+/// it shows both answers. Plain commands and a kept guard, as `batch` and `mcp` hold, alike.
+#[test]
+fn planned_answers_go_in_order_and_the_last_holds_for_the_rest_of_the_action() {
+    let session = Session::open(
+        "<p id=out>none</p><button onclick=\"out.textContent = confirm('Delete?') + '|' + \
+         prompt('Type DELETE to confirm')\">Delete</button>",
+    );
+    let held = Context {
+        held: Some(Rc::default()),
+        ..session.command()
+    };
+    for context in [session.command(), held] {
+        let command = |words: &[&str]| run(&context, words).unwrap();
+        let shown = || command(&["get", "text", "#out"]).text;
+        let planned = || context.store.load("test").unwrap().unwrap().carried.dialogs;
+
+        command(&["dialog", "accept"]);
+        let queued = command(&["dialog", "accept", "DELETE"]);
+        let order =
+            "planned for the next confirms and prompts, in order: accept, accept \"DELETE\"";
+        assert_eq!(queued.text, order);
+        assert_eq!(
+            queued.json["planned"][1],
+            json!({"accept": true, "text": "DELETE"})
+        );
+        let clicked = command(&["click", "button"]).json;
+        assert_eq!(shown(), "true|DELETE", "{clicked}");
+        assert!(planned().is_empty(), "every planned answer was taken");
+
+        command(&["dialog", "accept", "both"]);
+        command(&["click", "button"]);
+        assert_eq!(
+            shown(),
+            "true|both",
+            "a lone answer holds for every dialog of the action"
+        );
+
+        for words in [&["dismiss"][..], &["accept"], &["accept", "left"]] {
+            command(&[&["dialog"], words].concat());
+        }
+        command(&["click", "button"]);
+        assert_eq!(shown(), "false|");
+        let left = Answer {
+            accept: true,
+            text: Some("left".to_owned()),
+        };
+        assert_eq!(planned(), [left], "an answer no dialog took stays planned");
+        command(&["click", "button"]);
+        assert_eq!(shown(), "true|left");
+    }
+}
 
 #[test]
 fn alerts_are_accepted_and_a_confirm_is_dismissed_unless_planned() {
@@ -32,7 +88,10 @@ fn alerts_are_accepted_and_a_confirm_is_dismissed_unless_planned() {
     assert_eq!(accepted["title"], "true");
     assert_eq!(accepted["dialogs"][0]["accepted"], true);
     let record = session.context.store.load("test").unwrap().unwrap();
-    assert_eq!(record.carried.dialog, None, "a planned answer is used once");
+    assert!(
+        record.carried.dialogs.is_empty(),
+        "a planned answer is used once"
+    );
 }
 
 #[test]

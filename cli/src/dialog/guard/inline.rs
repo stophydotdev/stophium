@@ -50,15 +50,15 @@ pub(crate) trait Rider {
 /// A rider the command keeps a hold of too.
 pub(crate) type Ridden = Rc<RefCell<dyn Rider>>;
 
-/// A plain command's guard: waiting for the command to connect, with the plan for the next
-/// confirm or prompt and its riders, or running on the connection.
+/// A plain command's guard: waiting for the command to connect, with the answers planned for
+/// the next confirms and prompts and its riders, or running on the connection.
 enum Guard {
-    Waiting(Option<Planned>, Vec<Ridden>),
+    Waiting(Vec<Planned>, Vec<Ridden>),
     On(Connection, Shared),
 }
 
 /// Guards the connection the command opens next: see [`running`].
-pub(in crate::dialog) fn wait(plan: Option<Planned>) {
+pub(in crate::dialog) fn wait(plan: Vec<Planned>) {
     GUARD.set(Some(Guard::Waiting(plan, Vec::new())));
 }
 
@@ -211,7 +211,7 @@ pub(in crate::dialog) fn finish() -> Vec<Found> {
             .ok();
     }
     let found = Arc::clone(&shared.dialogs.borrow().shared);
-    found.swap(None)
+    found.swap(Vec::new())
 }
 
 impl Dialogs {

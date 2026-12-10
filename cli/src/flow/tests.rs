@@ -129,7 +129,10 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
         .all(|seen| text.lines().any(|line| line.ends_with(seen)));
     assert!(answered, "{text}");
     let record = session.context.store.load("test").unwrap().unwrap();
-    assert_eq!(record.carried.dialog, None, "a planned answer is used once");
+    assert!(
+        record.carried.dialogs.is_empty(),
+        "a planned answer is used once"
+    );
 
     let named = Context {
         tab: record.tab,
