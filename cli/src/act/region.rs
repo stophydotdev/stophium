@@ -219,7 +219,17 @@ mod tests {
         );
         assert!(session.eval("list.scrollTop").as_f64() > Some(0.0));
 
-        let read = run(&session.context, &["scroll", "#list", "--until-end"]).unwrap();
+        let up = run(&session.context, &["scroll", "#list", "up", "--until-end"]).unwrap_err();
+        assert_eq!(
+            up.code,
+            crate::failure::Code::Usage,
+            "--until-end scrolls down"
+        );
+        let read = run(
+            &session.context,
+            &["scroll", "#list", "down", "--until-end"],
+        )
+        .unwrap();
         assert_eq!(read.json["reached_end"], true, "{}", read.text);
         let lines = read.json["lines"].as_array().unwrap();
         let last = lines.last().and_then(|line| line.as_str());

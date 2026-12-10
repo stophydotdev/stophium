@@ -259,8 +259,10 @@ fn scrolled(
     let pixels = pixels.map_err(|_| usage("the pixels must be a number"))?;
     let (dx, dy) = match way {
         _ if rest.len() > 2 => return Err(usage("scroll takes [target] direction [pixels]")),
-        Some(_) if until_end => return Err(usage("--until-end scrolls down: give no direction")),
-        None if until_end => {
+        Some(way) if until_end && way != Direction::Down => {
+            return Err(usage("--until-end scrolls down: give no other direction"));
+        }
+        _ if until_end => {
             return with_hand(
                 context,
                 target.as_ref(),
