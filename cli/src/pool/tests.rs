@@ -246,6 +246,7 @@ fn jobs_in_one_browser_record_only_their_own_requests_and_keep_off_browser_wide_
         &["close"],
         &["set", "headers"],
         &["network", "unroute"],
+        &["auth", "delete", "shop"],
     ] {
         let failure = a.run(refused.iter().copied()).err().unwrap();
         assert_eq!(failure.code(), "stophium.usage", "{refused:?}");

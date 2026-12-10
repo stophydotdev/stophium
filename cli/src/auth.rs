@@ -186,6 +186,7 @@ fn log_in(context: &Context, name: &str, login: &Login, start: Option<&Options>)
     tab::enable(&mut connection, &attached)?;
     if start.is_some() {
         page::goto(&mut connection, &attached, &login.url)?;
+        page::quiet(&mut connection, &attached)?;
     }
     let (session, frame) = (&attached.session, &attached.id);
     let one_time_code = login::log_in(

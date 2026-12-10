@@ -144,8 +144,9 @@ pub(crate) fn travel(context: &Context, way: Move, wait: Duration) -> Result<Out
 }
 
 /// Loads a page in the command's tab with `go`, waits up to `wait` for a bot challenge on it
-/// to clear by itself, and describes the tab, with the HTTP status of the newest document it
-/// loaded before Chromium described it, when Chromium reported one.
+/// to clear by itself, and describes the tab, with the HTTP status of the document it shows:
+/// the newest one Chromium reported before it described the tab that came from the address
+/// the tab shows, else the newest.
 fn land(
     context: &Context,
     wait: Duration,
@@ -153,16 +154,17 @@ fn land(
 ) -> Result<Output> {
     let (mut record, mut connection, chosen, attached) = current_attached(context)?;
     tab::enable(&mut connection, &attached)?;
-    let response = go(&mut connection, &attached)?;
-    let first = response
-        .as_ref()
-        .and_then(|response| response.get("status"));
-    let first = first.cloned();
-    let landed = challenge::landed(&mut connection, &attached, response, wait);
+    let first = go(&mut connection, &attached)?;
+    let mut responses: Vec<Value> = first.iter().cloned().collect();
+    let landed = challenge::landed(&mut connection, &attached, first, wait);
     let mut output = remember(context, &mut record, &mut connection, &chosen.id)?;
     let cleared = landed.as_ref().ok().and_then(Option::as_ref);
-    let status = page::newest_status(&mut connection, &attached);
-    let status = (status.or_else(|| cleared.and_then(Cleared::status))).or(first);
+    responses.extend(cleared.and_then(Cleared::response));
+    responses.extend(page::documents(&mut connection, &attached));
+    page::quiet(&mut connection, &attached)?;
+    let url = |response: &&Value| response.get("url") == output.json.get("url");
+    let shown = responses.iter().rev().find(url).or(responses.last());
+    let status = shown.and_then(|response| response.get("status")).cloned();
     if let (Some(fields), Some(status)) = (output.json.as_object_mut(), status) {
         fields.insert("status".to_owned(), status);
     }

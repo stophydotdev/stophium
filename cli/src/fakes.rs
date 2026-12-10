@@ -3,7 +3,6 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -120,8 +119,7 @@ pub(crate) fn relay_for(upstream: &str, user: u32) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let upstream = Upstream::parse(upstream).unwrap();
-    let never = AtomicBool::new(false);
-    thread::spawn(move || serve(&listener, &upstream, user, &never));
+    thread::spawn(move || serve(&listener, &upstream, user, &Arc::default()));
     format!("socks5://{address}")
 }
 

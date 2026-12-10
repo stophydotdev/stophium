@@ -107,15 +107,24 @@ fn settle(connection: &mut Connection, tab: &Attached, what: &str) -> Result<Opt
 
 /// Turns on `Network.responseReceived`, for [`arrive`] to read the new document's response.
 /// Nothing waits for the answer: a session runs its commands in order, and a page that
-/// reports no response still loads.
+/// reports no response still loads. [`quiet`] turns it off.
 pub(crate) fn watch_responses(connection: &mut Connection, tab: &Attached) -> Result<()> {
     connection.send("Network.enable", json!({}), Some(&tab.session))?;
     Ok(())
 }
 
+/// Stops the network events [`watch_responses`] turned on, as the page's own requests would
+/// flood the connection, unless a byte cap is counting them or the network recorder rides the
+/// connection.
+pub(crate) fn quiet(connection: &mut Connection, tab: &Attached) -> Result<()> {
+    if !connection.metering() && !connection.keeps("Network.enable") {
+        connection.send("Network.disable", json!({}), Some(&tab.session))?;
+    }
+    Ok(())
+}
+
 /// Waits for `done`, and returns the response of the main frame's new document when it came
-/// first. Network events stop once it came, as the page's own requests would flood the
-/// connection, unless a byte cap is counting them or the network recorder rides the connection.
+/// first. Network events go on until [`quiet`].
 fn arrive(
     connection: &mut Connection,
     tab: &Attached,
@@ -125,9 +134,6 @@ fn arrive(
     let deadline = Instant::now() + LOAD_TIMEOUT;
     let wanted = |event: &Event| is_document(event, tab) || done(event);
     let first = connection.wait_for(wanted, LOAD_TIMEOUT, what)?;
-    if !connection.metering() && !connection.keeps("Network.enable") {
-        connection.send("Network.disable", json!({}), Some(&tab.session))?;
-    }
     if !is_document(&first, tab) {
         return Ok(None);
     }
@@ -144,17 +150,17 @@ pub(crate) fn is_document(event: &Event, tab: &Attached) -> bool {
         && text(&event.params, "/frameId") == Some(&tab.id)
 }
 
-/// The HTTP status of the newest document response for the tab's main frame read so far,
-/// taking every one read.
-pub(crate) fn newest_status(connection: &mut Connection, tab: &Attached) -> Option<Value> {
+/// The responses of new documents in the tab's main frame read so far, oldest first, taking
+/// every one read.
+pub(crate) fn documents(connection: &mut Connection, tab: &Attached) -> Vec<Value> {
     let document = |event: &Event| is_document(event, tab);
     let next = || {
         connection
             .wait_for(document, Duration::ZERO, "a document")
             .ok()
     };
-    let newest = iter::from_fn(next).last()?;
-    newest.params.pointer("/response/status").cloned()
+    let responses = iter::from_fn(next).filter_map(|event| event.params.get("response").cloned());
+    responses.collect()
 }
 
 /// Drops the load events of `frame`, a session and its frame's id, read so far, so [`follow`]

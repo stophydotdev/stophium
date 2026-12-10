@@ -16,7 +16,7 @@ mod tests;
 
 use std::fs;
 use std::mem;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use clap::Parser;
 
 use crate::allow::Allow;
+use crate::block;
 use crate::failure::{Code, Failure, Result};
 use crate::identity::random_seed;
 use crate::launch::{self, Launch};
@@ -52,6 +53,9 @@ pub struct Pool {
     shared: Arc<Shared>,
     options: Options,
     flags: PoolFlags,
+    /// The `--block` engine every browser loads, compiled as the pool starts and kept in its
+    /// folder.
+    block: Option<PathBuf>,
     /// Each proxy with a login, and the relay that serves it until the pool drops.
     relays: Mutex<Vec<(Upstream, Served)>>,
     reaper: Option<JoinHandle<()>>,
@@ -86,17 +90,21 @@ impl Shared {
 }
 
 impl Pool {
-    /// A pool with no browser open yet: the first job starts one.
+    /// A pool with no browser open yet: the first job starts one. The filter lists `--block`
+    /// needs are downloaded and compiled now, so no launch waits for them.
     ///
     /// # Errors
     ///
-    /// `stophium.usage` when `options.flags` are not flags `stophium mcp` takes.
+    /// `stophium.usage` when `options.flags` are not flags `stophium mcp` takes, and the
+    /// failure to get the filter lists `--block` needs.
     pub fn new(options: Options) -> Result<Self> {
         let flags = PoolFlags::try_parse_from(&options.flags).map_err(|error| {
             let message = error.render().to_string();
             Failure::new(Code::Usage, format!("pool flags: {}", message.trim_end()))
         })?;
         let dir = std::env::temp_dir().join(format!("stophium-pool-{:016x}", random_seed()));
+        let block = block::engine(&flags.launch.block)?;
+        let block = block.map(|engine| keep(&engine, &dir)).transpose()?;
         let shared = Arc::new(Shared {
             store: Store::pooled(dir.join("sessions")),
             dir,
@@ -111,6 +119,7 @@ impl Pool {
             shared,
             options,
             flags,
+            block,
             relays,
             reaper,
         })
@@ -185,7 +194,9 @@ impl Pool {
     fn launch(&self, id: u64, persona: &Persona) -> Result<launch::Browser> {
         let (started, limit) = (Instant::now(), self.options.launch_timeout);
         let left = || limit.saturating_sub(started.elapsed());
+        let late = || Failure::new(Code::Launch, format!("no browser started within {limit:?}"));
         let mut launch = self.flags.launch.clone();
+        launch.block = block::Flags::default();
         launch.identity.seed = Some(persona.seed);
         launch.identity.device.clone_from(&persona.device);
         launch.proxy = persona.proxy.clone().or(launch.proxy);
@@ -194,8 +205,12 @@ impl Pool {
             ..Lookup::geojs()
         };
         let mut options = launch.options_by(&lookup)?;
+        options.block.clone_from(&self.block);
         if let Some(upstream) = options.proxy.take_if(|proxy| proxy.login.is_some()) {
             options.proxy = Some(self.relay(upstream)?);
+        }
+        if left().is_zero() {
+            return Err(late());
         }
         options.ready = Some(left());
         let launched = launch::launch_quiet(&options);
@@ -208,7 +223,13 @@ impl Pool {
             limits: self.flags.allow.limit.unwrap_or_default(),
             ..Record::default()
         };
-        self.shared.store.save(&state::session(id), &record)?;
+        let session = state::session(id);
+        let saved = self.shared.store.save(&session, &record);
+        let ready = saved.and_then(|()| (!left().is_zero()).then_some(()).ok_or_else(late));
+        if let Err(failure) = ready {
+            self.shared.store.forget(&session, &record).ok();
+            return Err(failure);
+        }
         Ok(chromium)
     }
 
@@ -224,6 +245,15 @@ impl Pool {
         relays.push((upstream, served));
         Ok(local)
     }
+}
+
+/// A copy in the pool's `dir` of the `--block` engine at `engine`, which a launch elsewhere
+/// removes once the lists it came from change.
+fn keep(engine: &Path, dir: &Path) -> Result<PathBuf> {
+    fs::create_dir_all(dir).map_err(|error| Failure::io(dir, error))?;
+    let kept = dir.join("block.engine");
+    fs::copy(engine, &kept).map_err(|error| Failure::io(&kept, error))?;
+    Ok(kept)
 }
 
 /// Closes the browsers of a pool that drops, waits for context openers that took too long,

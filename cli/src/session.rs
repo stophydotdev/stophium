@@ -166,7 +166,9 @@ impl Store {
         self.beside(name, "")
     }
 
-    fn forget(&self, name: &str, record: &Record) -> Result<()> {
+    /// Removes the session's record, what its commands kept, and a profile `record` says it
+    /// made, without touching its browser.
+    pub(crate) fn forget(&self, name: &str, record: &Record) -> Result<()> {
         if record.owns_profile {
             launch::remove_profile(&record.profile);
         }

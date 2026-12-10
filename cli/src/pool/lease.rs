@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::Pool;
 use super::state::{self, Ended, Slot};
 use crate::SessionCommand;
+use crate::auth::Action;
 use crate::batch::Line;
 use crate::commands::{self, Context, Output};
 use crate::contexts::{self, ContextAction};
@@ -87,7 +88,8 @@ impl<'pool> Lease<'pool> {
     /// reach past the job's own browser context: `--context`, `context` and `sessions`, which
     /// reach other contexts and browsers; `close`, as the context closes when the lease drops;
     /// `set`, `highlight`, `network route` and `network unroute`, which hold for every tab of
-    /// the browser; and `record` and `trace`, which run processes beside the browser.
+    /// the browser; `record` and `trace`, which run processes beside the browser; and `auth`
+    /// but `auth login`, which manage the vault of logins every program of the user shares.
     pub fn run<I>(&self, argv: I) -> Result<Output>
     where
         I: IntoIterator,
@@ -104,11 +106,17 @@ impl<'pool> Lease<'pool> {
                 | SessionCommand::Highlight { .. }
                 | SessionCommand::Report(ReportCommand::Network(NetworkCommand::Route(_)))
                 | SessionCommand::Recording(_)
+                | SessionCommand::Auth {
+                    action: Action::Save(_)
+                        | Action::List
+                        | Action::Show { .. }
+                        | Action::Delete { .. }
+                }
         );
         if outside || line.context.is_some() {
             let message = "a job keeps to its own browser context: `--context`, `context`, \
                 `sessions`, `close`, `set`, `highlight`, `network route`, `network unroute`, \
-                `record` and `trace` are for the command line";
+                `record`, `trace` and `auth` but `auth login` are for the command line";
             return Err(Failure::new(Code::Usage, message));
         }
         let navigates = matches!(

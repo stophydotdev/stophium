@@ -8,13 +8,14 @@
 //! browser is gone. It drops connections from other users, where the platform can tell them
 //! apart: see [`opened_by`].
 
+mod served;
+
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -25,6 +26,8 @@ use super::pipe::pipe;
 use super::tunnel::{self, Resolved, read_array};
 use super::{Scheme, Upstream};
 use crate::{launch, poll};
+use served::Tracked;
+pub(crate) use served::{Open, Served};
 
 /// A relay's listener, bound before the browser starts so the browser's command line can
 /// name it, and the upstream it will open connections through.
@@ -76,39 +79,6 @@ impl Relay {
         let mut input = child.stdin.take().ok_or_else(|| failed("no pipe"))?;
         input.write_all(&upstream).map_err(failed)
     }
-
-    /// Serves on a thread of this process until the handle drops, for a program that uses
-    /// stophium as a library: it cannot start `stophium relay`.
-    pub(crate) fn spawn(self) -> Served {
-        let (local, stop) = (self.local(), Arc::new(AtomicBool::new(false)));
-        let (stopping, user) = (Arc::clone(&stop), geteuid().as_raw());
-        let thread = thread::spawn(move || serve(&self.listener, &self.upstream, user, &stopping));
-        Served {
-            local,
-            stop,
-            thread: Some(thread),
-        }
-    }
-}
-
-/// A relay this process serves on a thread of its own. Dropping it stops the relay taking
-/// connections and waits for its thread; each connection it relays ends with the browser's
-/// side of it.
-pub(crate) struct Served {
-    /// Where Chromium finds it.
-    pub(crate) local: Upstream,
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        TcpStream::connect((Ipv4Addr::LOCALHOST, self.local.port)).ok();
-        if let Some(thread) = self.thread.take() {
-            thread.join().ok();
-        }
-    }
 }
 
 fn failed(error: impl std::fmt::Display) -> String {
@@ -121,8 +91,8 @@ pub(crate) fn run() -> io::Result<()> {
     let listener = TcpListener::from(io::stdout().as_fd().try_clone_to_owned()?);
     listener.local_addr()?;
     let upstream: Upstream = serde_json::from_reader(io::stdin().lock())?;
-    let never = AtomicBool::new(false);
-    thread::spawn(move || serve(&listener, &upstream, geteuid().as_raw(), &never));
+    let open = Arc::default();
+    thread::spawn(move || serve(&listener, &upstream, geteuid().as_raw(), &open));
     let browser = getpgrp();
     poll::exit(browser, None, Duration::from_millis(500), || {
         !launch::alive(browser)
@@ -130,20 +100,34 @@ pub(crate) fn run() -> io::Result<()> {
     Ok(())
 }
 
-/// Accepts SOCKS5 clients without a login, each on its own thread, until `stop` is set and a
-/// connection wakes it. A client the user `user` did not open is dropped without an answer.
-pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream, user: u32, stop: &AtomicBool) {
+/// Accepts SOCKS5 clients without a login, each on its own thread, until `open` stops and a
+/// connection wakes it; then waits for those threads, which stopping ended. A client the user
+/// `user` did not open is dropped without an answer.
+pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream, user: u32, open: &Arc<Open>) {
     let upstream = Arc::new(Resolved::new(upstream.clone()));
+    let mut workers: Vec<JoinHandle<()>> = Vec::new();
     for client in listener.incoming().flatten() {
-        if stop.load(Ordering::SeqCst) {
-            return;
+        if open.stopped() {
+            break;
         }
-        let upstream = Arc::clone(&upstream);
-        thread::spawn(move || relay(client, &upstream, user));
+        workers.retain(|worker| !worker.is_finished());
+        let (upstream, tracked) = (Arc::clone(&upstream), Open::track(open));
+        workers.push(thread::spawn(move || {
+            relay(client, &upstream, user, &tracked).ok();
+        }));
+    }
+    for worker in workers {
+        worker.join().ok();
     }
 }
 
-fn relay(mut client: TcpStream, upstream: &Resolved, user: u32) -> io::Result<()> {
+fn relay(
+    mut client: TcpStream,
+    upstream: &Resolved,
+    user: u32,
+    tracked: &Tracked,
+) -> io::Result<()> {
+    tracked.keep(&client)?;
     if !opened_by(&client, user) {
         let other = "another user's connection";
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, other));
@@ -158,7 +142,7 @@ fn relay(mut client: TcpStream, upstream: &Resolved, user: u32) -> io::Result<()
     }
     client.write_all(&[5, 0])?;
     let (host, port) = read_target(&mut client)?;
-    let site = tunnel::open(upstream, &host, port);
+    let site = tunnel::open(upstream, &host, port, |site| tracked.keep(site));
     client.write_all(&[5, u8::from(site.is_err()), 0, 1, 0, 0, 0, 0, 0, 0])?;
     pipe(&client, &site?)
 }

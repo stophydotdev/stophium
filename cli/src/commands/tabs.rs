@@ -32,6 +32,7 @@ pub(crate) fn new_tab(context: &Context, url: Option<&str>, window: bool) -> Res
     tab::focus(&mut connection, &attached)?;
     if let Some(url) = url {
         page::goto(&mut connection, &attached, url)?;
+        page::quiet(&mut connection, &attached)?;
     }
     remember(context, &mut record, &mut connection, &created.id)
 }

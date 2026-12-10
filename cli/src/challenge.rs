@@ -136,13 +136,13 @@ impl Marker {
     }
 }
 
-/// A challenge that cleared by itself, how long that took, and the HTTP status of the last
+/// A challenge that cleared by itself, how long that took, and the response of the last
 /// document the tab loaded meanwhile, if it loaded one.
 pub(crate) struct Cleared(Marker, Duration, Option<Value>);
 
 impl Cleared {
-    /// The HTTP status of the last document the tab loaded while it cleared, if it loaded one.
-    pub(crate) fn status(&self) -> Option<Value> {
+    /// The response of the last document the tab loaded while it cleared, if it loaded one.
+    pub(crate) fn response(&self) -> Option<Value> {
         self.2.clone()
     }
 }
@@ -172,7 +172,7 @@ pub(crate) fn landed(
         return Ok(None);
     };
     page::watch_responses(connection, tab)?;
-    let mut status = None;
+    let mut last = None;
     loop {
         let left = wait.saturating_sub(started.elapsed());
         if left.is_zero() {
@@ -181,8 +181,8 @@ pub(crate) fn landed(
         let next = |event: &_| page::is_document(event, tab);
         match connection.wait_for(next, POLL.min(left), "a new document") {
             Ok(event) => {
+                last = event.params.get("response").cloned();
                 headers = event.params.pointer("/response/headers").cloned();
-                status = event.params.pointer("/response/status").cloned();
             }
             Err(failure) if failure.code == Code::Timeout => {}
             Err(failure) => return Err(failure),
@@ -192,7 +192,7 @@ pub(crate) fn landed(
             Err(failure) => return Err(failure),
             Ok(now) => match now.marker() {
                 Some(marker) => (shown, url) = (marker, now.url),
-                None if now.ready => return Ok(Some(Cleared(shown, started.elapsed(), status))),
+                None if now.ready => return Ok(Some(Cleared(shown, started.elapsed(), last))),
                 None => {}
             },
         }

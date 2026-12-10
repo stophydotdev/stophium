@@ -48,9 +48,15 @@ impl Resolved {
     }
 }
 
-/// A connection to `host:port` through the upstream, ready for the client's bytes. Only the
-/// handshake is sent: no `User-Agent` or other header beyond `Host` and the login.
-pub(crate) fn open(resolved: &Resolved, host: &str, port: u16) -> io::Result<TcpStream> {
+/// A connection to `host:port` through the upstream, ready for the client's bytes, handed to
+/// `connected` before the handshake. Only the handshake is sent: no `User-Agent` or other
+/// header beyond `Host` and the login.
+pub(crate) fn open(
+    resolved: &Resolved,
+    host: &str,
+    port: u16,
+    connected: impl Fn(&TcpStream) -> io::Result<()>,
+) -> io::Result<TcpStream> {
     let upstream = &resolved.upstream;
     let no_address = format!("{}: no address", upstream.host);
     let mut stream = Err(io::Error::new(io::ErrorKind::NotFound, no_address));
@@ -64,6 +70,7 @@ pub(crate) fn open(resolved: &Resolved, host: &str, port: u16) -> io::Result<Tcp
         *resolved.kept.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
     let mut stream = stream?;
+    connected(&stream)?;
     stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let login = upstream.login.as_ref();
@@ -181,7 +188,7 @@ mod tests {
         assert!(found.iter().any(|address| address.port() == port));
         assert_eq!(resolved.addresses().unwrap(), found);
         drop(listener);
-        assert!(open(&resolved, "site.test", 80).is_err());
+        assert!(open(&resolved, "site.test", 80, |_| Ok(())).is_err());
         assert!(resolved.kept.lock().unwrap().is_none());
     }
 }
