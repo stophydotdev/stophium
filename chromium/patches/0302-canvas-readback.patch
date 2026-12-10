@@ -1,5 +1,5 @@
 diff --git a/third_party/blink/renderer/core/BUILD.gn b/third_party/blink/renderer/core/BUILD.gn
-index de4f4060..44ee3118 100644
+index 552ffe0798..e353f02721 100644
 --- a/third_party/blink/renderer/core/BUILD.gn
 +++ b/third_party/blink/renderer/core/BUILD.gn
 @@ -428,6 +428,7 @@ component("core") {
@@ -11,7 +11,7 @@ index de4f4060..44ee3118 100644
      "//storage/common",
      "//third_party/blink/public:buildflags",
 diff --git a/third_party/blink/renderer/core/html/canvas/DEPS b/third_party/blink/renderer/core/html/canvas/DEPS
-index 03ddeed1..217ae6dc 100644
+index 03ddeed125..eb79dc2d74 100644
 --- a/third_party/blink/renderer/core/html/canvas/DEPS
 +++ b/third_party/blink/renderer/core/html/canvas/DEPS
 @@ -9,4 +9,6 @@ include_rules = [
@@ -22,18 +22,18 @@ index 03ddeed1..217ae6dc 100644
 +"+ui/gfx/skia_span_util.h",
  ]
 diff --git a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
-index 5561714d..e495dcd8 100644
+index b291deceaa..b2c9ceec84 100644
 --- a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
 +++ b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
-@@ -8,6 +8,7 @@
- #include "base/metrics/histogram_functions.h"
+@@ -9,6 +9,7 @@
  #include "base/metrics/histogram_macros.h"
+ #include "base/types/optional_util.h"
  #include "build/build_config.h"
 +#include "stophium/noise/noise.h"
  #include "third_party/blink/public/platform/platform.h"
  #include "third_party/blink/public/platform/task_type.h"
  #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
-@@ -33,6 +34,8 @@
+@@ -34,6 +35,8 @@
  #include "third_party/skia/include/core/SkImage.h"
  #include "third_party/skia/include/core/SkSurface.h"
  #include "third_party/skia/include/encode/SkPngRustEncoder.h"
@@ -42,7 +42,7 @@ index 5561714d..e495dcd8 100644
  
  namespace blink {
  
-@@ -136,6 +139,40 @@ void RecordScaledDurationHistogram(ImageEncodingMimeType mime_type,
+@@ -137,6 +140,40 @@ void RecordScaledDurationHistogram(ImageEncodingMimeType mime_type,
  
  }  // anonymous namespace
  
@@ -83,7 +83,7 @@ index 5561714d..e495dcd8 100644
  CanvasAsyncBlobCreator::CanvasAsyncBlobCreator(
      scoped_refptr<StaticBitmapImage> image,
      const ImageEncodeOptions* options,
-@@ -172,6 +209,11 @@ CanvasAsyncBlobCreator::CanvasAsyncBlobCreator(
+@@ -173,6 +210,11 @@ CanvasAsyncBlobCreator::CanvasAsyncBlobCreator(
  
    mime_type_ = ImageEncoderUtils::ToEncodingMimeType(options->type());
  
@@ -96,7 +96,7 @@ index 5561714d..e495dcd8 100644
    // necessary. May return nullptr if GPU context lost or readback buffer
    // allocation failed.
 diff --git a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
-index 625c3204..66405212 100644
+index 625c3204a0..62679e7f66 100644
 --- a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
 +++ b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
 @@ -22,11 +22,23 @@
@@ -124,10 +124,10 @@ index 625c3204..66405212 100644
      : public GarbageCollected<CanvasAsyncBlobCreator> {
   public:
 diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-index 5d9d963d..5e686511 100644
+index 09c4ad490c..6a193c72f6 100644
 --- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 +++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-@@ -1438,6 +1438,10 @@ String HTMLCanvasElement::ToDataURLInternal(
+@@ -1479,6 +1479,10 @@ String HTMLCanvasElement::ToDataURLInternal(
  
    scoped_refptr<StaticBitmapImage> image_bitmap = Snapshot(source_buffer);
    if (image_bitmap) {
@@ -139,10 +139,10 @@ index 5d9d963d..5e686511 100644
          ImageDataBuffer::Create(image_bitmap);
      if (!data_buffer)
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-index eaa71b91..e7863543 100644
+index 95fa446219..2a78a96029 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-@@ -63,6 +63,7 @@
+@@ -74,6 +74,7 @@
  #include "third_party/blink/renderer/core/dom/events/event.h"
  #include "third_party/blink/renderer/core/dom/node.h"
  #include "third_party/blink/renderer/core/frame/web_feature.h"
@@ -150,7 +150,7 @@ index eaa71b91..e7863543 100644
  #include "third_party/blink/renderer/core/html/canvas/canvas_font_cache.h"
  #include "third_party/blink/renderer/core/html/canvas/canvas_performance_monitor.h"
  #include "third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h"
-@@ -925,6 +926,12 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+@@ -1507,6 +1508,12 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
        return image_data;
      }
  
@@ -163,3 +163,10 @@ index eaa71b91..e7863543 100644
      SkPixmap image_data_pixmap = image_data->GetSkPixmap();
      const bool read_pixels_successful =
          snapshot->PaintImageForCurrentFrame().readPixels(
+diff --git a/v8 b/v8
+index 52bfe06fab..09326ff2ba 160000
+--- a/v8
++++ b/v8
+@@ -1 +1 @@
+-Subproject commit 52bfe06fab33d8cbcfb923b84b0bdb24417b559b
++Subproject commit 09326ff2baf8bfd56eb7fcb4d23ceb036b808fe4

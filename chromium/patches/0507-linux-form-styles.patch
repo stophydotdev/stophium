@@ -1,16 +1,16 @@
 diff --git a/third_party/blink/renderer/core/layout/layout_theme_linux.cc b/third_party/blink/renderer/core/layout/layout_theme_linux.cc
-index caffc334..a5a81751 100644
+index 9614ac95a7..66a7b320e6 100644
 --- a/third_party/blink/renderer/core/layout/layout_theme_linux.cc
 +++ b/third_party/blink/renderer/core/layout/layout_theme_linux.cc
-@@ -4,6 +4,7 @@
- 
+@@ -5,6 +5,7 @@
  #include "third_party/blink/renderer/core/layout/layout_theme_linux.h"
  
+ #include "base/no_destructor.h"
 +#include "stophium/persona/persona.h"
  #include "third_party/blink/public/resources/grit/blink_resources.h"
  #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
  #include "third_party/blink/renderer/platform/data_resource_helper.h"
-@@ -20,6 +21,12 @@ LayoutTheme& LayoutTheme::NativeTheme() {
+@@ -22,6 +23,12 @@ LayoutTheme& LayoutTheme::NativeTheme() {
  }
  
  String LayoutThemeLinux::ExtraDefaultStyleSheet() {
@@ -23,3 +23,10 @@ index caffc334..a5a81751 100644
    String stylesheet = StrCat(
        {LayoutThemeDefault::ExtraDefaultStyleSheet(),
         UncompressResourceAsASCIIString(IDR_UASTYLE_THEME_CHROMIUM_LINUX_CSS)});
+diff --git a/v8 b/v8
+index 11e29f453c..74a858988d 160000
+--- a/v8
++++ b/v8
+@@ -1 +1 @@
+-Subproject commit 11e29f453c0ad72308f67d05664fb66805dada3e
++Subproject commit 74a858988da599078fc551ffe38b7a375d25938a
