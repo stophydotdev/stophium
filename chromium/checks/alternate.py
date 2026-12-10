@@ -13,7 +13,7 @@ import statistics
 import subprocess
 import sys
 
-NUMBER = re.compile(r"([A-Za-z_][\w.]*)=(-?\d+(?:\.\d+)?)\b")
+NUMBER = re.compile(r"([A-Za-z_][\w.]*)=(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\b")
 
 
 def percentile(values, share):

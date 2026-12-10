@@ -26,7 +26,7 @@ DISABLED, INHERIT, EXCLUDE_KERNEL, EXCLUDE_HV, ENABLE_ON_EXEC = 1, 2, 32, 64, 40
 TRACEME, SYSCALL, SETOPTIONS, GET_SYSCALL_INFO = 0, 24, 0x4200, 0x420E
 TRACESYSGOOD, TRACEFORK, TRACEVFORK, TRACECLONE, TRACEEXEC, EXITKILL = (
     1, 2, 4, 8, 16, 1 << 20)
-WALL = 0x40000000
+WALL, NOTHREAD = 0x40000000, 0x20000000
 
 
 def syscall_names():
@@ -102,25 +102,32 @@ def run(argv, env=None, stdout=None):
         return Process(argv, env, stdout=stdout or null.fileno()).wait()
 
 
-def syscall_counts(argv, env=None, stdout=None):
+def syscall_counts(argv, env=None, stdout=None, stdin=None, group=False, started=None):
     """Runs `argv` under ptrace, following threads and children, and counts each system call
-    as it enters. Slow, so its timings mean nothing; the counts are exact."""
+    as it enters. Slow, so its timings mean nothing; the counts are exact. `started`, when
+    given, is called with the pid once it runs (from this thread, which must stay the
+    tracer). Waits only for this thread's tracees, never other threads' children."""
     names = syscall_names()
     pid = os.fork()
     if pid == 0:
-        if stdout is not None:
-            os.dup2(stdout, 1, inheritable=True)
+        if group:
+            os.setpgid(0, 0)
+        for fd, target in ((stdin, 0), (stdout, 1)):
+            if fd is not None:
+                os.dup2(fd, target, inheritable=True)
         LIBC.ptrace(TRACEME, 0, None, None)
         os.kill(os.getpid(), signal.SIGSTOP)
         os.execvpe(argv[0], argv, env if env is not None else os.environ)
-    os.waitpid(pid, WALL)
+    os.waitpid(pid, WALL | NOTHREAD)
+    if started:
+        started(pid)
     options = TRACESYSGOOD | TRACEFORK | TRACEVFORK | TRACECLONE | TRACEEXEC | EXITKILL
     LIBC.ptrace(SETOPTIONS, pid, None, ctypes.c_void_p(options))
     LIBC.ptrace(SYSCALL, pid, None, None)
     info = ctypes.create_string_buffer(88)
     counts, live = {}, {pid}
     while live:
-        stopped, status = os.waitpid(-1, WALL)
+        stopped, status = os.waitpid(-1, WALL | NOTHREAD)
         if os.WIFEXITED(status) or os.WIFSIGNALED(status):
             live.discard(stopped)
             continue
