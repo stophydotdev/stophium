@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/DEPS b/chrome/browser/ui/DEPS
-index ebe2c9e4..fc4f4b9c 100644
+index ebe2c9e4b3..bbb1ab0228 100644
 --- a/chrome/browser/ui/DEPS
 +++ b/chrome/browser/ui/DEPS
 @@ -37,6 +37,7 @@ include_rules = [
@@ -11,7 +11,7 @@ index ebe2c9e4..fc4f4b9c 100644
  
  specific_include_rules = {
 diff --git a/chrome/browser/ui/prefs/BUILD.gn b/chrome/browser/ui/prefs/BUILD.gn
-index f9fea3b6..74d7e5f4 100644
+index 7cea4f0136..d6a34e5e18 100644
 --- a/chrome/browser/ui/prefs/BUILD.gn
 +++ b/chrome/browser/ui/prefs/BUILD.gn
 @@ -53,6 +53,7 @@ source_set("impl") {
@@ -23,7 +23,7 @@ index f9fea3b6..74d7e5f4 100644
  
    if (is_chromeos) {
 diff --git a/chrome/browser/ui/prefs/prefs_tab_helper.cc b/chrome/browser/ui/prefs/prefs_tab_helper.cc
-index 2b807aed..267d93ca 100644
+index a53a335cd1..01d1e98921 100644
 --- a/chrome/browser/ui/prefs/prefs_tab_helper.cc
 +++ b/chrome/browser/ui/prefs/prefs_tab_helper.cc
 @@ -8,6 +8,7 @@
@@ -31,10 +31,10 @@ index 2b807aed..267d93ca 100644
  
  #include <array>
 +#include <optional>
- #include <set>
  #include <string>
  #include <string_view>
-@@ -42,6 +43,7 @@
+ #include <utility>
+@@ -44,6 +45,7 @@
  #include "content/public/browser/web_contents.h"
  #include "extensions/buildflags/buildflags.h"
  #include "media/media_buildflags.h"
@@ -42,7 +42,7 @@ index 2b807aed..267d93ca 100644
  #include "third_party/blink/public/common/features.h"
  #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
  #include "third_party/blink/public/common/web_preferences/web_preferences.h"
-@@ -473,6 +475,10 @@ void PrefsTabHelper::RegisterProfilePrefs(
+@@ -492,6 +494,10 @@ void PrefsTabHelper::RegisterProfilePrefs(
            << "This platform doesn't support default font lists. "
            << pref.pref_name << "=" << value;
  #endif  // PREFS_FONT_LIST
@@ -50,6 +50,13 @@ index 2b807aed..267d93ca 100644
 +              stophium::fonts::DefaultFamily(pref.pref_name)) {
 +        value = *family;
 +      }
-       registry->RegisterStringPref(pref.pref_name, value);
-       fonts_with_defaults.insert(pref.pref_name);
+       registry->RegisterStringPref(pref.pref_name, std::move(value));
+       fonts_with_defaults.push_back(pref.pref_name);
      }
+diff --git a/v8 b/v8
+index e198f75468..de38616a92 160000
+--- a/v8
++++ b/v8
+@@ -1 +1 @@
+-Subproject commit e198f75468ac9f4b9c3f07c9ebc170b9e1200769
++Subproject commit de38616a92c3548890db99cc30ea063416edc831

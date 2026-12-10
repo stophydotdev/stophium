@@ -1,5 +1,12 @@
+diff --git a/v8 b/v8
+index 5ef7115818..b12819ce9c 160000
+--- a/v8
++++ b/v8
+@@ -1 +1 @@
+-Subproject commit 5ef71158181ae7dd1af0edfd42d205c24840cc59
++Subproject commit b12819ce9c75cc85e54ba43dbfed4d1cd9b8629f
 diff --git a/v8/src/inspector/value-mirror.cc b/v8/src/inspector/value-mirror.cc
-index e4df20d..fc22d76 100644
+index b9fcf2bc097..c1c61ef6124 100644
 --- a/v8/src/inspector/value-mirror.cc
 +++ b/v8/src/inspector/value-mirror.cc
 @@ -10,6 +10,8 @@
@@ -11,8 +18,8 @@ index e4df20d..fc22d76 100644
  #include "include/v8-function.h"
  #include "include/v8-microtask-queue.h"
  #include "include/v8-primitive-object.h"
-@@ -326,6 +328,10 @@ bool isBuiltinGetter(v8::Local<v8::Function> function) {
-   return function->ScriptId() == v8::UnboundScript::kNoScriptId;
+@@ -329,6 +331,10 @@ bool isBuiltinGetter(v8::Local<v8::Function> function) {
+   return v8::debug::IsBuiltinOrApiFunction(function);
  }
  
 +// Prototype chains have no length limit, so the walk that keeps page getters
@@ -22,7 +29,7 @@ index e4df20d..fc22d76 100644
  v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
                                             v8::Local<v8::Object> object,
                                             v8::Local<v8::String> name) {
-@@ -337,7 +343,18 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+@@ -340,7 +346,18 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
    if (!object->GetOwnPropertyDescriptor(context, name).ToLocal(&descriptor)) {
      return v8::MaybeLocal<v8::Value>();
    }
@@ -42,7 +49,7 @@ index e4df20d..fc22d76 100644
  
    v8::Local<v8::Object> descriptorObject = descriptor.As<v8::Object>();
    v8::Maybe<bool> hasGet =
-@@ -346,7 +363,7 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+@@ -349,7 +366,7 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
      return v8::MaybeLocal<v8::Value>();
    }
    if (!hasGet.FromJust()) {
@@ -51,7 +58,7 @@ index e4df20d..fc22d76 100644
    }
    if (v8::debug::SideEffectCheckScope::IsActive(isolate)) {
      return v8::MaybeLocal<v8::Value>();
-@@ -362,7 +379,42 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+@@ -365,7 +382,42 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
      return v8::MaybeLocal<v8::Value>();
    }
  
@@ -95,7 +102,7 @@ index e4df20d..fc22d76 100644
  }
  
  // Build a description from an exception using the following pattern:
-@@ -391,21 +443,7 @@ String16 descriptionForError(v8::Local<v8::Context> context,
+@@ -394,21 +446,7 @@ String16 descriptionForError(v8::Local<v8::Context> context,
      if (tryCatch.HasTerminated()) return String16();
    }
  
@@ -118,7 +125,7 @@ index e4df20d..fc22d76 100644
  
    std::optional<String16> message;
    {
-@@ -1777,8 +1815,9 @@ bool ValueMirror::getProperties(v8::Local<v8::Context> context,
+@@ -1649,8 +1687,9 @@ bool ValueMirror::getProperties(v8::Local<v8::Context> context,
              setterMirror = ValueMirror::create(context, descriptor.set);
            }
            isAccessorProperty = getterMirror || setterMirror;
