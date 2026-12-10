@@ -98,7 +98,7 @@ pub(crate) fn run(context: &Context, action: Action) -> Result<Output> {
                 password_selector: chosen.password_selector.or(saved.password_selector),
                 submit_selector: chosen.submit_selector.or(saved.submit_selector),
             };
-            let options = args.launch.options();
+            let options = args.launch.options()?;
             let start = (!args.no_navigate).then_some(&options);
             return log_in(context, &args.name, &login, start);
         }

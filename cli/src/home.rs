@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::failure::{Code, Failure, Result};
 
 /// `STOPHIUM_HOME`, else `stophium` in `XDG_CACHE_HOME`, else `~/.cache/stophium`: sessions,
-/// devices and the installed browser each keep a folder inside it.
+/// proxy exits, devices and the installed browser each keep a folder inside it.
 pub(crate) fn cache() -> Result<PathBuf> {
     folder("XDG_CACHE_HOME", ".cache")
 }
