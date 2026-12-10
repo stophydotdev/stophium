@@ -87,7 +87,7 @@ impl Drop for Session {
 /// Runs the command line `words` on `context` as `stophium` does, `--allow` checks included.
 pub(crate) fn run(context: &Context, words: &[&str]) -> Result<Output> {
     let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-    Line::parse(&argv)?.run(context)
+    Line::parse(&argv)?.run(context, context.held.clone())
 }
 
 /// Opens `html`, served as a `data:` URL, as `open` does in `context`.

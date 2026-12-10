@@ -1,5 +1,6 @@
 //! The recorder behind [`super::recorded`]: a [`Watch`] that turns on `Network` and `Log` in
-//! every tab and writes what they report, while a command runs.
+//! every tab and writes what they report, while a command runs, or for as long as a long-lived
+//! `batch` keeps it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,9 +15,11 @@ use crate::tab::{self, Attached};
 use crate::watch::{self, Handler, Watch};
 
 mod entries;
+mod rider;
 
 #[cfg(test)]
 pub(super) use entries::cut;
+pub(crate) use rider::Riding;
 
 use crate::{poll, wait};
 
@@ -33,7 +36,7 @@ const ENABLE_WAIT: Duration = Duration::from_secs(1);
 /// still decodes.
 const BODY_BYTES: usize = 5 << 20;
 
-/// The recorder a command keeps while it runs.
+/// The recorder a long-lived `batch` keeps.
 pub(crate) type Kept = watch::Kept<Mutex<Shared>>;
 
 type Recorder = Watch<Mutex<Shared>>;
@@ -61,6 +64,8 @@ pub(crate) struct Recording {
     tabs: HashMap<String, String>,
     /// The requests that have not finished, by id.
     pending: HashMap<String, Pending>,
+    /// Requests that matched and finished, by the number of the call for the body a rider sent.
+    bodies: HashMap<u64, Finished>,
 }
 
 /// A request that matched and finished: its id, its tab's short id, what Chromium said as it

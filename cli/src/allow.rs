@@ -61,7 +61,8 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
 
 /// Runs a session command beside the dialog guard, and one that acts on the page beside the
 /// network recorder too, without checking what the session allows.
-/// A command that calls no page runs beside neither.
+/// A command that calls no page runs beside neither, unless a long-lived `batch`
+/// keeps them.
 pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Output> {
     let records = network::records(&command);
     let pages = calls_pages(&command);
@@ -73,7 +74,7 @@ pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Outp
             run()
         }
     };
-    let outcome = if pages {
+    let outcome = if pages || context.held.is_some() {
         dialog::guarded(context, recorded)
     } else {
         recorded()

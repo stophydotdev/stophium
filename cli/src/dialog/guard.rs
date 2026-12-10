@@ -1,5 +1,5 @@
-//! The guard behind [`super::guarded`]: it turns on dialog events in every tab and answers
-//! each dialog while a command runs.
+//! The guard behind [`super::guarded`]: a [`Watch`] that turns on dialog events in every tab
+//! and answers each dialog, while a command runs, or for as long as a long-lived `batch` keeps it.
 //!
 //! Chromium reports a dialog only to sessions that had page events on when it opened, and a
 //! later session's calls to that page hang. A tab with a dialog no session saw stays stuck,
@@ -10,8 +10,8 @@
 
 mod inline;
 
+pub(crate) use inline::{Rider, guarding, pump, ride, running};
 pub(super) use inline::{finish, wait};
-pub(crate) use inline::{guarding, running};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -24,13 +24,23 @@ use crate::carried::Answer as Planned;
 use crate::cdp::{Connection, Event, Outbox, text};
 use crate::failure::{Code, Result};
 use crate::tab::Attached;
-use crate::watch::{Handler, RUN};
+use crate::watch::{self, Handler, RUN, Watch};
 
 /// How long a command waits for its guard to finish answering a dialog.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 /// How long an open tab may take to answer the guard. One that takes longer, and is not loading
 /// a new document, is taken to be held by a dialog that opened while no command ran.
 const PROBE: Duration = Duration::from_secs(1);
+
+/// The guard a long-lived `batch` keeps.
+pub(crate) type Kept = watch::Kept<Shared>;
+
+/// A guard on every tab of the browser at `ws_url`, answering the next confirm or prompt with
+/// `plan`; `None` when it could not attach in time.
+pub(super) fn start(ws_url: &str, plan: Option<Planned>) -> Option<Watch<Shared>> {
+    let dialogs = Dialogs::new(plan);
+    Watch::start(ws_url, Arc::clone(&dialogs.shared), dialogs)
+}
 
 /// What the guard and the commands share.
 #[derive(Default)]

@@ -3,7 +3,9 @@
 //! command runs beside a guard: a second connection attached to every tab and popup that
 //! accepts `alert` and `beforeunload`, and answers `confirm` and `prompt` the way
 //! `stophium dialog` set, or dismisses them. A dialog that opened while no command ran is
-//! dismissed unread by the next command's guard.
+//! dismissed unread by the next command's guard. A long-lived `batch` keeps one guard
+//! for all its commands instead: it answers dialogs between commands too, without the plan,
+//! and the next command lists them.
 
 mod guard;
 #[cfg(test)]
@@ -14,8 +16,9 @@ use serde_json::{Value, json};
 use crate::carried::Answer;
 use crate::commands::{Context, Output};
 use crate::failure::Result;
+use crate::session::Record;
 use crate::tab::short;
-pub(crate) use guard::{guarding, running};
+pub(crate) use guard::{Kept, Rider, guarding, pump, ride, running};
 
 /// What the guard found in a tab, by the tab's id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,11 +45,20 @@ pub(crate) fn guarded(
     command: impl FnOnce() -> Result<Output>,
 ) -> Result<Output> {
     let before = context.record().ok().flatten();
-    if let Some(before) = before {
-        guard::wait(before.carried.dialog);
-    }
-    let outcome = command();
-    let found = guard::finish();
+    let (outcome, found) = if let Some(held) = &context.held {
+        let mut found = before.map_or_default(|before| begin(&held.guard, before));
+        let outcome = command();
+        let during = held.guard.with(|guard| guard.shared().swap(None));
+        found.extend(during.unwrap_or_default());
+        held.detach();
+        (outcome, found)
+    } else {
+        if let Some(before) = before {
+            guard::wait(before.carried.dialog);
+        }
+        let outcome = command();
+        (outcome, guard::finish())
+    };
     let used = found.iter().find_map(|found| match found {
         Found::Dialog { planned, .. } => planned.as_ref(),
         Found::Held(_) | Found::Crashed(_) => None,
@@ -58,6 +70,19 @@ pub(crate) fn guarded(
         context.save(&record)?;
     }
     outcome.map(|output| mention(output, &found))
+}
+
+/// What the kept guard found since the last command, once it watches the record's browser and
+/// takes the record's plan for this command.
+fn begin(kept: &Kept, record: Record) -> Vec<Found> {
+    let (url, plan) = (record.ws_url, record.carried.dialog);
+    let first = plan.clone();
+    let found = kept.on(
+        &url,
+        || guard::start(&url, first),
+        |guard| guard.shared().swap(plan),
+    );
+    found.unwrap_or_default()
 }
 
 /// Adds what the guard found while the command ran to its output: a line each, the dialogs it

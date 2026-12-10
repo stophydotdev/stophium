@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use clap::{Command, CommandFactory, FromArgMatches, Parser};
 use serde_json::Value;
@@ -14,6 +15,7 @@ use crate::SessionCommand;
 use crate::allow;
 use crate::commands::{Context, Output};
 use crate::failure::{Code, Failure, Result};
+use crate::held::Held;
 
 /// One session command as an argv without the binary's name.
 #[derive(Parser)]
@@ -56,11 +58,12 @@ impl Line {
     }
 
     /// Runs the command in its own `--context` and `--tab`, or else the context's, adding its
-    /// `--capture` patterns to the context's.
-    pub(crate) fn run(self, context: &Context) -> Result<Output> {
+    /// `--capture` patterns to the context's and keeping what `held` keeps.
+    pub(crate) fn run(self, context: &Context, held: Option<Rc<Held>>) -> Result<Output> {
         let context = Context {
             within: self.context.or_else(|| context.within.clone()),
             tab: self.tab.or_else(|| context.tab.clone()),
+            held,
             capture: [context.capture.clone(), self.capture].concat(),
             ..Context::new(context.store.clone(), &context.session)
         };
@@ -107,11 +110,13 @@ pub(crate) fn parse(commands: &[Vec<String>]) -> Result<Vec<Line>> {
 }
 
 /// Runs `lines` in order on the context's session, each in its own `--context` and `--tab` or
-/// else the context's.
+/// else the context's, keeping one connection and one dialog guard for all of them: the
+/// context's, or else its own.
 pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
     let mut ran = Ran::default();
+    let held = context.held.as_ref().map_or_else(Rc::default, Rc::clone);
     for line in lines {
-        match line.run(context) {
+        match line.run(context, Some(Rc::clone(&held))) {
             Ok(output) => ran.outputs.push(output),
             Err(failure) => {
                 return Ran {
@@ -165,8 +170,11 @@ fn read(file: Option<&Path>) -> Result<Vec<Vec<String>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, run};
+    use std::rc::Rc;
+
+    use super::{Context, parse, run};
     use crate::failure::Code;
+    use crate::held::Held;
     use crate::testing::{self, Session};
 
     fn commands(lines: &[&[&str]]) -> Vec<Vec<String>> {
@@ -188,7 +196,11 @@ mod tests {
             unknown.message
         );
 
-        let context = session.command();
+        let held = Rc::new(Held::default());
+        let context = Context {
+            held: Some(Rc::clone(&held)),
+            ..session.command()
+        };
         let read = commands(&[&["get", "text", "#out"]]);
         let lines = commands(&[
             &["get", "text", "#out"],
@@ -216,5 +228,6 @@ mod tests {
         testing::open(&context, "<p id=out>next page</p>");
         let next = run(&context, parse(&read).unwrap());
         assert_eq!(next.outputs[0].text, "next page", "{:?}", next.failure);
+        assert_eq!(held.opened(), 1);
     }
 }

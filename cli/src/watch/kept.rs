@@ -1,10 +1,10 @@
-//! The watch a command keeps while it runs.
+//! The watch a long-lived `batch` keeps for all its commands.
 
 use std::cell::RefCell;
 
 use super::Watch;
 
-/// The watch a command keeps while it runs, stopped when dropped.
+/// The watch a long-lived `batch` keeps for all its commands, stopped when dropped.
 pub(crate) struct Kept<S>(RefCell<Option<Watch<S>>>);
 
 impl<S> Default for Kept<S> {

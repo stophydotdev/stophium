@@ -36,7 +36,8 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const KEPT_EVENTS: usize = 1_000;
 
 /// A DevTools connection. Every call blocks until its answer arrives; events that arrive
-/// meanwhile are queued for [`Connection::wait_for`]. Clones share one WebSocket.
+/// meanwhile are queued for [`Connection::wait_for`]. Clones share one WebSocket, which lets a
+/// long-lived `batch` keep one connection for all its commands.
 #[derive(Clone)]
 pub(crate) struct Connection {
     link: Rc<RefCell<Link>>,

@@ -31,6 +31,9 @@ pub(crate) trait Inline {
     /// Takes the answer to a command it posted, as JSON text or Chromium's error; true when it
     /// was one.
     fn answer(&mut self, id: u64, result: Answered<'_>) -> bool;
+
+    /// Whether it needs the domain `method` turns on to stay on in the tabs.
+    fn keeps(&self, method: &str) -> bool;
 }
 
 impl Outbox for Link {
@@ -64,6 +67,15 @@ impl Connection {
             .filter(|event| !inline.event(link, event));
         link.events = kept.collect();
         link.inline = Some(inline);
+    }
+
+    /// Whether the inline handler needs the domain `method` turns on, such as `Network.enable`,
+    /// to stay on in the tabs.
+    pub(crate) fn keeps(&self, method: &str) -> bool {
+        let link = self.link.borrow();
+        link.inline
+            .as_ref()
+            .is_some_and(|inline| inline.keeps(method))
     }
 
     /// Stops handing messages to the inline handler.

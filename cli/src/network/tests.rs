@@ -1,10 +1,15 @@
+use std::rc::Rc;
+use std::thread;
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
 use super::recorder::cut;
 use super::{append, read};
 use crate::cdp::Connection;
-use crate::commands::Output;
+use crate::commands::{Context, Output};
 use crate::failure::Result;
+use crate::held::Held;
 use crate::tab;
 use crate::testing::{self, Session};
 
@@ -23,9 +28,16 @@ fn shop(path: &str, _: u16) -> String {
     }
 }
 
-/// Runs `argv` as the command line would.
-fn run(session: &Session, argv: &[&str]) -> Result<Output> {
-    testing::run(&session.command(), argv)
+/// Runs `argv` as the command line would, on `held` when given.
+fn run(session: &Session, held: Option<&Rc<Held>>, argv: &[&str]) -> Result<Output> {
+    let held = held.map(Rc::clone);
+    testing::run(
+        &Context {
+            held,
+            ..session.command()
+        },
+        argv,
+    )
 }
 
 /// The last part of each listed address.
@@ -62,7 +74,7 @@ fn files_keep_whole_entries_and_bodies_are_cut() {
 #[test]
 fn captured_requests_keep_their_bodies_and_failures_are_errors() {
     let session = Session::new();
-    let cli = |argv: &[&str]| run(&session, argv).unwrap();
+    let cli = |argv: &[&str]| run(&session, None, argv).unwrap();
     let url = format!("http://127.0.0.1:{}/", testing::serve(shop));
     cli(&["open", &url, "--capture", "*/api/*"]);
     let clicked = cli(&["click", "button", "--capture", "*/api/*"]);
@@ -96,6 +108,19 @@ fn captured_requests_keep_their_bodies_and_failures_are_errors() {
     assert_eq!(cli(&["network", "requests"]).json, json!([]));
 }
 
+#[test]
+fn a_held_connection_records_between_commands() {
+    let session = Session::new();
+    let held = Rc::new(Held::default());
+    let cli = |argv: &[&str]| run(&session, Some(&held), argv).unwrap();
+    let url = format!("http://127.0.0.1:{}/", testing::serve(shop));
+    cli(&["open", &url, "--capture", "*/api/*"]);
+    cli(&["click", "a"]);
+    thread::sleep(Duration::from_millis(1500));
+    let listed = cli(&["network", "requests"]);
+    assert_eq!(urls(&listed.json), ["missing", "later"], "{}", listed.text);
+}
+
 /// The two common tells of a DevTools client: a getter on an error's stack, and
 /// `Error.prepareStackTrace`, which only run when a client reads what the page logs.
 const PROBE: &str = "<p id=hits>0</p><button onclick=probe()>probe</button><script>
@@ -114,10 +139,12 @@ probe();
 #[test]
 fn the_page_cannot_tell_it_is_recorded() {
     let session = Session::new();
-    let cli = |argv: &[&str]| run(&session, argv).unwrap();
-    cli(&["open", &testing::data_url(PROBE), "--capture", "*"]);
-    cli(&["click", "button", "--capture", "*"]);
-    assert_eq!(cli(&["get", "text", "#hits"]).text, "0");
+    let held = Rc::new(Held::default());
+    let cli = |kept, argv: &[&str]| run(&session, kept, argv).unwrap();
+    cli(None, &["open", &testing::data_url(PROBE), "--capture", "*"]);
+    cli(None, &["click", "button", "--capture", "*"]);
+    cli(Some(&held), &["click", "button", "--capture", "*"]);
+    assert_eq!(cli(None, &["get", "text", "#hits"]).text, "0");
 
     let record = session.context.store.load("test").unwrap().unwrap();
     let mut client = Connection::open(&record.ws_url).unwrap();
@@ -126,8 +153,8 @@ fn the_page_cannot_tell_it_is_recorded() {
     client
         .call("Runtime.enable", json!({}), Some(&attached))
         .unwrap();
-    cli(&["click", "button"]);
-    let seen = cli(&["get", "text", "#hits"]).text;
+    cli(None, &["click", "button"]);
+    let seen = cli(None, &["get", "text", "#hits"]).text;
     assert_ne!(
         seen, "0",
         "Runtime.enable trips the probe, so the probe works"

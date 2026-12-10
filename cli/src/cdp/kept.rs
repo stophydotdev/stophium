@@ -1,4 +1,9 @@
-//! What a connection keeps for its command: the isolated worlds it knows of.
+//! A connection kept from one command to the next, as `batch` keeps its. Before
+//! each command it drops what Chromium sent since the last one; after each, it detaches the
+//! sessions the command attached, so the page runs between commands as it does between plain
+//! commands. A session holds what its commands turned on: the accessibility tree, which the
+//! page keeps up to date while any session holds it and `Accessibility.disable` leaves alone
+//! unless `Accessibility.enable` turned it on; the DOM agent; and every remote object.
 //!
 //! A connection also spends its command's [`Budget`]: its waits stop when the command runs out
 //! of time or memory, and with a byte cap it counts what the network delivers to the tabs it
@@ -10,6 +15,7 @@ use serde_json::json;
 
 use super::{Connection, Event, Link};
 use crate::carried::World;
+use crate::failure::Result;
 
 /// How many isolated worlds a connection and a session's record keep at most: the newest.
 const WORLDS: usize = 16;
@@ -57,6 +63,28 @@ impl Connection {
     /// The worlds it knows, oldest first, for a session's record to keep.
     pub(crate) fn worlds(&self) -> Vec<World> {
         self.link.borrow().worlds.clone()
+    }
+
+    /// Reads and drops what Chromium sent before now, so a command on a kept connection sees
+    /// only what happens once it starts, as on a new one. Fails once the browser has gone.
+    pub(crate) fn drain(&mut self) -> Result<()> {
+        let link = &mut *self.link.borrow_mut();
+        link.blocking(false)?;
+        let failed = std::iter::from_fn(|| link.read().transpose()).find_map(Result::err);
+        link.blocking(true)?;
+        link.events.clear();
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// Detaches every session this connection attached, without waiting:
+    /// [`Connection::drain`] drops the answers. Isolated worlds outlive their session, so the
+    /// next command still finds them.
+    pub(crate) fn detach_all(&mut self) {
+        let link = &mut *self.link.borrow_mut();
+        for (_, session) in std::mem::take(&mut link.sessions) {
+            let detach = json!({"sessionId": session});
+            link.send("Target.detachFromTarget", detach, None).ok();
+        }
     }
 
     /// Spends `budget` from now on, in place of any budget it spent before.
