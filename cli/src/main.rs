@@ -87,7 +87,7 @@ struct Cli {
 
 #[derive(clap::Args)]
 struct Globals {
-    /// The session to use. Each session is its own browser.
+    /// The session: each is its own browser.
     #[arg(
         long,
         global = true,
@@ -95,18 +95,17 @@ struct Globals {
         default_value = "default"
     )]
     session: String,
-    /// The browser context to work in, made by `context new`. Defaults to the session's own.
+    /// A context `context new` made; default the session's own.
     #[arg(long, global = true, env = "STOPHIUM_CONTEXT")]
     context: Option<String>,
-    /// The tab to use, by any unique start of its id. Defaults to the tab used last.
+    /// A tab, by any unique start of its id; default the last used.
     #[arg(long, global = true)]
     tab: Option<String>,
-    /// Print JSON instead of text.
+    /// Print JSON.
     #[arg(long, global = true)]
     json: bool,
-    /// While a command acts on the page, record each request whose address matches this
-    /// pattern, with its body; `*` stands for any run of characters. Read them with
-    /// `network requests` and `network responses`.
+    /// Record requests whose address matches, `*` for any run, with bodies, while the command
+    /// acts; `network requests` reads them.
     #[arg(long, global = true, value_name = "GLOB")]
     capture: Vec<String>,
 }
