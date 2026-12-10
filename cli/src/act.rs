@@ -8,6 +8,7 @@ mod hand;
 mod next;
 mod perform;
 mod ready;
+mod region;
 mod scroll;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -15,9 +16,10 @@ pub(crate) mod tests;
 use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
+use serde_json::json;
 
 use crate::commands::{Context, Output};
-use crate::failure::Result;
+use crate::failure::{Code, Failure, Result};
 use crate::input::Button;
 use crate::target::Target;
 use find::{By, Wanted};
@@ -56,15 +58,15 @@ pub(crate) enum ActCommand {
     Check { target: String },
     /// Untick a checkbox or switch.
     Uncheck { target: String },
-    /// Scroll with the mouse wheel where the mouse is, by the nearest whole number of
-    /// 100-pixel notches.
+    /// Scroll with the mouse wheel, by the nearest whole number of 100-pixel notches: over an
+    /// element when the first word names one, by ref or CSS selector, else where the mouse is.
     Scroll {
-        #[arg(required_unless_present = "until_end")]
-        direction: Option<Direction>,
-        #[arg(default_value_t = 300.0)]
-        pixels: f64,
-        /// Scroll down, round after round, until the page stops getting taller.
-        #[arg(long, conflicts_with_all = ["direction", "pixels"])]
+        /// `[TARGET] DIRECTION [PIXELS]`: up, down, left or right, by 300 pixels unless told.
+        #[arg(num_args = 0..=3, value_name = "WORDS")]
+        words: Vec<String>,
+        /// Scroll down, round after round, until the page, or the element named, stops
+        /// growing; inside an element, print each line of text it showed.
+        #[arg(long)]
         until_end: bool,
         #[command(flatten)]
         rounds: scroll::Rounds,
@@ -211,27 +213,10 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
             next::next_page(frame, hand)
         }),
         ActCommand::Scroll {
-            direction: Some(direction),
-            pixels,
-            until_end: false,
-            ..
-        } => {
-            let (dx, dy) = match direction {
-                Direction::Up => (0.0, -pixels),
-                Direction::Down => (0.0, pixels),
-                Direction::Left => (-pixels, 0.0),
-                Direction::Right => (pixels, 0.0),
-            };
-            let wheel = MouseAction::Wheel { dy, dx };
-            freehand(context, Watched::Acting, |frame, hand| {
-                perform::mouse(frame, hand, wheel)
-            })
-        }
-        ActCommand::Scroll { rounds, .. } => {
-            with_hand(context, None, Watched::Not, |frame, hand, _| {
-                scroll::until_end(frame, hand, &rounds)
-            })
-        }
+            words,
+            until_end,
+            rounds,
+        } => scrolled(context, &words, until_end, &rounds),
     }
 }
 
@@ -246,4 +231,66 @@ fn held(context: &Context, key: &str, down: bool) -> Result<Output> {
             Ok(format!("let go of {key}"))
         }
     })
+}
+
+/// Scrolls the page where the mouse is, or the element `words` names first, by the direction
+/// and pixels after it, or with `until_end` to its end.
+fn scrolled(
+    context: &Context,
+    words: &[String],
+    until_end: bool,
+    rounds: &scroll::Rounds,
+) -> Result<Output> {
+    let usage = |message: &str| Failure::new(Code::Usage, message);
+    let direction = |word: &String| Direction::from_str(word, true);
+    let (target, rest) = match words.split_first() {
+        Some((first, rest)) if direction(first).is_err() => (Some(Target::parse(first)?), rest),
+        _ => (None, words),
+    };
+    let way = rest.first().map(direction).transpose();
+    let way = way.map_err(|_| usage("scroll up, down, left or right"))?;
+    let pixels = rest.get(1).map(|pixels| pixels.parse::<f64>()).transpose();
+    let pixels = pixels.map_err(|_| usage("the pixels must be a number"))?;
+    let (dx, dy) = match way {
+        _ if rest.len() > 2 => return Err(usage("scroll takes [target] direction [pixels]")),
+        Some(_) if until_end => return Err(usage("--until-end scrolls down: give no direction")),
+        None if until_end => {
+            return with_hand(
+                context,
+                target.as_ref(),
+                Watched::Not,
+                |frame, hand, found| match found {
+                    Some(element) => region::to_end(frame, hand, &element, rounds),
+                    None => scroll::until_end(frame, hand, rounds),
+                },
+            );
+        }
+        None => return Err(usage("give a direction: up, down, left or right")),
+        Some(way) => way.wheel(pixels.unwrap_or(300.0)),
+    };
+    with_hand(
+        context,
+        target.as_ref(),
+        Watched::Acting,
+        |frame, hand, found| {
+            let done = match found {
+                Some(element) => region::wheel(frame, hand, &element, (dx, dy))?,
+                None => perform::mouse(frame, hand, MouseAction::Wheel { dy, dx })?,
+            };
+            let mouse = json!({"x": hand.mouse.x, "y": hand.mouse.y});
+            Ok(Output::new("ok", json!({"action": done, "mouse": mouse})))
+        },
+    )
+}
+
+impl Direction {
+    /// The wheel's turn across and down, in pixels, that scrolls `pixels` this way.
+    fn wheel(self, pixels: f64) -> (f64, f64) {
+        match self {
+            Self::Up => (0.0, -pixels),
+            Self::Down => (0.0, pixels),
+            Self::Left => (-pixels, 0.0),
+            Self::Right => (pixels, 0.0),
+        }
+    }
 }

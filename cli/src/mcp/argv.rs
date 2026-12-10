@@ -126,6 +126,8 @@ mod tests {
             ["act", {"action": "press", "key": "Enter", "ref": "@e1"}, "press -- Enter"],
             ["act", {"action": "scroll", "direction": "down", "pixels": 500, "to": "x"},
                 "scroll -- down 500"],
+            ["act", {"action": "scroll", "ref": "@e1", "until_end": true}, "scroll --until-end -- @e1"],
+            ["act", {"action": "scroll", "ref": "#log", "direction": "up"}, "scroll -- #log up"],
             ["tabs", {"action": "select", "tab": "AB12", "url": "x"}, "tab select -- AB12"],
             ["network_responses", {"match": "*/items", "body": true},
                 "network responses --body --match=*/items"],

@@ -23,6 +23,7 @@ const NOTICE: Duration = Duration::from_millis(300);
 const SETTLE: Duration = Duration::from_millis(1_500);
 
 const GROWING_POLL: Duration = Duration::from_millis(100);
+const ROUNDS: usize = 50;
 
 /// Brings the element into view. The wheel turns first, until its box is in view from top to
 /// bottom, so the page sees a person's scrolling instead of a jump with no input before it.
@@ -137,13 +138,13 @@ fn moved(frame: &mut Frame, element: &Element, before: Rect) -> Result<(bool, Op
 /// How `scroll --until-end` is bounded.
 #[derive(clap::Args)]
 pub(crate) struct Rounds {
-    /// With --until-end: the most rounds to scroll.
-    #[arg(long, default_value_t = 50, conflicts_with = "direction")]
-    max: usize,
+    /// With --until-end: the most rounds to scroll; 50 for the page, 200 inside an element.
+    #[arg(long)]
+    pub(super) max: Option<usize>,
     /// With --until-end: how long the page may stay the same height before it counts as the
     /// end, such as 1.5s or 500ms.
-    #[arg(long, default_value = "1.5s", value_parser = duration, conflicts_with = "direction")]
-    idle: Duration,
+    #[arg(long, default_value = "1.5s", value_parser = duration)]
+    pub(super) idle: Duration,
 }
 
 fn duration(text: &str) -> std::result::Result<Duration, String> {
@@ -187,11 +188,12 @@ fn extent(frame: &mut Frame) -> Result<Extent> {
 
 /// Turns the wheel down to the bottom of the page, then waits `rounds.idle` for it to grow;
 /// again while it does. Stops at the first round where it does not, with the bottom in view, or
-/// after `rounds.max` rounds.
+/// after `rounds.max` rounds, [`ROUNDS`] by default.
 pub(super) fn until_end(frame: &mut Frame, hand: &mut Hand, rounds: &Rounds) -> Result<Output> {
+    let most = rounds.max.unwrap_or(ROUNDS);
     let first = extent(frame)?;
     let (mut now, mut turned, mut reached) = (first, 0, false);
-    while turned < rounds.max && !reached {
+    while turned < most && !reached {
         turned += 1;
         hand.wheel(frame, 0.0, now.left.max(1.0))?;
         let (after, grew) = settle(frame, now.height, rounds.idle)?;
@@ -201,10 +203,7 @@ pub(super) fn until_end(frame: &mut Frame, hand: &mut Hand, rounds: &Rounds) -> 
     let verdict = if reached {
         "reached the end".to_owned()
     } else {
-        format!(
-            "stopped at --max {} rounds, so there may be more",
-            rounds.max
-        )
+        format!("stopped at --max {most} rounds, so there may be more")
     };
     let plural = if turned == 1 { "" } else { "s" };
     let (from, to) = (first.height, now.height);
