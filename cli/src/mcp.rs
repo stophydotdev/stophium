@@ -110,7 +110,8 @@ impl Server {
         Some(json!({"jsonrpc": "2.0", "id": id, key: value}))
     }
 
-    /// A tool's result: the command's JSON as text, or with `isError` the failure's.
+    /// A tool's result: what the command prints, or with `isError` the failure as the command
+    /// line reports it. Agents read text in fewer tokens than the same JSON.
     fn call(&self, params: &Value) -> Reply {
         let name = params
             .get("name")
@@ -120,11 +121,11 @@ impl Server {
         let args = params.get("arguments").unwrap_or(&Value::Null);
         let (content, failed) = if name == "batch" {
             let ran = self.batch(args).unwrap_or_else(Ran::refused);
-            (vec![text(&ran.json())], ran.failure.is_some())
+            (vec![text(&ran.text())], ran.failure.is_some())
         } else {
             match self.run(&tool, args) {
                 Ok(content) => (content, false),
-                Err(failure) => (vec![text(&failure.json())], true),
+                Err(failure) => (vec![text(&failure.to_string())], true),
             }
         };
         Ok(json!({"content": content, "isError": failed}))
@@ -153,7 +154,7 @@ impl Server {
             (line.command, line.capture)
         };
         let output = allow::run(command, &self.context(tab, args, capture)?)?;
-        Ok(vec![text(&output.json)])
+        Ok(vec![text(&output.text)])
     }
 
     /// Runs the batch's commands, each on `tab` unless it names its own. Pages open only
@@ -185,7 +186,8 @@ impl Server {
 }
 
 /// Saves the PNG where the server chooses, so it needs no `files` capability, and returns it
-/// as image content beside the command's JSON.
+/// as image content, with the marks' numbers and refs when it has them. The path the command
+/// prints first is gone by then, so the result leaves it out.
 fn screenshot(tool: &Tool, args: &Value, context: &Context) -> Result<Vec<Value>> {
     let dir = std::env::temp_dir();
     let path = format!("{}/stophium-mcp-{:016x}.png", dir.display(), random_seed());
@@ -193,15 +195,13 @@ fn screenshot(tool: &Tool, args: &Value, context: &Context) -> Result<Vec<Value>
     let output = allow::guarded(line.command, context);
     let png = fs::read(&path);
     fs::remove_file(&path).ok();
-    let mut output = output?;
+    let output = output?;
     let png = png.map_err(|error| Failure::maybe_ran(Code::Io, format!("{path}: {error}")))?;
-    if let Some(fields) = output.json.as_object_mut() {
-        fields.remove("path");
-    }
     let image = json!({"type": "image", "data": STANDARD.encode(png), "mimeType": "image/png"});
-    Ok(vec![image, text(&output.json)])
+    let marks = output.text.split_once('\n').map(|(_, marks)| text(marks));
+    Ok([image].into_iter().chain(marks).collect())
 }
 
-fn text(json: &Value) -> Value {
-    json!({"type": "text", "text": json.to_string()})
+fn text(text: &str) -> Value {
+    json!({"type": "text", "text": text})
 }
