@@ -128,6 +128,24 @@ pub(crate) fn random_seed() -> u64 {
     hasher.finish()
 }
 
+/// The systems some device was captured on, which `--os` can take.
+pub(crate) fn captured() -> Vec<String> {
+    let Ok(home) = crate::home::cache() else {
+        return Vec::new();
+    };
+    let entries = fs::read_dir(home.join("devices"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    let records = entries.filter_map(|entry| fs::read(entry.path()).ok());
+    let records = records.filter_map(|text| serde_json::from_slice::<Value>(&text).ok());
+    let os = |record: Value| Some(record.pointer("/platform/os")?.as_str()?.to_owned());
+    let mut oses: Vec<String> = records.filter_map(os).collect();
+    oses.sort();
+    oses.dedup();
+    oses
+}
+
 /// One device captured on `os`, chosen by `seed` from the records in `dir`.
 fn pick(dir: &Path, os: Os, seed: u64) -> Result<PathBuf, String> {
     let os = name(&os);

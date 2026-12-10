@@ -1,26 +1,30 @@
-//! What each action does to its element, once the element is ready for it, and what the mouse
-//! does on its own: dragging, and moving, pressing and turning the wheel by hand.
+//! What each action does to its element, once the element is ready for it.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::MouseAction;
 use super::fields::{select, upload};
 use super::ready::{Aim, Use, attempt, confirm, ready};
 use super::scroll::into_view;
 use crate::cdp::Event;
-use crate::commands::Output;
 use crate::element;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
-use crate::input::{Button, Hand, Point};
-use crate::target::{self, Element, Target, lost};
+use crate::input::Hand;
+use crate::target::{Element, lost};
 
 /// What a click that asked for a file picker prints.
 pub(super) const CHOOSER_KEPT_CLOSED: &str =
     "the page asked for a file picker, which stays closed: use `stophium upload <ref> <paths>`";
+
+/// What to do when the page moved another element under the pointer on its way to the target.
+const MOVED: &str = "The page moved while the mouse travelled, as a late banner or image pushes \
+    it: snapshot, then retry.";
+/// What to do when the page moved the focus away from a field as it took it.
+const FOCUS: &str = "The page moved the focus as the field took it: snapshot, then retry; a \
+    field that keeps losing it may need another one done first.";
 
 /// A call that answers once the element's frame has run what the click started at once,
 /// such as an `input.click()` in its handler. Chromium reports a file picker such a handler
@@ -141,8 +145,27 @@ fn press(frame: &mut Frame, hand: &mut Hand, element: &Element, count: u8) -> Re
     let aim = point(frame, hand, element, Use::Press)?;
     let to = frame.in_tab(aim.at)?;
     hand.move_to(frame, to)?;
-    confirm(frame, element, aim)?;
+    confirm(frame, element, aim).map_err(|failure| moved(frame, element, aim, failure))?;
     hand.clicks(frame, count)
+}
+
+/// A press refused as the mouse got there: when the element itself moved off the point, as a
+/// late banner pushes it, says so and advises another try; when something came over it, as a
+/// tooltip, keeps the advice to close it.
+fn moved(frame: &mut Frame, element: &Element, aim: Aim, failure: Failure) -> Failure {
+    let rect = element::border(frame, element).ok().flatten();
+    let (x, y) = (aim.at.x, aim.at.y);
+    let there = rect.is_some_and(|rect| {
+        (rect.x..=rect.x + rect.width).contains(&x) && (rect.y..=rect.y + rect.height).contains(&y)
+    });
+    if there {
+        return failure;
+    }
+    let message = format!("{}: it moved as the mouse got there", failure.message);
+    Failure {
+        message,
+        ..failure.advising(MOVED)
+    }
 }
 
 /// Puts the text cursor in the element as a person does, with a click, unless it has the
@@ -178,7 +201,7 @@ pub(super) fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<bool> 
         "{} lost the focus to another element as it took it",
         element.name
     );
-    Err(Failure::new(Code::Covered, message))
+    Err(Failure::new(Code::Covered, message).advising(FOCUS))
 }
 
 /// Whether the element has the focus, and whether the browser presents itself as a Mac's.
@@ -224,64 +247,4 @@ fn check(
 fn ticked(frame: &mut Frame, element: &Element) -> Result<Option<String>> {
     let state = element::state(frame, element)?;
     Ok(state.checkable().map(str::to_owned))
-}
-
-/// Presses the mouse on `source`, carries it to `target` and lets go there. Both have to be
-/// in view, and may be in different frames; the button is released even when the move fails.
-pub(super) fn drag(
-    frame: &mut Frame,
-    hand: &mut Hand,
-    source: &Target,
-    target: &Target,
-) -> Result<Output> {
-    let from = target::find(frame, source)?;
-    let start = point(frame, hand, &from, Use::Press)?.at;
-    let start = frame.in_tab(start)?;
-    let onto = target::find(frame, target)?;
-    let viewport = frame.viewport()?;
-    let middle = element::border(frame, &onto)?
-        .filter(|rect| !rect.is_empty())
-        .map(element::Rect::center)
-        .filter(|(x, y)| (0.0..viewport.width).contains(x) && (0.0..viewport.height).contains(y));
-    let Some((x, y)) = middle else {
-        let message = format!("{} is not in view: scroll so both ends show", onto.name);
-        return Err(Failure::new(Code::Hidden, message));
-    };
-    let end = frame.in_tab(Point { x, y })?;
-    hand.move_to(frame, start)?;
-    hand.down(frame, Button::Left, 1)?;
-    let nudge = Point {
-        x: start.x + 8.0,
-        y: start.y + 6.0,
-    };
-    let carried = hand
-        .move_to(frame, nudge)
-        .and_then(|()| hand.move_to(frame, end));
-    hand.up(frame, Button::Left, 1)?;
-    carried?;
-    let json = json!({"action": "dragged", "source": from.name, "target": onto.name});
-    Ok(Output::new("ok", json))
-}
-
-/// Moves, presses, releases or turns the mouse with no element involved. A button pressed
-/// here stays held for the next command until `mouse up`.
-pub(super) fn mouse(frame: &mut Frame, hand: &mut Hand, action: MouseAction) -> Result<String> {
-    Ok(match action {
-        MouseAction::Move { x, y } => {
-            hand.move_to(frame, Point { x, y })?;
-            format!("moved the mouse to {x},{y}")
-        }
-        MouseAction::Down { button } => {
-            hand.down(frame, button, 1)?;
-            format!("pressed the {button:?} button").to_lowercase()
-        }
-        MouseAction::Up { button } => {
-            hand.up(frame, button, 1)?;
-            format!("released the {button:?} button").to_lowercase()
-        }
-        MouseAction::Wheel { dy, dx } => {
-            hand.wheel(frame, dx, dy)?;
-            format!("turned the wheel {dx},{dy}")
-        }
-    })
 }

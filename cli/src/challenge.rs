@@ -252,11 +252,18 @@ fn read(connection: &mut Connection, tab: &Attached, headers: Option<&Value>) ->
 fn challenged(marker: &Marker, url: &str, waited: Duration) -> Failure {
     let (ms, named) = (waited.as_millis(), named(marker));
     let message = format!("challenged by {named} at {url}: not cleared after {ms} ms");
-    Failure {
+    let failure = Failure {
         ran: Ran::Yes,
         extra: Some(json!({"challenge": report(marker, Some((false, ms)))})),
         ..Failure::new(Code::Challenged, message)
+    };
+    let oses = crate::identity::captured().join("|");
+    if oses.is_empty() {
+        return failure;
     }
+    let next = "Never try to solve it. Reach the same information another way, such as the item's own \
+        page instead of a search; or `stophium close` and open it again with";
+    failure.advising(format!("{next} `--os {oses}`, which are captured here."))
 }
 
 /// The marker as `vendor (kind)`.
