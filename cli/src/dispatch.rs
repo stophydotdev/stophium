@@ -4,10 +4,10 @@ use std::path::PathBuf;
 
 use clap::Subcommand;
 
+use crate::allow;
 use crate::commands::{self, Context, Move, Output};
-use crate::dialog;
 use crate::failure::Failure;
-use crate::launch::Launch;
+use crate::launch::{self, Launch};
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
@@ -17,6 +17,8 @@ pub(crate) enum SessionCommand {
         url: String,
         #[command(flatten)]
         launch: Box<Launch>,
+        #[command(flatten)]
+        allow: allow::Allow,
     },
     /// Go back one page.
     Back,
@@ -78,35 +80,19 @@ pub(crate) enum WindowAction {
     New { url: Option<String> },
 }
 
-/// Runs a session command beside the dialog guard. A command that calls no page runs without
-/// it, and `open` places its own, after it starts the browser.
-pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output, Failure> {
-    if matches!(command, SessionCommand::Open { .. }) || !calls_pages(&command) {
-        return session_command(command, context);
-    }
-    dialog::guarded(context, || session_command(command, context))
-}
-
-/// Whether `command` calls a page, which a dialog can hold and which can run script for it.
-/// The rest call only the browser, or read the session's files.
-fn calls_pages(command: &SessionCommand) -> bool {
-    !matches!(
-        command,
-        SessionCommand::Get {
-            what: Get::Url | Get::Title,
-        } | SessionCommand::Tab {
-            action: None | Some(TabAction::List),
-        } | SessionCommand::Sessions
-    )
-}
-
 /// Runs one session command.
 pub(crate) fn session_command(
     command: SessionCommand,
     context: &Context,
 ) -> Result<Output, Failure> {
     match command {
-        SessionCommand::Open { url, launch } => commands::open(context, &url, &launch.options()),
+        SessionCommand::Open { url, launch, allow } => {
+            let options = launch::Options {
+                allowed: allow.allow,
+                ..launch.options()
+            };
+            commands::open(context, &url, &options)
+        }
         SessionCommand::Back => commands::travel(context, Move::Back),
         SessionCommand::Forward => commands::travel(context, Move::Forward),
         SessionCommand::Reload => commands::travel(context, Move::Reload),

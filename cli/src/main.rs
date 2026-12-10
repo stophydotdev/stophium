@@ -1,5 +1,7 @@
 //! The `stophium` command line.
 
+mod allow;
+mod batch;
 mod carried;
 mod cdp;
 mod commands;
@@ -30,7 +32,7 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use crate::commands::{Context, Output};
-use crate::dispatch::SessionCommand;
+use crate::dispatch::{SessionCommand, TabAction, session_command};
 use crate::failure::Failure;
 use crate::identity::Identity;
 use crate::launch::Launch;
@@ -73,6 +75,12 @@ enum Commands {
         #[command(flatten)]
         identity: Identity,
     },
+    /// Run a JSON array of commands, each an argv array, in order; stop at the first failure.
+    Batch {
+        /// Read the commands from this file instead of stdin.
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
     /// Download the stophium browser this CLI needs, unless it is installed, and print its path.
     Install(install::Install),
     #[command(flatten)]
@@ -94,8 +102,9 @@ fn main() -> ExitCode {
         Commands::Serve(launch) => serve_browser(launch),
         Commands::Args { identity } => print_args(&identity),
         Commands::Install(install) => install.run(),
+        Commands::Batch { file } => return batch::main(file.as_deref(), context(), json),
         Commands::Session(command) => {
-            let ran = context().and_then(|context| dispatch::run(command, &context));
+            let ran = context().and_then(|context| allow::run(command, &context));
             return print(&ran, json);
         }
     };

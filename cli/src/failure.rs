@@ -42,6 +42,8 @@ codes! {
     NoSession "no_session" "Start one with `stophium open <url>`."
     NoTab "no_tab" "Pick a tab from `stophium tab list`."
     Io "io" "Check the path and its permissions."
+    Denied "denied"
+        "Do not retry. Only the user can start a session with the `--allow` this needs."
 }
 
 /// Whether the browser may have acted before the failure.
