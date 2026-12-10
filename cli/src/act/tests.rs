@@ -47,7 +47,7 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
 
     assert_eq!(
         run(&session.context, &["click", "#far"]).unwrap().text,
-        "clicked #far"
+        "ok"
     );
     assert_eq!(
         session.eval("document.querySelector('#far').textContent"),
@@ -260,7 +260,7 @@ fn held_keys_stay_down_between_commands_and_go_with_later_clicks() {
         "{LOG}<button id=b onclick=\"this.textContent = event.shiftKey\">b</button>"
     ));
     let cli = |words: &[&str]| run(&session.context, words).unwrap().text;
-    assert_eq!(cli(&["keydown", "Shift"]), "holding Shift");
+    assert_eq!(cli(&["keydown", "Shift"]), "ok");
     cli(&["click", "#b"]);
     assert_eq!(cli(&["get", "text", "#b"]), "true");
     let ups = || events(&session, "keyup").len();

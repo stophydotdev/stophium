@@ -38,12 +38,12 @@ pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
     let info = frame.info()?;
     let url = info.get("url").and_then(Value::as_str).unwrap_or_default();
     let after = if changed {
-        format!("the page changed, now at {url}")
+        format!("now at {url}")
     } else {
         "the page did not change".to_owned()
     };
     Ok(Output {
-        text: format!("clicked {}; {after}", element.name),
+        text: format!("ok {}; {after}", element.name),
         json: json!({
             "action": "clicked",
             "target": element.name,

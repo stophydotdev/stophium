@@ -82,10 +82,11 @@ pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     } else {
         (on_page(context, wait, deadline)?, Value::Null)
     };
-    Ok(Output {
-        json: json!({"waited": what, "detail": detail}),
-        text: what,
-    })
+    let text = detail
+        .get("url")
+        .and_then(Value::as_str)
+        .map_or("ok", |_| what.as_str());
+    Ok(Output::new(text, json!({"waited": what, "detail": detail})))
 }
 
 /// Waits for `time`, the guard's start included, reading its connection so it answers

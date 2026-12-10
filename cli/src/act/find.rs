@@ -223,7 +223,8 @@ pub(super) fn act(
         ("ref", reference.to_string().into()),
         ("matches", matches.into()),
     ];
-    let mut output = done(action, &element.name, detail.into_iter().chain(named));
+    let details = detail.into_iter().chain(named);
+    let mut output = done(action, &element.name, Some(&element.name), details);
     if matches > 1 {
         output.text = format!("{} (first of {matches} matches)", output.text);
     }
