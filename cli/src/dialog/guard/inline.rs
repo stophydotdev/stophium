@@ -56,6 +56,15 @@ pub(crate) fn running(store: &Store, name: &str) -> Result<Option<(Record, Conne
     Ok(running)
 }
 
+/// A connection to the browser at `ws_url` that the command's waiting guard runs on; `None`
+/// when no guard waits or it cannot connect.
+pub(crate) fn guarding(ws_url: &str) -> Option<Connection> {
+    let waiting = GUARD.with_borrow(|guard| matches!(guard, Some(Guard::Waiting(..))));
+    let connection = waiting.then(|| Connection::open(ws_url).ok()).flatten()?;
+    start(&connection);
+    Some(connection)
+}
+
 /// Starts the waiting guard on `connection`. One that cannot attach guards nothing.
 fn start(connection: &Connection) {
     let waiting = GUARD.with_borrow_mut(|guard| match guard.take() {

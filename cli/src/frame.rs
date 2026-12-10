@@ -1,5 +1,5 @@
 //! The frame that page commands read and act in, reached through DevTools sessions: the tab's
-//! main frame, or the frame a ref belongs to.
+//! main frame, the frame `stophium frame` chose, or the frame a ref belongs to.
 
 mod place;
 #[cfg(test)]

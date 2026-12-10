@@ -130,6 +130,21 @@ fn iframes_read_inline_and_their_refs_act_on_plain_and_held_connections() {
 fn iframe_refs_respect_overlays_on_the_page_and_go_stale_when_the_iframe_navigates() {
     let (session, port) = open("/");
     let before = snapshot(&session);
+    for (frame, who) in [("Near", "near"), ("Far", "far")] {
+        let frame = named(&before, frame).to_string();
+        let words: [&[&str]; 4] = [
+            &["frame", &frame],
+            &["eval", "window.who"],
+            &["frame", "main"],
+            &["eval", "window.who"],
+        ];
+        let ran = run(&session.context, &words);
+        assert!(ran.failure.is_none(), "{:?}", ran.failure);
+        assert_eq!(
+            (ran.outputs[1].text.as_str(), ran.outputs[3].text.as_str()),
+            (who, "shop")
+        );
+    }
     let act = |words: &[&str], name: &str| {
         let target = named(&before, name).to_string();
         run(&session.context, &[&[words, &[target.as_str()]].concat()]).failure
@@ -159,6 +174,7 @@ fn iframe_refs_respect_overlays_on_the_page_and_go_stale_when_the_iframe_navigat
             "{stale}"
         );
     }
+    assert!(act(&["frame"], "Far").is_none());
 }
 
 #[test]
@@ -184,4 +200,13 @@ fn snapshots_read_three_iframes_deep_and_act_through_every_process() {
     };
     assert!(act(&["click"], named(&nested, "press 3")).failure.is_none());
     assert!(snapshot(&session).text.contains("button \"press 3 done\""));
+    assert!(act(&["frame"], named(&nested, "level 4")).failure.is_none());
+    let deepest = snapshot(&session);
+    assert_eq!(body(&deepest), "@ref button \"press 4\"");
+    assert!(
+        act(&["click"], named(&deepest, "press 4"))
+            .failure
+            .is_none()
+    );
+    assert!(snapshot(&session).text.contains("press 4 done"));
 }

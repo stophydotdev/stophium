@@ -12,10 +12,11 @@ pub(crate) struct Carried {
     /// Where the mouse is, so the next move starts from there instead of jumping.
     #[serde(default)]
     pub(crate) mouse: Option<Pointer>,
-    /// The frame chosen in each tab, by tab id; a tab without one uses its main frame.
+    /// The frame `stophium frame` chose in each tab, by tab id; a tab without one uses its
+    /// main frame.
     #[serde(default)]
     pub(crate) frames: BTreeMap<String, String>,
-    /// How to answer the next `confirm` or `prompt`, when one was planned.
+    /// How to answer the next `confirm` or `prompt`, set by `stophium dialog`.
     #[serde(default)]
     pub(crate) dialog: Option<Answer>,
     /// The isolated worlds commands made, which later commands use again while their frame

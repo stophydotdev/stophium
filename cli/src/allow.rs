@@ -12,6 +12,7 @@ use crate::act::ActCommand;
 use crate::commands::{Context, Output};
 use crate::dispatch::{Get, WindowAction};
 use crate::failure::{Code, Failure, Result};
+use crate::flow::FlowCommand;
 use crate::{SessionCommand, TabAction, dialog};
 
 /// Something a session may do only when `--allow` named it as the session started.
@@ -71,6 +72,7 @@ fn calls_pages(command: &SessionCommand) -> bool {
         } | SessionCommand::Tab {
             action: None | Some(TabAction::List),
         } | SessionCommand::Sessions
+            | SessionCommand::Flow(FlowCommand::Dialog { .. })
     )
 }
 
@@ -104,6 +106,18 @@ fn needed(command: &SessionCommand) -> Vec<Capability> {
         vec![path]
     } else if let SessionCommand::Act(ActCommand::Upload { paths, .. }) = command {
         paths.iter().map(PathBuf::as_path).collect()
+    } else if let SessionCommand::Eval(eval) = command {
+        let file = eval.file.as_deref().filter(|path| !inside(path));
+        return [Some(Capability::Eval), file.map(|_| Capability::Files)]
+            .into_iter()
+            .flatten()
+            .collect();
+    } else if let SessionCommand::Flow(FlowCommand::Wait(wait)) = command {
+        return wait
+            .script()
+            .then_some(Capability::Eval)
+            .into_iter()
+            .collect();
     } else if let SessionCommand::Open { url, .. }
     | SessionCommand::Tab {
         action: Some(TabAction::New { url: Some(url) }),
@@ -176,6 +190,9 @@ mod tests {
         let files = "screenshot ../a.png,screenshot /tmp/a.png,tab new view-source:FILE:///a";
         let files = files.split(',').map(|words| needed(&command(words)));
         assert!(files.into_iter().all(|needs| needs == [Capability::Files]));
+        let (eval, file) = (Capability::Eval, Capability::Files);
+        assert_eq!(needed(&command("eval --file a.js")), [eval]);
+        assert_eq!(needed(&command("eval --file ../a.js")), [eval, file]);
     }
 
     #[test]

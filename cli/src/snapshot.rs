@@ -22,7 +22,8 @@ use ax::{FullTree, NAME_CHARS, URL_CHARS, clip};
 /// How many times a snapshot is read again when the page navigates while it is read.
 const ATTEMPTS: usize = 3;
 
-/// How many iframes deep a snapshot reads. A deeper iframe shows as its `Iframe` line.
+/// How many iframes deep a snapshot reads. A deeper iframe shows as its `Iframe` line, and
+/// `stophium frame` on its ref reads inside it.
 const FRAME_LEVELS: usize = 3;
 
 /// The most characters of element lines `snapshot` prints unless told otherwise.
@@ -108,6 +109,13 @@ pub(crate) fn take(frame: &mut Frame, interactive: bool, max_chars: usize) -> Re
     let document = read(frame, FRAME_LEVELS);
     frame.go(start);
     Ok(render(&document?, interactive, max_chars))
+}
+
+/// The words of every text node in the frame's document, a space apart.
+pub(crate) fn words(frame: &mut Frame) -> Result<String> {
+    let tree = full_tree(frame)?;
+    let words = tree.nodes.iter().filter(|node| node.role() == "StaticText");
+    Ok(words.map(AxNode::raw_text).collect::<Vec<_>>().join(" "))
 }
 
 /// The frame's accessibility tree, its nodes in page order.

@@ -9,7 +9,9 @@ mod commands;
 mod dialog;
 mod dispatch;
 mod element;
+mod eval;
 mod failure;
+mod flow;
 mod frame;
 mod home;
 mod identity;
@@ -26,6 +28,7 @@ mod tab;
 mod target;
 #[cfg(test)]
 mod testing;
+mod wait;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
