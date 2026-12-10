@@ -1,4 +1,5 @@
-//! The `stophium` command line.
+//! The `stophium` command line, and the library behind it: each command returns an [`Output`]
+//! or a [`Failure`].
 
 mod act;
 mod allow;
@@ -68,12 +69,13 @@ use clap::{Parser, Subcommand};
 
 use serde::Serialize;
 
-use crate::commands::{Context, Output};
+use crate::commands::Context;
 use crate::dispatch::{SessionCommand, TabAction, session_command};
-use crate::failure::Failure;
 use crate::identity::Identity;
 use crate::launch::Launch;
 use crate::session::Store;
+pub use commands::Output;
+pub use failure::Failure;
 
 /// The open-source stealth browser for scrapers and AI agents.
 #[derive(Parser)]
@@ -158,7 +160,8 @@ enum Commands {
     Session(SessionCommand),
 }
 
-fn main() -> ExitCode {
+/// Runs the `stophium` command line on this process's arguments: the binary is this call.
+pub fn main() -> ExitCode {
     let Cli {
         command,
         globals:

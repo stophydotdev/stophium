@@ -79,9 +79,9 @@ pub(crate) enum Ran {
     Yes,
 }
 
-/// A failed command.
+/// A failed command: a stable code, whether the action ran, and what to do next.
 #[derive(Debug)]
-pub(crate) struct Failure {
+pub struct Failure {
     pub(crate) code: Code,
     pub(crate) ran: Ran,
     pub(crate) message: String,
@@ -116,8 +116,33 @@ impl Failure {
         }
     }
 
+    /// What kind of thing went wrong, such as `stophium.timeout`. Names never change.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        self.code.name()
+    }
+
+    /// Whether the browser may have acted: `no` when retrying is safe, `maybe` when the page
+    /// needs a look first, `yes` when the action ran to its end.
+    #[must_use]
+    pub fn ran(&self) -> &'static str {
+        self.said().0
+    }
+
+    /// What went wrong, in words.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// What to do next.
+    #[must_use]
+    pub fn next(&self) -> &'static str {
+        self.code.next()
+    }
+
     /// How `ran` reads in JSON and in text, where a failure says nothing when no action ran.
-    fn ran(&self) -> (&'static str, &'static str) {
+    fn said(&self) -> (&'static str, &'static str) {
         match self.ran {
             Ran::No => ("no", ""),
             Ran::Maybe => ("maybe", " (the action may have run)"),
@@ -125,8 +150,10 @@ impl Failure {
         }
     }
 
-    pub(crate) fn json(&self) -> Value {
-        let (code, ran, next) = (self.code.name(), self.ran().0, self.code.next());
+    /// The failure as `--json` prints it: `{"error": {"code", "ran", "message", "next"}}`.
+    #[must_use]
+    pub fn json(&self) -> Value {
+        let (code, ran, next) = (self.code(), self.ran(), self.next());
         let mut error = json!({"code": code, "ran": ran, "message": self.message, "next": next});
         if let (Some(fields), Some(Value::Object(extra))) = (error.as_object_mut(), &self.extra) {
             fields.extend(extra.clone());
@@ -137,10 +164,12 @@ impl Failure {
 
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (code, ran, next) = (self.code.name(), self.ran().1, self.code.next());
+        let (code, ran, next) = (self.code(), self.said().1, self.next());
         write!(f, "{code}: {}{ran}\nnext: {next}", self.message)
     }
 }
+
+impl std::error::Error for Failure {}
 
 #[cfg(test)]
 mod tests {
@@ -173,7 +202,7 @@ mod tests {
                 ran,
                 ..Failure::new(Code::Timeout, "x")
             };
-            let note = failure.ran().1.trim();
+            let note = failure.said().1.trim();
             assert!(include_str!("../skills/core.md").contains(note), "{note}");
             assert!(crate::mcp::INSTRUCTIONS.contains(note), "{note}");
         }

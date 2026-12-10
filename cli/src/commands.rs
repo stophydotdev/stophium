@@ -23,9 +23,11 @@ pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
 /// What a command prints: text for people and agents, JSON with `--json`.
 #[derive(Debug)]
-pub(crate) struct Output {
-    pub(crate) text: String,
-    pub(crate) json: Value,
+pub struct Output {
+    /// What the command prints.
+    pub text: String,
+    /// What the command prints with `--json`.
+    pub json: Value,
 }
 
 impl Output {
