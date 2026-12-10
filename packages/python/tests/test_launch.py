@@ -1,18 +1,28 @@
 import asyncio
 import os
 from pathlib import Path
-from typing import cast
+from typing import Unpack
 
 import pytest
 from playwright.async_api import async_playwright
 from playwright.sync_api import sync_playwright
 
-from stophium import launch, launch_args, launch_async
-from stophium._options import parse
+from stophium import Identity, launch, launch_args, launch_async
 
 os.environ.setdefault(
     "STOPHIUM_BIN", str(Path(__file__).resolve().parents[3] / "target" / "debug" / "stophium")
 )
+needs_browser = pytest.mark.skipif("STOPHIUM_CHROME" not in os.environ, reason="needs a browser")
+POPUP_PAGE = "data:text/html,<p style=height:9in><script>opened=open('about:blank')!==null</script>"
+SEEN = "({scrollbar: innerWidth - document.documentElement.clientWidth, opened})"
+TIMEZONE = "Intl.DateTimeFormat().resolvedOptions().timeZone"
+
+
+def _browser_that_blocks(folder: Path) -> str:
+    """A stand-in browser with ``libstophium_block`` beside it, which ``block`` needs."""
+    _ = (folder / "libstophium_block.so").write_text("", encoding="utf-8")
+    _ = (folder / "chrome").write_text("", encoding="utf-8")
+    return str(folder / "chrome")
 
 
 def test_launch_args_turns_an_identity_into_stophium_switches() -> None:
@@ -22,54 +32,92 @@ def test_launch_args_turns_an_identity_into_stophium_switches() -> None:
     assert args.env == {"TZ": "Asia/Tokyo"}
 
 
-def test_unexpected_cli_output_is_an_error() -> None:
-    with pytest.raises(ValueError, match="unexpected output"):
-        parse('{"executablePath": 1, "args": [], "env": {}}')
+def test_launch_args_turns_block_and_rules_into_one_blocklist_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STOPHIUM_HOME", str(tmp_path))
+    browser = _browser_that_blocks(tmp_path)
+    rules_file = tmp_path / "rules.txt"
+    _ = rules_file.write_text("||ads.example^", encoding="utf-8")
+
+    def blocklist(**identity: Unpack[Identity]) -> list[str]:
+        identity["chrome"] = browser
+        args = launch_args(**identity).args
+        return [arg for arg in args if arg.startswith("--stophium-block=")]
+
+    assert blocklist(block=[], rules=[]) == []
+    [media] = blocklist(block=["images", "fonts"])
+    assert media.startswith(f"--stophium-block={tmp_path}/engines/")
+    assert blocklist(block=["fonts", "images"]) == [media]
+    [by_rule] = blocklist(rules=["||ads.example^"])
+    assert by_rule != media
+    assert blocklist(rules_file=str(rules_file)) == [by_rule]
+    [leading_dash] = blocklist(rules=["-banner-ad."])
+    assert leading_dash.startswith("--stophium-block=")
 
 
-@pytest.mark.skipif("STOPHIUM_CHROME" not in os.environ, reason="needs a browser binary")
-def test_launch_starts_the_browser_through_playwright_with_the_identity() -> None:
+def test_launch_and_launch_async_hand_the_identity_to_the_cli_not_to_playwright(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STOPHIUM_HOME", str(tmp_path))
+    browser = _browser_that_blocks(tmp_path)
+    launched: list[dict[str, object]] = []
+
+    def record(**options: object) -> None:
+        launched.append(options)
+
+    async def record_async(**options: object) -> None:
+        launched.append(options)
+
     with sync_playwright() as playwright:
-        browser = launch(playwright, timezone="Asia/Tokyo")
+        monkeypatch.setattr(playwright.chromium, "launch", record)
+        _ = launch(playwright, chrome=browser, seed=7, block=["images"], headless=True)
+
+    async def start() -> None:
+        async with async_playwright() as playwright:
+            monkeypatch.setattr(playwright.chromium, "launch", record_async)
+            _ = await launch_async(playwright, chrome=browser, seed=7, rules=["||ads.example^"])
+
+    asyncio.run(start())
+    by_type = launch_args(chrome=browser, seed=7, block=["images"]).args
+    by_rule = launch_args(chrome=browser, seed=7, rules=["||ads.example^"]).args
+    assert [options["args"] for options in launched] == [by_type, by_rule]
+    assert launched[0]["headless"] is True
+    assert {"chrome", "seed", "block", "rules"}.isdisjoint({*launched[0], *launched[1]})
+
+
+def test_cli_failures_and_unexpected_output_are_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(RuntimeError, match="invalid value"):
+        _ = launch_args(seed=-1)
+    fake = tmp_path / "stophium"
+    _ = fake.write_text("#!/bin/sh\necho '{\"executablePath\": 1}'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("STOPHIUM_BIN", str(fake))
+    with pytest.raises(ValueError, match="unexpected output"):
+        _ = launch_args()
+
+
+@needs_browser
+def test_launch_and_launch_async_start_the_browser_with_the_identity() -> None:
+    with sync_playwright() as playwright:
+        browser = launch(playwright, timezone="Asia/Tokyo", headless=True)
         try:
             page = browser.new_page()
-            assert page.evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone") == "Asia/Tokyo"
+            assert page.evaluate(TIMEZONE) == "Asia/Tokyo"
+            _ = page.goto(POPUP_PAGE)
+            assert page.evaluate(SEEN) == {"scrollbar": 15, "opened": False}
         finally:
             browser.close()
 
-
-def test_cli_failure_reports_its_stderr() -> None:
-    with pytest.raises(RuntimeError, match="unexpected argument"):
-        launch_args(chrome="--bogus")
-
-
-@pytest.mark.skipif("STOPHIUM_CHROME" not in os.environ, reason="needs a browser binary")
-def test_launch_async_starts_the_browser_with_the_identity() -> None:
     async def check_timezone() -> None:
         async with async_playwright() as playwright:
             browser = await launch_async(playwright, timezone="Asia/Tokyo")
             try:
                 page = await browser.new_page()
-                timezone = "Intl.DateTimeFormat().resolvedOptions().timeZone"
-                assert await page.evaluate(timezone) == "Asia/Tokyo"
+                assert await page.evaluate(TIMEZONE) == "Asia/Tokyo"
             finally:
                 await browser.close()
 
     asyncio.run(check_timezone())
-
-
-POPUP_PAGE = "data:text/html,<p style=height:9in><script>opened=open('about:blank')!==null</script>"
-SEEN = "({scrollbar: innerWidth - document.documentElement.clientWidth, opened})"
-
-
-@pytest.mark.skipif("STOPHIUM_CHROME" not in os.environ, reason="needs a browser binary")
-def test_pages_see_scrollbars_and_a_working_popup_blocker() -> None:
-    with sync_playwright() as playwright:
-        browser = launch(playwright, headless=True)
-        try:
-            page = browser.new_page()
-            _ = page.goto(POPUP_PAGE)
-            seen = cast("object", page.evaluate(SEEN))
-            assert seen == {"scrollbar": 15, "opened": False}
-        finally:
-            browser.close()
