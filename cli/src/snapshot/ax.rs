@@ -131,12 +131,20 @@ impl AxNode {
         };
         let value = self.value.as_ref();
         let value = value.map(|value| clip(&squash(&text(&value.value)), VALUE_CHARS));
+        let value = value.filter(|value| !value.is_empty());
+        let name = self.name();
+        let placeholder = self
+            .name_sources()
+            .find(|(kind, ..)| *kind == "placeholder");
+        let placeholder = placeholder.map(|(.., shown)| clip(&squash(shown), NAME_CHARS));
+        let hides = |shown: &String| !shown.is_empty() && !said(shown, &name.to_lowercase());
         Line {
             depth,
             reference,
             role: role.to_owned(),
-            name: clip(&self.name(), NAME_CHARS),
-            value: value.filter(|value| !value.is_empty()),
+            name: clip(&name, NAME_CHARS),
+            placeholder: placeholder.filter(hides).filter(|_| value.is_none()),
+            value,
             states: self.properties.iter().filter_map(state).collect(),
             row: None,
         }
@@ -153,6 +161,7 @@ pub(super) fn text_line(words: String, depth: usize) -> Line {
         value: None,
         states: Vec::new(),
         row: None,
+        placeholder: None,
     }
 }
 

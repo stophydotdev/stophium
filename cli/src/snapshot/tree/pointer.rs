@@ -78,6 +78,7 @@ impl Reader<'_> {
             value: None,
             states: Vec::new(),
             row: None,
+            placeholder: None,
         });
     }
 

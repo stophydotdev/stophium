@@ -79,6 +79,9 @@ struct Line {
     /// The text of the list item, table row or article the element is in, shown when another
     /// element has its role and name.
     row: Option<String>,
+    /// An empty field's placeholder, when its name comes from elsewhere: it often says what
+    /// the field wants, as "Type an address, then press Enter".
+    placeholder: Option<String>,
 }
 
 impl fmt::Display for Line {
@@ -109,6 +112,9 @@ impl fmt::Display for Line {
         }
         if let Some(value) = &self.value {
             write!(f, " = {}", shown(value))?;
+        }
+        if let Some(placeholder) = &self.placeholder {
+            write!(f, " (placeholder: {placeholder})")?;
         }
         if let Some(row) = &self.row {
             write!(f, " (in {row})")?;

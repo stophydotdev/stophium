@@ -86,6 +86,7 @@ fn a_name_that_could_pass_for_a_value_is_quoted() {
             value: value.map(str::to_owned),
             states: Vec::new(),
             row: None,
+            placeholder: None,
         };
         line.to_string()
     };
@@ -224,4 +225,17 @@ fn controls_that_share_a_name_say_which_row_they_are_in() {
         interactive.refs[0].name, "Delete",
         "the name stays the control's own"
     );
+}
+
+#[test]
+fn an_empty_field_shows_a_placeholder_its_name_hides() {
+    let session = Session::open(
+        "<input aria-label='Add recipient' placeholder='Type an address, then press Enter'>\
+         <input placeholder=Search><input aria-label=Code placeholder=Code>\
+         <input aria-label=City placeholder='Start typing' value=Lima>",
+    );
+    let interactive = take(&mut session.scope().frame, true, MAX_CHARS).unwrap();
+    let lines = "@ref textbox Add recipient (placeholder: Type an address, then press Enter)\n\
+                 @ref textbox Search\n@ref textbox Code\n@ref textbox City = Lima";
+    assert_eq!(body(&interactive), lines);
 }
