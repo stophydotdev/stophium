@@ -5,23 +5,24 @@ use std::env;
 use std::fs::{self, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::iter;
-use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::{process, thread};
 
 use clap::{CommandFactory, FromArgMatches};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::process::Pid;
+use rustix::event::{PollFd, PollFlags, poll};
+use rustix::net::sockopt::{Timeout, set_socket_timeout};
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
 use super::{DECLINED, READY, RUNS, Request, environment, same_user, socket};
 use crate::commands::Context;
 use crate::dispatch::SessionCommand;
 use crate::held::Held;
 use crate::session::Store;
-use crate::{Cli, Commands, Globals, allow, cookies, launch};
+use crate::{Cli, Commands, Globals, allow, cookies};
 
 /// How long a keeper waits for its next command before it exits.
 const IDLE: Duration = Duration::from_mins(30);
@@ -29,31 +30,43 @@ const IDLE: Duration = Duration::from_mins(30);
 const SEND: Duration = Duration::from_secs(1);
 
 /// `stophium keep`: serves the session's commands on its socket, saying `ready` on stdout once
-/// it listens, until the session's browser exits or [`IDLE`] passes without a command.
+/// it listens, until [`IDLE`] passes without a command (Linux applies a socket's receive timeout
+/// to `accept`). A thread waits on the browser's pidfd and ends the keeper once the browser
+/// exits, in the middle of a command too, whose caller then reports that it may have run.
 pub(crate) fn serve(store: &Store, session: &str) -> Result<(), String> {
     let record = store.load(session).map_err(|failure| failure.to_string())?;
     let pid = record.and_then(|record| Pid::from_raw(record.pid));
     let pid = pid.ok_or_else(|| format!("session `{session}` is not running"))?;
+    end_with(pid).map_err(|error| format!("pidfd: {error}"))?;
     let path = socket(store, session).ok_or("the session's folder is a relative path")?;
-    let bound = listen(&path).map_err(|error| format!("{}: {error}", path.display()));
-    let (listener, inode) = bound?;
+    let failed = |error: io::Error| format!("{}: {error}", path.display());
+    let (listener, inode) = listen(&path).map_err(failed)?;
+    let idle = set_socket_timeout(&listener, Timeout::Recv, Some(IDLE));
+    idle.map_err(|error| failed(error.into()))?;
     writeln!(io::stdout().lock(), "ready").map_err(|error| format!("stdout: {error}"))?;
-    let mut keeper = Keeper {
-        store: store.clone(),
-        session: session.to_owned(),
-        held: Rc::default(),
-        tree: Cli::command(),
-        env: environment(),
-    };
-    let exited = pidfd(pid);
-    while waiting(&listener, exited.as_ref(), pid) {
-        if let Ok((stream, _)) = listener.accept() {
-            keeper.answer(stream).ok();
-        }
+    let mut keeper = Keeper::new(store, session);
+    while let Ok((stream, _)) = listener.accept() {
+        keeper.answer(stream).ok();
     }
     if fs::metadata(&path).is_ok_and(|now| now.ino() == inode) {
         fs::remove_file(&path).ok();
     }
+    Ok(())
+}
+
+/// Ends the keeper once the browser `pid` exits, from a thread of its own.
+#[expect(
+    clippy::exit,
+    clippy::disallowed_methods,
+    reason = "the command the keeper runs may go on long after its browser is gone, and only \
+              an exit stops it; what its drop handlers would release went with the browser"
+)]
+fn end_with(pid: Pid) -> io::Result<()> {
+    let exited = pidfd_open(pid, PidfdFlags::empty())?;
+    thread::spawn(move || {
+        poll(&mut [PollFd::new(&exited, PollFlags::IN)], None).ok();
+        process::exit(0)
+    });
     Ok(())
 }
 
@@ -75,38 +88,8 @@ fn listen(path: &Path) -> io::Result<(UnixListener, u64)> {
     Ok((listener, fs::metadata(path)?.ino()))
 }
 
-/// Waits for a connection on `listener`: `false` once the browser `pid` exited or [`IDLE`]
-/// passed. It wakes on the browser's pidfd, or looks every second when there is none.
-fn waiting(listener: &UnixListener, exited: Option<&OwnedFd>, pid: Pid) -> bool {
-    let idle = Instant::now() + IDLE;
-    let every = if exited.is_some() {
-        IDLE
-    } else {
-        Duration::from_secs(1)
-    };
-    loop {
-        let mut fds: Vec<_> = iter::once(PollFd::new(listener, PollFlags::IN))
-            .chain(exited.map(|exited| PollFd::new(exited, PollFlags::IN)))
-            .collect();
-        let left = idle.saturating_duration_since(Instant::now());
-        let timeout = Timespec::try_from(every.min(left)).ok();
-        let woke = poll(&mut fds, timeout.as_ref()).is_ok_and(|ready| ready > 0);
-        if !launch::alive(pid) || Instant::now() >= idle {
-            return false;
-        }
-        let called = fds.first().map(PollFd::revents);
-        if woke && called.is_some_and(|events| events.contains(PollFlags::IN)) {
-            return true;
-        }
-    }
-}
-
-fn pidfd(pid: Pid) -> Option<OwnedFd> {
-    rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).ok()
-}
-
 /// What a keeper holds for its commands, and the tree it reads them with, built once.
-struct Keeper {
+pub(super) struct Keeper {
     store: Store,
     session: String,
     held: Rc<Held>,
@@ -116,9 +99,19 @@ struct Keeper {
 }
 
 impl Keeper {
+    pub(super) fn new(store: &Store, session: &str) -> Self {
+        Self {
+            store: store.clone(),
+            session: session.to_owned(),
+            held: Rc::default(),
+            tree: Cli::command(),
+            env: environment(),
+        }
+    }
+
     /// Answers one connection from this user: ready, then whether it runs the command, then
     /// the command's reply.
-    fn answer(&mut self, mut stream: UnixStream) -> io::Result<()> {
+    pub(super) fn answer(&mut self, mut stream: UnixStream) -> io::Result<()> {
         if !same_user(&stream) {
             return Ok(());
         }

@@ -1,15 +1,14 @@
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::os::unix::net::UnixStream;
 use std::time::Duration;
-use std::{env, fs, iter, thread};
+use std::{env, iter, thread};
 
 use clap::Parser;
 
 use super::client::ask;
-use super::keeper::{reply, serve};
-use super::{ENV, Request, connect, environment, socket};
+use super::keeper::{Keeper, reply};
+use super::{ENV, Request, environment};
 use crate::testing::Session;
-use crate::{Cli, Commands, commands};
+use crate::{Cli, Commands};
 
 /// The words of `line` for session `test`, unless it names its own.
 fn argv(line: &str) -> Vec<String> {
@@ -22,18 +21,21 @@ fn argv(line: &str) -> Vec<String> {
 /// Long enough for a keeper on a loaded machine to say it is ready.
 const READY: Duration = Duration::from_secs(10);
 
-/// What the keeper at `path` printed for `line`, or `None` when it declined it.
-fn kept(path: &Path, line: &str) -> Option<Vec<u8>> {
+/// What `keeper` printed for `request`, as its client reads it, or `None` when it declined.
+fn asked(keeper: &mut Keeper, request: &Request) -> Option<Vec<u8>> {
+    let (client, served) = UnixStream::pair().unwrap();
+    thread::scope(|scope| {
+        let asking = scope.spawn(|| ask(client, request, READY));
+        keeper.answer(served).unwrap();
+        asking.join().unwrap()
+    })
+}
+
+/// What `keeper` printed for `line`, or `None` when it declined it.
+fn kept(keeper: &mut Keeper, line: &str) -> Option<Vec<u8>> {
     let (argv, cwd, env) = (argv(line), env::current_dir().unwrap(), environment());
-    ask(
-        connect(path)?,
-        &Request {
-            argv,
-            cwd,
-            env: env.unwrap(),
-        },
-        READY,
-    )
+    let env = env.unwrap();
+    asked(keeper, &Request { argv, cwd, env })
 }
 
 /// What `line` prints in-process.
@@ -50,25 +52,12 @@ fn here(session: &Session, line: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_keeper_prints_what_a_command_prints_in_process_until_its_browser_closes() {
+fn a_keeper_prints_what_a_command_prints_in_process() {
     let session = Session::open(concat!(
         "<p id=out>waiting</p><input id=name>",
         "<button id=go onclick=\"out.textContent = 'clicked'\">go</button>",
     ));
-    let store = session.context.store.clone();
-    let path = socket(&store, "test").unwrap();
-    let keeper = thread::spawn(move || serve(&store, "test"));
-    let started = (0..500).any(|_| {
-        thread::sleep(Duration::from_millis(10));
-        connect(&path).is_some()
-    });
-    assert!(started, "no keeper listens");
-    let mode = fs::metadata(path.parent().unwrap())
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o700, "only its user may reach the socket");
-
+    let mut keeper = Keeper::new(&session.context.store, "test");
     let lines = [
         "get text #out",
         "--json get title",
@@ -84,7 +73,11 @@ fn a_keeper_prints_what_a_command_prints_in_process_until_its_browser_closes() {
         "eval 1",
     ];
     for line in lines {
-        assert_eq!(kept(&path, line), Some(here(&session, line)), "{line}");
+        assert_eq!(
+            kept(&mut keeper, line),
+            Some(here(&session, line)),
+            "{line}"
+        );
     }
     let declined = [
         "open about:blank",
@@ -95,17 +88,9 @@ fn a_keeper_prints_what_a_command_prints_in_process_until_its_browser_closes() {
         "get url --help",
     ];
     for line in declined {
-        assert_eq!(kept(&path, line), None, "{line}");
+        assert_eq!(kept(&mut keeper, line), None, "{line}");
     }
     let (argv, cwd) = (argv("get url"), env::current_dir().unwrap());
-    let elsewhere = Request {
-        argv,
-        cwd,
-        env: vec![None; ENV.len()],
-    };
-    assert_eq!(ask(connect(&path).unwrap(), &elsewhere, READY), None);
-
-    commands::close(&session.context).unwrap();
-    assert_eq!(keeper.join().unwrap(), Ok(()));
-    assert!(connect(&path).is_none() && !path.exists());
+    let env = vec![None; ENV.len()];
+    assert_eq!(asked(&mut keeper, &Request { argv, cwd, env }), None);
 }

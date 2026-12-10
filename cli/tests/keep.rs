@@ -8,12 +8,13 @@ mod tests {
     use std::fs;
     use std::os::unix::net::UnixStream;
     use std::path::{Path, PathBuf};
-    use std::process::{Command, Output};
+    use std::process::{Child, Command, Output, Stdio};
     use std::thread;
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use rustix::net::sockopt::socket_peercred;
     use rustix::process::{Pid, Signal, kill_process};
+    use serde_json::Value;
 
     const PAGE: &str = "data:text/html,<p id=out>waiting</p><button>go</button>";
 
@@ -32,19 +33,28 @@ mod tests {
             Self(fs::canonicalize(dir).unwrap())
         }
 
-        fn run(&self, words: &[&str], cwd: &Path) -> Output {
+        fn start(&self, words: &[&str], cwd: &Path) -> Child {
             Command::new(env!("CARGO_BIN_EXE_stophium"))
                 .args(words)
                 .current_dir(cwd)
                 .env("STOPHIUM_HOME", self.0.join("home"))
-                .output()
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
                 .unwrap()
+        }
+
+        fn run(&self, words: &[&str], cwd: &Path) -> Output {
+            self.start(words, cwd).wait_with_output().unwrap()
+        }
+
+        fn socket(&self) -> PathBuf {
+            self.0.join("home/sessions/default/keep")
         }
 
         /// The pid of the keeper listening on the session's socket.
         fn keeper(&self) -> Option<Pid> {
-            let socket = self.0.join("home/sessions/default/keep");
-            let peer = socket_peercred(UnixStream::connect(socket).ok()?).ok()?;
+            let peer = socket_peercred(UnixStream::connect(self.socket()).ok()?).ok()?;
             Some(peer.pid)
         }
     }
@@ -101,5 +111,29 @@ mod tests {
         let second = home.keeper().expect("no keeper replaced the killed one");
         assert!(home.run(&["close"], &home.0).status.success());
         assert!(exits(second), "closing the session left keeper {second:?}");
+    }
+
+    #[test]
+    fn closing_the_session_ends_a_keeper_in_the_middle_of_a_command() {
+        let home = Home::new();
+        assert!(
+            home.run(&["open", "--keep", PAGE], &home.0)
+                .status
+                .success()
+        );
+        let keeper = home.keeper().unwrap();
+        let waiting = home.start(&["--json", "wait", "20000"], &home.0);
+        thread::sleep(Duration::from_millis(500));
+        let closed = Instant::now();
+        assert!(home.run(&["close"], &home.0).status.success());
+        let waited = waiting.wait_with_output().unwrap();
+        assert!(
+            closed.elapsed() < Duration::from_secs(10),
+            "the command ran on"
+        );
+        assert!(exits(keeper), "closing the session left keeper {keeper:?}");
+        let failure: Value = serde_json::from_slice(&waited.stdout).unwrap();
+        assert_eq!(failure["error"]["code"], "stophium.protocol");
+        assert_eq!(failure["error"]["ran"], "maybe");
     }
 }
