@@ -1,4 +1,5 @@
-//! The `cookies` command: print, set and clear the browser's cookies through DevTools.
+//! The `cookies` command: print, set and clear the cookies of the command's browser context
+//! through DevTools.
 
 mod input;
 
@@ -11,6 +12,7 @@ use serde_json::{Value, json};
 use crate::cdp::Connection;
 use crate::commands::{Context, Output, current};
 use crate::failure::{Code, Failure, Result};
+use crate::session::Record;
 use crate::storage::origin_of;
 
 /// A cookie as DevTools reports and accepts it, and as state files keep it.
@@ -88,10 +90,11 @@ pub(crate) struct Set {
 }
 
 pub(crate) fn run(context: &Context, action: Option<Action>) -> Result<Output> {
-    let (_, mut connection, chosen) = current(context)?;
+    let (record, mut connection, chosen) = current(context)?;
+    let within = within(context, &record);
     let (text, json) = match action.unwrap_or(Action::Get) {
         Action::Get => {
-            let cookies = all(&mut connection)?;
+            let cookies = all(&mut connection, within)?;
             let line = |cookie: &Cookie| {
                 let domain = cookie.domain.as_deref().unwrap_or_default();
                 let path = cookie.path.as_deref().unwrap_or_default();
@@ -102,32 +105,49 @@ pub(crate) fn run(context: &Context, action: Option<Action>) -> Result<Output> {
         }
         Action::Set(set) => {
             let cookies = to_set(set, &chosen.url)?;
-            put(&mut connection, &cookies)?;
+            put(&mut connection, within, &cookies)?;
             let names: Vec<&str> = cookies.iter().map(|cookie| cookie.name.as_str()).collect();
             let text = format!("set {} cookies: {}", names.len(), names.join(", "));
             (text, json!({"set": names}))
         }
         Action::Clear => {
-            connection.call("Storage.clearCookies", json!({}), None)?;
+            call(&mut connection, "clearCookies", within, json!({}))?;
             ("cleared every cookie".to_owned(), json!({"cleared": true}))
         }
     };
     Ok(Output { text, json })
 }
 
-/// Every cookie in the browser.
-pub(crate) fn all(connection: &mut Connection) -> Result<Vec<Cookie>> {
-    let reply = connection.call("Storage.getCookies", json!({}), None)?;
+/// The browser context a command's cookies live in: its `--context`, else `None` for the
+/// default one, which DevTools' `Storage` methods reach only when the id is left out.
+pub(crate) fn within<'a>(context: &Context, record: &'a Record) -> Option<&'a str> {
+    context.within.as_ref().and(record.context_id.as_deref())
+}
+
+/// Every cookie in the browser context `within`, the default one for `None`.
+pub(crate) fn all(connection: &mut Connection, within: Option<&str>) -> Result<Vec<Cookie>> {
+    let reply = call(connection, "getCookies", within, json!({}))?;
     let cookies = reply.get("cookies").cloned().unwrap_or_default();
     let failed = |error: serde_json::Error| format!("Storage.getCookies: {error}");
     serde_json::from_value(cookies).map_err(|error| Failure::new(Code::Protocol, failed(error)))
 }
 
-pub(crate) fn put(connection: &mut Connection, all: &[Cookie]) -> Result<()> {
-    let cookies = json!({"cookies": all});
-    connection
-        .call("Storage.setCookies", cookies, None)
-        .map(drop)
+pub(crate) fn put(connection: &mut Connection, within: Option<&str>, all: &[Cookie]) -> Result<()> {
+    call(connection, "setCookies", within, json!({"cookies": all})).map(drop)
+}
+
+/// Calls `Storage.<method>` in the browser context `within`.
+fn call(
+    connection: &mut Connection,
+    method: &str,
+    within: Option<&str>,
+    params: Value,
+) -> Result<Value> {
+    let mut params = params;
+    if let (Some(id), Some(fields)) = (within, params.as_object_mut()) {
+        fields.insert("browserContextId".to_owned(), id.into());
+    }
+    connection.call(&format!("Storage.{method}"), params, None)
 }
 
 /// The cookies `set` describes. Cookies from a header or cURL take the attribute flags; a JSON

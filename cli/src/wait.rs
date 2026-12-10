@@ -189,7 +189,7 @@ fn squash(text: &str) -> String {
 fn at_url(context: &Context, pattern: &str, deadline: Instant) -> Result<String> {
     let (mut record, mut connection, chosen) = current(context)?;
     let url = until(deadline, &format!("an address like {pattern}"), || {
-        let tabs = tab::list(&mut connection)?;
+        let tabs = tab::list(&mut connection, None)?;
         let now = tabs.into_iter().find(|tab| tab.id == chosen.id);
         let now = now.ok_or_else(|| Failure::new(Code::NoTab, "the tab closed while waiting"))?;
         Ok(glob(pattern, &now.url, false).then_some(now.url))

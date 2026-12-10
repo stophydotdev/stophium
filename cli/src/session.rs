@@ -38,6 +38,10 @@ pub(crate) struct Record {
     /// The shared HTTP cache the browser holds, if it got it.
     #[serde(default)]
     pub(crate) shared_cache: Option<PathBuf>,
+    /// The browser context whose tabs its commands use: the default one for a session, its
+    /// own for a `stophium context`. `None`, where Chromium did not name it, uses every tab.
+    #[serde(default)]
+    pub(crate) context_id: Option<String>,
 }
 
 /// The folder that holds one file per session.
@@ -70,6 +74,11 @@ impl Store {
         names(&self.dir)
     }
 
+    /// The folder of the session's context records.
+    pub(crate) fn contexts(&self, name: &str) -> Result<PathBuf> {
+        self.beside(name, "contexts")
+    }
+
     /// The running browser for `name`, after clearing a record whose browser is gone.
     pub(crate) fn running(&self, name: &str) -> Result<Option<(Record, Connection)>> {
         let Some(record) = self.load(name)? else {
@@ -94,7 +103,11 @@ impl Store {
             .map_err(|error| Failure::new(Code::Usage, error))?;
         let browser = launch::launch_detached(options);
         let browser = browser.map_err(|error| Failure::new(Code::Launch, error))?;
-        let connection = Connection::open(&browser.ws_url)?;
+        let mut connection = Connection::open(&browser.ws_url)?;
+        let contexts = connection.call("Target.getBrowserContexts", json!({}), None);
+        let default = contexts
+            .ok()
+            .and_then(|reply| Some(reply.get("defaultBrowserContextId")?.as_str()?.to_owned()));
         let record = Record {
             pid: browser.pid,
             ws_url: browser.ws_url,
@@ -103,6 +116,7 @@ impl Store {
             allowed: options.allowed.clone(),
             limits: options.limits,
             shared_cache: browser.shared_cache,
+            context_id: default,
             ..Record::default()
         };
         self.save(name, &record)?;
@@ -142,6 +156,7 @@ impl Store {
             launch::remove_profile(&record.profile);
         }
         fs::remove_dir_all(self.folder(name)?).ok();
+        fs::remove_dir_all(self.contexts(name)?).ok();
         remove(&self.path(name)?)
     }
 
@@ -156,7 +171,7 @@ impl Store {
 }
 
 /// `name.json`, for a `what` name that cannot reach outside its folder.
-fn file_name(name: &str, what: &str) -> Result<String> {
+pub(crate) fn file_name(name: &str, what: &str) -> Result<String> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     if !name.is_empty() && name.len() <= 64 && name.chars().all(allowed) {
         return Ok(format!("{name}.json"));
@@ -166,7 +181,7 @@ fn file_name(name: &str, what: &str) -> Result<String> {
 }
 
 /// The record at `path`, or `None` when there is none.
-fn read(path: &Path) -> Result<Option<Record>> {
+pub(crate) fn read(path: &Path) -> Result<Option<Record>> {
     match fs::read(path) {
         Ok(text) => serde_json::from_slice(&text)
             .map(Some)
@@ -178,7 +193,7 @@ fn read(path: &Path) -> Result<Option<Record>> {
 
 /// Writes the record through a temporary file, so a reader never sees half of it. A record the
 /// file holds already is left as it is, as most commands change nothing in it.
-fn write(path: &Path, record: &Record) -> Result<()> {
+pub(crate) fn write(path: &Path, record: &Record) -> Result<()> {
     let text = serde_json::to_string(record).map_err(|error| Failure::io(path, error))?;
     if fs::read(path).is_ok_and(|held| held == text.as_bytes()) {
         return Ok(());
@@ -191,7 +206,7 @@ fn write(path: &Path, record: &Record) -> Result<()> {
     fs::rename(&partial, path).map_err(|error| Failure::io(path, error))
 }
 
-fn remove(path: &Path) -> Result<()> {
+pub(crate) fn remove(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(Failure::io(path, error)),
         _ => Ok(()),
@@ -199,7 +214,7 @@ fn remove(path: &Path) -> Result<()> {
 }
 
 /// The names of the records in `dir`, sorted.
-fn names(dir: &Path) -> Result<Vec<String>> {
+pub(crate) fn names(dir: &Path) -> Result<Vec<String>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),

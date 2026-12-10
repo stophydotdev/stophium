@@ -7,7 +7,7 @@ use clap::Subcommand;
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
 use crate::launch::{self, Launch};
-use crate::{act, allow, auth, capture, cookies, flow, read, recording, state, storage};
+use crate::{act, allow, auth, capture, contexts, cookies, flow, read, recording, state, storage};
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
@@ -56,8 +56,13 @@ pub(crate) enum SessionCommand {
         #[arg(long)]
         marks: bool,
     },
-    /// Stop the session's browser.
+    /// Stop the session's browser; with `--context`, close only that context.
     Close,
+    /// Make, close or list isolated browser contexts in the session's browser.
+    Context {
+        #[command(subcommand)]
+        action: contexts::ContextAction,
+    },
     /// List running sessions.
     Sessions,
     /// Print, set or clear cookies. Prints them with no subcommand.
@@ -165,7 +170,11 @@ pub(crate) fn session_command(
             capture::marked(context, &path, full)
         }
         SessionCommand::Screenshot { path, full, .. } => commands::screenshot(context, &path, full),
-        SessionCommand::Close => commands::close(context),
+        SessionCommand::Close => match &context.within {
+            Some(name) => contexts::close(context, name),
+            None => commands::close(context),
+        },
+        SessionCommand::Context { action } => contexts::run(context, action),
         SessionCommand::Sessions => commands::sessions(&context.store),
         SessionCommand::Cookies { action } => cookies::run(context, action),
         SessionCommand::Storage { area, action } => storage::run(context, area, action),

@@ -9,6 +9,7 @@ mod capture;
 mod carried;
 mod cdp;
 mod commands;
+mod contexts;
 mod cookies;
 mod dialog;
 mod dispatch;
@@ -84,6 +85,9 @@ struct Globals {
         default_value = "default"
     )]
     session: String,
+    /// The browser context to work in, made by `context new`. Defaults to the session's own.
+    #[arg(long, global = true, env = "STOPHIUM_CONTEXT")]
+    context: Option<String>,
     /// The tab to use, by any unique start of its id. Defaults to the tab used last.
     #[arg(long, global = true)]
     tab: Option<String>,
@@ -131,10 +135,17 @@ enum Commands {
 fn main() -> ExitCode {
     let Cli {
         command,
-        globals: Globals { session, tab, json },
+        globals:
+            Globals {
+                session,
+                context: within,
+                tab,
+                json,
+            },
     } = Cli::parse();
     let context = || -> Result<Context, Failure> {
         Ok(Context {
+            within,
             tab,
             ..Context::new(Store::from_env()?, &session)
         })

@@ -109,7 +109,7 @@ fn read(connection: &mut Connection, domains: &[String]) -> Result<State> {
         };
         domains.is_empty() || domains.iter().any(under)
     };
-    let mut cookies = cookies::all(connection)?;
+    let mut cookies = cookies::all(connection, None)?;
     cookies.retain(|cookie| cookie.domain.as_deref().is_some_and(wanted));
     let hosts = cookies.iter().filter_map(|cookie| cookie.domain.as_deref());
     let mut hosts: Vec<String> = hosts
@@ -122,7 +122,7 @@ fn read(connection: &mut Connection, domains: &[String]) -> Result<State> {
         let read = |cdp: &mut Connection, session: &str| {
             Place::new(session, &origin, Area::Local).items(cdp)
         };
-        if let Ok(items) = at_origin(connection, &origin, read)
+        if let Ok(items) = at_origin(connection, None, &origin, read)
             && !items.is_empty()
         {
             origins.push(Origin { origin, items });
@@ -212,11 +212,11 @@ mod tests {
             ..Cookie::new(name, "s3cret")
         };
         let jar = [cookie(ORIGIN, "sid"), cookie("https://other.test/", "x")];
-        cookies::put(&mut connection, &jar).unwrap();
+        cookies::put(&mut connection, None, &jar).unwrap();
         let write = |cdp: &mut Connection, session: &str| {
             Place::new(session, ORIGIN, Area::Local).set(cdp, "token", "t1")
         };
-        at_origin(&mut connection, ORIGIN, write).unwrap();
+        at_origin(&mut connection, None, ORIGIN, write).unwrap();
         connection.call("Browser.close", json!({}), None).ok();
         let closed = || (!browser.running()).then_some(());
         crate::poll::until(Duration::from_secs(10), Duration::from_millis(50), closed);
