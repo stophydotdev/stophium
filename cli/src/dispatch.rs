@@ -7,7 +7,7 @@ use clap::Subcommand;
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
 use crate::launch::{self, Launch};
-use crate::{act, allow, capture, flow, read};
+use crate::{act, allow, capture, cookies, flow, read, storage};
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
@@ -57,6 +57,17 @@ pub(crate) enum SessionCommand {
     Close,
     /// List running sessions.
     Sessions,
+    /// Print, set or clear cookies. Prints them with no subcommand.
+    Cookies {
+        #[command(subcommand)]
+        action: Option<cookies::Action>,
+    },
+    /// Read or write the tab's localStorage or sessionStorage. Prints it with no subcommand.
+    Storage {
+        area: storage::Area,
+        #[command(subcommand)]
+        action: Option<storage::Action>,
+    },
     #[command(flatten)]
     Read(read::ReadCommand),
     #[command(flatten)]
@@ -131,6 +142,8 @@ pub(crate) fn session_command(
         SessionCommand::Screenshot { path, full, .. } => commands::screenshot(context, &path, full),
         SessionCommand::Close => commands::close(context),
         SessionCommand::Sessions => commands::sessions(&context.store),
+        SessionCommand::Cookies { action } => cookies::run(context, action),
+        SessionCommand::Storage { area, action } => storage::run(context, area, action),
         SessionCommand::Read(command) => read::run(context, command),
         SessionCommand::Act(command) => act::run(context, command),
         SessionCommand::Flow(command) => flow::run(context, command),

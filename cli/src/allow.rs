@@ -14,7 +14,7 @@ use crate::commands::{Context, Output};
 use crate::dispatch::{Get, WindowAction};
 use crate::failure::{Code, Failure, Result};
 use crate::flow::FlowCommand;
-use crate::{SessionCommand, TabAction, dialog};
+use crate::{SessionCommand, TabAction, cookies, dialog};
 
 /// Something a session may do only when `--allow` named it as the session started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
@@ -73,6 +73,9 @@ fn calls_pages(command: &SessionCommand) -> bool {
         } | SessionCommand::Tab {
             action: None | Some(TabAction::List),
         } | SessionCommand::Sessions
+            | SessionCommand::Cookies {
+                action: None | Some(cookies::Action::Get),
+            }
             | SessionCommand::Flow(FlowCommand::Dialog { .. })
     )
 }

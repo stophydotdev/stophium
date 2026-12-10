@@ -7,6 +7,7 @@ mod capture;
 mod carried;
 mod cdp;
 mod commands;
+mod cookies;
 mod dialog;
 mod dispatch;
 mod element;
@@ -25,6 +26,7 @@ mod read;
 mod reference;
 mod session;
 mod snapshot;
+mod storage;
 mod tab;
 mod target;
 #[cfg(test)]
