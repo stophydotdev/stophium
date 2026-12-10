@@ -4,10 +4,10 @@ use std::path::PathBuf;
 
 use clap::Subcommand;
 
-use crate::allow;
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
 use crate::launch::{self, Launch};
+use crate::{allow, read};
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
@@ -54,6 +54,8 @@ pub(crate) enum SessionCommand {
     Close,
     /// List running sessions.
     Sessions,
+    #[command(flatten)]
+    Read(read::ReadCommand),
 }
 
 #[derive(Subcommand)]
@@ -109,5 +111,6 @@ pub(crate) fn session_command(
         SessionCommand::Screenshot { path, full } => commands::screenshot(context, &path, full),
         SessionCommand::Close => commands::close(context),
         SessionCommand::Sessions => commands::sessions(&context.store),
+        SessionCommand::Read(command) => read::run(context, command),
     }
 }

@@ -1,0 +1,103 @@
+use serde_json::json;
+
+use crate::allow::Capability;
+use crate::reference::Tag;
+use crate::snapshot::tests::{body, named, snapshot};
+use crate::testing::{self, Session};
+
+/// `/` is a shop on 127.0.0.1 with a form in a same-site iframe, which runs in the shop's
+/// process, and one in a cross-site iframe on `localhost`, which runs in its own. `/nest/N`
+/// holds a button and, down to level 4, an iframe on the other site.
+fn pages(path: &str, port: u16) -> String {
+    let button =
+        |label: String| format!("<button onclick=\"this.textContent += ' done'\">{label}</button>");
+    if let Some(who) = path.strip_prefix("/form?") {
+        let script = format!("<script>window.who = '{who}'</script>");
+        return format!(
+            "{script}<label>{who} name <input></label>{}",
+            button(format!("{who} send"))
+        );
+    }
+    let Some(level) = path
+        .strip_prefix("/nest/")
+        .and_then(|level| level.parse::<u32>().ok())
+    else {
+        let far = format!("http://localhost:{port}/form?far");
+        return format!(
+            "<script>window.who = 'shop'</script><h1>Shop</h1><iframe id=near title=Near src=/form?near></iframe><iframe id=far title=Far src={far}></iframe>"
+        );
+    };
+    let host = if level % 2 == 0 {
+        "localhost"
+    } else {
+        "127.0.0.1"
+    };
+    let (width, height, next) = (1_000 - 100 * level, 700 - 100 * level, level + 1);
+    let style = format!("width:{width}px;height:{height}px");
+    let inner = format!(
+        "<iframe title='level {next}' style='{style}' src=http://{host}:{port}/nest/{next}></iframe>"
+    );
+    button(format!("press {level}")) + if level < 4 { &inner } else { "" }
+}
+
+/// A session on the page at `path` of a new server, and the server's port.
+fn open(path: &str) -> (Session, u16) {
+    let port = testing::serve(pages);
+    let url = format!("http://127.0.0.1:{port}{path}");
+    (Session::allowing(&[Capability::Eval], &url), port)
+}
+
+#[test]
+fn iframes_read_inline_in_snapshots() {
+    let (session, _) = open("/");
+    let targets = session
+        .scope()
+        .frame
+        .connection
+        .call("Target.getTargets", json!({}), None)
+        .unwrap();
+    let infos = targets["targetInfos"].as_array().unwrap();
+    let apart: Vec<_> = infos
+        .iter()
+        .filter(|target| target["type"] == "iframe")
+        .collect();
+    assert!(
+        apart.len() == 1 && apart[0]["url"].as_str().unwrap().contains("localhost"),
+        "only the far iframe runs apart"
+    );
+    let before = snapshot(&session);
+    let expected = [
+        "# Shop",
+        "@ref Iframe \"Near\"",
+        "  @ref textbox \"near name\"",
+        "  @ref button \"near send\"",
+    ];
+    let far = [
+        "@ref Iframe \"Far\"",
+        "  @ref textbox \"far name\"",
+        "  @ref button \"far send\"",
+    ];
+    assert_eq!(
+        body(&before),
+        [expected.join("\n"), far.join("\n")].join("\n")
+    );
+    assert!(matches!(named(&before, "Far").document, Tag::Main(_)));
+    assert!(matches!(named(&before, "far send").document, Tag::Frame(_)));
+}
+
+#[test]
+fn snapshots_read_three_iframes_deep() {
+    let (session, _) = open("/nest/0");
+    let nested = snapshot(&session);
+    let expected = [
+        "@ref button \"press 0\"",
+        "@ref Iframe \"level 1\"",
+        "  @ref button \"press 1\"",
+        "  @ref Iframe \"level 2\"",
+        "    @ref button \"press 2\"",
+        "    @ref Iframe \"level 3\"",
+        "      @ref button \"press 3\"",
+        "      @ref Iframe \"level 4\"",
+    ];
+    assert_eq!(body(&nested), expected.join("\n"));
+}

@@ -9,9 +9,11 @@ use std::thread;
 
 use serde_json::{Value, json};
 
+use crate::allow::Capability;
 use crate::batch::Line;
 use crate::commands::{self, Context, Output};
 use crate::failure::Result;
+use crate::frame::Scope;
 use crate::identity::{Identity, random_seed};
 use crate::launch::Options;
 use crate::session::Store;
@@ -37,6 +39,17 @@ impl Session {
         session
     }
 
+    /// Starts a browser on `url` that allows `allowed`, as `open --allow` does.
+    pub(crate) fn allowing(allowed: &[Capability], url: &str) -> Self {
+        let session = Self::new();
+        let options = Options {
+            allowed: allowed.to_vec(),
+            ..options()
+        };
+        commands::open(&session.context, url, &options).unwrap();
+        session
+    }
+
     pub(crate) fn goto(&self, html: &str) {
         open(&self.context, html);
     }
@@ -46,15 +59,18 @@ impl Session {
         Context::new(self.context.store.clone(), &self.context.session)
     }
 
+    pub(crate) fn scope(&self) -> Scope {
+        Scope::open(&self.context).unwrap()
+    }
+
     /// The value of `expression`, run in an isolated world of the tab's main frame.
     pub(crate) fn eval(&self, expression: &str) -> Value {
-        let (_, mut connection, _, tab) = commands::current_attached(&self.context).unwrap();
-        let session = Some(tab.session.as_str());
-        let world = json!({"frameId": tab.id, "worldName": "test"});
-        let world = connection.call("Page.createIsolatedWorld", world, session);
-        let run = json!({"expression": expression, "contextId": world.unwrap()["executionContextId"],
+        let mut frame = self.scope().frame;
+        let world = json!({"frameId": frame.place.id, "worldName": "test"});
+        let world = frame.call("Page.createIsolatedWorld", world).unwrap();
+        let run = json!({"expression": expression, "contextId": world["executionContextId"],
             "returnByValue": true, "awaitPromise": true});
-        let reply = connection.call("Runtime.evaluate", run, session).unwrap();
+        let reply = frame.call("Runtime.evaluate", run).unwrap();
         assert!(reply.get("exceptionDetails").is_none(), "{reply}");
         reply["result"]["value"].clone()
     }

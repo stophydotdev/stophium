@@ -34,15 +34,15 @@ fn a_dialog_between_commands_is_dismissed_by_the_next_command_and_a_loading_tab_
          <script>setTimeout(() => { alert('late'); document.title = 'after' }, 2000)</script>",
     );
     thread::sleep(Duration::from_millis(3500));
-    let next = run(&session.context, &["tab", "new"]).unwrap();
+    let next = run(&session.context, &["snapshot"]).unwrap();
+    assert!(next.text.contains("button \"go\""), "{}", next.text);
     assert!(next.text.contains("dismissed it unread"), "{}", next.text);
     assert_eq!(next.json["dialogs"][0]["type"], Value::Null);
-    run(&session.context, &["tab", "close"]).unwrap();
     assert_eq!(
         run(&session.context, &["get", "title"]).unwrap().text,
         "after"
     );
-    assert!(run(&session.context, &["tab", "new"]).unwrap().json["dialogs"].is_null());
+    assert!(run(&session.context, &["snapshot"]).unwrap().json["dialogs"].is_null());
 
     let port = serve(|path, _| {
         if path == "/hang" {
@@ -93,6 +93,6 @@ fn a_popup_held_for_a_guard_that_was_killed_runs_at_the_next_command() {
     };
     assert!(titles(&mut look).contains(&"opener".to_owned()));
 
-    run(&session.context, &["tab", "new"]).unwrap();
+    run(&session.context, &["snapshot"]).unwrap();
     assert!(titles(&mut look).contains(&"ran on".to_owned()));
 }

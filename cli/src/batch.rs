@@ -183,7 +183,7 @@ mod tests {
         let read = commands(&[&["get", "title"]]);
         let lines = commands(&[
             &["get", "title"],
-            &["tab", "list"],
+            &["snapshot", "-i"],
             &["tab", "select", "missing"],
             &["get", "url"],
         ]);

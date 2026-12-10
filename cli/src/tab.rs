@@ -115,6 +115,16 @@ pub(crate) fn enable(connection: &mut Connection, tab: &Attached) -> Result<()> 
     Ok(())
 }
 
+/// [`enable`], without waiting for `Page.enable` to answer, for a command that waits for no
+/// page event the tab's renderer sends: a session runs its commands in order, and a tab that
+/// cannot take it fails the command's next call instead. A navigation the browser starts can
+/// move the tab to a new renderer before the old one has turned page events on, which then
+/// stay off, so commands that navigate use [`enable`].
+pub(crate) fn enable_sending(connection: &mut Connection, tab: &Attached) -> Result<()> {
+    connection.send("Page.enable", json!({}), Some(&tab.session))?;
+    Ok(())
+}
+
 /// Turns on `Page.lifecycleEvent`. Chromium first repeats the states the tab's documents
 /// already reached, so only commands that wait for one turn it on.
 pub(crate) fn watch_lifecycle(connection: &mut Connection, tab: &Attached) -> Result<()> {

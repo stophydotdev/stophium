@@ -8,13 +8,17 @@ mod commands;
 mod dialog;
 mod dispatch;
 mod failure;
+mod frame;
 mod home;
 mod identity;
 mod install;
 mod launch;
 mod page;
 mod poll;
+mod read;
+mod reference;
 mod session;
+mod snapshot;
 mod tab;
 #[cfg(test)]
 mod testing;
