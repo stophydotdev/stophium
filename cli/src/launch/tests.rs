@@ -1,6 +1,7 @@
+use std::fs;
 use std::path::Path;
 
-use super::{Options, arguments, endpoint_from};
+use super::{Options, arguments, can_block, endpoint_from};
 use crate::identity::Identity;
 use crate::proxy::Upstream;
 
@@ -24,6 +25,7 @@ fn serve_adds_its_own_switches_around_the_identity_and_headed_drops_headless_and
             ..Identity::default()
         },
         proxy: Some(Upstream::parse("http://user:pass@127.0.0.1:8080").unwrap()),
+        block: Some("/c/engines/ab.dat".into()),
         ..Options::default()
     };
     let args = arguments(&options, Path::new("/tmp/profile"), None);
@@ -33,6 +35,7 @@ fn serve_adds_its_own_switches_around_the_identity_and_headed_drops_headless_and
         "--headless",
         "--window-size=1920,1032",
         "--proxy-server=http://127.0.0.1:8080",
+        "--stophium-block=/c/engines/ab.dat",
         "--stophium-seed=7",
     ] {
         assert!(args.iter().any(|arg| arg == expected), "missing {expected}");
@@ -45,4 +48,17 @@ fn serve_adds_its_own_switches_around_the_identity_and_headed_drops_headless_and
     let shown = arguments(&headed, Path::new("/tmp/profile"), None);
     let windowless = |arg: &String| arg == "--headless" || arg.starts_with("--window-size");
     assert!(!shown.iter().any(windowless));
+}
+
+#[test]
+fn only_a_browser_with_the_block_library_can_block() {
+    let dir = std::env::temp_dir().join(format!("stophium-can-block-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let chrome = dir.join("chrome");
+    fs::write(&chrome, "").unwrap();
+    let refused = can_block(&chrome).unwrap_err();
+    assert!(refused.contains("libstophium_block"), "{refused}");
+    fs::write(dir.join("libstophium_block.so"), "").unwrap();
+    assert_eq!(can_block(&chrome), Ok(()));
+    fs::remove_dir_all(dir).unwrap();
 }
