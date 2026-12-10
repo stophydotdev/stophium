@@ -169,7 +169,7 @@ impl Keeper {
 }
 
 /// Runs `command` as `main` does, beside what `held` keeps, and returns what it printed: the
-/// exit code, the length of stdout, stdout, then stderr.
+/// exit code, the lengths of stdout and stderr, stdout, then stderr.
 pub(super) fn reply(
     store: &Store,
     command: SessionCommand,
@@ -197,10 +197,9 @@ pub(super) fn reply(
         &mut stdout,
         &mut stderr,
     );
-    let length = u64::try_from(stdout.len())
-        .unwrap_or(u64::MAX)
-        .to_le_bytes();
-    [std::slice::from_ref(&code), &length, &stdout, &stderr].concat()
+    let length = |part: &[u8]| u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes();
+    let (out, err) = (length(&stdout), length(&stderr));
+    [std::slice::from_ref(&code), &out, &err, &stdout, &stderr].concat()
 }
 
 /// Whether `command` may run in a keeper: not one that starts or stops the session, reads

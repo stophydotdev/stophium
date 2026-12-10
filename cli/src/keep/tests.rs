@@ -4,7 +4,7 @@ use std::{env, fs, iter, thread};
 
 use clap::Parser;
 
-use super::client::ask;
+use super::client::{ask, frame};
 use super::keeper::{Keeper, listen, reply};
 use super::{ENV, Request, environment};
 use crate::identity::random_seed;
@@ -77,6 +77,11 @@ fn a_keeper_prints_what_a_command_prints_in_process() {
             "{line}"
         );
     }
+    let failed = here(&session, "click #missing");
+    assert!(frame(&failed).is_some_and(|(code, _, err)| code == 1 && !err.is_empty()));
+    let (_, cut) = failed.split_last().unwrap();
+    assert_eq!(frame(cut), None, "a reply whose stderr was cut short");
+
     let declined = [
         "open about:blank",
         "close",

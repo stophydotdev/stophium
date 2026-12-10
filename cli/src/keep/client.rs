@@ -58,22 +58,28 @@ pub(super) fn ask(mut stream: UnixStream, request: &Request) -> Option<Vec<u8>> 
     Some(reply)
 }
 
-/// Prints a keeper's reply (the exit code, the length of stdout, stdout, then stderr) and
-/// returns its exit code. A reply cut short means the keeper stopped while it ran the command.
+/// Prints a keeper's reply and returns its exit code. A reply cut short means the keeper
+/// stopped while it ran the command.
 fn print(reply: &[u8], json: bool) -> u8 {
-    let parts = reply.split_first().and_then(|(code, rest)| {
-        let (length, rest) = rest.split_first_chunk()?;
-        let length = usize::try_from(u64::from_le_bytes(*length)).ok()?;
-        rest.split_at_checked(length).map(|parts| (*code, parts))
-    });
     let (mut stdout, mut stderr) = (io::stdout().lock(), io::stderr().lock());
-    let Some((code, (out, err))) = parts else {
+    let Some((code, out, err)) = frame(reply) else {
         let stopped = "the session's keeper stopped while it ran the command";
         let stopped = Err(Failure::maybe_ran(Code::Protocol, stopped));
         return crate::write(&stopped, json, &mut stdout, &mut stderr);
     };
     let printed = stdout.write_all(out).and_then(|()| stderr.write_all(err));
     if printed.is_ok() { code } else { 1 }
+}
+
+/// The exit code, stdout and stderr in a keeper's reply: the code, the lengths of stdout and
+/// stderr, then both; `None` unless the reply is that long exactly.
+pub(super) fn frame(reply: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let (code, rest) = reply.split_first()?;
+    let (out, rest) = rest.split_first_chunk()?;
+    let (err, parts) = rest.split_first_chunk()?;
+    let length = |bytes: &[u8; 8]| usize::try_from(u64::from_le_bytes(*bytes)).ok();
+    let (stdout, stderr) = parts.split_at_checked(length(out)?)?;
+    (stderr.len() == length(err)?).then_some((*code, stdout, stderr))
 }
 
 /// The session `argv` names with `--session`, else `STOPHIUM_SESSION`, else `default`. The
