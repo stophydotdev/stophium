@@ -7,7 +7,7 @@ use clap::Subcommand;
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
 use crate::launch::{self, Launch};
-use crate::{act, allow, capture, cookies, flow, read, storage};
+use crate::{act, allow, capture, cookies, flow, read, state, storage};
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
@@ -19,6 +19,9 @@ pub(crate) enum SessionCommand {
         launch: Box<Launch>,
         #[command(flatten)]
         allow: allow::Allow,
+        /// Load cookies and localStorage from this state file when this starts the browser.
+        #[arg(long)]
+        state: Option<PathBuf>,
     },
     /// Go back one page.
     Back,
@@ -68,6 +71,11 @@ pub(crate) enum SessionCommand {
         #[command(subcommand)]
         action: Option<storage::Action>,
     },
+    /// Save, load or import cookies and localStorage.
+    State {
+        #[command(subcommand)]
+        action: state::Action,
+    },
     #[command(flatten)]
     Read(read::ReadCommand),
     #[command(flatten)]
@@ -113,12 +121,21 @@ pub(crate) fn session_command(
     context: &Context,
 ) -> Result<Output, Failure> {
     match command {
-        SessionCommand::Open { url, launch, allow } => {
+        SessionCommand::Open {
+            url,
+            launch,
+            allow,
+            state,
+        } => {
             let options = launch::Options {
                 allowed: allow.allow,
                 ..launch.options()
             };
-            commands::open(context, &url, &options)
+            let open = || commands::open(context, &url, &options);
+            match state {
+                Some(path) => state::open(context, &options, &path, open),
+                None => open(),
+            }
         }
         SessionCommand::Back => commands::travel(context, Move::Back),
         SessionCommand::Forward => commands::travel(context, Move::Forward),
@@ -144,6 +161,7 @@ pub(crate) fn session_command(
         SessionCommand::Sessions => commands::sessions(&context.store),
         SessionCommand::Cookies { action } => cookies::run(context, action),
         SessionCommand::Storage { area, action } => storage::run(context, area, action),
+        SessionCommand::State { action } => state::run(context, action),
         SessionCommand::Read(command) => read::run(context, command),
         SessionCommand::Act(command) => act::run(context, command),
         SessionCommand::Flow(command) => flow::run(context, command),

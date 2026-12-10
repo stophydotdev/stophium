@@ -53,6 +53,10 @@ codes! {
         "Pick an element that takes this action; `stophium snapshot` shows each one's role."
     Denied "denied"
         "Do not retry. Only the user can start a session with the `--allow` this needs."
+    NoKey "no_key"
+        "Unlock the OS keychain, or set STOPHIUM_KEY to 64 hex characters (`openssl rand -hex 32`)."
+    WrongKey "wrong_key"
+        "The file was sealed with another key. Set STOPHIUM_KEY to that key, or save the file again."
 }
 
 /// Whether the browser may have acted before the failure.
