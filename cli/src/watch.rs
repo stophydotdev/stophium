@@ -100,6 +100,9 @@ pub(crate) trait Handler: Send + 'static {
 
     /// Handles any event but an attach.
     fn event(&mut self, connection: &mut Connection, event: &Event);
+
+    /// Undoes, as the watch stops, what Chromium would keep after the watch's sessions go.
+    fn stop(&mut self, _connection: &mut Connection) {}
 }
 
 /// The tab Chromium attached a watch to in `event`: the watch's session on it, and its id.
@@ -261,6 +264,7 @@ impl<H: Handler> Watching<H> {
         if !H::DRAIN.is_zero() {
             self.drain();
         }
+        self.handler.stop(&mut self.connection);
         let off = json!({"autoAttach": false, "waitForDebuggerOnStart": false, "flatten": true});
         let released = H::HOLD
             && self

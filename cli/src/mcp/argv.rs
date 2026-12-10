@@ -132,6 +132,10 @@ mod tests {
             ["tabs", {"action": "window", "url": "https://a"}, "window new -- https://a"],
             ["get", {"what": "styles", "ref": "#a", "properties": ["color"], "name": "x"},
                 "get styles -- #a color"],
+            ["set", {"what": "geo", "latitude": 1.5, "longitude": -2, "width": 3},
+                "set geo -- 1.5 -2"],
+            ["network_route", {"action": "route", "pattern": "*/api/*", "headers": ["a:b"]},
+                "network route --header=a:b -- */api/*"],
         ]);
         for case in cases.as_array().unwrap() {
             let tool = tools::find(case[0].as_str().unwrap()).unwrap();
