@@ -153,6 +153,7 @@ mod tests {
         "wait --text Sign",
         "wait --fn true",
         "dialog accept yes",
+        "dialog clear",
         "frame main",
         "pdf page.pdf",
         "console",

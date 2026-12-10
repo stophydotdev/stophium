@@ -102,7 +102,9 @@ Commands record while they act on the page; `batch` and `mcp` keep recording bet
 
 ## Dialogs
 
-Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer first: `dialog accept [text]` or `dialog dismiss`, then the action that opens it. This holds in every tab and popup. A dialog that opens between commands, as from a timer, is dismissed unread by the next command that reads or acts on a page, which says so.
+Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer first: `dialog accept [text]` or `dialog dismiss`, one per dialog in the order they open, then the action that opens them; the last answer also takes any later ones in that action. Planned answers go to the tab the action uses and the popups it opens; confirms and prompts in other tabs are dismissed. A dialog that opens between commands, as from a timer, is dismissed unread by the next command that reads or acts on a page, which says so.
+
+`dialog clear` drops planned answers no dialog took.
 
 ## Batch
 

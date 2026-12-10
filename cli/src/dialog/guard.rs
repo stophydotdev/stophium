@@ -10,12 +10,18 @@
 //! the guard's session goes, until some session lets it run.
 
 mod inline;
+mod plan;
+#[cfg(test)]
+mod tests;
 
-pub(crate) use inline::{Rider, guarding, pump, ride, running};
-pub(super) use inline::{finish, wait};
+pub(crate) use inline::{Rider, pump, ride, running};
+pub(super) use inline::{act_on, finish, wait};
+pub(crate) use plan::Shared;
+use plan::State;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::iter;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -36,69 +42,33 @@ const PROBE: Duration = Duration::from_secs(1);
 /// The guard a long-lived `batch` or `mcp` keeps.
 pub(crate) type Kept = watch::Kept<Shared>;
 
-/// A guard on every tab of the browser at `ws_url`, answering the next confirm or prompt with
-/// `plan`; `None` when it could not attach in time.
-pub(super) fn start(ws_url: &str, plan: Option<Planned>) -> Option<Watch<Shared>> {
+/// A guard on every tab of the browser at `ws_url`, answering the next confirms and prompts
+/// with `plan`; `None` when it could not attach in time.
+pub(super) fn start(ws_url: &str, plan: Vec<Planned>) -> Option<Watch<Shared>> {
     let dialogs = Dialogs::new(plan);
     Watch::start(ws_url, Arc::clone(&dialogs.shared), dialogs)
 }
 
-/// What the guard and the commands share.
-#[derive(Default)]
-pub(crate) struct Shared {
-    state: Mutex<State>,
-    /// Signalled each time the guard finishes answering a dialog.
-    settled: Condvar,
-}
-
-#[derive(Default)]
-struct State {
-    plan: Option<Planned>,
-    found: Vec<Found>,
-    /// Whether the guard is answering a dialog now.
-    answering: bool,
-}
-
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// What the guard found since the last call, once a dialog it is answering now is done;
-    /// from now on the next confirm or prompt takes `plan`.
-    pub(super) fn swap(&self, plan: Option<Planned>) -> Vec<Found> {
-        let answering = |state: &mut State| state.answering;
-        let waited = self
-            .settled
-            .wait_timeout_while(self.lock(), ANSWER_WAIT, answering);
-        let mut state = waited.unwrap_or_else(PoisonError::into_inner).0;
-        state.plan = plan;
-        std::mem::take(&mut state.found)
-    }
-}
-
-/// The guard's side of the watch: the tab behind each of its sessions, the open tabs a
-/// dialog no session saw is holding, and the answers it sent without waiting.
+/// The guard's side of the watch: the tab behind each of its sessions, the tab that opened
+/// each tab, the open tabs a dialog no session saw is holding, the answers it sent without
+/// waiting, each as the dialog it lists once Chromium takes it, and the confirms and prompts
+/// that wait until a planned answer on its way is taken or refused.
 #[derive(Default)]
 pub(super) struct Dialogs {
     pub(super) shared: Arc<Shared>,
     tabs: HashMap<String, String>,
+    openers: HashMap<String, String>,
     stuck: Vec<String>,
-    answering: HashMap<u64, Answer>,
-}
-
-/// An answer to a dialog, until Chromium takes it: the tab, the dialog's type and message,
-/// whether it accepts it, and the plan it used.
-struct Answer {
-    tab: String,
-    kind: String,
-    message: String,
-    accepted: bool,
-    planned: Option<Planned>,
+    answering: HashMap<u64, Found>,
+    waiting: Vec<Event>,
 }
 
 impl Handler for Dialogs {
     const HOLD: bool = true;
+
+    fn opened(&mut self, id: &str, opener: &str) {
+        self.openers.insert(id.to_owned(), opener.to_owned());
+    }
 
     /// Arms the tab, and probes it when it was open as the guard started.
     fn attach(&mut self, connection: &mut Connection, tab: &Attached, open: bool) {
@@ -181,8 +151,8 @@ fn loading(connection: &mut Connection, tab: &Attached) -> bool {
 }
 
 impl Dialogs {
-    /// A guard that answers the next confirm or prompt with `plan`.
-    pub(super) fn new(plan: Option<Planned>) -> Self {
+    /// A guard that answers the next confirms and prompts with `plan`.
+    pub(super) fn new(plan: Vec<Planned>) -> Self {
         let dialogs = Self::default();
         dialogs.shared.lock().plan = plan;
         dialogs
@@ -197,6 +167,11 @@ impl Dialogs {
         out.post(RUN, json!({}), session)?;
         self.tabs.insert(tab.session.clone(), tab.id.clone());
         Ok(enable)
+    }
+
+    /// Whether answers it sent without waiting, or dialogs waiting to be answered, are left.
+    fn answering(&self) -> bool {
+        !self.answering.is_empty() || !self.waiting.is_empty()
     }
 
     /// Dismisses the dialog holding a stuck tab by minimizing and restoring its window, then
@@ -227,10 +202,11 @@ impl Dialogs {
         Ok(())
     }
 
-    /// Accepts `alert` and `beforeunload`; answers `confirm` and `prompt` with the plan, once,
-    /// or dismisses them. When Chromium refuses the answer, as when another client answered
-    /// first, the plan is kept for the next dialog. A command asking what the guard found
-    /// waits while it answers, so a dialog that held the command is listed with it.
+    /// Accepts `alert` and `beforeunload`; answers `confirm` and `prompt` with the planned
+    /// answers in order in the tab the command acts on and the tabs it opened, and dismisses
+    /// the others. When Chromium refuses the answer, as when another client answered first,
+    /// the next dialog takes the same answer. A command asking what the guard found waits
+    /// while it answers, so a dialog that held the command is listed with it.
     fn answer(&mut self, connection: &mut Connection, event: &Event) {
         if let Some((session, reply, answer)) = self.prepare(event) {
             let handled = connection.call("Page.handleJavaScriptDialog", reply, Some(&session));
@@ -238,57 +214,62 @@ impl Dialogs {
         }
     }
 
-    /// The session, `Page.handleJavaScriptDialog` parameters and answer for a dialog in one of
-    /// the guard's tabs; it counts as being answered from now on.
-    fn prepare(&mut self, event: &Event) -> Option<(String, Value, Answer)> {
+    /// The session, `Page.handleJavaScriptDialog` parameters and answered dialog for a dialog
+    /// in one of the guard's tabs; it counts as being answered from now on. Whether it takes
+    /// the plan is judged under the lock that takes the answer, as the kept guard of `batch`
+    /// and `mcp` runs beside the commands, and the next one may plan for another tab between.
+    fn prepare(&mut self, event: &Event) -> Option<(String, Value, Found)> {
+        let (tab, kind) = self.asked(event)?;
         let session = event.session.clone().unwrap_or_default();
-        let tab = self.tabs.get(&session).cloned()?;
         let said = |name| text(&event.params, name).unwrap_or_default();
-        let kind = said("/type").to_owned();
         let planned = {
             let mut state = self.shared.lock();
             state.answering = true;
-            let takes_plan = matches!(kind.as_str(), "confirm" | "prompt");
-            takes_plan.then(|| state.plan.take()).flatten()
+            let takes_plan = self.takes_plan(&state, tab, kind);
+            takes_plan.then(|| state.take()).flatten()
         };
-        let default = matches!(kind.as_str(), "alert" | "beforeunload");
+        let default = matches!(kind, "alert" | "beforeunload");
         let accepted = planned.as_ref().map_or(default, |chosen| chosen.accept);
         let typed = planned.as_ref().and_then(|chosen| chosen.text.as_deref());
         let reply =
             json!({"accept": accepted, "promptText": typed.unwrap_or(said("/defaultPrompt"))});
-        let message = said("/message").to_owned();
-        let answer = Answer {
-            tab,
-            kind,
-            message,
+        let answered = Found::Dialog {
+            tab: tab.clone(),
+            kind: kind.to_owned(),
+            message: said("/message").to_owned(),
             accepted,
-            planned,
+            planned: planned.is_some(),
         };
-        Some((session, reply, answer))
+        Some((session, reply, answered))
     }
 
-    /// Lists the answer once Chromium took it, or keeps its plan for the next dialog.
-    fn settle(&mut self, answer: Answer, handled: bool) {
+    /// The guard's tab the dialog `event` opens in, and the dialog's kind.
+    fn asked<'event>(&'event self, event: &'event Event) -> Option<(&'event String, &'event str)> {
+        let tab = self.tabs.get(event.session.as_deref()?)?;
+        Some((tab, text(&event.params, "/type").unwrap_or_default()))
+    }
+
+    /// Whether a dialog of `kind` in `tab` takes the plan `state` holds: a confirm or prompt
+    /// in the tab the command acts on, or in a tab it opened, at any depth.
+    fn takes_plan(&self, state: &State, tab: &str, kind: &str) -> bool {
+        let asks = matches!(kind, "confirm" | "prompt");
+        let opener = |id: &&str| self.openers.get(*id).map(String::as_str);
+        let mut line = iter::successors(Some(tab), opener);
+        asks && state
+            .acting
+            .as_deref()
+            .is_some_and(|acting| line.any(|id| id == acting))
+    }
+
+    /// Lists the dialog once Chromium took its answer, or gives its planned answer back for
+    /// the next dialog.
+    fn settle(&mut self, answered: Found, handled: bool) {
         let mut state = self.shared.lock();
-        state.answering = !self.answering.is_empty();
+        state.answering = self.answering();
         if handled {
-            let Answer {
-                tab,
-                kind,
-                message,
-                accepted,
-                planned,
-            } = answer;
-            let found = Found::Dialog {
-                tab,
-                kind,
-                message,
-                accepted,
-                planned,
-            };
-            state.found.push(found);
-        } else {
-            state.plan = answer.planned.or_else(|| state.plan.take());
+            state.found.push(answered);
+        } else if matches!(answered, Found::Dialog { planned: true, .. }) {
+            state.taken = state.taken.saturating_sub(1);
         }
         self.shared.settled.notify_all();
     }

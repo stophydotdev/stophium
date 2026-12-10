@@ -120,7 +120,10 @@ mod tests {
             "true"
         );
         let record = context.store.load("test").unwrap().unwrap();
-        assert_eq!(record.carried.dialog, None, "a planned answer is used once");
+        assert!(
+            record.carried.dialogs.is_empty(),
+            "a planned answer is used once"
+        );
     }
 
     #[test]

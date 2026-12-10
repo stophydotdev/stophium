@@ -50,16 +50,26 @@ pub(crate) trait Rider {
 /// A rider the command keeps a hold of too.
 pub(crate) type Ridden = Rc<RefCell<dyn Rider>>;
 
-/// A plain command's guard: waiting for the command to connect, with the plan for the next
-/// confirm or prompt and its riders, or running on the connection.
+/// A plain command's guard: waiting for the command to connect, with the answers planned for
+/// the next confirms and prompts and its riders, or running on the connection.
 enum Guard {
-    Waiting(Option<Planned>, Vec<Ridden>),
+    Waiting(Vec<Planned>, Vec<Ridden>),
     On(Connection, Shared),
 }
 
 /// Guards the connection the command opens next: see [`running`].
-pub(in crate::dialog) fn wait(plan: Option<Planned>) {
+pub(in crate::dialog) fn wait(plan: Vec<Planned>) {
     GUARD.set(Some(Guard::Waiting(plan, Vec::new())));
+}
+
+/// Lets the plan of the command's guard, once it runs, answer the dialogs of `tab` and the tabs
+/// it opens.
+pub(in crate::dialog) fn act_on(tab: &str) {
+    GUARD.with_borrow(|guard| {
+        if let Some(Guard::On(_, shared)) = guard {
+            shared.dialogs.borrow().shared.act_on(tab);
+        }
+    });
 }
 
 /// Runs `rider` on the connection of the command's guard once it starts; false when no guard
@@ -93,15 +103,6 @@ pub(crate) fn running(store: &Store, name: &str) -> Result<Option<(Record, Conne
         start(connection);
     }
     Ok(running)
-}
-
-/// A connection to the browser at `ws_url` that the command's waiting guard runs on; `None`
-/// when no guard waits or it cannot connect.
-pub(crate) fn guarding(ws_url: &str) -> Option<Connection> {
-    let waiting = GUARD.with_borrow(|guard| matches!(guard, Some(Guard::Waiting(..))));
-    let connection = waiting.then(|| Connection::open(ws_url).ok()).flatten()?;
-    start(&connection);
-    Some(connection)
 }
 
 /// Reads the guard's connection for `limit` at most, until `done`.
@@ -166,6 +167,9 @@ fn attach(connection: &mut Connection, shared: &Shared) -> Result<()> {
         connection.early("Page.getFrameTree", json!({}), session)?;
         let dialogs = &mut shared.dialogs.borrow_mut();
         dialogs.tabs.insert(tab.session.clone(), tab.id.clone());
+        if let Some(opener) = watch::opener(&event) {
+            dialogs.opened(&tab.id, opener);
+        }
         open.push((tab, enable, riding));
     }
     let started = Instant::now();
@@ -211,13 +215,23 @@ pub(in crate::dialog) fn finish() -> Vec<Found> {
             .ok();
     }
     let found = Arc::clone(&shared.dialogs.borrow().shared);
-    found.swap(None)
+    found.swap(Vec::new())
 }
 
 impl Dialogs {
     /// [`Dialogs::answer`], without waiting for Chromium to take the answer: the connection
-    /// settles it as it reads the answer.
+    /// settles it as it reads the answer. A dialog that takes the plan waits while a planned
+    /// answer is on its way, so one Chromium refuses is given back before the next is taken;
+    /// the others are answered at once.
     fn post(&mut self, out: &mut dyn Outbox, event: &Event) {
+        let planned = |answer: &Found| matches!(answer, Found::Dialog { planned: true, .. });
+        let asked = self.asked(event);
+        let takes_plan =
+            asked.is_some_and(|(tab, kind)| self.takes_plan(&self.shared.lock(), tab, kind));
+        if self.answering.values().any(planned) && takes_plan {
+            self.waiting.push(event.clone());
+            return;
+        }
         let Some((session, reply, answer)) = self.prepare(event) else {
             return;
         };
@@ -229,8 +243,63 @@ impl Dialogs {
         }
     }
 
-    /// Whether answers it sent without waiting are still on their way.
-    fn answering(&self) -> bool {
-        !self.answering.is_empty()
+    /// Answers the confirms and prompts that waited, once the answer they waited for settled.
+    fn resume(&mut self, out: &mut dyn Outbox) {
+        for event in std::mem::take(&mut self.waiting) {
+            self.post(out, &event);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::{Dialogs, Planned};
+    use crate::cdp::{Event, Outbox};
+    use crate::failure::Result;
+
+    /// The tab sessions and answers the guard posted, in order.
+    #[derive(Default)]
+    struct Posted(Vec<(String, Value)>);
+
+    impl Outbox for Posted {
+        fn post(&mut self, _: &str, params: Value, session: Option<&str>) -> Result<u64> {
+            self.0.push((
+                session.unwrap_or_default().to_owned(),
+                params["accept"].clone(),
+            ));
+            Ok(u64::try_from(self.0.len()).unwrap_or_default())
+        }
+
+        fn adopt(&mut self, _: &str, _: &str) {}
+    }
+
+    /// While the acting tab's planned answer is on its way, its next confirm waits for it, and
+    /// another tab's confirm is dismissed at once.
+    #[test]
+    fn only_a_dialog_that_takes_the_plan_waits_for_a_planned_answer_on_its_way() {
+        let accept = Planned {
+            accept: true,
+            text: None,
+        };
+        let mut dialogs = Dialogs::new(vec![accept]);
+        for (session, tab) in [("acting", "A"), ("other", "B")] {
+            dialogs.tabs.insert(session.to_owned(), tab.to_owned());
+        }
+        dialogs.shared.act_on("A");
+        let mut posted = Posted::default();
+        for session in ["acting", "acting", "other"] {
+            let confirm = Event {
+                method: "Page.javascriptDialogOpening".to_owned(),
+                session: Some(session.to_owned()),
+                params: json!({"type": "confirm"}),
+            };
+            dialogs.post(&mut posted, &confirm);
+        }
+        let answered = [("acting", true), ("other", false)]
+            .map(|(tab, accepted)| (tab.to_owned(), json!(accepted)));
+        assert_eq!(posted.0, answered);
+        assert_eq!(dialogs.waiting.len(), 1);
     }
 }

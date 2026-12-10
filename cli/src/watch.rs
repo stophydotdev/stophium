@@ -91,6 +91,10 @@ pub(crate) trait Handler: Send + 'static {
     /// already read in any case.
     const DRAIN: Duration = Duration::ZERO;
 
+    /// Takes note that the tab `id` was opened by the tab `opener`, as Chromium attaches the
+    /// watch to it.
+    fn opened(&mut self, _id: &str, _opener: &str) {}
+
     /// Turns on what the handler needs in a tab Chromium just attached the watch to: `open`
     /// for one that was open when the watch started.
     fn attach(&mut self, connection: &mut Connection, tab: &Attached, open: bool);
@@ -110,6 +114,11 @@ pub(crate) fn attached_to(event: &Event) -> Option<Attached> {
     let session = text(&event.params, "/sessionId")?.to_owned();
     let id = text(&event.params, "/targetInfo/targetId")?.to_owned();
     Some(Attached { session, id })
+}
+
+/// The tab that opened the tab Chromium attached a watch to in `event`, if any.
+pub(crate) fn opener(event: &Event) -> Option<&str> {
+    text(&event.params, "/targetInfo/openerId")
 }
 
 /// A running watch, and `S`: what its handler shares with the commands.
@@ -249,10 +258,13 @@ impl<H: Handler> Watching<H> {
 
     /// Hands the event to the handler; `open` for a tab open when the watch started.
     fn handle(&mut self, event: &Event, open: bool) {
-        match attached_to(event).filter(|_| attached(event)) {
-            Some(tab) => self.handler.attach(&mut self.connection, &tab, open),
-            None => self.handler.event(&mut self.connection, event),
+        let Some(tab) = attached_to(event).filter(|_| attached(event)) else {
+            return self.handler.event(&mut self.connection, event);
+        };
+        if let Some(opener) = opener(event) {
+            self.handler.opened(&tab.id, opener);
         }
+        self.handler.attach(&mut self.connection, &tab, open);
     }
 
     /// Handles what Chromium sent: with a [`Handler::DRAIN`], what was on its way when the

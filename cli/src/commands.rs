@@ -211,9 +211,17 @@ pub(crate) fn running(context: &Context) -> Result<(Record, Connection)> {
 /// The session's browser and the tab this command works on.
 pub(crate) fn current(context: &Context) -> Result<(Record, Connection, Tab)> {
     let (record, mut connection) = running(context)?;
-    let tabs = tab::list(&mut connection, record.context_id.as_deref())?;
-    let chosen = tab::pick(&tabs, context.tab.as_deref(), record.tab.as_deref())?;
+    let chosen = pick(context, &record, &mut connection)?;
     Ok((record, connection, chosen))
+}
+
+/// The tab this command works on among the tabs of `record`'s browser context, which the
+/// dialog guard's plan answers from now on.
+pub(crate) fn pick(context: &Context, record: &Record, connection: &mut Connection) -> Result<Tab> {
+    let tabs = tab::list(connection, record.context_id.as_deref())?;
+    let chosen = tab::pick(&tabs, context.tab.as_deref(), record.tab.as_deref())?;
+    dialog::act_on(context, &chosen.id);
+    Ok(chosen)
 }
 
 /// [`current`], with a DevTools session on the tab. A command that names no tab asks for a
@@ -225,6 +233,7 @@ pub(crate) fn current_attached(context: &Context) -> Result<(Record, Connection,
     let within = record.context_id.as_deref();
     let (tabs, early) = tab::list_attaching(&mut connection, within, last)?;
     let chosen = tab::pick(&tabs, context.tab.as_deref(), record.tab.as_deref())?;
+    dialog::act_on(context, &chosen.id);
     let session = match early.filter(|_| Some(chosen.id.as_str()) == last) {
         Some(session) => session,
         None => connection.attach(&chosen.id)?,

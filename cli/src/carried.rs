@@ -17,9 +17,11 @@ pub(crate) struct Carried {
     /// main frame.
     #[serde(default)]
     pub(crate) frames: BTreeMap<String, String>,
-    /// How to answer the next `confirm` or `prompt`, set by `stophium dialog`.
-    #[serde(default)]
-    pub(crate) dialog: Option<Answer>,
+    /// The answers `stophium dialog` planned for the next confirms and prompts, in order. Each
+    /// confirm or prompt takes the next one, and the last keeps answering the rest of the
+    /// dialogs of the command that takes it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) dialogs: Vec<Answer>,
     /// What `set`, `network route` and `highlight` override in every tab while commands run.
     /// Only the session's own record keeps them, for every context.
     #[serde(default, skip_serializing_if = "Overrides::is_empty")]

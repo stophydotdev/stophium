@@ -116,7 +116,9 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
     );
     let dismissed = run(&session.context, &["click", "#confirm"]).unwrap();
     assert!(
-        dismissed.text.contains("dismissed: to accept it"),
+        dismissed
+            .text
+            .contains("dismissed: plan one `stophium dialog accept"),
         "{}",
         dismissed.text
     );
@@ -129,7 +131,10 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
         .all(|seen| text.lines().any(|line| line.ends_with(seen)));
     assert!(answered, "{text}");
     let record = session.context.store.load("test").unwrap().unwrap();
-    assert_eq!(record.carried.dialog, None, "a planned answer is used once");
+    assert!(
+        record.carried.dialogs.is_empty(),
+        "a planned answer is used once"
+    );
 
     let named = Context {
         tab: record.tab,

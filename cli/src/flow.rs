@@ -22,8 +22,9 @@ pub(crate) enum FlowCommand {
     /// Work inside an iframe, named by a ref or CSS selector, from now on; `main` goes back
     /// to the page.
     Frame { target: String },
-    /// Answer the next confirm or prompt: accept, with text for a prompt, or dismiss.
-    /// Alerts and leave-page prompts are always accepted.
+    /// Plan answers for the next confirms and prompts, one per dialog in order: accept, with
+    /// text for a prompt, or dismiss. They answer the tab the next action acts on and the popups
+    /// it opens. Alerts and leave-page prompts are always accepted.
     Dialog {
         #[command(subcommand)]
         answer: DialogAnswer,
@@ -32,8 +33,12 @@ pub(crate) enum FlowCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum DialogAnswer {
-    Accept { text: Option<String> },
+    Accept {
+        text: Option<String>,
+    },
     Dismiss,
+    /// Drop the answers no dialog took yet.
+    Clear,
 }
 
 pub(crate) fn run(context: &Context, command: FlowCommand) -> Result<Output> {
@@ -42,11 +47,15 @@ pub(crate) fn run(context: &Context, command: FlowCommand) -> Result<Output> {
         FlowCommand::Frame { target } if target == "main" => main_frame(context),
         FlowCommand::Frame { target } => choose_frame(context, &target),
         FlowCommand::Dialog { answer } => {
-            let (accept, text) = match answer {
-                DialogAnswer::Accept { text } => (true, text),
-                DialogAnswer::Dismiss => (false, None),
+            let answer = match answer {
+                DialogAnswer::Accept { text } => Some(Answer { accept: true, text }),
+                DialogAnswer::Dismiss => Some(Answer {
+                    accept: false,
+                    text: None,
+                }),
+                DialogAnswer::Clear => None,
             };
-            dialog::plan(context, Answer { accept, text })
+            dialog::plan(context, answer)
         }
     }
 }

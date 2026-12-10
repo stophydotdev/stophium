@@ -27,6 +27,7 @@ pub(crate) fn new_tab(context: &Context, url: Option<&str>, window: bool) -> Res
     let (mut record, mut connection) = running(context)?;
     let within = record.context_id.as_deref();
     let created = tab::create(&mut connection, "about:blank", within, window)?;
+    crate::dialog::act_on(context, &created.id);
     let attached = tab::attach(&mut connection, &created)?;
     tab::focus(&mut connection, &attached)?;
     if let Some(url) = url {
