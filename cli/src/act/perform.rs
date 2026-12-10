@@ -52,6 +52,12 @@ pub(super) enum Action {
 }
 
 impl Action {
+    /// Whether it reads the element's state and box first, as every action with the pointer
+    /// or the keyboard does.
+    pub(super) fn places(&self) -> bool {
+        !matches!(self, Self::Focus | Self::Upload(_) | Self::ScrollIntoView)
+    }
+
     /// What the command prints it did, such as `clicked`.
     pub(super) fn done(&self) -> &'static str {
         match self {

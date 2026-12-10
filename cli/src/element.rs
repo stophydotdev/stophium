@@ -104,7 +104,10 @@ const NATIVE: &str = "function () {
 /// together. For an element the tree leaves out, which then reports no states, `checked` and
 /// `disabled` come from the element itself, read in an isolated world.
 pub(crate) fn state(frame: &mut Frame, element: &Element) -> Result<State> {
-    let [tree, model] = frame.together([tree_call(element), box_call(element)])?;
+    let [tree, model] = match primed(frame, element) {
+        Some([tree, model, _]) => [tree, model],
+        None => frame.together([tree_call(element), box_call(element)])?,
+    };
     state_from(frame, element, tree, model)
 }
 
@@ -112,8 +115,10 @@ pub(crate) fn state(frame: &mut Frame, element: &Element) -> Result<State> {
 /// of the frame's process, asked together.
 pub(crate) fn placed(frame: &mut Frame, element: &Element) -> Result<(State, Rect, f64)> {
     let metrics = ("Page.getLayoutMetrics", json!({}));
-    let [tree, model, metrics] =
-        frame.together([tree_call(element), box_call(element), metrics])?;
+    let [tree, model, metrics] = match primed(frame, element) {
+        Some(primed) => primed,
+        None => frame.together([tree_call(element), box_call(element), metrics])?,
+    };
     let state = state_from(frame, element, tree, model)?;
     let metrics = metrics?;
     let ratio = crate::input::ratio_of(&metrics);
@@ -137,7 +142,14 @@ pub(crate) fn state_of_first(
     Ok(Some((element, state)))
 }
 
-fn tree_call(element: &Element) -> (&'static str, Value) {
+/// The answers to [`tree_call`], [`box_call`] and `Page.getLayoutMetrics` that
+/// [`crate::target::find_placing`] read for the element, once.
+fn primed(frame: &mut Frame, element: &Element) -> Option<[Result<Value>; 3]> {
+    let (node, primed) = frame.primed.take()?;
+    (node == element.node).then_some(primed)
+}
+
+pub(crate) fn tree_call(element: &Element) -> (&'static str, Value) {
     let params = json!({"backendNodeId": element.node, "fetchRelatives": false});
     ("Accessibility.getPartialAXTree", params)
 }

@@ -35,6 +35,8 @@ pub(crate) struct Frame {
     /// The loader id of the frame's document as the frame's last call read it, until another
     /// call goes: the isolated world the next element is resolved in is looked up by it.
     document: Option<String>,
+    /// Answers read early for an element, by backend node id, that its next read takes.
+    pub(crate) primed: Option<(u64, [Result<Value>; 3])>,
 }
 
 /// What a page command works on: the session's record, its tab and the frame in that tab.
@@ -64,6 +66,7 @@ impl Scope {
             world: None,
             objects: HashMap::new(),
             document: None,
+            primed: None,
         };
         if let Some(chosen) = record.carried.frames.get(&tab.id) {
             frame.enter(chosen)?;
