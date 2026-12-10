@@ -3,9 +3,9 @@
 //! command runs beside a guard: a second connection attached to every tab and popup that
 //! accepts `alert` and `beforeunload`, and answers `confirm` and `prompt` the way
 //! `stophium dialog` set, or dismisses them. A dialog that opened while no command ran is
-//! dismissed unread by the next command's guard. A long-lived `batch` or `mcp` keeps one guard
-//! for all its commands instead: it answers dialogs between commands too, without the plan,
-//! and the next command lists them.
+//! dismissed unread by the next command's guard. A long-lived `batch`, `mcp` or keeper keeps one
+//! guard for all its commands instead: it answers dialogs between commands too, without the
+//! plan, and the next command that calls a page lists them.
 
 mod guard;
 #[cfg(test)]
