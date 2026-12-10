@@ -48,6 +48,10 @@ mod tests {
             self.start(words, cwd).wait_with_output().unwrap()
         }
 
+        fn text(&self, words: &[&str]) -> String {
+            String::from_utf8(self.run(words, &self.0).stdout).unwrap()
+        }
+
         fn socket(&self) -> PathBuf {
             self.0.join("home/sessions/default/keep")
         }
@@ -111,6 +115,31 @@ mod tests {
         let second = home.keeper().expect("no keeper replaced the killed one");
         assert!(home.run(&["close"], &home.0).status.success());
         assert!(exits(second), "closing the session left keeper {second:?}");
+    }
+
+    /// Two guards answering one dialog race, so each case runs a few times.
+    #[test]
+    fn a_planned_answer_holds_while_the_keeper_is_busy_and_for_commands_it_declines() {
+        let home = Home::new();
+        let page = "data:text/html,<p id=out></p><script>out.textContent = confirm('load?')\
+                    </script><button id=ask onclick=\"out.textContent = confirm('ask?')\">";
+        let opened = home.run(&["open", "--keep", page], &home.0);
+        assert!(opened.status.success());
+        let read = || home.text(&["get", "text", "#out"]);
+        read();
+        for _ in 0..4 {
+            home.run(&["dialog", "accept"], &home.0);
+            let busy = UnixStream::connect(home.socket()).unwrap();
+            let click = home.start(&["click", "#ask"], &home.0);
+            thread::sleep(Duration::from_millis(200));
+            drop(busy);
+            click.wait_with_output().unwrap();
+            assert_eq!(read(), "true\n", "while the keeper was busy");
+
+            home.run(&["dialog", "accept"], &home.0);
+            home.run(&["open", page], &home.0);
+            assert_eq!(read(), "true\n", "for an open, which it declines");
+        }
     }
 
     #[test]

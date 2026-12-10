@@ -1,6 +1,5 @@
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
 use std::{env, fs, iter, thread};
 
 use clap::Parser;
@@ -20,14 +19,11 @@ fn argv(line: &str) -> Vec<String> {
     test.chain(line.split(' ')).map(str::to_owned).collect()
 }
 
-/// Long enough for a keeper on a loaded machine to say it is ready.
-const READY: Duration = Duration::from_secs(10);
-
 /// What `keeper` printed for `request`, as its client reads it, or `None` when it declined.
 fn asked(keeper: &mut Keeper, request: &Request) -> Option<Vec<u8>> {
     let (client, served) = UnixStream::pair().unwrap();
     thread::scope(|scope| {
-        let asking = scope.spawn(|| ask(client, request, READY));
+        let asking = scope.spawn(|| ask(client, request));
         keeper.answer(served).unwrap();
         asking.join().unwrap()
     })

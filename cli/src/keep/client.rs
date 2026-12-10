@@ -6,35 +6,24 @@ use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
-use std::time::Duration;
+
+use clap::Subcommand;
 
 use super::{DECLINED, READY, RUNS, Request, connect, environment, socket};
+use crate::dispatch::SessionCommand;
 use crate::failure::{Code, Failure};
 use crate::session::Store;
 
-/// How long a command waits for a keeper busy with another command before it runs in-process.
-/// An idle keeper answers within a millisecond.
-const BUSY: Duration = Duration::from_millis(100);
-
-/// First words of the commands that never go to a keeper: they start or stop the session, serve
-/// commands themselves, or are processes stophium starts.
-const ELSEWHERE: [&str; 9] = [
-    "open",
-    "close",
-    "keep",
-    "mcp",
-    "batch",
-    "serve",
-    "relay",
-    "record-helper",
-    "trace-helper",
-];
-
 /// Runs the command line `line` in its session's keeper and prints what the keeper printed;
-/// `None` to run it in-process: no keeper answers, it is busy, or it declined the command.
+/// `None` to run it in-process: no keeper listens, or it declined the command and let go of
+/// what it holds. A session's commands, `batch` and `mcp` go to the keeper and wait while it
+/// runs another, as one run beside it would race its dialog guard; `close`, which ends the
+/// keeper, and every other command do not.
 pub(crate) fn client(line: &[OsString]) -> Option<ExitCode> {
     let words = line.get(1..)?;
-    if ELSEWHERE.contains(&crate::parse::word(words)?) {
+    let first = crate::parse::word(words)?;
+    let sessions = SessionCommand::has_subcommand(first) && first != "close";
+    if !sessions && !matches!(first, "batch" | "mcp") {
         return None;
     }
     let words = words.iter().map(|word| word.to_str().map(str::to_owned));
@@ -46,20 +35,18 @@ pub(crate) fn client(line: &[OsString]) -> Option<ExitCode> {
         .any(|word| word == "--json");
     let cwd = env::current_dir().ok()?;
     let env = environment()?;
-    let reply = ask(stream, &Request { argv, cwd, env }, BUSY)?;
+    let reply = ask(stream, &Request { argv, cwd, env })?;
     Some(ExitCode::from(print(&reply, json)))
 }
 
-/// What the keeper sent once it took `request`, or `None` when it stayed busy for `busy`, is
-/// gone or declined it, so nothing ran.
-pub(super) fn ask(mut stream: UnixStream, request: &Request, busy: Duration) -> Option<Vec<u8>> {
+/// What the keeper sent once it took `request`, or `None` when it is gone or declined it, so
+/// nothing ran.
+pub(super) fn ask(mut stream: UnixStream, request: &Request) -> Option<Vec<u8>> {
     let mut said = [DECLINED];
-    stream.set_read_timeout(Some(busy)).ok()?;
     stream
         .read_exact(&mut said)
         .ok()
         .filter(|()| said == [READY])?;
-    stream.set_read_timeout(None).ok()?;
     stream.write_all(&serde_json::to_vec(request).ok()?).ok()?;
     stream.shutdown(Shutdown::Write).ok()?;
     stream

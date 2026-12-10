@@ -28,7 +28,9 @@ use crate::{Cli, Commands, Globals, allow, cookies};
 
 /// How long a keeper waits for its next command before it exits.
 const IDLE: Duration = Duration::from_mins(30);
-/// How long a keeper waits for a command line once it said it is ready.
+/// How long a keeper waits on its caller: for the command line once it said it is ready, and
+/// for room to write the reply, so a caller that stopped cannot hold up the commands queued
+/// behind it.
 const SEND: Duration = Duration::from_secs(1);
 
 /// `stophium keep`: serves the session's commands on its socket, saying `ready` on stdout once
@@ -124,16 +126,20 @@ impl Keeper {
     }
 
     /// Answers one connection from this user: ready, then whether it runs the command, then
-    /// the command's reply.
+    /// the command's reply. A command it declines runs in its caller's process, so it first
+    /// lets go of what it holds: its dialog guard would answer that command's dialogs too,
+    /// without the plan, and its recorder would record its requests twice.
     pub(super) fn answer(&mut self, mut stream: UnixStream) -> io::Result<()> {
         if !same_user(&stream) {
             return Ok(());
         }
         stream.write_all(&[READY])?;
         stream.set_read_timeout(Some(SEND))?;
+        stream.set_write_timeout(Some(SEND))?;
         let mut request = Vec::new();
         stream.read_to_end(&mut request)?;
         let Some((command, globals)) = self.take(&request) else {
+            self.held = Rc::default();
             return stream.write_all(&[DECLINED]);
         };
         stream.write_all(&[RUNS])?;

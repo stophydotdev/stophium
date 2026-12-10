@@ -2,9 +2,11 @@
 //! `batch` or `mcp` holds between the session's one-shot commands: the DevTools connection, the
 //! dialog guard, the network recorder and the overrides watch. Before a command reads its own
 //! command line, it hands its argv to the keeper over a Unix socket in the session's folder and
-//! prints what the keeper printed for it, with the same exit code. A command the keeper cannot
-//! run as the command itself would, and every command while no keeper answers, runs in-process,
-//! as without `--keep`. The keeper exits once its browser does, or after 30 minutes unused.
+//! prints what the keeper printed for it, with the same exit code; a keeper busy with another
+//! command is waited for. A command the keeper cannot run as the command itself would, and every
+//! command while no keeper listens, runs in-process, as without `--keep`: the keeper lets go of
+//! what it holds before such a command runs. It exits once its browser does, or after 30 minutes
+//! unused.
 //! Linux only: the keeper and its commands check each other's user with `SO_PEERCRED`.
 
 mod client;
