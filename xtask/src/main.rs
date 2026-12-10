@@ -2,7 +2,10 @@
 
 mod chromium;
 mod pr;
+mod rebase_issue;
+mod releases;
 mod repo;
+mod watch;
 
 use std::io::{self, Write};
 use std::process::{Command, ExitCode};
@@ -82,11 +85,14 @@ const CI_STEPS: &[&[&str]] = &[
 ];
 
 fn main() -> ExitCode {
-    let task = std::env::args().nth(1);
-    let result = match task.as_deref() {
-        Some("ci") => ci(),
-        Some("repo") => repo::check(),
-        _ => Err(vec!["usage: cargo xtask ci | repo".to_owned()]),
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.split_first() {
+        Some((task, [])) if task == "ci" => ci(),
+        Some((task, [])) if task == "repo" => repo::check(),
+        Some((task, rest)) if task == "chromium-watch" => watch::run(rest),
+        _ => Err(vec![
+            "usage: cargo xtask ci | repo | chromium-watch [--dry-run]".to_owned(),
+        ]),
     };
     report(result)
 }
