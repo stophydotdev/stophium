@@ -6,13 +6,14 @@ mod tests;
 mod window;
 
 use std::fs;
+use std::mem::ManuallyDrop;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 
 use crate::identity::{Identity, random_seed};
 use crate::poll;
@@ -76,6 +77,65 @@ impl Drop for Browser {
 /// `stop` is set.
 pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, String> {
     start(options, false, stop)
+}
+
+/// A browser that keeps running after this process exits, for a named session.
+#[derive(Debug)]
+pub(crate) struct Detached {
+    pub(crate) pid: i32,
+    pub(crate) profile: PathBuf,
+    pub(crate) owns_profile: bool,
+    pub(crate) ws_url: String,
+}
+
+/// Starts Chromium in its own process group with no terminal output, so it outlives the
+/// command that started it. [`stop_group`] ends it.
+pub(crate) fn launch_detached(options: &Options) -> Result<Detached, String> {
+    let browser = start(options, true, &AtomicBool::new(false))?;
+    let pid = i32::try_from(browser.child.id()).map_err(|error| format!("pid: {error}"))?;
+    let browser = ManuallyDrop::new(browser);
+    Ok(Detached {
+        pid,
+        profile: browser.profile.clone(),
+        owns_profile: browser.owns_profile,
+        ws_url: browser.ws_url.clone(),
+    })
+}
+
+/// Stops a browser that [`launch_detached`] started, possibly in another process. The
+/// caller has already asked it to close, so this first waits for it to exit on its own,
+/// then asks its group with a signal, then forces it, each after the grace period.
+pub(crate) fn stop_group(pid: i32) {
+    let Some(group) = Pid::from_raw(pid) else {
+        return;
+    };
+    for signal in [None, Some(Signal::TERM), Some(Signal::KILL)] {
+        if let Some(signal) = signal {
+            kill_process_group(group, signal).ok();
+        }
+        if poll::until(SHUTDOWN_GRACE, POLL, || (!alive(group)).then_some(())).is_some() {
+            kill_process_group(group, Signal::KILL).ok();
+            return;
+        }
+    }
+}
+
+/// A process that exited but was not yet reaped by its parent counts as gone.
+pub(crate) fn alive(pid: Pid) -> bool {
+    test_kill_process(pid).is_ok() && stat(pid.as_raw_nonzero().get(), 0).as_deref() != Some("Z")
+}
+
+/// Field `index` of `/proc/<pid>/stat` after the process's name, which may hold spaces: 0 is
+/// its state, 2 its process group.
+pub(crate) fn stat(pid: i32, index: usize) -> Option<String> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    Some(
+        stat.rsplit_once(')')?
+            .1
+            .split_whitespace()
+            .nth(index)?
+            .to_owned(),
+    )
 }
 
 fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {

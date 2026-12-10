@@ -1,0 +1,132 @@
+//! Every error the CLI reports: a stable code, whether the action ran, and what to do next.
+
+use std::fmt;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+/// Declares [`Code`] from one table: each variant, its name after `stophium.`, and its hint.
+macro_rules! codes {
+    ($($code:ident $name:literal $next:literal)*) => {
+        /// What kind of thing went wrong. Agents branch on these, so names never change.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum Code {
+            $($code,)*
+        }
+
+        impl Code {
+            fn name(self) -> &'static str {
+                match self {
+                    $(Self::$code => concat!("stophium.", $name),)*
+                }
+            }
+
+            fn next(self) -> &'static str {
+                match self {
+                    $(Self::$code => $next,)*
+                }
+            }
+        }
+    };
+}
+
+codes! {
+    Usage "usage" "Fix the command; `stophium <command> --help` lists its options."
+    Launch "launch" "Check that STOPHIUM_CHROME or --chrome names the browser binary."
+    Connection "connection"
+        "The session's browser is gone. `stophium open <url>` starts a new one."
+    Protocol "protocol" "Check the tab with `stophium tab list`, then retry once."
+    Navigation "navigation" "Check the address, the network and the proxy."
+    Timeout "timeout"
+        "It may still finish. Check `stophium get url` before you repeat the action."
+    NoSession "no_session" "Start one with `stophium open <url>`."
+    NoTab "no_tab" "Pick a tab from `stophium tab list`."
+    Io "io" "Check the path and its permissions."
+}
+
+/// Whether the browser may have acted before the failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ran {
+    /// Nothing reached the page: retrying is safe.
+    No,
+    /// The action was sent: look at the page before repeating it.
+    Maybe,
+}
+
+/// A failed command.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    pub(crate) code: Code,
+    pub(crate) ran: Ran,
+    pub(crate) message: String,
+}
+
+/// The result of every fallible CLI step.
+pub(crate) type Result<T> = std::result::Result<T, Failure>;
+
+impl Failure {
+    /// A failure before anything reached the browser.
+    pub(crate) fn new(code: Code, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            ran: Ran::No,
+            message: message.into(),
+        }
+    }
+
+    /// A file operation on `path` that failed with `error`.
+    pub(crate) fn io(path: &Path, error: impl fmt::Display) -> Self {
+        Self::new(Code::Io, format!("{}: {error}", path.display()))
+    }
+
+    /// A failure after the action was sent.
+    pub(crate) fn maybe_ran(code: Code, message: impl Into<String>) -> Self {
+        Self {
+            ran: Ran::Maybe,
+            ..Self::new(code, message)
+        }
+    }
+
+    /// How `ran` reads in JSON and in text.
+    fn ran(&self) -> (&'static str, &'static str) {
+        match self.ran {
+            Ran::No => ("no", "no action ran"),
+            Ran::Maybe => ("maybe", "the action may have run"),
+        }
+    }
+
+    pub(crate) fn json(&self) -> Value {
+        let (code, ran, next) = (self.code.name(), self.ran().0, self.code.next());
+        let error = json!({"code": code, "ran": ran, "message": self.message, "next": next});
+        json!({ "error": error })
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (code, ran, next) = (self.code.name(), self.ran().1, self.code.next());
+        write!(f, "{code}: {} ({ran})\nnext: {next}", self.message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Code, Failure};
+
+    #[test]
+    fn a_failure_says_its_code_whether_it_ran_and_what_next() {
+        let failure = Failure::maybe_ran(Code::Timeout, "load https://example.com");
+        let next = "It may still finish. Check `stophium get url` before you repeat the action.";
+        let text = "stophium.timeout: load https://example.com (the action may have run)";
+        assert_eq!(failure.to_string(), format!("{text}\nnext: {next}"));
+        let error = json!({"code": "stophium.timeout", "ran": "maybe",
+            "message": "load https://example.com", "next": next});
+        assert_eq!(failure.json()["error"], error);
+        assert_eq!(
+            Failure::new(Code::NoSession, "x").json()["error"]["ran"],
+            "no"
+        );
+    }
+}

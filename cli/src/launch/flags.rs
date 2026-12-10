@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use super::Options;
 use crate::identity::Identity;
 
-/// The flags that start a browser: `serve` takes them.
+/// The flags that start a browser: `serve` and `open` take them.
 #[derive(clap::Args, Clone, Default)]
 pub(crate) struct Launch {
     #[command(flatten)]
