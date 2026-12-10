@@ -4,8 +4,14 @@ use std::io;
 use std::net::{Shutdown, TcpStream};
 use std::thread;
 
-/// Copies both ways until each side finishes, passing each end-of-stream along.
+/// Copies both ways until each side finishes, passing each end-of-stream along. On Linux one
+/// thread moves both ways through the kernel; elsewhere, or where the kernel cannot splice
+/// these sockets, each way copies on a thread of its own.
 pub(crate) fn pipe(client: &TcpStream, site: &TcpStream) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if splice::both(client, site)? {
+        return Ok(());
+    }
     let (from_client, to_site) = (client.try_clone()?, site.try_clone()?);
     let upload = thread::spawn(move || pass(&from_client, &to_site));
     pass(site, client);
@@ -13,52 +19,14 @@ pub(crate) fn pipe(client: &TcpStream, site: &TcpStream) -> io::Result<()> {
     Ok(())
 }
 
-/// Moves what `from` sends to `to` until `from` ends, then ends `to`'s side.
+/// Copies what `from` sends to `to` until `from` ends, then ends `to`'s side.
 fn pass(mut from: &TcpStream, mut to: &TcpStream) {
-    if !spliced(from, to).unwrap_or(true) {
-        io::copy(&mut from, &mut to).ok();
-    }
+    io::copy(&mut from, &mut to).ok();
     to.shutdown(Shutdown::Write).ok();
 }
 
-/// The most one splice moves: a pipe's default capacity.
 #[cfg(target_os = "linux")]
-const SPLICED: usize = 64 * 1024;
-
-/// Moves what `from` sends to `to` through a pipe in the kernel, so the bytes never pass
-/// through this process, until `from` ends. `Ok(false)` when this kernel cannot splice these
-/// sockets, before anything moved.
-#[cfg(target_os = "linux")]
-fn spliced(from: &TcpStream, to: &TcpStream) -> io::Result<bool> {
-    use rustix::io::Errno;
-    use rustix::pipe::{PipeFlags, SpliceFlags, pipe_with, splice};
-
-    let (out, into) = pipe_with(PipeFlags::CLOEXEC)?;
-    let mut first = true;
-    loop {
-        let mut moved = match splice(from, None, &into, None, SPLICED, SpliceFlags::MOVE) {
-            Ok(0) => return Ok(true),
-            Ok(moved) => moved,
-            Err(Errno::INVAL | Errno::NOSYS) if first => return Ok(false),
-            Err(Errno::INTR) => continue,
-            Err(error) => return Err(error.into()),
-        };
-        first = false;
-        while moved > 0 {
-            match splice(&out, None, to, None, moved, SpliceFlags::MOVE) {
-                Ok(sent) => moved -= sent,
-                Err(Errno::INTR) => (),
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
-}
-
-/// Other platforms copy through this process.
-#[cfg(not(target_os = "linux"))]
-fn spliced(_from: &TcpStream, _to: &TcpStream) -> io::Result<bool> {
-    Ok(false)
-}
+mod splice;
 
 #[cfg(test)]
 mod tests {
