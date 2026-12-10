@@ -1,0 +1,101 @@
+name: scoreboard
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      stophium_build:
+        description: URL of a tar archive holding a stophium chrome binary. Empty skips stophium.
+        type: string
+        default: ""
+      accept:
+        description: Skip the comparison, so these results become the next baseline.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: scoreboard
+  cancel-in-progress: false
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: ${{ fromJSON(inputs.stophium_build && '["chromium", "patchright", "camoufox", "stophium"]' || '["chromium", "patchright", "camoufox"]') }}
+        include:
+          - browser: chromium
+            executable: /opt/google/chrome/chrome
+          - browser: patchright
+            with: patchright==1.64.4
+            executable: /opt/google/chrome/chrome
+          - browser: camoufox
+            with: camoufox==0.5.9
+    env:
+      BROWSER: ${{ matrix.browser }}
+      WITH: ${{ matrix.with }}
+      EXECUTABLE: ${{ matrix.executable }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.7"
+      - name: Fetch Camoufox
+        if: matrix.browser == 'camoufox'
+        run: uvx --from "$WITH" camoufox fetch
+      - name: Fetch the stophium build
+        if: matrix.browser == 'stophium'
+        env:
+          BUILD_URL: ${{ inputs.stophium_build }}
+        run: |
+          mkdir "$RUNNER_TEMP/stophium"
+          curl -fsSL "$BUILD_URL" -o "$RUNNER_TEMP/stophium.tar"
+          tar -xf "$RUNNER_TEMP/stophium.tar" -C "$RUNNER_TEMP/stophium"
+          chrome=$(find "$RUNNER_TEMP/stophium" -type f -name chrome -perm -u+x | head -n 1)
+          test -n "$chrome"
+          echo "STOPHIUM_CHROME=$chrome" >> "$GITHUB_ENV"
+      - name: Build the stophium CLI
+        if: matrix.browser == 'stophium'
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo build --locked --package stophium
+          echo "STOPHIUM_BIN=$PWD/target/debug/stophium" >> "$GITHUB_ENV"
+      - name: Download the last good result
+        if: ${{ !inputs.accept }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          runs=$(gh run list --workflow scoreboard.yml --branch "$BRANCH" --status success \
+            --limit 10 --json databaseId --jq '.[].databaseId' || true)
+          for run in $runs; do
+            if gh run download "$run" --name "scoreboard-$BROWSER" --dir baseline; then
+              echo "BASELINE=baseline/$BROWSER.json" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "No earlier result for $BROWSER, so this run sets the baseline."
+      - name: Score
+        run: >
+          uv run ${WITH:+--with "$WITH"} --script chromium/checks/scoreboard.py
+          --browser "$BROWSER" ${EXECUTABLE:+--executable "$EXECUTABLE"} --out results
+          ${BASELINE:+--baseline "$BASELINE"}
+      - name: Summary
+        if: always() && hashFiles('results/*.md') != ''
+        run: cat results/*.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('results/*.json') != ''
+        with:
+          name: scoreboard-${{ matrix.browser }}
+          path: results/
+          retention-days: 90
