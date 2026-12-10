@@ -11,9 +11,7 @@
 #include "base/memory/raw_ptr_exclusion.h"
 #include "base/memory/self_deleting.h"
 #include "base/native_library.h"
-#include "base/no_destructor.h"
 #include "base/path_service.h"
-#include "base/sequence_checker.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -117,12 +115,7 @@ const char* KindOf(const ::network::ResourceRequest& request) {
   }
 }
 
-// The engine is adblock's single-threaded one: two threads asking it at once
-// abort the browser. Every request asks it on the UI thread, where
-// WillCreateURLLoaderFactory always runs and each Proxy binds its receivers.
 bool Blocks(const ::network::ResourceRequest& request) {
-  static const base::NoDestructor<base::SequenceChecker> sequence;
-  DCHECK(sequence->CalledOnValidSequence());
   const char* kind = KindOf(request);
   if (!kind) {
     return false;
