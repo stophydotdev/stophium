@@ -7,15 +7,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
-use clap::Parser;
 use serde_json::{Value, json};
 
+use crate::batch::Line;
 use crate::commands::{self, Context, Output};
-use crate::failure::{Code, Failure, Result};
+use crate::failure::Result;
 use crate::identity::{Identity, random_seed};
 use crate::launch::Options;
 use crate::session::Store;
-use crate::{Cli, Commands, SessionCommand};
 
 /// A session named `test` whose browser runs the page a test gives it, kept in `dir`.
 pub(crate) struct Session {
@@ -42,6 +41,11 @@ impl Session {
         open(&self.context, html);
     }
 
+    /// A context for one more command on this session, as the command line makes for each.
+    pub(crate) fn command(&self) -> Context {
+        Context::new(self.context.store.clone(), &self.context.session)
+    }
+
     /// The value of `expression`, run in an isolated world of the tab's main frame.
     pub(crate) fn eval(&self, expression: &str) -> Value {
         let (_, mut connection, _, tab) = commands::current_attached(&self.context).unwrap();
@@ -63,25 +67,10 @@ impl Drop for Session {
     }
 }
 
-/// Runs the command line `words` on `context` as `stophium` does.
+/// Runs the command line `words` on `context` as `stophium` does, `--allow` checks included.
 pub(crate) fn run(context: &Context, words: &[&str]) -> Result<Output> {
-    let (command, tab) = command(words)?;
-    let context = Context {
-        tab: tab.or_else(|| context.tab.clone()),
-        ..Context::new(context.store.clone(), &context.session)
-    };
-    crate::dispatch::run(command, &context)
-}
-
-/// The session command `words` name, as the command line reads them, and its `--tab`.
-pub(crate) fn command(words: &[&str]) -> Result<(SessionCommand, Option<String>)> {
-    let line = ["stophium"].into_iter().chain(words.iter().copied());
-    let usage = |message: String| Failure::new(Code::Usage, message);
-    let cli = Cli::try_parse_from(line).map_err(|error| usage(error.to_string()))?;
-    let Commands::Session(command) = cli.command else {
-        return Err(usage(format!("{words:?} is not a session command")));
-    };
-    Ok((command, cli.globals.tab))
+    let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+    Line::parse(&argv)?.run(context)
 }
 
 /// Opens `html`, served as a `data:` URL, as `open` does in `context`.

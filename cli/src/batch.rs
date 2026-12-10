@@ -1,0 +1,209 @@
+//! `batch`: a JSON array of commands, each an argv array such as `["click", "@e3kqv"]`, run in
+//! order on one session until one fails.
+
+use std::cell::RefCell;
+use std::fs;
+use std::io::{self, Write};
+use std::path::Path;
+use std::process::ExitCode;
+
+use clap::{Command, CommandFactory, FromArgMatches, Parser};
+use serde_json::Value;
+
+use crate::SessionCommand;
+use crate::allow;
+use crate::commands::{Context, Output};
+use crate::failure::{Code, Failure, Result};
+
+/// One session command as an argv without the binary's name.
+#[derive(Parser)]
+#[command(name = "stophium", no_binary_name = true)]
+pub(crate) struct Line {
+    /// The tab for this command instead of the batch's.
+    #[arg(long, global = true)]
+    pub(crate) tab: Option<String>,
+    #[command(subcommand)]
+    pub(crate) command: SessionCommand,
+}
+
+thread_local! {
+    /// The tree of commands lines are read with, built once: building it takes longer than
+    /// reading a line with it.
+    static TREE: RefCell<Option<Command>> = RefCell::default();
+}
+
+impl Line {
+    /// Reads `argv` as the command line would, failing with clap's message as `usage`.
+    pub(crate) fn parse(argv: &[String]) -> Result<Self> {
+        let parsed = TREE.with_borrow_mut(|tree| {
+            let tree = tree.get_or_insert_with(Self::command);
+            let mut matches = tree.try_get_matches_from_mut(argv)?;
+            Self::from_arg_matches_mut(&mut matches).map_err(|error| error.format(tree))
+        });
+        parsed.map_err(|error| {
+            let message = error.to_string();
+            let message = message.split("\n\nFor more information").next();
+            let message = message.unwrap_or_default().trim_end();
+            let message = message.strip_prefix("error: ").unwrap_or(message);
+            Failure::new(Code::Usage, message)
+        })
+    }
+
+    /// Runs the command in its own `--tab`, or else the context's.
+    pub(crate) fn run(self, context: &Context) -> Result<Output> {
+        let context = Context {
+            tab: self.tab.or_else(|| context.tab.clone()),
+            ..Context::new(context.store.clone(), &context.session)
+        };
+        allow::run(self.command, &context)
+    }
+}
+
+/// What a batch did: the output of each command that succeeded, in order, then the failure
+/// that stopped it.
+#[derive(Default)]
+pub(crate) struct Ran {
+    pub(crate) outputs: Vec<Output>,
+    pub(crate) failure: Option<Failure>,
+}
+
+impl Ran {
+    /// A batch that stopped before any command ran.
+    pub(crate) fn refused(failure: Failure) -> Self {
+        let failure = Some(failure);
+        Self {
+            failure,
+            ..Self::default()
+        }
+    }
+
+    /// One entry per command that ran: its JSON, or the failure's for the one that failed.
+    pub(crate) fn json(&self) -> Value {
+        let outputs = self.outputs.iter().map(|output| output.json.clone());
+        outputs
+            .chain(self.failure.iter().map(Failure::json))
+            .collect()
+    }
+}
+
+/// Reads every command before running any, so a mistake in one leaves the page untouched.
+pub(crate) fn parse(commands: &[Vec<String>]) -> Result<Vec<Line>> {
+    let parse = |(argv, number): (&Vec<String>, usize)| {
+        Line::parse(argv).map_err(|failure| Failure {
+            message: format!("command {number}: {}", failure.message),
+            ..failure
+        })
+    };
+    commands.iter().zip(1..).map(parse).collect()
+}
+
+/// Runs `lines` in order on the context's session, each in its own `--tab` or else the
+/// context's.
+pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
+    let mut ran = Ran::default();
+    for line in lines {
+        match line.run(context) {
+            Ok(output) => ran.outputs.push(output),
+            Err(failure) => {
+                return Ran {
+                    failure: Some(failure),
+                    ..ran
+                };
+            }
+        }
+    }
+    ran
+}
+
+/// `stophium batch`: runs the commands in `file`, or on stdin, and prints each result: their
+/// texts, or with `--json` one array.
+pub(crate) fn main(file: Option<&Path>, context: Result<Context>, json: bool) -> ExitCode {
+    let lines = context.and_then(|session| Ok((parse(&read(file)?)?, session)));
+    let ran = lines.map_or_else(Ran::refused, |(lines, session)| run(&session, lines));
+    let mut stdout = io::stdout().lock();
+    let printed = if json {
+        writeln!(stdout, "{}", ran.json())
+    } else {
+        let texts = ran.outputs.iter();
+        let failure = ran
+            .failure
+            .iter()
+            .map(|failure| writeln!(io::stderr().lock(), "{failure}"));
+        texts
+            .map(|output| writeln!(stdout, "{}", output.text))
+            .chain(failure)
+            .collect()
+    };
+    if printed.is_ok() && ran.failure.is_none() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn read(file: Option<&Path>) -> Result<Vec<Vec<String>>> {
+    let text = match file {
+        Some(path) => fs::read_to_string(path).map_err(|error| Failure::io(path, error)),
+        None => {
+            io::read_to_string(io::stdin()).map_err(|error| Failure::io("stdin".as_ref(), error))
+        }
+    }?;
+    serde_json::from_str(&text).map_err(|error| {
+        let about = "batch takes a JSON array of commands, each an array of strings";
+        Failure::new(Code::Usage, format!("{about}: {error}"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse, run};
+    use crate::failure::Code;
+    use crate::testing::{self, Session};
+
+    fn commands(lines: &[&[&str]]) -> Vec<Vec<String>> {
+        let line = |argv: &&[&str]| argv.iter().map(|word| (*word).to_owned()).collect();
+        lines.iter().map(line).collect()
+    }
+
+    #[test]
+    fn a_batch_runs_in_order_on_one_connection_and_stops_at_the_first_failure() {
+        let session = Session::open(
+            "<title>waiting</title><button onclick=\"document.title = 'clicked'\">go</button>",
+        );
+        let unknown = parse(&commands(&[&["get", "url"], &["tap", "button"]]));
+        let unknown = unknown.err().unwrap();
+        assert_eq!(unknown.code, Code::Usage);
+        assert!(
+            unknown.message.starts_with("command 2: "),
+            "{}",
+            unknown.message
+        );
+
+        let context = session.command();
+        let read = commands(&[&["get", "title"]]);
+        let lines = commands(&[
+            &["get", "title"],
+            &["tab", "list"],
+            &["tab", "select", "missing"],
+            &["get", "url"],
+        ]);
+        let ran = run(&context, parse(&lines).unwrap());
+        let texts: Vec<_> = ran
+            .outputs
+            .iter()
+            .map(|output| output.text.as_str())
+            .collect();
+        assert_eq!((texts[0], texts.len()), ("waiting", 2));
+        assert_eq!(ran.failure.as_ref().unwrap().code, Code::NoTab);
+        let json = ran.json();
+        assert_eq!(json.as_array().unwrap().len(), 3);
+        assert_eq!(json[2]["error"]["code"], "stophium.no_tab");
+        assert_eq!(
+            run(&context, parse(&read).unwrap()).outputs[0].text,
+            "waiting"
+        );
+        testing::open(&context, "<title>next page</title>");
+        let next = run(&context, parse(&read).unwrap());
+        assert_eq!(next.outputs[0].text, "next page", "{:?}", next.failure);
+    }
+}

@@ -29,6 +29,7 @@ impl Launch {
             headed: self.headed,
             proxy: self.proxy,
             user_data_dir: self.user_data_dir,
+            ..Options::default()
         }
     }
 }
