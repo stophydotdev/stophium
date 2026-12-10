@@ -1,0 +1,150 @@
+//! What each action does to its element, once the element is ready for it, and what the mouse
+//! does on its own: dragging, and moving, pressing and turning the wheel by hand.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::ready::{Aim, Use, confirm, ready};
+use super::scroll::into_view;
+use crate::cdp::Event;
+use crate::element;
+use crate::failure::{Code, Failure, Result};
+use crate::frame::Frame;
+use crate::input::Hand;
+use crate::target::{Element, lost};
+
+/// What a click that asked for a file picker prints.
+pub(super) const CHOOSER_KEPT_CLOSED: &str =
+    "the page asked for a file picker, which stays closed: use `stophium upload <ref> <paths>`";
+
+/// A call that answers once the element's frame has run what the click started at once,
+/// such as an `input.click()` in its handler. Chromium reports a file picker such a handler
+/// asked for before this answer, so the click waits for this, not for a set time.
+const SETTLED: &str = "function () {}";
+
+/// Something to do to one element.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Action {
+    Click,
+    Dblclick,
+    Hover,
+    Focus,
+    Check,
+    Uncheck,
+    ScrollIntoView,
+}
+
+impl Action {
+    /// What the command prints it did, such as `clicked`.
+    pub(super) fn done(&self) -> &'static str {
+        match self {
+            Self::Click => "clicked",
+            Self::Dblclick => "double-clicked",
+            Self::Hover => "hovered",
+            Self::Focus => "focused",
+            Self::Check => "checked",
+            Self::Uncheck => "unchecked",
+            Self::ScrollIntoView => "scrolled to",
+        }
+    }
+}
+
+/// A fact worth printing about what an action did, such as `changed`, as its JSON field.
+pub(super) type Detail = (&'static str, Value);
+
+/// Does `action` to `element` with real input where a person would use the mouse or
+/// keyboard.
+pub(super) fn perform(
+    frame: &mut Frame,
+    hand: &mut Hand,
+    element: &Element,
+    action: &Action,
+) -> Result<Option<Detail>> {
+    match action {
+        Action::Click | Action::Dblclick => {
+            press(
+                frame,
+                hand,
+                element,
+                if *action == Action::Click { 1 } else { 2 },
+            )?;
+            frame.call_on(element.node, SETTLED, &[]).ok();
+            let chooser = |event: &Event| event.method == "Page.fileChooserOpened";
+            let opened = frame.connection.wait_for(chooser, Duration::ZERO, "");
+            return Ok(opened
+                .is_ok()
+                .then(|| ("file_chooser", CHOOSER_KEPT_CLOSED.into())));
+        }
+        Action::Hover => {
+            let at = point(frame, hand, element, Use::Hover)?.at;
+            let to = frame.in_tab(at)?;
+            hand.move_to(frame, to)?;
+        }
+        Action::Focus => focus(frame, element)?,
+        Action::Check | Action::Uncheck => {
+            return check(frame, hand, element, *action == Action::Check);
+        }
+        Action::ScrollIntoView => into_view(frame, hand, element, None).map(drop)?,
+    }
+    Ok(None)
+}
+
+/// Where the pointer goes to use the element, once it is ready.
+pub(super) fn point(
+    frame: &mut Frame,
+    hand: &mut Hand,
+    element: &Element,
+    purpose: Use,
+) -> Result<Aim> {
+    ready(frame, hand, element, purpose)?
+        .ok_or_else(|| Failure::new(Code::Protocol, "no point to act at"))
+}
+
+/// Moves the mouse onto the element, checks nothing came over it on the way, and clicks
+/// `count` times. The check needs the page to have had the move, which Chromium gives it only
+/// at the next frame, so the move is waited for here.
+fn press(frame: &mut Frame, hand: &mut Hand, element: &Element, count: u8) -> Result<()> {
+    let aim = point(frame, hand, element, Use::Press)?;
+    let to = frame.in_tab(aim.at)?;
+    hand.move_to(frame, to)?;
+    confirm(frame, element, aim)?;
+    hand.clicks(frame, count)
+}
+
+pub(super) fn focus(frame: &mut Frame, element: &Element) -> Result<()> {
+    frame
+        .call("DOM.focus", json!({"backendNodeId": element.node}))
+        .map_err(|failure| lost(element, failure))?;
+    Ok(())
+}
+
+/// Clicks a checkbox, radio or switch when it is not already as wanted, then checks it took.
+fn check(
+    frame: &mut Frame,
+    hand: &mut Hand,
+    element: &Element,
+    wanted: bool,
+) -> Result<Option<Detail>> {
+    let wanted = if wanted { "true" } else { "false" };
+    let Some(before) = ticked(frame, element)? else {
+        let message = format!("{} is not a checkbox, radio or switch", element.name);
+        return Err(Failure::new(Code::NotEditable, message));
+    };
+    if before != wanted {
+        press(frame, hand, element, 1)?;
+        let after = ticked(frame, element)?;
+        if after.as_deref() != Some(wanted) {
+            let now = after.as_deref().unwrap_or("not checkable");
+            let message = format!("{} is {now} after the click", element.name);
+            return Err(Failure::maybe_ran(Code::NotEditable, message));
+        }
+    }
+    Ok(Some(("changed", (before != wanted).into())))
+}
+
+/// `true`, `false` or `mixed` for a checkbox, radio or switch; `None` for other elements.
+fn ticked(frame: &mut Frame, element: &Element) -> Result<Option<String>> {
+    let state = element::state(frame, element)?;
+    Ok(state.checkable().map(str::to_owned))
+}

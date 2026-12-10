@@ -1,0 +1,141 @@
+use serde_json::{Value, json};
+
+use crate::failure::Code;
+use crate::testing::{Session, run};
+
+/// Logs the events detection scripts read to `<html data-log>` as JSON, which the tests read
+/// from their isolated world. `previous` is the type of the event logged just before.
+const LOG: &str = "<script>const root = document.documentElement, log = []; let previous = '';
+  for (const type of ['mousemove', 'wheel', 'scroll', 'pointerdown', 'mousedown', 'click', 'focus',
+    'keydown', 'keyup', 'input', 'change'])
+    addEventListener(type, (e) => {
+      log.push({type, previous, target: e.target.id ?? '', x: e.clientX, y: e.clientY, trusted: e.isTrusted,
+        pressure: e.pressure, key: e.key, delta: e.deltaY, at: e.timeStamp, input: e.inputType});
+      previous = type;
+      root.dataset.log = JSON.stringify(log);
+    }, true);</script>";
+
+/// The events of type `kind` the page logged, oldest first.
+fn events(session: &Session, kind: &str) -> Vec<Value> {
+    let log = session.eval("document.documentElement.dataset.log ?? '[]'");
+    let log: Vec<Value> = serde_json::from_str(log.as_str().unwrap()).unwrap();
+    log.into_iter()
+        .filter(|event| event["type"] == kind)
+        .collect()
+}
+
+#[test]
+fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
+    let session = Session::open(&format!(
+        "{LOG}<button id=wide style='margin:40px;width:200px;height:60px'>wide</button>\
+         <div style=height:3000px></div><button id=far onclick='this.textContent = scrollY > 0'>far</button>"
+    ));
+    let window = session.eval(
+        "[outerWidth - screen.availWidth, outerHeight - screen.availHeight, screenX - screen.availLeft,
+          screenY - screen.availTop, screen.width, screen.height, screen.height - screen.availHeight,
+          document.hasFocus()]",
+    );
+    let maximized = json!([0, 0, 0, 0, 1920, 1080, 48, true]);
+    assert_eq!(
+        window, maximized,
+        "maximized above a taskbar on a common screen, focused"
+    );
+
+    assert_eq!(
+        run(&session.context, &["click", "#far"]).unwrap().text,
+        "clicked #far"
+    );
+    assert_eq!(
+        session.eval("document.querySelector('#far').textContent"),
+        "true"
+    );
+    let moves = events(&session, "mousemove");
+    assert!(!moves.is_empty() && moves.iter().all(|event| event["trusted"] == true));
+    assert_eq!(events(&session, "click")[0]["trusted"], true);
+    let wheels = events(&session, "wheel");
+    assert!(!wheels.is_empty() && wheels.iter().all(|wheel| wheel["delta"] == 100.0));
+    let first_wheel = wheels[0]["at"].as_f64();
+    let scrolls = events(&session, "scroll");
+    assert!(
+        scrolls
+            .iter()
+            .all(|scroll| scroll["at"].as_f64() > first_wheel),
+        "{scrolls:?}"
+    );
+    let record = session.context.store.load("test").unwrap().unwrap();
+    assert!(
+        record.carried.mouse.is_some(),
+        "the mouse is kept for the next command"
+    );
+
+    let before = session.eval("scrollY").as_f64().unwrap();
+    assert!(
+        before > 1_000.0,
+        "the click scrolled the button into view: {before}"
+    );
+
+    for _ in 0..5 {
+        run(&session.context, &["click", "#wide"]).unwrap();
+    }
+    let edges = session.eval(
+        "(box => [box.left, box.right, box.top, box.bottom])(document.querySelector('#wide').getBoundingClientRect())",
+    );
+    let edge = |index: usize| edges[index].as_f64().unwrap();
+    let downs: Vec<Value> = events(&session, "pointerdown")
+        .into_iter()
+        .filter(|down| down["target"] == "wide")
+        .collect();
+    assert_eq!(downs.len(), 5);
+    for down in &downs {
+        let (x, y) = (down["x"].as_f64().unwrap(), down["y"].as_f64().unwrap());
+        assert!(x.fract() == 0.0 && y.fract() == 0.0, "{down}");
+        assert!(
+            (edge(0)..edge(1)).contains(&x) && (edge(2)..edge(3)).contains(&y),
+            "{down}"
+        );
+        assert_eq!(down["pressure"], 0.5, "a pressed mouse button reads 0.5");
+        assert_eq!(down["previous"], "mousemove", "a move comes first: {down}");
+    }
+    let mut spots: Vec<String> = downs
+        .iter()
+        .map(|down| format!("{},{}", down["x"], down["y"]))
+        .collect();
+    spots.dedup();
+    assert!(spots.len() > 1, "five presses on one pixel: {spots:?}");
+}
+
+#[test]
+fn blocked_actions_name_what_blocks_them_and_check_ticks_once() {
+    let session = Session::open(
+        "<button id=under>under</button><button id=off disabled>off</button>\
+         <button id=gone style=display:none>gone</button><input type=checkbox id=box><input type=checkbox id=agree>\
+         <div id=cover class=modal style='position:fixed;left:0;top:0;width:60px;height:40px'></div>\
+         <p style=margin-top:200px><button id=menu onmouseenter=\"tip.hidden = false\">menu</button></p>\
+         <div id=tip hidden style='position:fixed;inset:0'></div>",
+    );
+    let failure = |words: &[&str]| run(&session.context, words).unwrap_err();
+    let check = || run(&session.context, &["check", "#agree"]).unwrap().json["changed"].clone();
+    assert_eq!((check(), check()), (json!(true), json!(false)));
+    assert_eq!(
+        session.eval("document.querySelector('#agree').checked"),
+        true
+    );
+    assert_eq!(failure(&["check", "#under"]).code, Code::NotEditable);
+    let covered = failure(&["click", "#under"]);
+    assert_eq!(covered.code, Code::Covered);
+    assert_eq!(
+        covered.message,
+        r#"#under is covered by <div id="cover" class="modal">"#
+    );
+    assert_eq!(failure(&["click", "#off"]).code, Code::Disabled);
+    assert_eq!(failure(&["hover", "#gone"]).code, Code::Hidden);
+    let hovered = failure(&["click", "#menu"]).message;
+    assert_eq!(
+        hovered, r#"#menu is covered by <div id="tip">"#,
+        "what the hover opened stops the press"
+    );
+    assert_eq!(
+        session.eval("document.querySelector('#under').textContent"),
+        "under"
+    );
+}

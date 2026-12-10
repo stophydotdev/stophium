@@ -25,6 +25,7 @@ use crate::failure::{Code, Failure, Result};
 use incoming::{Incoming, Outcome};
 pub(crate) use incoming::{field, text};
 pub(crate) use inline::{Answered, Inline, Outbox};
+pub(crate) use pipeline::Call;
 
 /// How long a DevTools command may take before it fails.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);

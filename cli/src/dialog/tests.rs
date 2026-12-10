@@ -55,9 +55,38 @@ fn a_dialog_between_commands_is_dismissed_by_the_next_command_and_a_loading_tab_
         &["open", &format!("http://127.0.0.1:{port}/")],
     )
     .unwrap();
-    session.eval("document.querySelector('a').click()");
+    run(&session.context, &["click", "a"]).unwrap();
     let closed = run(&session.context, &["close"]).unwrap();
     assert!(closed.json["dialogs"].is_null(), "{}", closed.text);
+}
+
+/// A page whose button opens a popup that alerts at once, then again a second later, after
+/// the command that opened it has ended. The popup shares the opener's renderer, so the late
+/// alert stops the opener too.
+const OPENER: &str = "<title>opener</title><button onclick=pop()>pop</button><script>\
+    function pop() { const popup = open(); popup.document.write(\"<title>popup</title><script>\
+    alert('from the popup'); setTimeout(() => alert('late'), 1000)</\" + \"script>\"); \
+    popup.document.close() }</script>";
+
+#[test]
+fn alerts_in_a_popup_are_answered_during_and_between_commands() {
+    let session = Session::open(OPENER);
+    let clicked = run(&session.context, &["click", "button"]).unwrap();
+    let dialogs = clicked.json["dialogs"].as_array().unwrap();
+    assert_eq!(dialogs.len(), 1, "{}", clicked.text);
+    assert_eq!(dialogs[0]["message"], "from the popup");
+    let tabs = run(&session.context, &["tab", "list"]).unwrap().json;
+    let popup = tabs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tab| tab["title"] == "popup");
+    assert_eq!(dialogs[0]["tab"], popup.unwrap()["tab"]);
+
+    thread::sleep(Duration::from_millis(2000));
+    let next = run(&session.context, &["snapshot"]).unwrap();
+    assert!(next.text.contains("button \"pop\""), "{}", next.text);
+    assert!(next.text.contains("dismissed it unread"), "{}", next.text);
 }
 
 /// A guard that is killed leaves a popup held at its start, and the opener waiting on it.

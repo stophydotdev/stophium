@@ -4,9 +4,14 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::input::{Button, Point};
+
 /// State page commands carry from one call to the next.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Carried {
+    /// Where the mouse is, so the next move starts from there instead of jumping.
+    #[serde(default)]
+    pub(crate) mouse: Option<Pointer>,
     /// The frame chosen in each tab, by tab id; a tab without one uses its main frame.
     #[serde(default)]
     pub(crate) frames: BTreeMap<String, String>,
@@ -29,6 +34,14 @@ pub(crate) struct World {
     pub(crate) frame: String,
     pub(crate) loader: String,
     pub(crate) id: i64,
+}
+
+/// The mouse on one tab: where it is, in the tab's viewport, and the button it holds down.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Pointer {
+    pub(crate) tab: String,
+    pub(crate) at: Point,
+    pub(crate) held: Option<Button>,
 }
 
 /// An answer to a dialog: accept, with text for a `prompt`, or dismiss.
