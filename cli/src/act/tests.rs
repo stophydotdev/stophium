@@ -1,7 +1,11 @@
+use std::thread;
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
+use crate::allow::Capability;
 use crate::failure::Code;
-use crate::testing::{Session, run};
+use crate::testing::{Session, data_url, run};
 
 /// Logs the events detection scripts read to `<html data-log>` as JSON, which the tests read
 /// from their isolated world. `previous` is the type of the event logged just before.
@@ -73,6 +77,12 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
         before > 1_000.0,
         "the click scrolled the button into view: {before}"
     );
+    run(&session.context, &["scroll", "up", "600"]).unwrap();
+    let scrolled = (0..40).any(|_| {
+        thread::sleep(Duration::from_millis(50));
+        session.eval("scrollY").as_f64() < Some(before - 500.0)
+    });
+    assert!(scrolled, "the wheel scrolls the page back up");
 
     for _ in 0..5 {
         run(&session.context, &["click", "#wide"]).unwrap();
@@ -192,6 +202,56 @@ fn blocked_actions_name_what_blocks_them_and_check_ticks_once() {
         session.eval("document.querySelector('#under').textContent"),
         "under"
     );
+}
+
+#[test]
+fn selects_choose_options_and_uploads_skip_the_picker() {
+    let page = "<select id=size><option value=s>Small<option value=l>Large</select><input type=file id=file>";
+    let session = Session::allowing(&[Capability::Files], &data_url(&format!("{LOG}{page}")));
+    let chosen = run(&session.context, &["select", "#size", "Large"]).unwrap();
+    assert_eq!(chosen.json["chosen"], json!(["Large"]));
+    assert_eq!(session.eval("document.querySelector('#size').value"), "l");
+    let change = events(&session, "change");
+    assert_eq!(
+        change[0]["trusted"], true,
+        "the arrow keys fire a trusted change"
+    );
+
+    let file = std::env::temp_dir().join(format!("stophium-upload-{}.txt", std::process::id()));
+    std::fs::write(&file, "hello").unwrap();
+    let path = file.to_str().unwrap();
+    run(&session.context, &["upload", "#file", path]).unwrap();
+    assert_eq!(
+        session.eval("document.querySelector('#file').files[0].size"),
+        5
+    );
+    std::fs::remove_file(&file).ok();
+    let missing = run(&session.context, &["upload", "#file", "/nonexistent"]).unwrap_err();
+    assert_eq!(missing.code, Code::Io);
+}
+
+#[test]
+fn find_acts_on_what_a_person_would_name() {
+    let session = Session::open(
+        "<label>Email <input id=email></label><input id=search placeholder='Search docs'>\
+         <button onclick=\"this.textContent = 'sent'\">Send it</button><p>Read <a href=/more onclick='event.preventDefault(); this.id = \"opened\"'>more</a></p>",
+    );
+    let find = |words: &[&str]| run(&session.context, &[&["find"], words].concat());
+    find(&["label", "email", "fill", "a@b.c"]).unwrap();
+    find(&["placeholder", "search", "type", "rust"]).unwrap();
+    let sent = find(&["role", "button", "click", "--name", "send"]).unwrap();
+    assert!(
+        sent.json["ref"].as_str().unwrap().starts_with("@e"),
+        "{}",
+        sent.json
+    );
+    assert_eq!(sent.json["matches"], 1);
+    let fields = "[...document.querySelectorAll('input, button')].map((field) => field.value || field.textContent)";
+    assert_eq!(session.eval(fields), json!(["a@b.c", "rust", "sent"]));
+    find(&["text", "more", "click"]).unwrap();
+    assert_eq!(session.eval("document.querySelector('a').id"), "opened");
+    let none = find(&["role", "button", "click", "--name", "cancel"]).unwrap_err();
+    assert_eq!(none.code, Code::NotFound);
 }
 
 #[test]

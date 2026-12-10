@@ -161,6 +161,22 @@ impl Hand {
         frame.top_calls(calls.collect())
     }
 
+    /// Presses `button` where the mouse is, the `count`th time in a row.
+    pub(crate) fn down(&mut self, frame: &mut Frame, button: Button, count: u8) -> Result<()> {
+        self.scale(frame)?;
+        let pressed = self.pressed(button, count);
+        frame.top_call("Input.dispatchMouseEvent", pressed)?;
+        Ok(())
+    }
+
+    /// Releases `button` where the mouse is, the `count`th time in a row.
+    pub(crate) fn up(&mut self, frame: &mut Frame, button: Button, count: u8) -> Result<()> {
+        self.scale(frame)?;
+        let released = self.released(button, count);
+        frame.top_call("Input.dispatchMouseEvent", released)?;
+        Ok(())
+    }
+
     fn pressed(&mut self, button: Button, count: u8) -> Value {
         self.held = Some(button);
         let pressed = self.button_event("mousePressed", button, count);

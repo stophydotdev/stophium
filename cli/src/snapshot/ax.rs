@@ -26,6 +26,7 @@ pub(crate) struct FullTree {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AxNode {
     pub(crate) node_id: String,
+    pub(crate) parent_id: Option<String>,
     #[serde(default)]
     pub(crate) ignored: bool,
     role: Option<AxValue>,
@@ -44,6 +45,20 @@ pub(crate) struct AxNode {
 struct AxValue {
     #[serde(default)]
     value: Value,
+    /// Where each part of a name comes from.
+    #[serde(default)]
+    sources: Vec<AxSource>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AxSource {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    attribute: String,
+    value: Option<AxValue>,
+    attribute_value: Option<AxValue>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -83,6 +98,24 @@ impl AxNode {
             .iter()
             .find(|property| property.name == name);
         found.map(|property| &property.value.value)
+    }
+
+    /// Each part of the node's accessible name: its source's type and attribute, and its text.
+    pub(crate) fn name_sources(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        let sources = self.name.iter().flat_map(|name| &name.sources);
+        sources.filter_map(|source| {
+            let values = [&source.value, &source.attribute_value]
+                .into_iter()
+                .flatten();
+            let value = values
+                .map(|value| &value.value)
+                .find(|value| !value.is_null())?;
+            Some((
+                source.kind.as_str(),
+                source.attribute.as_str(),
+                value.as_str()?,
+            ))
+        })
     }
 
     pub(super) fn focusable(&self) -> bool {
