@@ -31,16 +31,18 @@ chromium/build.sh build ~/w release     # the optimised release build
 
 `stophium install` downloads the browser for the CLI's `VERSION` from the GitHub release `chromium-<VERSION>`, so publish that release before you tag a CLI release (`release.yml` stops until it exists). It holds:
 
-- `stophium-chromium-<VERSION>-<platform>.tar.gz` for each platform built (`linux-x64`, `linux-arm64`, `macos-arm64`, `windows-x64`), with the browser at the archive's root: `chrome`, `chrome.exe` on Windows, `Chromium.app/Contents/MacOS/Chromium` on macOS.
+- `stophium-chromium-<VERSION>-<platform>.tar.gz` for each platform built (`linux-x64`, `linux-arm64`, `macos-arm64`, `windows-x64`), with the browser at the archive's root: `chrome`, `chrome.exe` on Windows, `Chromium.app/Contents/MacOS/Chromium` on macOS, and `libstophium_block` beside it for `--block`.
 - `SHA256SUMS`, as `sha256sum` prints it. `install` refuses an archive that doesn't match.
 
+`build.sh pack` makes the archive from a Linux build, for the machine's platform (`linux-x64` or `linux-arm64`), in the work folder. It stops if a file is missing; `--dry-run` lists what it would pack.
+
 ```sh
-version=$(cat chromium/VERSION) && commit=$(git rev-parse HEAD) && cd ~/w/src/out/release
-tar -czf ~/stophium-chromium-$version-linux-x64.tar.gz chrome chrome_crashpad_handler icudtl.dat \
-  v8_context_snapshot.bin *.pak libEGL.so libGLESv2.so libvk_swiftshader.so libvulkan.so.1 \
-  vk_swiftshader_icd.json locales
-cd ~ && sha256sum stophium-chromium-$version-*.tar.gz > SHA256SUMS
-gh release create chromium-$version --repo stophydotdev/stophium --target $commit stophium-chromium-$version-*.tar.gz SHA256SUMS
+chromium/build.sh build ~/w release
+chromium/build.sh pack ~/w release
+version=$(cat chromium/VERSION) && commit=$(git rev-parse HEAD)
+(cd ~/w && sha256sum stophium-chromium-$version-*.tar.gz > SHA256SUMS)
+gh release create chromium-$version --repo stophydotdev/stophium --target $commit \
+  ~/w/stophium-chromium-$version-*.tar.gz ~/w/SHA256SUMS
 ```
 
 ## Write a patch
