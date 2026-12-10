@@ -68,12 +68,14 @@ def harnesses(args):
     """Each harness: built-in tools, allowed tools, MCP servers, guide, and per-run setup."""
     tool = {"stophium": args.stophium, "agent-browser": args.agent_browser, "browser-use": args.browser_use}
     stophium_env = lambda run: {"STOPHIUM_SESSION": run["name"], "STOPHIUM_CHROME": args.chrome}
+    stophium_cli = lambda full: dict(
+        tools="Bash,Read", allow="Bash(stophium:*) Read(./**)", env=stophium_env, command="stophium",
+        guide=lambda: subprocess.run([tool["stophium"], "skills", "get", "core", *full], capture_output=True,
+                                     text=True, check=True).stdout,
+        close=[tool["stophium"], "close"])
     return {
-        "stophium": dict(
-            tools="Bash,Read", allow="Bash(stophium:*) Read(./**)", env=stophium_env,
-            guide=lambda: subprocess.run([tool["stophium"], "skills", "get", "core"], capture_output=True,
-                                         text=True, check=True).stdout,
-            close=[tool["stophium"], "close"]),
+        "stophium": stophium_cli([]),
+        "stophium-full": stophium_cli(["--full"]),
         "agent-browser": dict(
             tools="Bash,Read", allow="Bash(agent-browser:*) Read(./**)",
             env=lambda run: {"AGENT_BROWSER_SESSION": own_session(tool["agent-browser"], run["dir"]),
@@ -124,8 +126,8 @@ def run_one(args, spec, tool_paths, which, task, rep, out):
     if spec.get("browser"):
         run["browser"], run["cdp"] = chromium(args.chrome, folder)
     env = clean_env(spec.get("env", lambda _: {})(run), [str(Path(p).parent) for p in tool_paths.values()])
-    label = which.replace("-mcp", " (MCP)")
-    shell = SHELL.format(tool=which) if "Bash" in spec["tools"] else ""
+    label = spec.get("command", which.replace("-mcp", " (MCP)"))
+    shell = SHELL.format(tool=spec.get("command", which)) if "Bash" in spec["tools"] else ""
     system = PREAMBLE.format(tool=label, shell=shell) + spec["guide"]() if "guide" in spec else ""
     command = ["claude", "-p", PROMPT.format(task=ask, url=start), "--model", args.model, "--effort", args.effort,
                "--output-format", "stream-json", "--verbose", "--tools", spec["tools"], "--allowedTools",
@@ -136,7 +138,8 @@ def run_one(args, spec, tool_paths, which, task, rep, out):
         command += ["--append-system-prompt", system]
     load, began, timed_out = os.getloadavg()[0], time.monotonic(), False
     with open(folder / "transcript.jsonl", "w") as log, open(folder / "stderr.txt", "w") as err:
-        proc = subprocess.Popen(command, cwd=folder, env=env, stdout=log, stderr=err, start_new_session=True)
+        proc = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=err,
+                                start_new_session=True)
         try:
             proc.wait(args.timeout)
         except subprocess.TimeoutExpired:
