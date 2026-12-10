@@ -13,9 +13,11 @@ const WORDS: usize = 80;
 impl Reader<'_> {
     /// Whether a node with no control role takes clicks: a pointer area starts at it, it
     /// listens for clicks under a pointer, or it is one of several items of plain text in a
-    /// pointer area, as the options of a custom dropdown are.
+    /// pointer area, as the options of a custom dropdown are. Inside a control, such as the
+    /// brackets of a link to a footnote, the control takes the click.
     pub(super) fn clickable(&self, node: &AxNode) -> bool {
-        self.fact(node).is_some_and(|fact| match fact.cursor {
+        let fact = self.fact(node).filter(|_| self.in_control == 0);
+        fact.is_some_and(|fact| match fact.cursor {
             Cursor::Starts => true,
             Cursor::Pointer => fact.listens || self.option(node),
             Cursor::Plain => false,
