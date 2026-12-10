@@ -2,6 +2,7 @@
 
 mod act;
 mod allow;
+mod auth;
 mod batch;
 mod capture;
 mod carried;
@@ -20,6 +21,8 @@ mod identity;
 mod input;
 mod install;
 mod launch;
+#[cfg(test)]
+mod login_site;
 mod page;
 mod poll;
 mod read;

@@ -11,6 +11,12 @@ pub(crate) fn cache() -> Result<PathBuf> {
     folder("XDG_CACHE_HOME", ".cache")
 }
 
+/// `STOPHIUM_HOME`, else `stophium` in `XDG_DATA_HOME`, else `~/.local/share/stophium`. Saved
+/// logins are data, not cache, so they live here, apart from sessions.
+pub(crate) fn data() -> Result<PathBuf> {
+    folder("XDG_DATA_HOME", ".local/share")
+}
+
 fn folder(xdg: &str, under_home: &str) -> Result<PathBuf> {
     let var = |name| env::var_os(name).filter(|value| !value.is_empty());
     let stophium = var("STOPHIUM_HOME").map(PathBuf::from);
