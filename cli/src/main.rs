@@ -3,6 +3,7 @@
 mod act;
 mod allow;
 mod batch;
+mod capture;
 mod carried;
 mod cdp;
 mod commands;

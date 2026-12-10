@@ -7,7 +7,7 @@ use clap::Subcommand;
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
 use crate::launch::{self, Launch};
-use crate::{act, allow, flow, read};
+use crate::{act, allow, capture, flow, read};
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
@@ -49,6 +49,9 @@ pub(crate) enum SessionCommand {
         /// which fires `resize` events the page can see.
         #[arg(long)]
         full: bool,
+        /// Draw a numbered box on each element with a ref, and print which number is which.
+        #[arg(long)]
+        marks: bool,
     },
     /// Stop the session's browser.
     Close,
@@ -60,6 +63,8 @@ pub(crate) enum SessionCommand {
     Act(act::ActCommand),
     #[command(flatten)]
     Flow(flow::FlowCommand),
+    #[command(flatten)]
+    Capture(capture::CaptureCommand),
     /// Run JavaScript in the page and print its value. Needs a session started with
     /// `--allow eval`; the page can see what the script does.
     Eval(crate::eval::Eval),
@@ -120,12 +125,16 @@ pub(crate) fn session_command(
         SessionCommand::Window {
             action: WindowAction::New { url },
         } => commands::new_tab(context, url.as_deref(), true),
-        SessionCommand::Screenshot { path, full } => commands::screenshot(context, &path, full),
+        SessionCommand::Screenshot { path, full, marks } if marks => {
+            capture::marked(context, &path, full)
+        }
+        SessionCommand::Screenshot { path, full, .. } => commands::screenshot(context, &path, full),
         SessionCommand::Close => commands::close(context),
         SessionCommand::Sessions => commands::sessions(&context.store),
         SessionCommand::Read(command) => read::run(context, command),
         SessionCommand::Act(command) => act::run(context, command),
         SessionCommand::Flow(command) => flow::run(context, command),
+        SessionCommand::Capture(command) => capture::run(context, command),
         SessionCommand::Eval(eval) => crate::eval::run(context, eval),
     }
 }
