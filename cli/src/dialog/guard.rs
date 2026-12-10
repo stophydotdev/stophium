@@ -1,0 +1,265 @@
+//! The guard behind [`super::guarded`]: it turns on dialog events in every tab and answers
+//! each dialog while a command runs.
+//!
+//! Chromium reports a dialog only to sessions that had page events on when it opened, and a
+//! later session's calls to that page hang. A tab with a dialog no session saw stays stuck,
+//! except that Chrome dismisses a tab's dialog when the tab is hidden while no DevTools session
+//! is attached to it. Chromium holds a new tab at its start until the guard lets it run, so the
+//! guard sees a popup's first dialog. A tab held at its start for the guard stays held after
+//! the guard's session goes, until some session lets it run.
+
+mod inline;
+
+pub(crate) use inline::running;
+pub(super) use inline::{finish, wait};
+
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::Found;
+use crate::carried::Answer as Planned;
+use crate::cdp::{Connection, Event, Outbox, text};
+use crate::failure::{Code, Result};
+use crate::tab::Attached;
+
+/// Lets a tab that Chromium holds at its start run.
+const RUN: &str = "Runtime.runIfWaitingForDebugger";
+
+/// How long a command waits for its guard to finish answering a dialog.
+const ANSWER_WAIT: Duration = Duration::from_secs(10);
+/// How long an open tab may take to answer the guard. One that takes longer, and is not loading
+/// a new document, is taken to be held by a dialog that opened while no command ran.
+const PROBE: Duration = Duration::from_secs(1);
+
+/// What the guard and the commands share.
+#[derive(Default)]
+pub(crate) struct Shared {
+    state: Mutex<State>,
+    /// Signalled each time the guard finishes answering a dialog.
+    settled: Condvar,
+}
+
+#[derive(Default)]
+struct State {
+    plan: Option<Planned>,
+    found: Vec<Found>,
+    /// Whether the guard is answering a dialog now.
+    answering: bool,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What the guard found since the last call, once a dialog it is answering now is done;
+    /// from now on the next confirm or prompt takes `plan`.
+    pub(super) fn swap(&self, plan: Option<Planned>) -> Vec<Found> {
+        let answering = |state: &mut State| state.answering;
+        let waited = self
+            .settled
+            .wait_timeout_while(self.lock(), ANSWER_WAIT, answering);
+        let mut state = waited.unwrap_or_else(PoisonError::into_inner).0;
+        state.plan = plan;
+        std::mem::take(&mut state.found)
+    }
+}
+
+/// The guard's side of the watch: the tab behind each of its sessions, the open tabs a
+/// dialog no session saw is holding, and the answers it sent without waiting.
+#[derive(Default)]
+pub(super) struct Dialogs {
+    pub(super) shared: Arc<Shared>,
+    tabs: HashMap<String, String>,
+    stuck: Vec<String>,
+    answering: HashMap<u64, Answer>,
+}
+
+/// An answer to a dialog, until Chromium takes it: the tab, the dialog's type and message,
+/// whether it accepts it, and the plan it used.
+struct Answer {
+    tab: String,
+    kind: String,
+    message: String,
+    accepted: bool,
+    planned: Option<Planned>,
+}
+
+impl Dialogs {
+    /// Dismisses the dialogs holding the tabs found stuck as the guard started.
+    fn ready(&mut self, connection: &mut Connection) {
+        for id in std::mem::take(&mut self.stuck) {
+            self.unstick(connection, &id).ok();
+        }
+    }
+}
+
+impl Dialogs {
+    /// Judges an open tab by how it answered `Page.enable`. One that did not answer in time
+    /// is loading a new document, crashed, or is held by a dialog no session saw: the guard
+    /// leaves a loading tab armed, detaches from the others, and dismisses the dialog once
+    /// every open tab is armed.
+    fn probe(&mut self, connection: &mut Connection, tab: &Attached, reply: Result<()>) {
+        if !reply.is_err_and(|failure| failure.code == Code::Timeout) {
+            return;
+        }
+        let crashed = crashed(connection, tab);
+        if !crashed && loading(connection, tab) {
+            return;
+        }
+        self.tabs.remove(&tab.session);
+        if connection.detach(&tab.session).is_err() {
+            return;
+        }
+        if crashed {
+            self.shared
+                .lock()
+                .found
+                .push(Found::Crashed(tab.id.clone()));
+        } else {
+            self.stuck.push(tab.id.clone());
+        }
+    }
+}
+
+/// Whether the tab's renderer is gone. The browser answers `Inspector.enable` itself, and
+/// reports a crashed tab before it answers.
+fn crashed(connection: &mut Connection, tab: &Attached) -> bool {
+    let session = Some(tab.session.as_str());
+    let crash = |event: &Event| {
+        event.method == "Inspector.targetCrashed" && event.session.as_deref() == session
+    };
+    let enabled = connection
+        .send("Inspector.enable", json!({}), session)
+        .and_then(|id| connection.reply(id, "Inspector.enable", PROBE));
+    enabled.is_ok()
+        && connection
+            .wait_for(crash, Duration::ZERO, "a crash")
+            .is_ok()
+}
+
+/// Whether the tab is loading a new document. Chromium holds a session's calls to a page until
+/// its navigation commits, as a dialog holds them, but reports the navigation as soon as the
+/// session turns page events on.
+fn loading(connection: &mut Connection, tab: &Attached) -> bool {
+    let navigating = |event: &Event| {
+        event.method == "Page.frameStartedNavigating"
+            && event.session.as_deref() == Some(tab.session.as_str())
+    };
+    connection
+        .wait_for(navigating, Duration::ZERO, "a navigation")
+        .is_ok()
+}
+
+impl Dialogs {
+    /// A guard that answers the next confirm or prompt with `plan`.
+    pub(super) fn new(plan: Option<Planned>) -> Self {
+        let dialogs = Self::default();
+        dialogs.shared.lock().plan = plan;
+        dialogs
+    }
+
+    /// Turns on dialog events in the tab, then lets it run if it is held at its start: a new
+    /// tab, or one a guard that was killed left held. Chromium handles both in order, so the
+    /// tab cannot open a dialog the guard misses. Returns the number of the `Page.enable` call.
+    fn arm(&mut self, out: &mut dyn Outbox, tab: &Attached) -> Result<u64> {
+        let session = Some(tab.session.as_str());
+        let enable = out.post("Page.enable", json!({}), session)?;
+        out.post(RUN, json!({}), session)?;
+        self.tabs.insert(tab.session.clone(), tab.id.clone());
+        Ok(enable)
+    }
+
+    /// Dismisses the dialog holding a stuck tab by minimizing and restoring its window, then
+    /// arms it again. Every stuck tab is detached first, as a popup and its opener share a
+    /// renderer and either may hold the dialog.
+    fn unstick(&mut self, connection: &mut Connection, id: &str) -> Result<()> {
+        let window =
+            connection.call("Browser.getWindowForTarget", json!({"targetId": id}), None)?;
+        let restored = window.pointer("/bounds/windowState").cloned();
+        for state in [
+            json!("minimized"),
+            restored.unwrap_or_else(|| json!("normal")),
+        ] {
+            let bounds =
+                json!({"windowId": window.get("windowId"), "bounds": {"windowState": state}});
+            connection.call("Browser.setWindowBounds", bounds, None)?;
+        }
+        let session = connection.attach(id)?;
+        let id = id.to_owned();
+        self.arm(
+            connection,
+            &Attached {
+                session,
+                id: id.clone(),
+            },
+        )?;
+        self.shared.lock().found.push(Found::Held(id));
+        Ok(())
+    }
+
+    /// The session, `Page.handleJavaScriptDialog` parameters and answer for a dialog in one of
+    /// the guard's tabs; it counts as being answered from now on.
+    fn prepare(&mut self, event: &Event) -> Option<(String, Value, Answer)> {
+        let session = event.session.clone().unwrap_or_default();
+        let tab = self.tabs.get(&session).cloned()?;
+        let said = |name| text(&event.params, name).unwrap_or_default();
+        let kind = said("/type").to_owned();
+        let planned = {
+            let mut state = self.shared.lock();
+            state.answering = true;
+            let takes_plan = matches!(kind.as_str(), "confirm" | "prompt");
+            takes_plan.then(|| state.plan.take()).flatten()
+        };
+        let default = matches!(kind.as_str(), "alert" | "beforeunload");
+        let accepted = planned.as_ref().map_or(default, |chosen| chosen.accept);
+        let typed = planned.as_ref().and_then(|chosen| chosen.text.as_deref());
+        let reply =
+            json!({"accept": accepted, "promptText": typed.unwrap_or(said("/defaultPrompt"))});
+        let message = said("/message").to_owned();
+        let answer = Answer {
+            tab,
+            kind,
+            message,
+            accepted,
+            planned,
+        };
+        Some((session, reply, answer))
+    }
+
+    /// Lists the answer once Chromium took it, or keeps its plan for the next dialog.
+    fn settle(&mut self, answer: Answer, handled: bool) {
+        let mut state = self.shared.lock();
+        state.answering = !self.answering.is_empty();
+        if handled {
+            let Answer {
+                tab,
+                kind,
+                message,
+                accepted,
+                planned,
+            } = answer;
+            let found = Found::Dialog {
+                tab,
+                kind,
+                message,
+                accepted,
+                planned,
+            };
+            state.found.push(found);
+        } else {
+            state.plan = answer.planned.or_else(|| state.plan.take());
+        }
+        self.shared.settled.notify_all();
+    }
+}
+
+/// The tab Chromium attached the guard to in `event`: the guard's session on it, and its id.
+fn attached_to(event: &Event) -> Option<Attached> {
+    let session = text(&event.params, "/sessionId")?.to_owned();
+    let id = text(&event.params, "/targetInfo/targetId")?.to_owned();
+    Some(Attached { session, id })
+}

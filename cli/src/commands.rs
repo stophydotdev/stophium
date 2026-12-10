@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
 use crate::launch::Options;
-use crate::page;
 use crate::session::{Record, Store};
 use crate::tab::{self, Attached, Tab};
+use crate::{dialog, page};
 pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
 /// What a command prints: text for people and agents, JSON with `--json`.
@@ -50,7 +50,12 @@ impl Context {
 
     /// The session's running browser and record.
     pub(crate) fn browser(&self) -> Result<Option<(Record, Connection)>> {
-        self.store.running(&self.session)
+        dialog::running(&self.store, &self.session)
+    }
+
+    /// The session's record, unchecked.
+    pub(crate) fn record(&self) -> Result<Option<Record>> {
+        self.store.load(&self.session)
     }
 
     pub(crate) fn save(&self, record: &Record) -> Result<()> {
@@ -73,7 +78,8 @@ pub(crate) enum Move {
 }
 
 /// Opens `url` in the session's tab, starting the session's browser first when it is not
-/// running.
+/// running. The dialog guard can only attach once the browser runs, so `open` places its own,
+/// after the start and before the page loads.
 pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Output> {
     let started = context.browser()?.is_none();
     if started {
@@ -83,7 +89,8 @@ pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Ou
         tab::focus(connection, tab)?;
         page::goto(connection, tab, url)
     };
-    let mut output = land(context, go)?;
+    let load = || land(context, go);
+    let mut output = dialog::guarded(context, load)?;
     if let Some(fields) = output.json.as_object_mut() {
         fields.insert("started".to_owned(), started.into());
     }

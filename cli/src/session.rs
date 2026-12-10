@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::carried::Carried;
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
 use crate::launch::{self, Options};
@@ -24,6 +25,8 @@ pub(crate) struct Record {
     /// The tab the last command used, which commands without `--tab` use again.
     #[serde(default)]
     pub(crate) tab: Option<String>,
+    #[serde(default)]
+    pub(crate) carried: Carried,
 }
 
 /// The folder that holds one file per session.
