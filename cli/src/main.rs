@@ -169,9 +169,10 @@ enum Commands {
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
     #[cfg(target_os = "linux")]
-    if let Some(code) = keep::client(&args) {
-        return code;
-    }
+    let _yielded = match keep::client(&args) {
+        std::ops::ControlFlow::Break(code) => return code,
+        std::ops::ControlFlow::Continue(yielded) => yielded,
+    };
     let Cli {
         command,
         globals:

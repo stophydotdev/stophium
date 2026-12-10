@@ -5,7 +5,10 @@
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::fs;
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::net::UnixStream;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Output, Stdio};
@@ -38,6 +41,7 @@ mod tests {
                 .args(words)
                 .current_dir(cwd)
                 .env("STOPHIUM_HOME", self.0.join("home"))
+                .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -164,5 +168,67 @@ mod tests {
         let failure: Value = serde_json::from_slice(&waited.stdout).unwrap();
         assert_eq!(failure["error"]["code"], "stophium.protocol");
         assert_eq!(failure["error"]["ran"], "maybe");
+    }
+
+    /// The keeper takes no other command while one it declined runs, also from a caller that
+    /// cannot hand it over, and so a planned answer outlasts that command's write of the record.
+    #[test]
+    fn a_declined_command_has_the_session_until_it_ends() {
+        let home = Home::new();
+        let page = "data:text/html,<p id=out></p>\
+                    <button id=ask onclick=\"out.textContent = confirm('ask?')\">";
+        let opened = home.run(&["open", "--keep", "--allow", "eval,files", page], &home.0);
+        assert!(opened.status.success());
+        let mut eval = home.start(&["eval", "--file", "/dev/stdin"], &home.0);
+        thread::sleep(Duration::from_secs(1));
+        let odd = home.0.join(OsStr::from_bytes(b"\xff"));
+        fs::create_dir(&odd).unwrap();
+        let mut waiting = [
+            home.start(&["dialog", "accept"], &home.0),
+            home.start(&["get", "title"], &odd),
+            home.start(&["close", "--context", "none"], &home.0),
+        ];
+        thread::sleep(Duration::from_millis(500));
+        for child in &mut waiting {
+            let ran = child.try_wait().unwrap();
+            assert!(ran.is_none(), "{ran:?} beside the declined eval");
+        }
+        eval.stdin.take().unwrap().write_all(b"1").unwrap();
+        assert!(eval.wait_with_output().unwrap().status.success());
+        let [accepted, title, _] = waiting.map(|child| child.wait_with_output().unwrap());
+        assert!(accepted.status.success() && title.status.success());
+        home.run(&["click", "#ask"], &home.0);
+        assert_eq!(home.text(&["get", "text", "#out"]), "true\n");
+    }
+
+    #[test]
+    fn a_stopped_keeper_fails_commands_and_keeps_its_lock_across_close_and_open() {
+        let home = Home::new();
+        let open = || {
+            home.run(&["open", "--keep", PAGE], &home.0)
+                .status
+                .success()
+        };
+        assert!(open());
+        let keeper = home.keeper().unwrap();
+        kill_process(keeper, Signal::STOP).unwrap();
+        let mut asked = home.start(&["--json", "get", "title"], &home.0);
+        let ended = (0..1500).find_map(|_| {
+            thread::sleep(Duration::from_millis(10));
+            asked.try_wait().unwrap()
+        });
+        let reopened = home.run(&["close"], &home.0).status.success() && open();
+        let second = home.keeper();
+        kill_process(keeper, Signal::CONT).unwrap();
+        assert!(ended.is_some(), "the command waited on the stopped keeper");
+        assert!(
+            reopened && second.is_none(),
+            "a second keeper {second:?} beside the first"
+        );
+        assert!(exits(keeper));
+        let output = asked.wait_with_output().unwrap();
+        let failure: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(failure["error"]["code"], "stophium.protocol");
+        assert_eq!(failure["error"]["ran"], "no");
     }
 }

@@ -1,25 +1,27 @@
-//! The keeper's side: listen on the session's socket and run each command it is handed as the
-//! command line would, beside what [`Held`] keeps.
+//! The keeper's side: take each connection to the session's socket as it comes, and answer
+//! them in turn: run a command as its command line would, beside what [`Held`] keeps, or yield
+//! the session to the command's own process until that ends.
 
 use std::env;
-use std::fs::{self, Metadata, Permissions};
-use std::io::{self, ErrorKind, Read, Write};
+use std::fs::{self, Permissions};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::iter;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 use std::{process, thread};
 
 use clap::{CommandFactory, FromArgMatches};
 use rustix::event::{PollFd, PollFlags, poll};
-use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
-use rustix::net::sockopt::{Timeout, set_socket_timeout};
-use rustix::process::{Pid, PidfdFlags, getuid, pidfd_open, umask};
+use rustix::fs::{FileType, FlockOperation, Mode, OFlags, fchmod, flock, fstat, open};
+use rustix::process::{Pid, PidfdFlags, getuid, pidfd_open};
 
-use super::{DECLINED, READY, RUNS, Request, environment, same_user, socket};
+use super::{ACCEPTED, Ask, WAIT, YIELDED, connect, environment, mask, same_user, socket};
 use crate::act::ActCommand;
 use crate::capture::CaptureCommand;
 use crate::commands::Context;
@@ -31,80 +33,110 @@ use crate::{Cli, Commands, Globals, allow, cookies};
 
 /// How long a keeper waits for its next command before it exits.
 const IDLE: Duration = Duration::from_mins(30);
-/// How long a keeper waits on its caller: for the command line once it said it is ready, and
-/// for room to write the reply, so a caller that stopped cannot hold up the commands queued
-/// behind it.
+/// How long a keeper waits on its caller: for the line that asks, and for room to write the
+/// reply, so a caller that stopped cannot hold up the commands queued behind it.
 const SEND: Duration = Duration::from_secs(1);
+/// Held while a reply is written, so the browser's exit cuts off only a command still running.
+static REPLYING: Mutex<()> = Mutex::new(());
 
 /// `stophium keep`: serves the session's commands on its socket, saying `ready` on stdout once
-/// it listens, until [`IDLE`] passes without a command (Linux applies a socket's receive timeout
-/// to `accept`). A thread waits on the browser's pidfd and ends the keeper once the browser
-/// exits, in the middle of a command too, whose caller then reports that it may have run.
+/// it listens, until [`IDLE`] passes without a command. It exits once the browser does, in the
+/// middle of a command too, whose caller then reports that it may have run.
 pub(crate) fn serve(store: &Store, session: &str) -> Result<(), String> {
     let record = store.load(session).map_err(|failure| failure.to_string())?;
     let pid = record.and_then(|record| Pid::from_raw(record.pid));
     let pid = pid.ok_or_else(|| format!("session `{session}` is not running"))?;
-    end_with(pid).map_err(|error| format!("pidfd: {error}"))?;
+    #[expect(
+        clippy::exit,
+        clippy::disallowed_methods,
+        reason = "the command the keeper runs may go on long after its browser is gone, and only \
+                  an exit stops it; what its drop handlers would release went with the browser"
+    )]
+    let exit = || process::exit(0);
+    end_with(pid, exit).map_err(|error| format!("pidfd: {error}"))?;
     let path = socket(store, session).ok_or("the session's folder is a relative path")?;
+    let lock = store.beside(session, "keep.lock");
+    let lock = lock.map_err(|failure| failure.to_string())?;
     let failed = |error: io::Error| format!("{}: {error}", path.display());
-    let (_lock, listener) = listen(&path).map_err(failed)?;
-    let idle = set_socket_timeout(&listener, Timeout::Recv, Some(IDLE));
-    idle.map_err(|error| failed(error.into()))?;
+    let Some((_lock, listener)) = listen(&path, &lock).map_err(failed)? else {
+        return Ok(());
+    };
     writeln!(io::stdout().lock(), "ready").map_err(|error| format!("stdout: {error}"))?;
+    let (queue, queued) = mpsc::channel();
+    let accepting = listener.try_clone().map_err(failed)?;
+    thread::spawn(move || take_in(&accepting, &queue));
     let mut keeper = Keeper::new(store, session);
-    while let Ok((stream, _)) = listener.accept() {
-        keeper.answer(stream).ok();
+    while let Ok(stream) = queued.recv_timeout(IDLE) {
+        keeper.answer(&stream).ok();
     }
     Ok(())
 }
 
-/// Ends the keeper once the browser `pid` exits, from a thread of its own.
-#[expect(
-    clippy::exit,
-    clippy::disallowed_methods,
-    reason = "the command the keeper runs may go on long after its browser is gone, and only \
-              an exit stops it; what its drop handlers would release went with the browser"
-)]
-fn end_with(pid: Pid) -> io::Result<()> {
+/// Calls `exit` from a thread of its own once the browser `pid` exits, after any reply being
+/// written is out.
+pub(super) fn end_with(pid: Pid, exit: impl FnOnce() + Send + 'static) -> io::Result<()> {
     let exited = pidfd_open(pid, PidfdFlags::empty())?;
     thread::spawn(move || {
         poll(&mut [PollFd::new(&exited, PollFlags::IN)], None).ok();
-        process::exit(0)
+        let _replying = REPLYING.lock();
+        exit();
     });
     Ok(())
 }
 
-/// Listens on `path` once this keeper holds the session's lock, `keep.lock` beside it, which
-/// it keeps while it runs, so a session has one keeper. The folder must be this user's own, not
-/// a link, and only this user may open it; a socket a dead keeper left is removed, and anything
-/// else at `path` is left alone.
-pub(super) fn listen(path: &Path) -> io::Result<(OwnedFd, UnixListener)> {
+/// Takes each connection from this user as it comes, says [`ACCEPTED`] and queues it for the
+/// keeper, until the keeper is gone. The keeper holds `listener` too, so one that cannot take
+/// a connection still listens until it ends, and its callers fail rather than run beside it.
+pub(super) fn take_in(listener: &UnixListener, queue: &Sender<UnixStream>) {
+    while let Ok((mut stream, _)) = listener.accept() {
+        if same_user(&stream)
+            && stream.write_all(&[ACCEPTED]).is_ok()
+            && queue.send(stream).is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// Listens on `path` once this keeper holds the session's `lock`, beside the session's record
+/// where closing the session leaves it, and keeps it while it runs, so a session has one keeper.
+/// While another holds it, waits [`WAIT`] at most for that one to take connections, or to end;
+/// `None` then. The folder must be this user's own, not a link, and the lock this user's own
+/// file. Only this user may reach the socket; a socket a dead keeper left is removed, and
+/// anything else at `path` is left alone.
+pub(super) fn listen(path: &Path, lock: &Path) -> io::Result<Option<(OwnedFd, UnixListener)>> {
     let folder = path.parent().unwrap_or(path);
     fs::create_dir_all(folder)?;
-    let mine = |found: &Metadata| found.uid() == getuid().as_raw();
+    let mine = |uid: u32| uid == getuid().as_raw();
+    let refused = |what| io::Error::new(ErrorKind::PermissionDenied, what);
     let found = fs::symlink_metadata(folder)?;
-    if !found.is_dir() || !mine(&found) {
-        return Err(io::Error::new(
-            ErrorKind::PermissionDenied,
-            "not a folder of this user's",
-        ));
+    if !found.is_dir() || !mine(found.uid()) {
+        return Err(refused("not a folder of this user's"));
     }
     fs::set_permissions(folder, Permissions::from_mode(0o700))?;
     let flags = OFlags::CREATE | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let lock = open(path.with_extension("lock"), flags, Mode::RUSR | Mode::WUSR)?;
-    flock(&lock, FlockOperation::NonBlockingLockExclusive)?;
+    let lock = open(lock, flags, Mode::RUSR | Mode::WUSR)?;
+    let held = fstat(&lock)?;
+    if FileType::from_raw_mode(held.st_mode) != FileType::RegularFile || !mine(held.st_uid) {
+        return Err(refused("not a file of this user's"));
+    }
+    fchmod(&lock, Mode::RUSR | Mode::WUSR)?;
+    let taken = crate::poll::until(WAIT, Duration::from_millis(10), || {
+        let taken = flock(&lock, FlockOperation::NonBlockingLockExclusive).is_ok();
+        (taken || matches!(connect(path), Ok(Some(_)))).then_some(taken)
+    });
+    if taken != Some(true) {
+        return Ok(None);
+    }
     match fs::symlink_metadata(path) {
-        Ok(left) if left.file_type().is_socket() && mine(&left) => fs::remove_file(path)?,
-        Ok(_) => {
-            return Err(io::Error::new(
-                ErrorKind::AlreadyExists,
-                "not a keeper's socket",
-            ));
-        }
+        Ok(left) if left.file_type().is_socket() && mine(left.uid()) => fs::remove_file(path)?,
+        Ok(_) => return Err(refused("not a keeper's socket")),
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    Ok((lock, UnixListener::bind(path)?))
+    let listener = UnixListener::bind(path)?;
+    fs::set_permissions(path, Permissions::from_mode(0o600))?;
+    Ok(Some((lock, listener)))
 }
 
 /// What a keeper holds for its commands, and the tree it reads them with, built once.
@@ -113,8 +145,9 @@ pub(super) struct Keeper {
     session: String,
     held: Rc<Held>,
     tree: clap::Command,
-    /// [`super::ENV`] as the keeper sees it.
+    /// [`super::ENV`] and the file mode mask as the keeper sees them.
     env: Option<Vec<Option<String>>>,
+    umask: u32,
 }
 
 impl Keeper {
@@ -125,40 +158,41 @@ impl Keeper {
             held: Rc::default(),
             tree: Cli::command(),
             env: environment(),
+            umask: mask(),
         }
     }
 
-    /// Answers one connection from this user: ready, then whether it runs the command, then
-    /// the command's reply. A command it declines runs in its caller's process, so it first
-    /// lets go of what it holds: its dialog guard would answer that command's dialogs too,
-    /// without the plan, and its recorder would record its requests twice.
-    pub(super) fn answer(&mut self, mut stream: UnixStream) -> io::Result<()> {
-        if !same_user(&stream) {
-            return Ok(());
-        }
-        stream.write_all(&[READY])?;
+    /// Answers one connection: runs the command it asks for and writes what it printed, or
+    /// yields. To yield, it lets go of what it holds, as its dialog guard would answer the
+    /// command's dialogs too, without the plan, and its recorder would record its requests
+    /// twice; then it waits until the connection closes, as the command ends.
+    pub(super) fn answer(&mut self, mut stream: &UnixStream) -> io::Result<()> {
         stream.set_read_timeout(Some(SEND))?;
         stream.set_write_timeout(Some(SEND))?;
-        let mut request = Vec::new();
-        stream.read_to_end(&mut request)?;
-        let Some((command, globals)) = self.take(&request) else {
+        let mut asked = BufReader::new(stream);
+        let mut line = Vec::new();
+        asked.read_until(b'\n', &mut line)?;
+        let Some((command, globals)) = self.take(&line) else {
             self.held = Rc::default();
-            return stream.write_all(&[DECLINED]);
+            stream.write_all(&[YIELDED])?;
+            stream.set_read_timeout(None)?;
+            return io::copy(&mut asked, &mut io::sink()).map(drop);
         };
-        stream.write_all(&[RUNS])?;
-        let held = Some(Rc::clone(&self.held));
-        stream.write_all(&reply(&self.store, command, globals, held))
+        let reply = reply(&self.store, command, globals, Some(Rc::clone(&self.held)));
+        let _replying = REPLYING.lock();
+        stream.write_all(&reply)
     }
 
-    /// The command `request` asks for, when it runs here as it would in-process: in the
-    /// keeper's session and environment, and not one [`kept`] leaves out.
-    fn take(&mut self, request: &[u8]) -> Option<(SessionCommand, Globals)> {
-        let request: Request = serde_json::from_slice(request).ok()?;
-        if self.env.as_ref() != Some(&request.env) {
+    /// The command `line` asks for, when it runs here as it would in-process: in the keeper's
+    /// session, environment and file mode mask, and not one [`kept`] leaves out.
+    fn take(&mut self, line: &[u8]) -> Option<(SessionCommand, Globals)> {
+        let Ok(Ask::Run(request)) = serde_json::from_slice(line) else {
+            return None;
+        };
+        if self.env.as_ref() != Some(&request.env) || self.umask != request.umask {
             return None;
         }
         env::set_current_dir(&request.cwd).ok()?;
-        umask(Mode::from_raw_mode(request.umask));
         let args = iter::once("stophium".to_owned()).chain(request.argv);
         let mut matches = self.tree.try_get_matches_from_mut(args).ok()?;
         let Cli {

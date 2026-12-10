@@ -1,12 +1,19 @@
+use std::io::{Read, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 use std::{env, fs, iter, thread};
 
 use clap::Parser;
+use rustix::fs::{CWD, FileType, Mode, mknodat};
+use rustix::process::{Pid, Signal, kill_process_group};
 
 use super::client::{ask, frame};
-use super::keeper::{Keeper, listen, reply};
-use super::{ENV, Request};
+use super::keeper::{Keeper, end_with, listen, reply, take_in};
+use super::{ENV, Request, line};
+use crate::allow::Capability;
 use crate::identity::random_seed;
 use crate::testing::Session;
 use crate::{Cli, Commands};
@@ -19,19 +26,20 @@ fn argv(line: &str) -> Vec<String> {
     test.chain(line.split(' ')).map(str::to_owned).collect()
 }
 
-/// What `keeper` printed for `request`, as its client reads it, or `None` when it declined.
-fn asked(keeper: &mut Keeper, request: &Request) -> Option<Vec<u8>> {
+/// What `keeper` printed for `request`, as its client reads it, or `None` when it yielded.
+fn asked(keeper: &mut Keeper, request: Request) -> Option<Vec<u8>> {
     let (client, served) = UnixStream::pair().unwrap();
     thread::scope(|scope| {
-        let asking = scope.spawn(|| ask(client, request));
-        keeper.answer(served).unwrap();
+        let asking = scope.spawn(|| ask(client, &line(Some(request))).unwrap().break_value());
+        keeper.answer(&served).unwrap();
+        drop(served);
         asking.join().unwrap()
     })
 }
 
-/// What `keeper` printed for `line`, or `None` when it declined it.
+/// What `keeper` printed for `line`, or `None` when it yielded.
 fn kept(keeper: &mut Keeper, line: &str) -> Option<Vec<u8>> {
-    asked(keeper, &Request::here(argv(line)).unwrap())
+    asked(keeper, Request::here(argv(line)).unwrap())
 }
 
 /// What `line` prints in-process.
@@ -99,34 +107,97 @@ fn a_keeper_prints_what_a_command_prints_in_process() {
         assert_eq!(kept(&mut keeper, line), None, "{line}");
     }
     let env = vec![None; ENV.len()];
-    let elsewhere = Request::here(argv("get url")).unwrap();
-    assert_eq!(asked(&mut keeper, &Request { env, ..elsewhere }), None);
+    let request = || Request::here(argv("get url")).unwrap();
+    assert_eq!(asked(&mut keeper, Request { env, ..request() }), None);
+    let umask = request().umask ^ 0o007;
+    assert_eq!(asked(&mut keeper, Request { umask, ..request() }), None);
 }
 
 #[test]
-fn a_keeper_listens_only_while_it_holds_the_lock_and_removes_only_a_stale_socket() {
+fn one_keeper_holds_the_lock_beside_the_record_until_it_ends() {
     let dir = env::temp_dir().join(format!("stophium-keep-{:016x}", random_seed()));
-    let path = dir.join("session/keep");
-    let (lock, listener) = listen(&path).unwrap();
-    let mode = fs::metadata(dir.join("session"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o700, "only its user may reach the socket");
-    drop(listener);
-    assert!(
-        listen(&path).is_err(),
-        "a second keeper while the first holds the lock"
-    );
-    assert!(path.exists(), "the first keeper's socket stays");
-    drop(lock);
-    drop(listen(&path).expect("a dead keeper's socket is replaced"));
+    let (path, lock) = (dir.join("session/keep"), dir.join("session.keep.lock"));
+    let (held, listener) = listen(&path, &lock).unwrap().unwrap();
+    let mode = |file: &Path| fs::metadata(file).unwrap().permissions().mode() & 0o777;
+    let modes = [mode(&dir.join("session")), mode(&path), mode(&lock)];
+    assert_eq!(modes, [0o700, 0o600, 0o600], "only its user may reach them");
 
+    let (queue, _queued) = mpsc::channel();
+    let started = Instant::now();
+    thread::scope(|scope| {
+        let second = scope.spawn(|| listen(&path, &lock).unwrap());
+        thread::sleep(Duration::from_millis(300));
+        thread::spawn(move || take_in(&listener, &queue));
+        assert!(second.join().unwrap().is_none(), "a second keeper");
+    });
+    assert!(
+        started.elapsed() >= Duration::from_millis(300),
+        "it waited for the first"
+    );
+
+    fs::remove_dir_all(dir.join("session")).unwrap();
+    let closed = Instant::now();
+    thread::scope(|scope| {
+        let next = scope.spawn(|| listen(&path, &lock).unwrap());
+        thread::sleep(Duration::from_millis(300));
+        drop(held);
+        assert!(
+            next.join().unwrap().is_some(),
+            "the next keeper, once the first ended"
+        );
+    });
+    let waited = closed.elapsed() >= Duration::from_millis(300);
+    assert!(waited, "the lock outlives the session's folder");
+    drop(
+        listen(&path, &lock)
+            .unwrap()
+            .expect("a dead keeper's socket is replaced"),
+    );
+
+    let fifo = dir.join("fifo.lock");
+    mknodat(CWD, &fifo, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+    assert!(listen(&path, &fifo).is_err(), "a lock that is no file");
     fs::remove_file(&path).unwrap();
     fs::write(&path, "not a socket").unwrap();
-    assert!(listen(&path).is_err());
+    assert!(listen(&path, &lock).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "not a socket");
     symlink(dir.join("session"), dir.join("link")).unwrap();
-    assert!(listen(&dir.join("link/keep")).is_err(), "a linked folder");
+    assert!(
+        listen(&dir.join("link/keep"), &lock).is_err(),
+        "a linked folder"
+    );
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_reply_being_written_outlasts_the_browser() {
+    let session = Session::allowing(&[Capability::Eval], "data:text/html,<p>");
+    let store = &session.context.store;
+    let mut keeper = Keeper::new(store, "test");
+    let pid = Pid::from_raw(store.load("test").unwrap().unwrap().pid).unwrap();
+    let (ended, end) = mpsc::channel();
+    end_with(pid, move || ended.send(()).unwrap()).unwrap();
+    let (mut client, served) = UnixStream::pair().unwrap();
+    let asking = line(Request::here(argv("eval 'x'.repeat(2e6)")));
+    client.write_all(&asking).unwrap();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let mut reply = vec![0; 1 << 16];
+            client.read_exact(&mut reply).unwrap();
+            kill_process_group(pid, Signal::KILL).unwrap();
+            thread::sleep(Duration::from_millis(300));
+            assert!(
+                end.try_recv().is_err(),
+                "the keeper ended in the middle of its reply"
+            );
+            client.read_to_end(&mut reply).unwrap();
+            let whole =
+                frame(&reply).is_some_and(|(code, out, _)| code == 0 && out.len() > 2_000_000);
+            assert!(whole, "the reply was cut short");
+            end.recv_timeout(Duration::from_secs(10))
+                .expect("the keeper ends after its reply");
+        });
+        keeper.answer(&served).unwrap();
+        drop(served);
+    });
 }

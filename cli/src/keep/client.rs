@@ -1,75 +1,99 @@
-//! A command's side: hand the command line to the session's keeper, or run it in-process.
+//! A command's side: have the session's keeper run the command line, or run it in-process
+//! once the keeper yielded the session to it, or when there is no keeper.
 
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, Read, Write};
-use std::net::Shutdown;
+use std::io::{self, ErrorKind, Read, Write};
+use std::ops::ControlFlow::{self, Break, Continue};
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Subcommand;
 
-use super::{DECLINED, READY, RUNS, Request, connect, socket};
+use super::{Request, YIELDED, connect, line, socket};
 use crate::dispatch::SessionCommand;
 use crate::failure::{Code, Failure};
 use crate::session::Store;
 
-/// Runs the command line `line` in its session's keeper and prints what the keeper printed;
-/// `None` to run it in-process: no keeper listens, or it declined the command and let go of
-/// what it holds. A session's commands, `batch` and `mcp` go to the keeper and wait while it
-/// runs another, as one run beside it would race its dialog guard; `close`, which ends the
-/// keeper, and every other command do not. A line the keeper cannot be handed as it is, as
-/// one that is not text, goes as an empty one, which it declines.
-pub(crate) fn client(line: &[OsString]) -> Option<ExitCode> {
-    let words = line.get(1..)?;
+/// Runs `command_line` in its session's keeper and returns the exit code of what it
+/// printed; else the command runs in-process, holding the connection of a keeper that yielded
+/// to it until it ends. A session's commands, `batch` and `mcp` ask the keeper, as one run
+/// beside it would race its dialog guard and its writes to the session's record; `close` of
+/// the whole browser, which ends the keeper, and every other command do not. A command never
+/// runs here once a keeper took its connection, unless the keeper yielded.
+pub(crate) fn client(command_line: &[OsString]) -> ControlFlow<ExitCode, Option<UnixStream>> {
+    let Some((path, asking, json)) = request(command_line) else {
+        return Continue(None);
+    };
+    let asked = connect(&path).and_then(|took| took.map(|took| ask(took, &asking)).transpose());
+    let reply = match asked {
+        Ok(None) => return Continue(None),
+        Ok(Some(Continue(yielded))) => return Continue(Some(yielded)),
+        Ok(Some(Break(reply))) => Ok(reply),
+        Err(error) => Err(error),
+    };
+    Break(ExitCode::from(print(&reply, json)))
+}
+
+/// The keeper's socket for `command_line`, the line that asks it, and whether the command
+/// line asks for JSON; `None` when it is not for a keeper. One that is not text asks it to yield.
+fn request(command_line: &[OsString]) -> Option<(PathBuf, Vec<u8>, bool)> {
+    let words = command_line.get(1..)?;
     let first = crate::parse::word(words)?;
-    let sessions = SessionCommand::has_subcommand(first) && first != "close";
-    if !sessions && !matches!(first, "batch" | "mcp") {
+    if !SessionCommand::has_subcommand(first) && !matches!(first, "batch" | "mcp") {
         return None;
     }
     let text = words.iter().all(|word| word.to_str().is_some());
     let words = words.iter().map(|word| word.to_string_lossy().into_owned());
     let argv: Vec<String> = words.collect();
-    let stream = connect(&socket(&Store::from_env().ok()?, &session(&argv))?)?;
-    let json = argv
-        .iter()
-        .take_while(|word| *word != "--")
-        .any(|word| word == "--json");
-    let request = text.then(|| Request::here(argv)).flatten();
-    let reply = ask(stream, &request.unwrap_or_default())?;
-    Some(ExitCode::from(print(&reply, json)))
+    if first == "close" && named(&argv, "--context", "STOPHIUM_CONTEXT").is_none() {
+        return None;
+    }
+    let store = Store::from_env().ok()?;
+    let session = named(&argv, "--session", "STOPHIUM_SESSION");
+    let path = socket(&store, session.as_deref().unwrap_or("default"))?;
+    let json = flags(&argv).any(|word| word == "--json");
+    let asking = line(text.then(|| Request::here(argv)).flatten());
+    Some((path, asking, json))
 }
 
-/// What the keeper sent once it took `request`, or `None` when it is gone or declined it, so
-/// nothing ran.
-pub(super) fn ask(mut stream: UnixStream, request: &Request) -> Option<Vec<u8>> {
-    let mut said = [DECLINED];
-    stream
-        .read_exact(&mut said)
-        .ok()
-        .filter(|()| said == [READY])?;
-    stream.write_all(&serde_json::to_vec(request).ok()?).ok()?;
-    stream.shutdown(Shutdown::Write).ok()?;
-    stream
-        .read_exact(&mut said)
-        .ok()
-        .filter(|()| said == [RUNS])?;
+/// Asks the keeper that took `stream` with `line`: what it printed for the command, or the
+/// connection to hold while the command runs here, once it yielded.
+pub(super) fn ask(
+    mut stream: UnixStream,
+    line: &[u8],
+) -> io::Result<ControlFlow<Vec<u8>, UnixStream>> {
+    stream.write_all(line)?;
     let mut reply = Vec::new();
+    (&stream).take(1).read_to_end(&mut reply).ok();
+    if reply == [YIELDED] {
+        return Ok(Continue(stream));
+    }
     stream.read_to_end(&mut reply).ok();
-    Some(reply)
+    Ok(Break(reply))
 }
 
 /// Prints a keeper's reply and returns its exit code. A reply cut short means the keeper
-/// stopped while it ran the command.
-fn print(reply: &[u8], json: bool) -> u8 {
+/// stopped while it had the command; a keeper that did not take it ran nothing.
+fn print(reply: &io::Result<Vec<u8>>, json: bool) -> u8 {
     let (mut stdout, mut stderr) = (io::stdout().lock(), io::stderr().lock());
-    let Some((code, out, err)) = frame(reply) else {
-        let stopped = "the session's keeper stopped while it ran the command";
-        let stopped = Err(Failure::maybe_ran(Code::Protocol, stopped));
-        return crate::write(&stopped, json, &mut stdout, &mut stderr);
+    let failure = match reply.as_deref().map(frame) {
+        Ok(Some((code, out, err))) => {
+            let printed = stdout.write_all(out).and_then(|()| stderr.write_all(err));
+            return if printed.is_ok() { code } else { 1 };
+        }
+        Ok(None) => Failure::maybe_ran(
+            Code::Protocol,
+            "the session's keeper stopped while it ran the command",
+        ),
+        Err(error) if error.kind() == ErrorKind::WouldBlock => Failure::new(
+            Code::Protocol,
+            "the session's keeper did not take the command within 5 s",
+        ),
+        Err(error) => Failure::new(Code::Protocol, format!("the session's keeper: {error}")),
     };
-    let printed = stdout.write_all(out).and_then(|()| stderr.write_all(err));
-    if printed.is_ok() { code } else { 1 }
+    crate::write(&Err(failure), json, &mut stdout, &mut stderr)
 }
 
 /// The exit code, stdout and stderr in a keeper's reply: the code, the lengths of stdout and
@@ -83,26 +107,26 @@ pub(super) fn frame(reply: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     (stderr.len() == length(err)?).then_some((*code, stdout, stderr))
 }
 
-/// The session `argv` names with `--session`, else `STOPHIUM_SESSION`, else `default`. The
-/// keeper reads the whole command line again and declines one for another session.
-fn session(argv: &[String]) -> String {
-    let mut words = argv
-        .iter()
+/// The words of `argv` before `--`.
+fn flags(argv: &[String]) -> impl Iterator<Item = &str> {
+    argv.iter()
         .map(String::as_str)
-        .take_while(|word| *word != "--");
+        .take_while(|word| *word != "--")
+}
+
+/// The value `argv` gives the global flag `flag`, else the variable `variable` when it is set
+/// and not empty. The keeper reads the whole command line again and yields to one for another
+/// session.
+fn named(argv: &[String], flag: &str, variable: &str) -> Option<String> {
+    let mut words = flags(argv);
     let mut named = None;
     while let Some(word) = words.next() {
-        named = match word.strip_prefix("--session") {
+        named = match word.strip_prefix(flag) {
             Some("") => words.next(),
             Some(rest) => rest.strip_prefix('=').or(named),
             None => named,
         };
     }
-    let set = env::var("STOPHIUM_SESSION")
-        .ok()
-        .filter(|name| !name.is_empty());
-    named
-        .map(str::to_owned)
-        .or(set)
-        .unwrap_or_else(|| "default".to_owned())
+    let set = env::var(variable).ok().filter(|value| !value.is_empty());
+    named.map(str::to_owned).or(set)
 }
