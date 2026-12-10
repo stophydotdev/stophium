@@ -27,12 +27,12 @@ pub(super) const CHOOSER_KEPT_CLOSED: &str =
 /// asked for before this answer, so the click waits for this, not for a set time.
 const SETTLED: &str = "function () {}";
 
-/// Whether the element has the focus, looking through shadow roots, or for an editable region
-/// whether the focus is inside it; and whether the browser presents itself as a Mac's, where
-/// shortcuts take Meta for Control.
+/// Whether the element has the focus, or for an editable region whether the focus is inside it;
+/// and whether the browser presents itself as a Mac's, where shortcuts take Meta for Control.
+/// The document or shadow root holding the element says where the focus is, as a walk down from
+/// the document cannot through a closed shadow root.
 const FOCUSED: &str = "function () {
-  let active = document.activeElement;
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  const active = this.getRootNode().activeElement;
   const focused = active === this || (this.isContentEditable && this.contains(active));
   return [focused, navigator.platform.startsWith('Mac')];
 }";
