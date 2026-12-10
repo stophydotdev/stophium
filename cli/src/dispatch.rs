@@ -7,7 +7,7 @@ use clap::Subcommand;
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
 use crate::launch::{self, Launch};
-use crate::{act, allow, auth, capture, cookies, flow, read, state, storage};
+use crate::{act, allow, auth, capture, cookies, flow, read, recording, state, storage};
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
@@ -92,6 +92,8 @@ pub(crate) enum SessionCommand {
     /// Run JavaScript in the page and print its value. Needs a session started with
     /// `--allow eval`; the page can see what the script does.
     Eval(crate::eval::Eval),
+    #[command(flatten)]
+    Recording(recording::RecordingCommand),
 }
 
 #[derive(Subcommand)]
@@ -173,5 +175,6 @@ pub(crate) fn session_command(
         SessionCommand::Flow(command) => flow::run(context, command),
         SessionCommand::Capture(command) => capture::run(context, command),
         SessionCommand::Eval(eval) => crate::eval::run(context, eval),
+        SessionCommand::Recording(command) => recording::run(context, command),
     }
 }

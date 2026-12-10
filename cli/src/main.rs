@@ -31,6 +31,7 @@ mod page;
 mod poll;
 mod proxy;
 mod read;
+mod recording;
 mod reference;
 mod sealed;
 mod session;
@@ -121,6 +122,8 @@ enum Commands {
     #[command(hide = true)]
     Relay,
     #[command(flatten)]
+    Recorder(recording::Recorder),
+    #[command(flatten)]
     Session(SessionCommand),
 }
 
@@ -142,6 +145,9 @@ fn main() -> ExitCode {
         Commands::Block(command) => return print(&block::run(command), json),
         Commands::Install(install) => install.run(),
         Commands::Relay => proxy::relay().map_err(|error| error.to_string()),
+        Commands::Recorder(job) => {
+            stop_on_signals().and_then(|stop| recording::recorder(&job, &stop))
+        }
         Commands::Batch { file } => return batch::main(file.as_deref(), context(), json),
         Commands::Session(command) => {
             let ran = context().and_then(|context| allow::run(command, &context));

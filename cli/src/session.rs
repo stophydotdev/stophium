@@ -106,6 +106,7 @@ impl Store {
     /// `Browser.close` comes first because it lets Chromium write cookies and storage to
     /// the profile. Signals alone stop the network service before it flushes them.
     pub(crate) fn close(&self, name: &str) -> Result<bool> {
+        crate::recording::end_all(self, name);
         let Some(record) = self.load(name)? else {
             return Ok(false);
         };
