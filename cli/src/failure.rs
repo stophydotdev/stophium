@@ -31,28 +31,23 @@ macro_rules! codes {
 }
 
 codes! {
-    Usage "usage" "Fix the command; `stophium <command> --help` lists its options."
-    Launch "launch" "Check that STOPHIUM_CHROME or --chrome names the browser binary."
-    Connection "connection"
-        "The session's browser is gone. `stophium open <url>` starts a new one."
+    Usage "usage" "Fix the command; see `stophium <command> --help`."
+    Launch "launch" "Point STOPHIUM_CHROME or --chrome at the browser binary."
+    Connection "connection" "The browser is gone; `stophium open <url>` starts a new one."
     Protocol "protocol" "Check the tab with `stophium tab list`, then retry once."
     Navigation "navigation" "Check the address, the network and the proxy."
-    Timeout "timeout"
-        "It may still finish. Check `stophium get url` before you repeat the action."
+    Timeout "timeout" "It may still finish: check the page before you repeat it."
     NoSession "no_session" "Start one with `stophium open <url>`."
     NoTab "no_tab" "Pick a tab from `stophium tab list`."
     NoContext "no_context"
         "Make it with `stophium context new <name>`; `stophium context list` lists them."
     Io "io" "Check the path and its permissions."
-    StaleRef "stale_ref" "Take a new `stophium snapshot` and use its refs."
-    NotFound "not_found"
-        "Take a new `stophium snapshot`, then check the selector against it or act on the element's ref."
-    Hidden "hidden"
-        "Scroll to it or open what holds it, then check with `stophium is visible <ref>`."
+    StaleRef "stale_ref" "Snapshot again and use its refs."
+    NotFound "not_found" "Snapshot, then act on a ref from it."
+    Hidden "hidden" "Scroll to it or open what holds it, then retry."
     Disabled "disabled" "Do what enables it first, such as filling the fields it needs."
     Covered "covered" "Close what covers it, such as a dialog or a cookie banner, then retry."
-    NotEditable "not_editable"
-        "Pick an element that takes this action; `stophium snapshot` shows each one's role."
+    NotEditable "not_editable" "Pick an element that takes this action; snapshot shows roles."
     Denied "denied"
         "Do not retry. Only the user can start a session with the `--allow` this needs."
     Limit "limit"
@@ -121,12 +116,12 @@ impl Failure {
         }
     }
 
-    /// How `ran` reads in JSON and in text.
+    /// How `ran` reads in JSON and in text, where a failure says nothing when no action ran.
     fn ran(&self) -> (&'static str, &'static str) {
         match self.ran {
-            Ran::No => ("no", "no action ran"),
-            Ran::Maybe => ("maybe", "the action may have run"),
-            Ran::Yes => ("yes", "the action ran"),
+            Ran::No => ("no", ""),
+            Ran::Maybe => ("maybe", " (the action may have run)"),
+            Ran::Yes => ("yes", " (the action ran)"),
         }
     }
 
@@ -143,7 +138,7 @@ impl Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (code, ran, next) = (self.code.name(), self.ran().1, self.code.next());
-        write!(f, "{code}: {} ({ran})\nnext: {next}", self.message)
+        write!(f, "{code}: {}{ran}\nnext: {next}", self.message)
     }
 }
 
@@ -151,20 +146,36 @@ impl fmt::Display for Failure {
 mod tests {
     use serde_json::json;
 
-    use super::{Code, Failure};
+    use super::{Code, Failure, Ran};
 
     #[test]
     fn a_failure_says_its_code_whether_it_ran_and_what_next() {
         let failure = Failure::maybe_ran(Code::Timeout, "load https://example.com");
-        let next = "It may still finish. Check `stophium get url` before you repeat the action.";
+        let next = "It may still finish: check the page before you repeat it.";
         let text = "stophium.timeout: load https://example.com (the action may have run)";
         assert_eq!(failure.to_string(), format!("{text}\nnext: {next}"));
         let error = json!({"code": "stophium.timeout", "ran": "maybe",
             "message": "load https://example.com", "next": next});
         assert_eq!(failure.json()["error"], error);
+        let nothing_ran = Failure::new(Code::NoSession, "x");
+        assert_eq!(nothing_ran.json()["error"]["ran"], "no");
+        let start = "Start one with `stophium open <url>`.";
         assert_eq!(
-            Failure::new(Code::NoSession, "x").json()["error"]["ran"],
-            "no"
+            nothing_ran.to_string(),
+            format!("stophium.no_session: x\nnext: {start}")
         );
+    }
+
+    #[test]
+    fn the_skill_and_mcp_instructions_name_every_note_that_an_action_ran() {
+        for ran in [Ran::Maybe, Ran::Yes] {
+            let failure = Failure {
+                ran,
+                ..Failure::new(Code::Timeout, "x")
+            };
+            let note = failure.ran().1.trim();
+            assert!(include_str!("../skills/core.md").contains(note), "{note}");
+            assert!(crate::mcp::INSTRUCTIONS.contains(note), "{note}");
+        }
     }
 }

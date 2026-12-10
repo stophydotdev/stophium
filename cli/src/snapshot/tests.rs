@@ -1,4 +1,4 @@
-use super::{MAX_CHARS, Rendered, take};
+use super::{Line, MAX_CHARS, Rendered, take};
 use crate::batch::{self, Ran};
 use crate::commands::Context;
 use crate::element;
@@ -63,16 +63,51 @@ fn a_form_reads_as_compact_text() {
         "# Sign in",
         "Welcome back, friend.",
         "form",
-        "  @ref textbox \"Email\" = \"ada@example.com\" required",
-        "  @ref checkbox \"Remember me\" checked",
-        "  @ref combobox = \"Two\" collapsed",
+        "  @ref required textbox Email = ada@example.com",
+        "  @ref checked checkbox Remember me",
+        "  @ref collapsed combobox = Two",
         "    option \"One\"",
-        "    option \"Two\" selected",
-        "  @ref button \"Continue\" disabled",
-        "  @ref link \"Help\"",
+        "    selected option \"Two\"",
+        "  @ref disabled button Continue",
+        "  @ref link Help",
     ];
     assert_eq!(body(&snapshot), expected.join("\n"));
     assert_eq!(snapshot.refs.len(), 5);
+}
+
+#[test]
+fn a_name_that_could_pass_for_a_value_is_quoted() {
+    let line = |name: &str, value: Option<&str>| {
+        let line = Line {
+            depth: 0,
+            reference: "@3nwi".parse().ok(),
+            role: "textbox".to_owned(),
+            name: name.to_owned(),
+            value: value.map(str::to_owned),
+            states: Vec::new(),
+        };
+        line.to_string()
+    };
+    assert_eq!(line("Plan", Some("Pro")), "@3nwi textbox Plan = Pro");
+    assert_eq!(
+        line("Save\u{2028}now", None),
+        "@3nwi textbox \"Save\\u{2028}now\""
+    );
+    assert_eq!(line("Plan = Pro", None), r#"@3nwi textbox "Plan = Pro""#);
+    assert_eq!(line("", Some("Filled")), "@3nwi textbox = Filled");
+    assert_eq!(line("= Filled", None), r#"@3nwi textbox "= Filled""#);
+    assert_eq!(
+        line("Plan", Some("= Pro")),
+        r#"@3nwi textbox Plan = "= Pro""#
+    );
+}
+
+#[test]
+fn a_named_section_shows_with_nothing_inside() {
+    let session = Session::open(
+        "<div role=alertdialog aria-label='Session expired'><span aria-hidden=true>x</span></div><nav></nav>",
+    );
+    assert_eq!(body(&snapshot(&session)), "alertdialog \"Session expired\"");
 }
 
 #[test]
@@ -122,7 +157,7 @@ fn interactive_only_lists_refs_flat_and_the_cap_reports_the_cut() {
         .text
         .lines()
         .skip(1)
-        .all(|line| line.starts_with("@e"));
+        .all(|line| line.starts_with('@'));
     assert!(flat, "{}", interactive.text);
 
     let capped = take(&mut frame, true, 500).unwrap();
@@ -130,7 +165,7 @@ fn interactive_only_lists_refs_flat_and_the_cap_reports_the_cut() {
         .text
         .lines()
         .skip(1)
-        .filter(|line| line.starts_with("@e"))
+        .filter(|line| line.starts_with('@'))
         .map(|line| line.len() + 1)
         .sum();
     assert!(kept <= 500 && kept > 450, "{kept}");

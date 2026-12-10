@@ -19,6 +19,9 @@ fn elements_read_by_selector_and_ref() {
     assert_eq!(value(&["get", "value", "#name"]).unwrap(), "Ada");
     assert_eq!(value(&["get", "attr", "p", "class"]).unwrap(), "lead big");
     assert!(value(&["get", "attr", "p", "title"]).unwrap().is_null());
+    let attr = |name| crate::testing::run(&session.context, &["get", "attr", "p", name]);
+    assert_eq!(attr("title").unwrap().text, "null");
+    assert_eq!(attr("class").unwrap().text, "\"lead big\"");
     let failed = |words: &[&str]| value(words).unwrap_err().code;
     assert_eq!(failed(&["get", "text", "main"]), Code::NotFound);
     assert_eq!(failed(&["get", "text", "p["]), Code::Usage);

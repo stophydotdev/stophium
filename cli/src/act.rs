@@ -270,18 +270,16 @@ fn with_hand(
     }
 }
 
-/// Input that needs no element: `act` says what it did, and the output adds where the mouse is.
+/// Input that needs no element: the JSON says what `act` did and where the mouse is; the text,
+/// only that it worked, as the agent knows what it asked for.
 fn freehand(
     context: &Context,
     act: impl FnOnce(&mut Frame, &mut Hand) -> Result<String>,
 ) -> Result<Output> {
     with_hand(context, |frame, hand| {
-        let text = act(frame, hand)?;
+        let done = act(frame, hand)?;
         let mouse = json!({"x": hand.mouse.x, "y": hand.mouse.y});
-        Ok(Output {
-            json: json!({"action": text, "mouse": mouse}),
-            text,
-        })
+        Ok(Output::new("ok", json!({"action": done, "mouse": mouse})))
     })
 }
 
@@ -291,13 +289,19 @@ fn on(context: &Context, target: &str, action: &Action) -> Result<Output> {
     with_hand(context, |frame, hand| {
         let element = target::find(frame, &target)?;
         let detail = perform(frame, hand, &element, action)?;
-        Ok(done(action, &element.name, detail))
+        Ok(done(action, &element.name, None, detail))
     })
 }
 
-/// What an action on the element `name` prints, with the fields `details` add to its JSON.
-fn done(action: &Action, name: &str, details: impl IntoIterator<Item = Detail>) -> Output {
-    let mut text = format!("{} {name}", action.done());
+/// What an action on the element `name` prints, with the fields `details` add to its JSON. The
+/// text says `ok`, and `shown` after it: what the agent did not name itself.
+fn done(
+    action: &Action,
+    name: &str,
+    shown: Option<&str>,
+    details: impl IntoIterator<Item = Detail>,
+) -> Output {
+    let mut text = shown.map_or_else(|| "ok".to_owned(), |shown| format!("ok {shown}"));
     let mut json = json!({"action": action.done(), "target": name});
     for (key, value) in details {
         if key == "file_chooser" {

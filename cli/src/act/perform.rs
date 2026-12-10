@@ -259,10 +259,8 @@ pub(super) fn drag(
         .and_then(|()| hand.move_to(frame, end));
     hand.up(frame, Button::Left, 1)?;
     carried?;
-    Ok(Output {
-        text: format!("dragged {} onto {}", from.name, onto.name),
-        json: json!({"action": "dragged", "source": from.name, "target": onto.name}),
-    })
+    let json = json!({"action": "dragged", "source": from.name, "target": onto.name});
+    Ok(Output::new("ok", json))
 }
 
 /// Moves, presses, releases or turns the mouse with no element involved. A button pressed

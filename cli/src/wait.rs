@@ -68,8 +68,10 @@ pub(crate) enum Load {
     Networkidle,
 }
 
+/// Prints `ok`, or for an address or a script, the address reached or the value returned.
 pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     let deadline = Instant::now() + Duration::from_millis(wait.timeout);
+    let found = wait.url.is_some() || wait.script();
     let (what, detail) = if let Some(ms) = wait.ms {
         pause(context, Duration::from_millis(ms))?;
         (format!("waited {ms}ms"), json!({"ms": ms}))
@@ -82,10 +84,8 @@ pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     } else {
         (on_page(context, wait, deadline)?, Value::Null)
     };
-    Ok(Output {
-        json: json!({"waited": what, "detail": detail}),
-        text: what,
-    })
+    let text = if found { what.as_str() } else { "ok" };
+    Ok(Output::new(text, json!({"waited": what, "detail": detail})))
 }
 
 /// Waits for `time`, the guard's start included, reading its connection so it answers

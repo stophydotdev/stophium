@@ -98,7 +98,7 @@ class Stophium(Tool):
 
     def mcp(self, url):
         server = Mcp(self.argv, self.env)
-        tab = json.loads(server.call("open", {"url": url}))["tab"]
+        tab = server.call("open", {"url": url}).split()[0]
         calls = {"get text": ("get", {"tab": tab, "what": "text", "ref": "#out"}),
                  "snapshot -i": ("snapshot", {"tab": tab, "interactive": True}),
                  "get title": ("get", {"tab": tab, "what": "title"}),

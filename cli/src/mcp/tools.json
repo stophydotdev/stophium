@@ -1,10 +1,10 @@
 [
   {
     "name": "open",
-    "description": "Open a page in the session's browser, starting the browser if needed. Returns the tab id that every other tool takes as `tab`.",
+    "description": "Load a url, starting the browser if needed. The result starts with the tab id other tools take as `tab`.",
     "args": {
-      "url": { "type": "string", "description": "The address to load." },
-      "tab": { "type": "string", "description": "The tab to load it in. Defaults to the tab used last." },
+      "url": {"type": "string"},
+      "tab": {"type": "string", "description": "Default: the last used."},
       "capture": {}
     },
     "required": ["url"]
@@ -12,195 +12,195 @@
   {
     "name": "snapshot",
     "argv": ["snapshot"],
-    "description": "Read the page as text, iframes included, with a ref such as @e12kqv on each element you can act on. Take a new snapshot after anything that changes the page: a navigation makes every earlier ref stale.",
+    "description": "The elements you can act on, iframes included, each with a ref such as @12kqv; interactive false adds the page's text. A navigation makes refs stale: snapshot again after anything that changes the page.",
     "args": {
-      "interactive": { "type": "boolean", "description": "Only elements with refs, one per line.", "argv": "--interactive" },
-      "max_chars": { "type": "integer", "description": "The most characters of element lines. Default 20000.", "argv": "--max-chars" }
+      "interactive": {"type": "boolean", "default": true, "argv": "--interactive"},
+      "max_chars": {"type": "integer", "description": "Default 20000.", "argv": "--max-chars"}
     }
   },
   {
     "name": "act",
     "argv": ["{action}"],
-    "description": "Act on the page with real mouse and keyboard input.",
+    "description": "Act with real mouse and keyboard input.",
     "args": {
-      "action": { "type": "string", "enum": ["click", "dblclick", "fill", "type", "press", "keydown", "keyup", "hover", "focus", "select", "check", "uncheck", "scroll", "scrollintoview", "drag", "upload"] },
-      "ref": { "type": "string", "description": "The element: a ref from the latest snapshot, or a CSS selector. Every action but press, keydown, keyup and scroll needs it.", "argv": 1, "not": ["press", "keydown", "keyup", "scroll"] },
-      "text": { "type": "string", "description": "fill: the field's new text. type: the text to type at the cursor.", "argv": 2, "not": ["press", "keydown", "keyup", "scroll"] },
-      "key": { "type": "string", "description": "press: a key such as Enter, Tab or Control+a. keydown: a key to hold down across calls until keyup.", "argv": 1, "for": ["press", "keydown", "keyup"] },
-      "values": { "type": "array", "items": { "type": "string" }, "description": "select: option values or labels. upload: file paths.", "argv": 3, "not": ["press", "keydown", "keyup", "scroll"] },
-      "to": { "type": "string", "description": "drag: the element to drop on.", "argv": 4, "not": ["press", "keydown", "keyup", "scroll"] },
-      "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "description": "scroll: which way.", "argv": 1, "for": ["scroll"] },
-      "pixels": { "type": "number", "description": "scroll: how far. Default 300.", "argv": 2, "for": ["scroll"] },
-      "until_end": { "type": "boolean", "description": "scroll: keep scrolling down until the page stops getting taller, to load a whole infinite feed. Give no direction.", "argv": "--until-end", "for": ["scroll"] },
-      "capture": { "argv": "--capture" }
+      "action": {"type": "string", "enum": ["click", "dblclick", "fill", "type", "press", "keydown", "keyup", "hover", "focus", "select", "check", "uncheck", "scroll", "scrollintoview", "drag", "upload"]},
+      "ref": {"type": "string", "description": "A ref or CSS selector. Not for press, keydown, keyup, scroll.", "argv": 1, "not": ["press", "keydown", "keyup", "scroll"]},
+      "text": {"type": "string", "description": "fill: the new text. type: text typed at the cursor.", "argv": 2, "not": ["press", "keydown", "keyup", "scroll"]},
+      "key": {"type": "string", "description": "Such as Enter or Control+a. keydown holds it until keyup.", "argv": 1, "for": ["press", "keydown", "keyup"]},
+      "values": {"type": "array", "items": {"type": "string"}, "description": "select: values or labels. upload: file paths.", "argv": 3, "not": ["press", "keydown", "keyup", "scroll"]},
+      "to": {"type": "string", "description": "drag: the drop target.", "argv": 4, "not": ["press", "keydown", "keyup", "scroll"]},
+      "direction": {"type": "string", "enum": ["up", "down", "left", "right"], "argv": 1, "for": ["scroll"]},
+      "pixels": {"type": "number", "description": "scroll: default 300.", "argv": 2, "for": ["scroll"]},
+      "until_end": {"type": "boolean", "description": "scroll down until the page stops growing; no direction.", "argv": "--until-end", "for": ["scroll"]},
+      "capture": {"argv": "--capture"}
     },
     "required": ["action"]
   },
   {
     "name": "next_page",
     "argv": ["next-page"],
-    "description": "Click the page's next control, a rel=next link or a link or button such as Next or Load more, and wait for the page to settle. Fails with not_found when the page has none: take a snapshot and click the control by its ref.",
+    "description": "Click the next-page control (rel=next, Next, Load more) and wait for the page to settle. On not_found, snapshot and click it by ref.",
     "args": {
-      "capture": { "argv": "--capture" }
+      "capture": {"argv": "--capture"}
     }
   },
   {
     "name": "get",
     "argv": ["{what}"],
-    "description": "Read the tab's url or title, an element's text, html, value, attribute, box or computed styles, how many elements a selector matches, or whether an element is visible, enabled or checked.",
+    "description": "Read the url or title, or an element's text, html, value, attr, box, styles, match count, or whether it is visible, enabled or checked.",
     "args": {
-      "what": { "type": "string", "enum": ["url", "title", "text", "html", "value", "attr", "count", "box", "styles", "visible", "enabled", "checked"], "words": {"url": "get url", "title": "get title", "text": "get text", "html": "get html", "value": "get value", "attr": "get attr", "count": "get count", "box": "get box", "styles": "get styles", "visible": "is visible", "enabled": "is enabled", "checked": "is checked"} },
-      "ref": { "type": "string", "description": "The element: a ref or a CSS selector. Not for url and title.", "argv": 1 },
-      "name": { "type": "string", "description": "attr: the attribute's name.", "argv": 2, "for": ["attr"] },
-      "properties": { "type": "array", "items": { "type": "string" }, "description": "styles: the CSS properties to read; every one when left out.", "argv": 3, "for": ["styles"] }
+      "what": {"type": "string", "enum": ["url", "title", "text", "html", "value", "attr", "count", "box", "styles", "visible", "enabled", "checked"], "words": {"url": "get url", "title": "get title", "text": "get text", "html": "get html", "value": "get value", "attr": "get attr", "count": "get count", "box": "get box", "styles": "get styles", "visible": "is visible", "enabled": "is enabled", "checked": "is checked"}},
+      "ref": {"type": "string", "description": "A ref or CSS selector. Not for url, title.", "argv": 1},
+      "name": {"type": "string", "description": "attr: its name.", "argv": 2, "for": ["attr"]},
+      "properties": {"type": "array", "items": {"type": "string"}, "description": "styles: default all.", "argv": 3, "for": ["styles"]}
     },
     "required": ["what"]
   },
   {
     "name": "content",
     "argv": ["content"],
-    "description": "Read the page's HTML, or its Markdown.",
+    "description": "The page's HTML, or Markdown.",
     "args": {
-      "markdown": { "type": "boolean", "description": "Markdown instead of HTML.", "argv": "--markdown" }
+      "markdown": {"type": "boolean", "argv": "--markdown"}
     }
   },
   {
     "name": "eval",
     "argv": ["eval"],
-    "description": "Run JavaScript in the page's main world and return the value of its last expression, after a promise settles. The page can see what it does. Only a session the user started with --allow eval may.",
+    "description": "Run JavaScript in the page's main world; returns its last expression's value, awaited. The page can see it. Needs a session started with --allow eval.",
     "args": {
-      "script": { "type": "string", "description": "The JavaScript to run.", "argv": 1 }
+      "script": {"type": "string", "argv": 1}
     },
     "required": ["script"]
   },
   {
     "name": "screenshot",
     "argv": ["screenshot"],
-    "description": "Capture the tab as a PNG image.",
+    "description": "A PNG of the tab.",
     "args": {
-      "full": { "type": "boolean", "description": "The whole page, not just the visible part.", "argv": "--full" },
-      "marks": { "type": "boolean", "description": "Draw a numbered box on each element with a ref, and list which number is which ref.", "argv": "--marks" }
+      "full": {"type": "boolean", "description": "The whole page.", "argv": "--full"},
+      "marks": {"type": "boolean", "description": "Number each ref's box and list them.", "argv": "--marks"}
     }
   },
   {
     "name": "wait",
     "argv": ["wait"],
-    "description": "Wait for exactly one thing: a time, an element, text, an address or a load state.",
+    "description": "Wait for one thing: ms, an element, text, a url or a load state.",
     "args": {
-      "ms": { "type": "integer", "description": "Milliseconds to wait.", "argv": 1 },
-      "ref": { "type": "string", "description": "Until this element, a ref or a CSS selector, is visible.", "argv": "--ref" },
-      "text": { "type": "string", "description": "Until the page shows this text.", "argv": "--text" },
-      "url": { "type": "string", "description": "Until the address matches this pattern: * stands for any run without /, ** for any run.", "argv": "--url" },
-      "load": { "type": "string", "enum": ["domcontentloaded", "load", "networkidle"], "argv": "--load" },
-      "fn": { "type": "string", "description": "Until this JavaScript is truthy. Only a session the user started with --allow eval may.", "argv": "--fn" },
-      "timeout": { "type": "integer", "description": "Give up after this many milliseconds. Default 30000.", "argv": "--timeout" },
-      "capture": { "argv": "--capture" }
+      "ms": {"type": "integer", "argv": 1},
+      "ref": {"type": "string", "description": "Until visible; a ref or CSS selector.", "argv": "--ref"},
+      "text": {"type": "string", "argv": "--text"},
+      "url": {"type": "string", "description": "Pattern: * any run but /, ** any run.", "argv": "--url"},
+      "load": {"type": "string", "enum": ["domcontentloaded", "load", "networkidle"], "argv": "--load"},
+      "fn": {"type": "string", "description": "Until truthy JavaScript. Needs --allow eval.", "argv": "--fn"},
+      "timeout": {"type": "integer", "description": "ms, default 30000.", "argv": "--timeout"},
+      "capture": {"argv": "--capture"}
     }
   },
   {
     "name": "tabs",
     "argv": ["{action}"],
-    "description": "List, open, select or close tabs. new returns the new tab's id, and window does the same with the tab in a window of its own; select makes `tab` the one other tools default to; close closes `tab`.",
+    "description": "list, new, window (a tab in its own window), select (makes `tab` the default) or close `tab`. new and window return the tab id.",
     "args": {
-      "action": { "type": "string", "enum": ["list", "new", "window", "select", "close"], "words": {"list": "tab list", "new": "tab new", "window": "window new", "select": "tab select", "close": "tab close"} },
-      "url": { "type": "string", "description": "new and window: the address to open.", "argv": 1, "for": ["new", "window"] },
-      "tab": { "argv": 1, "for": ["select"] }
+      "action": {"type": "string", "enum": ["list", "new", "window", "select", "close"], "words": {"list": "tab list", "new": "tab new", "window": "window new", "select": "tab select", "close": "tab close"}},
+      "url": {"type": "string", "description": "new, window.", "argv": 1, "for": ["new", "window"]},
+      "tab": {"argv": 1, "for": ["select"]}
     },
     "required": ["action"]
   },
   {
     "name": "dialog",
     "argv": ["dialog", "{action}"],
-    "description": "Plan the answer to the next confirm or prompt, before the action that opens it. Alerts are always accepted; a confirm or prompt with no plan is dismissed.",
+    "description": "Plan the answer to the next confirm or prompt, before the action that opens it. Unplanned ones are dismissed; alerts are accepted.",
     "args": {
-      "action": { "type": "string", "enum": ["accept", "dismiss"] },
-      "text": { "type": "string", "description": "accept: the text to answer a prompt with.", "argv": 1 }
+      "action": {"type": "string", "enum": ["accept", "dismiss"]},
+      "text": {"type": "string", "description": "accept: a prompt's answer.", "argv": 1}
     },
     "required": ["action"]
   },
   {
     "name": "challenge",
     "argv": ["challenge"],
-    "description": "Check the tab for a bot challenge without loading it again: its vendor and kind, or null. open checks every page it loads already, and fails with stophium.challenged when a challenge does not clear by itself."
+    "description": "The bot challenge the tab shows, or none. open checks every page and fails with stophium.challenged when one does not clear."
   },
   {
     "name": "close",
     "argv": ["close"],
-    "description": "Stop the session's browser, with every tab in it. With `context`, close only that context and its tabs."
+    "description": "Stop the browser and its tabs; with `context`, only that context."
   },
   {
     "name": "network_requests",
     "argv": ["network", "requests"],
-    "description": "List the requests that `capture` recorded, in every tab, oldest first: method, status, type, address and size.",
+    "description": "Requests `capture` recorded, all tabs, oldest first: method, status, type, url, size.",
     "args": {
-      "match": { "type": "string", "description": "Only addresses that match this pattern; * stands for any run of characters.", "argv": "--match" },
-      "clear": { "type": "boolean", "description": "Forget every captured request instead.", "argv": "--clear" }
+      "match": {"type": "string", "description": "URL pattern, * any run.", "argv": "--match"},
+      "clear": {"type": "boolean", "description": "Forget them instead.", "argv": "--clear"}
     }
   },
   {
     "name": "network_responses",
     "argv": ["network", "responses"],
-    "description": "Read the responses that `capture` recorded, in every tab, oldest first. JSON bodies come parsed.",
+    "description": "Responses `capture` recorded, all tabs, oldest first.",
     "args": {
-      "match": { "type": "string", "description": "Only addresses that match this pattern; * stands for any run of characters.", "argv": "--match" },
-      "body": { "type": "boolean", "description": "Include each response's body.", "argv": "--body" }
+      "match": {"type": "string", "description": "URL pattern, * any run.", "argv": "--match"},
+      "body": {"type": "boolean", "description": "With bodies.", "argv": "--body"}
     }
   },
   {
     "name": "console",
     "argv": ["console"],
-    "description": "What the page reported, in every tab, while tools acted on it: network errors, interventions, violations and deprecations. The page's own console calls are not here yet."
+    "description": "Network errors, interventions, violations and deprecations the page reported while tools ran. Not its console calls yet."
   },
   {
     "name": "errors",
     "argv": ["errors"],
-    "description": "The requests that failed and the errors the page reported, in every tab, while tools acted on it. Uncaught exceptions are not here yet."
+    "description": "Failed requests and errors the page reported while tools ran. Not uncaught exceptions yet."
   },
   {
     "name": "record_start",
     "argv": ["record", "start"],
-    "description": "Start recording the tab as a video, in the background. Stop it with record_stop.",
+    "description": "Record the tab as video in the background until record_stop.",
     "args": {
-      "path": { "type": "string", "description": "A .webm or .mp4 file. Defaults to recording.webm.", "argv": 1 }
+      "path": {"type": "string", "description": ".webm or .mp4, default recording.webm.", "argv": 1}
     }
   },
   {
     "name": "record_stop",
     "argv": ["record", "stop"],
-    "description": "Finish the recording and return the video's path."
+    "description": "Finish the recording; returns its path."
   },
   {
     "name": "trace_start",
     "argv": ["trace", "start"],
-    "description": "Start a performance and network trace of the browser, in the background. Stop it with trace_stop.",
+    "description": "Trace the browser's performance and network in the background until trace_stop.",
     "args": {
-      "categories": { "type": "string", "description": "Trace categories, comma separated. Defaults to the ones Chrome's Performance panel reads.", "argv": "--categories" }
+      "categories": {"type": "string", "description": "Comma separated.", "argv": "--categories"}
     }
   },
   {
     "name": "trace_stop",
     "argv": ["trace", "stop"],
-    "description": "Finish the trace and save it as JSON that Chrome's Performance panel or Perfetto opens.",
+    "description": "Save the trace as JSON for Chrome's Performance panel or Perfetto.",
     "args": {
-      "path": { "type": "string", "description": "Where to save it. Defaults to trace.json.", "argv": 1 }
+      "path": {"type": "string", "description": "Default trace.json.", "argv": 1}
     }
   },
   {
     "name": "contexts",
     "argv": ["context", "{action}"],
-    "description": "Make, close or list isolated browser contexts in the session's browser, each with its own cookies, storage, cache, permissions and proxy. new opens one blank tab in the context and returns its id; pass the context's name as `context` to the other tools to work in it.",
+    "description": "new, close or list isolated contexts, each with its own cookies, storage, cache and proxy. new opens a blank tab and returns its id; pass the name as `context` to other tools.",
     "args": {
-      "action": { "type": "string", "enum": ["new", "close", "list"] },
-      "name": { "type": "string", "description": "new and close: the context's name.", "argv": 1 },
-      "proxy": { "type": "string", "description": "new: a proxy server for this context only, such as http://host:port.", "argv": "--proxy" }
+      "action": {"type": "string", "enum": ["new", "close", "list"]},
+      "name": {"type": "string", "description": "new, close.", "argv": 1},
+      "proxy": {"type": "string", "description": "new: such as http://host:port.", "argv": "--proxy"}
     },
     "required": ["action"]
   },
   {
     "name": "batch",
-    "description": "Run session commands in order and stop at the first failure. Returns one result per command that ran, the failure last.",
+    "description": "Run commands in order, stopping at the first failure; returns each result, the failure last.",
     "args": {
-      "commands": { "type": "array", "items": { "type": "array", "items": { "type": "string" } }, "description": "Each an argv of the stophium command line, such as [\"click\", \"@e3abc\"] or [\"wait\", \"--load\", \"load\"]. Each runs on `tab` unless it gives --tab. Open pages with the open tool." }
+      "commands": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "Each a command line's argv, such as [\"click\", \"@12kqv\"], on `tab` unless it gives --tab. Open pages with open."}
     },
     "required": ["commands"]
   }

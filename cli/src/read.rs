@@ -17,7 +17,7 @@ use crate::target::{self, Element, Target, lost};
 /// Commands that read what is on the page.
 #[derive(Subcommand)]
 pub(crate) enum ReadCommand {
-    /// Print the page as text, iframes included, with a ref such as @e12kqv on every element
+    /// Print the page as text, iframes included, with a ref such as @12kqv on every element
     /// you can act on.
     Snapshot {
         /// Only elements with a ref, one per line.
@@ -43,7 +43,7 @@ pub(crate) enum GetElement {
     Html { target: String },
     /// The value of an input, textarea or select.
     Value { target: String },
-    /// One of its attributes; prints nothing when it has none.
+    /// One of its attributes, printed as JSON: a string, or `null` when it has none.
     Attr { target: String, name: String },
     /// How many elements match a CSS selector in the frame; a ref counts as one.
     Count { target: String },
@@ -159,10 +159,12 @@ pub(crate) fn get(context: &Context, what: &GetElement) -> Result<Output> {
         )
     };
     scope.save(context)?;
-    Ok(Output {
-        text: shown(&value),
-        json: json!({"target": name, "value": value}),
-    })
+    let text = if matches!(what, GetElement::Attr { .. }) {
+        value.to_string()
+    } else {
+        shown(&value)
+    };
+    Ok(Output::new(text, json!({"target": name, "value": value})))
 }
 
 /// The function that reads `what` in an isolated world, with its arguments; `None` for what

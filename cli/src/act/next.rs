@@ -38,12 +38,12 @@ pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
     let info = frame.info()?;
     let url = info.get("url").and_then(Value::as_str).unwrap_or_default();
     let after = if changed {
-        format!("the page changed, now at {url}")
+        format!("now at {url}")
     } else {
         "the page did not change".to_owned()
     };
     Ok(Output {
-        text: format!("clicked {}; {after}", element.name),
+        text: format!("ok {}; {after}", element.name),
         json: json!({
             "action": "clicked",
             "target": element.name,
@@ -171,7 +171,7 @@ mod tests {
         let started = Instant::now();
         let next = run(&session.context, &["next-page"]).unwrap();
         assert_eq!(next.json["changed"], true, "{}", next.text);
-        assert!(next.json["ref"].as_str().unwrap().starts_with("@e"));
+        assert!(next.json["ref"].as_str().unwrap().starts_with('@'));
         assert!(!slow || started.elapsed() > SLOW, "{:?}", started.elapsed());
         assert_eq!(session.eval("document.title"), title, "{}", next.text);
     }

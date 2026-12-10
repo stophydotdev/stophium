@@ -47,7 +47,7 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
 
     assert_eq!(
         run(&session.context, &["click", "#far"]).unwrap().text,
-        "clicked #far"
+        "ok"
     );
     assert_eq!(
         session.eval("document.querySelector('#far').textContent"),
@@ -241,17 +241,22 @@ fn find_acts_on_what_a_person_would_name() {
     find(&["placeholder", "search", "type", "rust"]).unwrap();
     let sent = find(&["role", "button", "click", "--name", "send"]).unwrap();
     assert!(
-        sent.json["ref"].as_str().unwrap().starts_with("@e"),
+        sent.json["ref"].as_str().unwrap().starts_with('@'),
         "{}",
         sent.json
     );
     assert_eq!(sent.json["matches"], 1);
+    let target = sent.json["target"].as_str().unwrap();
+    assert!(target.ends_with(r#" button "Send it""#), "{target}");
+    assert_eq!(sent.text, format!("ok {}", target.replace('"', "")));
     let fields = "[...document.querySelectorAll('input, button')].map((field) => field.value || field.textContent)";
     assert_eq!(session.eval(fields), json!(["a@b.c", "rust", "sent"]));
     find(&["text", "more", "click"]).unwrap();
     assert_eq!(session.eval("document.querySelector('a').id"), "opened");
     let none = find(&["role", "button", "click", "--name", "cancel"]).unwrap_err();
     assert_eq!(none.code, Code::NotFound);
+    let first = find(&["role", "textbox", "focus"]).unwrap().text;
+    assert!(first.starts_with("ok (first of 2 matches) @"), "{first}");
 }
 
 #[test]
@@ -260,7 +265,7 @@ fn held_keys_stay_down_between_commands_and_go_with_later_clicks() {
         "{LOG}<button id=b onclick=\"this.textContent = event.shiftKey\">b</button>"
     ));
     let cli = |words: &[&str]| run(&session.context, words).unwrap().text;
-    assert_eq!(cli(&["keydown", "Shift"]), "holding Shift");
+    assert_eq!(cli(&["keydown", "Shift"]), "ok");
     cli(&["click", "#b"]);
     assert_eq!(cli(&["get", "text", "#b"]), "true");
     let ups = || events(&session, "keyup").len();

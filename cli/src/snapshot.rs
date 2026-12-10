@@ -48,15 +48,18 @@ impl Labelled {
     }
 }
 
-/// One line of a snapshot: an element or a block of text, indented by depth.
+/// One line of a snapshot: an element or a block of text, indented by depth. An element's
+/// states come before its role. On a line with a ref, the name runs to the end of the line, or
+/// to ` = ` and the value, quoted only when it could be misread ([`unmistakable`]); a line
+/// without one, such as a section, quotes them, so it cannot pass for text.
 ///
 /// ```text
 /// page "Sign in" https://example.com/login
 /// # Sign in
 /// form
-///   @e12kqv textbox "Email" = "ada@example.com" required
-///   @e14kqv checkbox "Remember me" checked
-///   @e15kqv button "Continue"
+///   @12kqv required textbox Email = ada@example.com
+///   @14kqv checked checkbox Remember me
+///   @15kqv button Continue
 /// ```
 struct Line {
     /// How many sections, such as `form` or `navigation`, and elements this one is inside.
@@ -88,16 +91,38 @@ impl fmt::Display for Line {
         if let Some(reference) = self.reference {
             write!(f, "{reference} ")?;
         }
+        for state in &self.states {
+            write!(f, "{state} ")?;
+        }
         f.write_str(&self.role)?;
+        let shown = |text: &str| match self.reference {
+            Some(_) => unmistakable(text),
+            None => format!("{text:?}"),
+        };
         if !self.name.is_empty() {
-            write!(f, " {:?}", self.name)?;
+            write!(f, " {}", shown(&self.name))?;
         }
         if let Some(value) = &self.value {
-            write!(f, " = {value:?}")?;
+            write!(f, " = {}", shown(value))?;
         }
-        self.states
-            .iter()
-            .try_for_each(|state| write!(f, " {state}"))
+        Ok(())
+    }
+}
+
+/// A name or value at the end of a line, bare, or quoted when it could be misread: when it
+/// holds ` = ` or ends in ` =`, so it could pass for a name and a value; starts with `=`, as a
+/// value after no name does; starts with a quote, as a quoted name does; or has a line break
+/// (U+2028 and U+2029 included) or spaces at either end.
+pub(crate) fn unmistakable(text: &str) -> String {
+    let unclear = text.contains(" = ")
+        || text.ends_with(" =")
+        || text.starts_with(['=', '"'])
+        || text.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        || text.trim() != text;
+    if unclear {
+        format!("{text:?}")
+    } else {
+        text.to_owned()
     }
 }
 

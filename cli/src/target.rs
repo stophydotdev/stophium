@@ -14,7 +14,7 @@ pub(crate) enum Target {
 }
 
 impl Target {
-    /// A ref when it is written like one, `@e42kqv` or `e42kqv`; a CSS selector otherwise.
+    /// A ref when it is written like one, `@42kqv` or `42kqv`; a CSS selector otherwise.
     pub(crate) fn parse(text: &str) -> Result<Self> {
         if text.starts_with('@') || text.parse::<Ref>().is_ok() {
             return text.parse().map(Self::Ref);
@@ -22,7 +22,7 @@ impl Target {
         if text.trim().is_empty() {
             return Err(Failure::new(
                 Code::Usage,
-                "give a ref such as @e42kqv or a CSS selector",
+                "give a ref such as @42kqv or a CSS selector",
             ));
         }
         Ok(Self::Css(text.to_owned()))
