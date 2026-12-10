@@ -127,31 +127,29 @@ fn a_dialog_between_commands_is_dismissed_by_the_next_command_and_a_loading_tab_
     assert!(closed.json["dialogs"].is_null(), "{}", closed.text);
 }
 
-/// A page whose button opens a popup that alerts at once, then again a second later, after
-/// the command that opened it has ended. The popup shares the opener's renderer, so the late
-/// alert stops the opener too.
+/// A page whose button opens a popup that alerts at once, then again three seconds later,
+/// after the command that opened it has ended. The popup shares the opener's renderer, so the
+/// late alert stops the opener too.
 const OPENER: &str = "<title>opener</title><button onclick=pop()>pop</button><script>\
     function pop() { const popup = open(); popup.document.write(\"<title>popup</title><script>\
-    alert('from the popup'); setTimeout(() => alert('late'), 1000)</\" + \"script>\"); \
+    alert('from the popup'); setTimeout(() => alert('late'), 3000)</\" + \"script>\"); \
     popup.document.close() }</script>";
 
 #[test]
 fn alerts_in_a_popup_are_answered_during_and_between_commands() {
     let session = Session::open(OPENER);
+    let opener = session.scope().tab.short_id().to_owned();
     let clicked = run(&session.context, &["click", "button"]).unwrap();
     let dialogs = clicked.json["dialogs"].as_array().unwrap();
     assert_eq!(dialogs.len(), 1, "{}", clicked.text);
     assert_eq!(dialogs[0]["message"], "from the popup");
-    let tabs = run(&session.context, &["tab", "list"]).unwrap().json;
-    let popup = tabs
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|tab| tab["title"] == "popup");
-    assert_eq!(dialogs[0]["tab"], popup.unwrap()["tab"]);
+    assert_eq!(
+        dialogs[0]["tab"], clicked.json["effect"]["tab"],
+        "the popup"
+    );
 
-    thread::sleep(Duration::from_millis(2000));
-    let next = run(&session.context, &["snapshot"]).unwrap();
+    thread::sleep(Duration::from_millis(4000));
+    let next = run(&session.context, &["snapshot", "--tab", &opener]).unwrap();
     assert!(next.text.contains("button pop"), "{}", next.text);
     assert!(next.text.contains("dismissed it unread"), "{}", next.text);
 }

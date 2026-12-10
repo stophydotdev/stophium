@@ -77,6 +77,22 @@ impl Frame {
             "(() => {{ let found; try {{ found = document.querySelector({quoted}); }} catch {{ return 'invalid'; }} return found ? [({function}).apply(found, {})] : null; }})()",
             Value::Array(values)
         );
+        match self.evaluate(&expression)? {
+            Value::Array(found) => Ok(Some(found.first().cloned().unwrap_or_default())),
+            Value::String(invalid) if invalid == "invalid" => {
+                let message = format!("`{selector}` is not a valid CSS selector");
+                Err(Failure::new(Code::Usage, message))
+            }
+            Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::String(_)
+            | Value::Object(_) => Ok(None),
+        }
+    }
+
+    /// The value of `expression` in the frame's isolated world, awaited.
+    pub(crate) fn evaluate(&mut self, expression: &str) -> Result<Value> {
         let reply = self.in_world(|frame, world| {
             let params = json!({"expression": expression, "contextId": world, "silent": true,
                 "returnByValue": true, "awaitPromise": true});
@@ -85,14 +101,7 @@ impl Frame {
         if let Some(thrown) = thrown(&reply) {
             return Err(Failure::maybe_ran(Code::Protocol, thrown));
         }
-        match reply.pointer("/result/value") {
-            Some(Value::Array(found)) => Ok(Some(found.first().cloned().unwrap_or_default())),
-            Some(Value::String(invalid)) if invalid == "invalid" => {
-                let message = format!("`{selector}` is not a valid CSS selector");
-                Err(Failure::new(Code::Usage, message))
-            }
-            _ => Ok(None),
-        }
+        Ok(reply.pointer("/result/value").cloned().unwrap_or_default())
     }
 
     /// The backend node id of the first element `selector` matches in the frame's document,

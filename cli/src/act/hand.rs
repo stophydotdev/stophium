@@ -1,0 +1,166 @@
+//! Running an action with the session's hand: on the element a target names, watching what
+//! it does to the page, and saying so in its output.
+
+use serde_json::json;
+
+use super::effect::{Effect, Seen, Watch};
+use super::perform::{self, Action, Detail, perform};
+use crate::carried::Pointer;
+use crate::commands::{Context, Output};
+use crate::failure::{Failure, Ran, Result};
+use crate::frame::{Frame, Scope};
+use crate::input::Hand;
+use crate::target::{self, Element, Target};
+
+/// How [`with_hand`] watches what an action does to the page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Watched {
+    /// Not at all: holding a key does nothing to see, and some commands say what they did.
+    Not,
+    Acting,
+    /// Typing, whose own changes say nothing about how the page took them.
+    Typing,
+    /// Hovering, which can show what CSS reveals under the pointer without a DOM change.
+    Hovering,
+}
+
+impl Watched {
+    pub(super) fn of(action: &Action) -> Self {
+        match action {
+            Action::Fill(_) | Action::Type(_) => Self::Typing,
+            Action::Hover => Self::Hovering,
+            Action::Click
+            | Action::Dblclick
+            | Action::Focus
+            | Action::Check
+            | Action::Uncheck
+            | Action::Select(_)
+            | Action::Upload(_)
+            | Action::ScrollIntoView => Self::Acting,
+        }
+    }
+}
+
+/// Runs `act` in the session's frame with its hand, on the element `target` names when it
+/// names one, then waits for the page to settle and says what the action did, as `watched`
+/// asks. Saves the tab, or a tab the action opened, and where the mouse ended up, even when the
+/// action failed partway. File pickers stay closed while it runs.
+pub(super) fn with_hand(
+    context: &Context,
+    target: Option<&Target>,
+    watched: Watched,
+    act: impl FnOnce(&mut Frame, &mut Hand, Option<Element>) -> Result<Output>,
+) -> Result<Output> {
+    let mut scope = Scope::open(context)?;
+    let tab = scope.tab.id.clone();
+    let last = scope.record.carried.mouse.take();
+    let last = last.filter(|pointer| pointer.tab == tab);
+    let last_at = last.as_ref().map(|pointer| (pointer.at, pointer.held));
+    let mut hand = Hand::new(&mut scope.frame, last_at)?;
+    hand.keys = last.map_or_default(|pointer| pointer.keys);
+    let intercept = json!({"enabled": true});
+    scope
+        .frame
+        .top_send("Page.setInterceptFileChooserDialog", intercept)?;
+    let within = scope.record.context_id.clone();
+    let outcome = (|| {
+        let element = target.map(|target| target::find(&mut scope.frame, target));
+        let element = element.transpose()?;
+        let watch = (watched != Watched::Not).then(|| {
+            let hover = watched == Watched::Hovering;
+            Watch::start(&mut scope.frame, element.as_ref(), within.as_deref(), hover)
+        });
+        let watch = watch.transpose()?;
+        let output = act(&mut scope.frame, &mut hand, element)?;
+        let Some(watch) = watch else {
+            return Ok(output);
+        };
+        let typed = watched == Watched::Typing;
+        let effect = watch.settle(&mut scope.frame, within.as_deref(), typed)?;
+        if let Seen::Opened(opened) = &effect.seen {
+            scope.tab = opened.clone();
+        }
+        Ok(told(output, &effect))
+    })();
+    let (at, held, keys) = (hand.mouse, hand.held, hand.keys);
+    scope.record.carried.mouse = Some(Pointer {
+        tab,
+        at,
+        held,
+        keys,
+    });
+    match (outcome, scope.save(context)) {
+        (outcome, Ok(())) => outcome,
+        (Ok(_), Err(failure)) => Err(Failure {
+            ran: Ran::Maybe,
+            ..failure
+        }),
+        (Err(failure), Err(_)) => Err(failure),
+    }
+}
+
+/// The output with what the action did to the page: in place of a bare `ok`, or on the line
+/// after the first; and in its JSON as `effect`.
+fn told(mut output: Output, effect: &Effect) -> Output {
+    if let Some(said) = effect.said() {
+        output.text = match output.text.split_once('\n') {
+            _ if output.text == "ok" => said,
+            Some((first, rest)) => format!("{first}\n{said}\n{rest}"),
+            None => format!("{}\n{said}", output.text),
+        };
+    }
+    if let Some(fields) = output.json.as_object_mut() {
+        fields.insert("effect".to_owned(), effect.json());
+    }
+    output
+}
+
+/// Input that needs no element: the JSON says what `act` did and where the mouse is; the text,
+/// only what it did to the page, as the agent knows what it asked for.
+pub(super) fn freehand(
+    context: &Context,
+    watched: Watched,
+    act: impl FnOnce(&mut Frame, &mut Hand) -> Result<String>,
+) -> Result<Output> {
+    with_hand(context, None, watched, |frame, hand, _| {
+        let done = act(frame, hand)?;
+        let mouse = json!({"x": hand.mouse.x, "y": hand.mouse.y});
+        Ok(Output::new("ok", json!({"action": done, "mouse": mouse})))
+    })
+}
+
+/// Does `action` to the element `target` names.
+pub(super) fn on(context: &Context, target: &str, action: &Action) -> Result<Output> {
+    let target = Target::parse(target)?;
+    with_hand(
+        context,
+        Some(&target),
+        Watched::of(action),
+        |frame, hand, found| {
+            let element = found.map_or_else(|| target::find(frame, &target), Ok)?;
+            let detail = perform(frame, hand, &element, action)?;
+            Ok(done(action, &element.name, None, detail))
+        },
+    )
+}
+
+/// What an action on the element `name` prints, with the fields `details` add to its JSON. The
+/// text says `ok`, and `shown` after it: what the agent did not name itself.
+pub(super) fn done(
+    action: &Action,
+    name: &str,
+    shown: Option<&str>,
+    details: impl IntoIterator<Item = Detail>,
+) -> Output {
+    let mut text = shown.map_or_else(|| "ok".to_owned(), |shown| format!("ok {shown}"));
+    let mut json = json!({"action": action.done(), "target": name});
+    for (key, value) in details {
+        if key == "file_chooser" {
+            text = format!("{text}\n{}", perform::CHOOSER_KEPT_CLOSED);
+        }
+        if let Some(fields) = json.as_object_mut() {
+            fields.insert(key.to_owned(), value);
+        }
+    }
+    Output { text, json }
+}
