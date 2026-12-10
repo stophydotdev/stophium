@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use rustix::process::Pid;
 
+use crate::failure::{Code, Failure, Result};
+
 /// Blocks until the process `pid` exits or `wake` has something to read, then returns once
 /// `gone` agrees or nothing more can wake it. Linux sleeps on a pidfd and `wake`, with no timer;
 /// elsewhere, or on a kernel without pidfds, [`until`] asks `gone` every `every`.
@@ -57,6 +59,18 @@ pub(crate) fn until<T>(
     }
 }
 
+/// [`until`] for a check that can fail, which stops at its first failure. Fails with `timeout`
+/// once `limit` passes, with `what` as the message: the check may have acted meanwhile.
+pub(crate) fn wait<T>(
+    limit: Duration,
+    every: Duration,
+    what: &str,
+    mut check: impl FnMut() -> Result<Option<T>>,
+) -> Result<T> {
+    until(limit, every, || check().transpose())
+        .unwrap_or_else(|| Err(Failure::maybe_ran(Code::Timeout, what)))
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
@@ -68,7 +82,8 @@ mod tests {
 
     use rustix::process::Pid;
 
-    use super::{exit, until};
+    use super::{exit, until, wait};
+    use crate::failure::{Code, Failure, Ran};
 
     #[test]
     fn exit_returns_once_the_process_ends_or_a_wake_says_to_stop() {
@@ -118,5 +133,14 @@ mod tests {
         let started = Instant::now();
         assert_eq!(until(ms(30), ms(5), || None::<()>), None);
         assert!(started.elapsed() >= ms(30));
+
+        let late = wait(ms(0), ms(1000), "the page", || Ok(None::<()>)).unwrap_err();
+        let late = (late.code, late.ran, late.message.as_str());
+        assert_eq!(late, (Code::Timeout, Ran::Maybe, "the page"));
+        let gone = || Err::<Option<()>, _>(Failure::new(Code::NoTab, "gone"));
+        assert_eq!(
+            wait(ms(5000), ms(1), "x", gone).unwrap_err().code,
+            Code::NoTab
+        );
     }
 }

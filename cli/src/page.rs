@@ -2,9 +2,11 @@
 
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use crate::cdp::{Connection, Event, text};
+use crate::cdp::{Connection, Event, field, text};
 use crate::failure::{Code, Failure, Result};
 use crate::tab::{self, Attached};
 
@@ -52,6 +54,54 @@ pub(crate) fn lifecycle<'a>(
     }
 }
 
+/// Goes `delta` entries through the tab's history: -1 is back, 1 is forward. Returns the
+/// response the document came in, when one came.
+pub(crate) fn history(
+    connection: &mut Connection,
+    tab: &Attached,
+    delta: i64,
+) -> Result<Option<Value>> {
+    let session = Some(tab.session.as_str());
+    let way = if delta < 0 { "back" } else { "forward" };
+    let entries = connection.call("Page.getNavigationHistory", json!({}), session)?;
+    let index = entries.get("currentIndex").and_then(Value::as_i64);
+    let index = index.and_then(|current| current.checked_add(delta));
+    let entry = index.and_then(|index| entries.pointer(&format!("/entries/{index}/id"))?.as_i64());
+    let entry = entry.ok_or_else(|| {
+        Failure::new(Code::Navigation, format!("there is no page to go {way} to"))
+    })?;
+    watch_responses(connection, tab)?;
+    let params = json!({"entryId": entry});
+    connection.call("Page.navigateToHistoryEntry", params, session)?;
+    settle(connection, tab, way)
+}
+
+pub(crate) fn reload(connection: &mut Connection, tab: &Attached) -> Result<Option<Value>> {
+    watch_responses(connection, tab)?;
+    connection.call("Page.reload", json!({}), Some(&tab.session))?;
+    settle(connection, tab, "reload")
+}
+
+/// Waits for the main frame to finish loading. A same-document move and a page restored from
+/// the back-forward cache have no load event, so those count as settled too.
+fn settle(connection: &mut Connection, tab: &Attached, what: &str) -> Result<Option<Value>> {
+    let settled = |event: &Event| {
+        let params = &event.params;
+        let frame = text(params, "/frameId").or_else(|| text(params, "/frame/id"));
+        let main = frame == Some(&tab.id);
+        event.session.as_deref() == Some(&tab.session)
+            && match event.method.as_str() {
+                "Page.loadEventFired" => true,
+                "Page.navigatedWithinDocument" => main,
+                "Page.frameNavigated" => {
+                    main && text(params, "/type") == Some("BackForwardCacheRestore")
+                }
+                _ => false,
+            }
+    };
+    arrive(connection, tab, settled, what)
+}
+
 /// Turns on `Network.responseReceived`, for [`arrive`] to read the new document's response.
 /// Nothing waits for the answer: a session runs its commands in order, and a page that
 /// reports no response still loads.
@@ -87,4 +137,40 @@ pub(crate) fn is_document(event: &Event, tab: &Attached) -> bool {
         && event.session.as_deref() == Some(&tab.session)
         && text(&event.params, "/type") == Some("Document")
         && text(&event.params, "/frameId") == Some(&tab.id)
+}
+
+/// A PNG of the viewport, or of the whole page when `full` is set, with the whole page's width
+/// in CSS pixels then.
+pub(crate) fn screenshot(
+    connection: &mut Connection,
+    tab: &Attached,
+    full: bool,
+) -> Result<(Vec<u8>, Option<f64>)> {
+    let mut params = json!({"format": "png", "optimizeForSpeed": true});
+    let mut width = None;
+    if full {
+        let metrics = connection.call("Page.getLayoutMetrics", json!({}), Some(&tab.session))?;
+        let size = |name| {
+            metrics
+                .pointer(&format!("/cssContentSize/{name}"))?
+                .as_f64()
+        };
+        let size = size("width").zip(size("height"));
+        let no_size = || Failure::new(Code::Protocol, "Page.getLayoutMetrics returned no size");
+        let (wide, high) = size.ok_or_else(no_size)?;
+        let clip = json!({"x": 0, "y": 0, "width": wide, "height": high, "scale": 1});
+        params = json!({"format": "png", "optimizeForSpeed": true, "captureBeyondViewport": true, "clip": clip});
+        width = Some(wide);
+    }
+    let captured = connection.call("Page.captureScreenshot", params, Some(&tab.session))?;
+    Ok((
+        decode(&captured, "Page.captureScreenshot", "screenshot")?,
+        width,
+    ))
+}
+
+/// The bytes of the base64 `data` in the reply to `method`, a capture of `what`.
+pub(crate) fn decode(reply: &Value, method: &str, what: &str) -> Result<Vec<u8>> {
+    let data = STANDARD.decode(field(reply, "/data", method)?);
+    data.map_err(|error| Failure::new(Code::Protocol, format!("{what}: {error}")))
 }

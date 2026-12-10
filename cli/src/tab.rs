@@ -1,10 +1,13 @@
 //! Tabs: listing them, picking one by a short id, and attaching to it.
 
+use std::time::Duration;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::cdp::Connection;
+use crate::cdp::{Connection, field};
 use crate::failure::{Code, Failure, Result};
+use crate::poll;
 
 /// How many characters of a tab's id the CLI prints. Any unique prefix selects the tab.
 const SHORT_ID: usize = 8;
@@ -39,6 +42,21 @@ pub(crate) fn short(id: &str) -> &str {
 pub(crate) fn list(connection: &mut Connection) -> Result<Vec<Tab>> {
     let targets = connection.call_as("Target.getTargets", json!({}), None)?;
     Ok(pages(targets))
+}
+
+/// [`list`], with a session attached to the tab `target` at the same time when there is one:
+/// `None` when that failed, as for a tab that closed.
+pub(crate) fn list_attaching(
+    connection: &mut Connection,
+    target: Option<&str>,
+) -> Result<(Vec<Tab>, Option<String>)> {
+    let Some(target) = target else {
+        return Ok((list(connection)?, None));
+    };
+    let (targets, session) = connection.attach_with(target, ("Target.getTargets", json!({})))?;
+    let targets = serde_json::from_value(targets)
+        .map_err(|error| Failure::new(Code::Protocol, format!("Target.getTargets: {error}")))?;
+    Ok((pages(targets), session.ok()))
 }
 
 #[derive(Deserialize)]
@@ -80,6 +98,17 @@ pub(crate) struct Attached {
     pub(crate) id: String,
 }
 
+/// A session on the tab, with page events turned on.
+pub(crate) fn attach(connection: &mut Connection, tab: &Tab) -> Result<Attached> {
+    let session = connection.attach(&tab.id)?;
+    let attached = Attached {
+        session,
+        id: tab.id.clone(),
+    };
+    enable(connection, &attached)?;
+    Ok(attached)
+}
+
 /// Turns page events on in the tab and waits until they are.
 pub(crate) fn enable(connection: &mut Connection, tab: &Attached) -> Result<()> {
     connection.call("Page.enable", json!({}), Some(&tab.session))?;
@@ -92,6 +121,27 @@ pub(crate) fn watch_lifecycle(connection: &mut Connection, tab: &Attached) -> Re
     let on = json!({"enabled": true});
     connection.call("Page.setLifecycleEventsEnabled", on, Some(&tab.session))?;
     Ok(())
+}
+
+/// Opens a tab, in a window of its own when `window`.
+pub(crate) fn create(connection: &mut Connection, url: &str, window: bool) -> Result<Tab> {
+    let params = json!({"url": url, "newWindow": window});
+    let created = connection.call("Target.createTarget", params, None)?;
+    let id = field(&created, "/targetId", "Target.createTarget")?;
+    let tab = list(connection)?.into_iter().find(|tab| tab.id == id);
+    tab.ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the new tab closed at once"))
+}
+
+/// Closes the tab and returns once Chromium no longer lists it: `Target.closeTarget` answers
+/// before the tab is gone.
+pub(crate) fn close(connection: &mut Connection, tab: &Tab) -> Result<()> {
+    connection.call("Target.closeTarget", json!({"targetId": tab.id}), None)?;
+    let what = format!("close tab {}", tab.short_id());
+    let every = Duration::from_millis(20);
+    poll::wait(Duration::from_secs(5), every, &what, || {
+        let open = list(connection)?.iter().any(|open| open.id == tab.id);
+        Ok((!open).then_some(()))
+    })
 }
 
 /// Brings the tab to the front with the keyboard focus, as a person's click on it does, so
