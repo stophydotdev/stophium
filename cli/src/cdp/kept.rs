@@ -78,7 +78,7 @@ impl Link {
     }
 
     /// Under a byte cap, counts a network event against the budget and drops it, except
-    /// `Network.responseReceived`, which a navigation reads. The event
+    /// `Network.responseReceived`, which a navigation reads for the challenge check. The event
     /// that takes the count past the cap blocks every later request of each tab the connection
     /// attached, and stops their loads, which ends downloads already running. Without a byte
     /// cap the event is left for whoever enabled `Network`, such as the network recorder.

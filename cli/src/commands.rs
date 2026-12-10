@@ -7,6 +7,7 @@ mod tests;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -16,7 +17,7 @@ use crate::launch::Options;
 use crate::limit::Budget;
 use crate::session::{Record, Store};
 use crate::tab::{self, Attached, Tab};
-use crate::{contexts, dialog, page};
+use crate::{challenge, contexts, dialog, page};
 pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
 /// What a command prints: text for people and agents, JSON with `--json`.
@@ -87,9 +88,15 @@ pub(crate) enum Move {
 }
 
 /// Opens `url` in the session's tab, starting the session's browser first when it is not
-/// running. The dialog guard can only attach once the browser runs, so `open` places its own,
-/// after the start and before the page loads.
-pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Output> {
+/// running, and waits up to `wait` for a bot challenge on the page to clear by itself. The
+/// dialog guard can only attach once the browser runs, so `open` places its own, after the
+/// start and before the page loads.
+pub(crate) fn open(
+    context: &Context,
+    url: &str,
+    options: &Options,
+    wait: Duration,
+) -> Result<Output> {
     let fresh = match context.browser()? {
         Some(_) => None,
         None => Some(context.store.open(&context.session, options)?.0),
@@ -98,7 +105,7 @@ pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Ou
         tab::focus(connection, tab)?;
         page::goto(connection, tab, url)
     };
-    let load = || land(context, go);
+    let load = || land(context, wait, go);
     let mut output = dialog::guarded(context, load)?;
     if let Some(fields) = output.json.as_object_mut() {
         fields.insert("started".to_owned(), fresh.is_some().into());
@@ -109,24 +116,29 @@ pub(crate) fn open(context: &Context, url: &str, options: &Options) -> Result<Ou
     Ok(output)
 }
 
-/// Moves the tab through its history or reloads it.
-pub(crate) fn travel(context: &Context, way: Move) -> Result<Output> {
-    land(context, |connection, tab| match way {
+/// Moves the tab through its history or reloads it, then waits up to `wait` for a bot
+/// challenge on the page to clear by itself.
+pub(crate) fn travel(context: &Context, way: Move, wait: Duration) -> Result<Output> {
+    land(context, wait, |connection, tab| match way {
         Move::Back => page::history(connection, tab, -1),
         Move::Forward => page::history(connection, tab, 1),
         Move::Reload => page::reload(connection, tab),
     })
 }
 
-/// Loads a page in the command's tab with `go` and describes the tab.
+/// Loads a page in the command's tab with `go`, waits up to `wait` for a bot challenge on it
+/// to clear by itself, and describes the tab.
 fn land(
     context: &Context,
+    wait: Duration,
     go: impl FnOnce(&mut Connection, &Attached) -> Result<Option<Value>>,
 ) -> Result<Output> {
     let (mut record, mut connection, chosen, attached) = current_attached(context)?;
     tab::enable(&mut connection, &attached)?;
-    go(&mut connection, &attached)?;
-    remember(context, &mut record, &mut connection, &chosen.id)
+    let response = go(&mut connection, &attached)?;
+    let landed = challenge::landed(&mut connection, &attached, response, wait);
+    let output = remember(context, &mut record, &mut connection, &chosen.id)?;
+    challenge::mention(output, landed)
 }
 
 /// The tab's address or title, read from Chromium's tab list without touching the page.

@@ -59,6 +59,8 @@ codes! {
         "The page needs more than the session's `--limit` allows. Open a lighter page; only the user can raise the limit."
     NotRecording "not_recording"
         "Start one with `stophium record start` or `stophium trace start`."
+    Challenged "challenged"
+        "Retry later, or `stophium close` and open it again with another `--os`, `--device` or `--proxy`. Never try to solve the challenge."
     Proxy "proxy"
         "Check the proxy address and login. --no-geo skips the exit lookup; then set --timezone, --locale and --webrtc-ip yourself."
     Lists "lists" "Check the network and HTTPS_PROXY, then run `stophium lists update`."
@@ -78,7 +80,7 @@ pub(crate) enum Ran {
     No,
     /// The action was sent: look at the page before repeating it.
     Maybe,
-    /// The action ran to its end, as a script that threw.
+    /// The action ran to its end, as a page that loaded but showed a bot challenge.
     Yes,
 }
 
@@ -88,6 +90,8 @@ pub(crate) struct Failure {
     pub(crate) code: Code,
     pub(crate) ran: Ran,
     pub(crate) message: String,
+    /// More fields for the JSON error object, such as the challenge that stopped `open`.
+    pub(crate) extra: Option<Value>,
 }
 
 /// The result of every fallible CLI step.
@@ -100,6 +104,7 @@ impl Failure {
             code,
             ran: Ran::No,
             message: message.into(),
+            extra: None,
         }
     }
 
@@ -127,7 +132,10 @@ impl Failure {
 
     pub(crate) fn json(&self) -> Value {
         let (code, ran, next) = (self.code.name(), self.ran().0, self.code.next());
-        let error = json!({"code": code, "ran": ran, "message": self.message, "next": next});
+        let mut error = json!({"code": code, "ran": ran, "message": self.message, "next": next});
+        if let (Some(fields), Some(Value::Object(extra))) = (error.as_object_mut(), &self.extra) {
+            fields.extend(extra.clone());
+        }
         json!({ "error": error })
     }
 }

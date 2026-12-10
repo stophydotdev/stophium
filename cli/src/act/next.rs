@@ -156,7 +156,7 @@ mod tests {
         ] {
             let session = Session::new();
             let start = format!("http://127.0.0.1:{port}/{kind}/1");
-            open(&session.context, &start, &options()).unwrap();
+            open(&session.context, &start, &options(), Duration::ZERO).unwrap();
             next_page(&session, "page 2", port == slow);
             next_page(&session, "page 3", port == slow);
             let last = run(&session.context, &["next-page"]).unwrap_err();
