@@ -106,10 +106,16 @@ pub(crate) struct Detached {
     pub(crate) shared_cache: Option<PathBuf>,
 }
 
+/// Starts Chromium in its own process group with no terminal output. Dropping the browser
+/// stops it.
+pub(crate) fn launch_quiet(options: &Options) -> Result<Browser, String> {
+    start(options, true, &AtomicBool::new(false))
+}
+
 /// Starts Chromium in its own process group with no terminal output, so it outlives the
 /// command that started it. [`stop_group`] ends it.
 pub(crate) fn launch_detached(options: &Options) -> Result<Detached, String> {
-    let browser = start(options, true, &AtomicBool::new(false))?;
+    let browser = launch_quiet(options)?;
     let pid = i32::try_from(browser.child.id()).map_err(|error| format!("pid: {error}"))?;
     let browser = ManuallyDrop::new(browser);
     Ok(Detached {

@@ -42,11 +42,16 @@ const PROBE: Duration = Duration::from_secs(1);
 /// The guard a long-lived `batch` or `mcp` keeps.
 pub(crate) type Kept = watch::Kept<Shared>;
 
-/// A guard on every tab of the browser at `ws_url`, answering the next confirms and prompts
-/// with `plan`; `None` when it could not attach in time.
-pub(super) fn start(ws_url: &str, plan: Vec<Planned>) -> Option<Watch<Shared>> {
+/// A guard on every tab of the browser at `ws_url`, or of its browser context `within`,
+/// answering the next confirms and prompts with `plan`; `None` when it could not attach in
+/// time.
+pub(super) fn start(
+    ws_url: &str,
+    within: Option<&str>,
+    plan: Vec<Planned>,
+) -> Option<Watch<Shared>> {
     let dialogs = Dialogs::new(plan);
-    Watch::start(ws_url, Arc::clone(&dialogs.shared), dialogs)
+    Watch::start(ws_url, within, Arc::clone(&dialogs.shared), dialogs)
 }
 
 /// The guard's side of the watch: the tab behind each of its sessions, the tab that opened

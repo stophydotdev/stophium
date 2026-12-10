@@ -158,7 +158,7 @@ pub(crate) fn applied<T>(context: &Context, command: impl FnOnce() -> Result<T>)
             sessions: Vec::new(),
             answered: HashSet::new(),
         };
-        Watch::start(&url, Arc::new(set.clone()), applying)
+        Watch::start(&url, None, Arc::new(set.clone()), applying)
     };
     let Some(held) = &context.held else {
         let watch = (!set.is_empty()).then(start).flatten();

@@ -3,6 +3,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -119,14 +120,19 @@ pub(crate) fn relay_for(upstream: &str, user: u32) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let upstream = Upstream::parse(upstream).unwrap();
-    thread::spawn(move || serve(&listener, &upstream, user));
+    let never = AtomicBool::new(false);
+    thread::spawn(move || serve(&listener, &upstream, user, &never));
     format!("socks5://{address}")
 }
 
 /// Exit lookups at the fake origin's `/geo.json`, reached through the proxy as `geo.test`.
 pub(crate) fn fake_lookup(cache: Option<PathBuf>) -> Lookup {
     let endpoint = "http://geo.test/geo.json".to_owned();
-    Lookup { endpoint, cache }
+    Lookup {
+        endpoint,
+        cache,
+        ..Lookup::geojs()
+    }
 }
 
 fn listen(log: Log, handle: impl Fn(TcpStream, &Log) + Send + Sync + 'static) -> SocketAddr {

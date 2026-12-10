@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::carried::Answer;
 use crate::commands::{Context, Output};
 use crate::failure::Result;
+use crate::held::Held;
 use crate::session::Record;
 use crate::tab::short;
 pub(crate) use guard::{Kept, Rider, pump, ride, running};
@@ -50,7 +51,7 @@ pub(crate) fn guarded(
         .as_ref()
         .map_or_default(|before| before.carried.dialogs.clone());
     let (outcome, found) = if let Some(held) = &context.held {
-        let mut found = before.map_or_default(|before| begin(&held.guard, before));
+        let mut found = before.map_or_default(|before| begin(held, before));
         let outcome = command();
         let during = held.guard.with(|guard| guard.shared().swap(Vec::new()));
         found.extend(during.unwrap_or_default());
@@ -85,14 +86,15 @@ pub(crate) fn act_on(context: &Context, tab: &str) {
     }
 }
 
-/// What the kept guard found since the last command, once it watches the record's browser and
-/// takes the record's plan for this command.
-fn begin(kept: &Kept, record: Record) -> Vec<Found> {
+/// What the kept guard found since the last command, once it watches the record's browser, or
+/// the browser context a pool's job keeps to, and takes the record's plan for this command.
+fn begin(held: &Held, record: Record) -> Vec<Found> {
     let (url, plan) = (record.ws_url, record.carried.dialogs);
-    let first = plan.clone();
-    let found = kept.on(
+    let (first, within) = (plan.clone(), held.within.as_ref());
+    let within = within.map(|within| within.context_id.as_str());
+    let found = held.guard.on(
         &url,
-        || guard::start(&url, first),
+        || guard::start(&url, within, first),
         |guard| guard.shared().swap(plan),
     );
     found.unwrap_or_default()

@@ -20,7 +20,7 @@ use ureq::{Agent, Proxy};
 pub(crate) use exit::Lookup;
 #[cfg(test)]
 pub(crate) use pipe::pipe;
-pub(crate) use relay::{Relay, run as relay};
+pub(crate) use relay::{Relay, Served, run as relay};
 #[cfg(test)]
 pub(crate) use relay::{read_target, serve};
 #[cfg(test)]

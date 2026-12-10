@@ -90,11 +90,11 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A recorder on every tab of the browser at `ws_url`, writing to `folder`; `None` when it
-/// could not attach in time.
-pub(super) fn start(ws_url: &str, folder: PathBuf) -> Option<Recorder> {
+/// A recorder on every tab of the browser at `ws_url`, or of its browser context `within`,
+/// writing to `folder`; `None` when it could not attach in time.
+pub(super) fn start(ws_url: &str, within: Option<&str>, folder: PathBuf) -> Option<Recorder> {
     let recording = Recording::new(folder);
-    Watch::start(ws_url, Arc::clone(&recording.shared), recording)
+    Watch::start(ws_url, within, Arc::clone(&recording.shared), recording)
 }
 
 /// Matches `patterns` too from now on.

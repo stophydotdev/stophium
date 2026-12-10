@@ -44,6 +44,8 @@ pub(crate) struct Exit {
 pub(crate) struct Lookup {
     pub(crate) endpoint: String,
     pub(crate) cache: Option<PathBuf>,
+    /// How long one lookup may take.
+    pub(crate) wait: Duration,
 }
 
 impl Lookup {
@@ -53,6 +55,7 @@ impl Lookup {
         Self {
             endpoint: GEOJS.to_owned(),
             cache,
+            wait: Duration::from_secs(20),
         }
     }
 
@@ -113,7 +116,7 @@ impl Lookup {
         let client = proxy
             .client()
             .map_err(|error| Failure::new(Code::Usage, error))?;
-        let body = super::agent(Some(client), Duration::from_secs(20))
+        let body = super::agent(Some(client), self.wait)
             .get(&self.endpoint)
             .call()
             .and_then(|mut reply| reply.body_mut().read_to_string())

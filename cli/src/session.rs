@@ -3,6 +3,9 @@
 //! There is no daemon. The browser itself keeps running; each command reads the session's
 //! file, connects to the browser's DevTools address, does its job and exits.
 
+#[cfg(test)]
+mod tests;
+
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -48,6 +51,8 @@ pub(crate) struct Record {
 #[derive(Clone)]
 pub(crate) struct Store {
     dir: PathBuf,
+    /// Whether a command may start a session's browser.
+    starts: bool,
 }
 
 impl Store {
@@ -57,7 +62,13 @@ impl Store {
     }
 
     pub(crate) fn at(dir: PathBuf) -> Self {
-        Self { dir }
+        Self { dir, starts: true }
+    }
+
+    /// A store whose browsers a pool starts and stops: a command whose browser is gone fails
+    /// with `no_session` rather than start another under its name.
+    pub(crate) fn pooled(dir: PathBuf) -> Self {
+        Self { dir, starts: false }
     }
 
     /// The session's record, or `None` when it has none.
@@ -96,6 +107,10 @@ impl Store {
     pub(crate) fn open(&self, name: &str, options: &Options) -> Result<(Record, Connection, bool)> {
         if let Some((record, connection)) = self.running(name)? {
             return Ok((record, connection, false));
+        }
+        if !self.starts {
+            let message = format!("session `{name}` is not running");
+            return Err(Failure::new(Code::NoSession, message));
         }
         options
             .identity
@@ -227,87 +242,4 @@ pub(crate) fn names(dir: &Path) -> Result<Vec<String>> {
     let mut names: Vec<String> = names.collect();
     names.sort();
     Ok(names)
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::{Record, Store};
-    use crate::failure::Code;
-
-    fn store() -> (Store, std::path::PathBuf) {
-        let seed = crate::identity::random_seed();
-        let dir = std::env::temp_dir().join(format!("stophium-store-{seed:016x}"));
-        (Store::at(dir.clone()), dir)
-    }
-
-    #[test]
-    fn records_round_trip_list_by_name_and_are_cleared_once_their_browser_is_gone() {
-        let (store, dir) = store();
-        let ws_url = "ws://127.0.0.1:1/devtools/browser/x".to_owned();
-        let tab = Some("ABC".to_owned());
-        let record = Record {
-            pid: 42,
-            ws_url,
-            tab,
-            ..Record::default()
-        };
-        assert_eq!(store.load("shop").unwrap(), None);
-        store.save("shop", &record).unwrap();
-        store.save("a-1", &record).unwrap();
-        assert_eq!(store.load("shop").unwrap(), Some(record));
-        assert_eq!(store.names().unwrap(), ["a-1", "shop"]);
-        let closed = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr();
-        let stale = format!("ws://{}/devtools/browser/x", closed.unwrap());
-        let old = Record {
-            pid: i32::MAX,
-            ws_url: stale,
-            ..Record::default()
-        };
-        store.save("old", &old).unwrap();
-        assert!(store.running("old").unwrap().is_none());
-        assert_eq!(store.load("old").unwrap(), None);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn names_that_could_escape_the_folder_are_refused() {
-        let (store, _) = store();
-        for name in ["", "../x", "a/b", "a.json", &"x".repeat(65)] {
-            assert_eq!(store.load(name).unwrap_err().code, Code::Usage, "{name}");
-        }
-    }
-
-    #[test]
-    fn closing_keeps_cookies_set_just_before_it() {
-        let (store, dir) = store();
-        let user_data_dir = Some(dir.join("profile"));
-        let options = crate::launch::Options {
-            user_data_dir,
-            ..crate::testing::options()
-        };
-        let cookie = json!({"cookies": [{
-            "name": "kept", "value": "1", "domain": "example.com", "path": "/",
-            "expires": 4_102_444_800_i64,
-        }]});
-        let (_, mut connection, _) = store.open("cookies", &options).unwrap();
-        connection.call("Storage.setCookies", cookie, None).unwrap();
-        assert!(store.close("cookies").unwrap());
-        let (_, mut reopened, started) = store.open("cookies", &options).unwrap();
-        assert!(started);
-        let cookies = reopened
-            .call("Storage.getCookies", json!({}), None)
-            .unwrap();
-        let names = cookies["cookies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| &c["name"]);
-        assert!(names.into_iter().any(|name| name == "kept"), "{cookies}");
-        store.close("cookies").unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 }

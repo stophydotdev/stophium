@@ -1,3 +1,4 @@
+use std::thread;
 use std::time::{Duration, Instant};
 
 use rustix::io::Errno;
@@ -31,12 +32,18 @@ fn open_browsers(pool: &Pool, count: usize) {
     );
 }
 
-/// Sets a `job` cookie from the query and shows the page's cookies; `/blocked` answers 403 and
-/// `/challenge` shows Cloudflare's challenge title.
+/// Sets a `job` cookie from the query and shows the page's cookies; `/blocked` answers 403,
+/// `/challenge` shows Cloudflare's challenge title, and `/cleared` shows it with 403, then
+/// moves on to `/?cleared`.
 fn pages(path: &str, _: u16) -> String {
     let page = match path {
         "/blocked" => "HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno",
         "/challenge" => "<title>Just a moment...</title>",
+        "/cleared" => {
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
+             <title>Just a moment...</title><script>setTimeout(() => \
+             location.replace('/?cleared'), 200)</script>"
+        }
         _ => {
             "<p id=out></p><script>if (location.search) document.cookie = 'job=' + \
              location.search.slice(1); out.textContent = document.cookie || 'none'</script>"
@@ -125,6 +132,12 @@ fn a_browser_retires_after_its_jobs_once_lost_and_when_it_starts_or_opens_too_sl
         ["stophium.connection", "stophium.no_session"].contains(&code),
         "{code}"
     );
+    let reopened = third.run(["open", "about:blank"]).err().unwrap();
+    assert_eq!(reopened.code(), "stophium.no_session");
+    assert!(
+        pool.shared.store.load(&session).unwrap().is_none(),
+        "no browser starts in place of a pool's"
+    );
     drop(third);
     open_browsers(&pool, 0);
     let reaped = waitpid(Pid::from_raw(pid), WaitOptions::NOHANG);
@@ -175,6 +188,11 @@ fn an_identity_keeps_its_cookies_and_browser_until_blocks_retire_it() {
     assert_eq!(again.slot.browser, browser);
     drop((again, other));
 
+    let cleared = pool.lease("shop").unwrap();
+    let through = ["open", "--challenge-wait", "5s", &format!("{site}/cleared")];
+    assert_eq!(cleared.run(through).unwrap().json["status"], 200);
+    drop(cleared);
+
     let blocked = pool.lease("shop").unwrap();
     let opened = blocked.run(["open", &format!("{site}/blocked")]).unwrap();
     assert_eq!(opened.json["status"], 403);
@@ -199,4 +217,75 @@ fn an_identity_keeps_its_cookies_and_browser_until_blocks_retire_it() {
         fresh.slot.persona != persona,
         "a new device seed for a new identity"
     );
+}
+
+#[test]
+fn jobs_in_one_browser_record_only_their_own_requests_and_keep_off_browser_wide_commands() {
+    let site = format!("http://127.0.0.1:{}", serve(pages));
+    let pool = Pool::new(options()).unwrap();
+    let (a, b) = (pool.lease("a").unwrap(), pool.lease("b").unwrap());
+    assert_eq!(a.slot.browser, b.slot.browser);
+    b.run(["open", &site]).unwrap();
+    assert!(
+        b.held.recorder.with(|_| ()).is_none(),
+        "no recorder for a job that did not ask"
+    );
+    for (lease, name) in [(&a, "a"), (&b, "b")] {
+        let page = format!("{site}/?{name}");
+        lease.run(["--capture", "*?*", "open", &page]).unwrap();
+    }
+    let captured = |lease: &Lease<'_>| {
+        let requests = lease.run(["network", "requests"]).unwrap().json;
+        let urls = requests.as_array().unwrap().iter();
+        urls.map(|entry| entry["url"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(captured(&a), [format!("{site}/?a")]);
+    assert_eq!(captured(&b), [format!("{site}/?b")]);
+    for refused in [
+        &["sessions"][..],
+        &["close"],
+        &["set", "headers"],
+        &["network", "unroute"],
+    ] {
+        let failure = a.run(refused.iter().copied()).err().unwrap();
+        assert_eq!(failure.code(), "stophium.usage", "{refused:?}");
+    }
+}
+
+#[test]
+fn a_second_job_of_an_identity_waits_for_the_first_and_never_shows_a_persona_it_retired() {
+    let site = format!("http://127.0.0.1:{}", serve(pages));
+    let pool = Pool::new(Options {
+        contexts: 1,
+        max_errors: 1.0,
+        ..options()
+    })
+    .unwrap();
+    let first = pool.lease("shop").unwrap();
+    first.run(["open", &format!("{site}/blocked")]).unwrap();
+    let retired = first.slot.persona.clone();
+    thread::scope(|scope| {
+        let second = scope.spawn(|| pool.lease("shop").unwrap().slot.persona.clone());
+        thread::sleep(Duration::from_millis(500));
+        drop(first);
+        let second = second.join().unwrap();
+        assert!(second != retired, "the second job shows a retired persona");
+    });
+}
+
+#[test]
+fn an_idle_browser_of_another_identity_makes_room_for_a_job_at_the_cap() {
+    let pool = Pool::new(Options {
+        browsers: 1,
+        idle: Duration::from_secs(3),
+        wait_timeout: Duration::from_secs(2),
+        ..options()
+    })
+    .unwrap();
+    drop(pool.lease("a").unwrap());
+    open_browsers(&pool, 0);
+    drop(pool.lease("b").unwrap());
+    let again = pool.lease("a").unwrap();
+    assert_eq!(pool.browsers(), 1);
+    drop(again);
 }

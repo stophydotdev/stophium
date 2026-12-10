@@ -143,7 +143,7 @@ pub(crate) fn travel(context: &Context, way: Move, wait: Duration) -> Result<Out
 }
 
 /// Loads a page in the command's tab with `go`, waits up to `wait` for a bot challenge on it
-/// to clear by itself, and describes the tab, with the HTTP status its document came with
+/// to clear by itself, and describes the tab, with the HTTP status of the document it ends on
 /// when Chromium reported one.
 fn land(
     context: &Context,

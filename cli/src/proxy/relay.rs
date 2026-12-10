@@ -14,7 +14,8 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::thread;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use rustix::process::{geteuid, getpgrp};
@@ -76,13 +77,37 @@ impl Relay {
         input.write_all(&upstream).map_err(failed)
     }
 
-    /// Serves on a thread of this process until it exits, for a program that uses stophium as
-    /// a library: it cannot start `stophium relay`, and one relay serves all its browsers.
-    pub(crate) fn spawn(self) -> Upstream {
-        let local = self.local();
-        let user = geteuid().as_raw();
-        thread::spawn(move || serve(&self.listener, &self.upstream, user));
-        local
+    /// Serves on a thread of this process until the handle drops, for a program that uses
+    /// stophium as a library: it cannot start `stophium relay`.
+    pub(crate) fn spawn(self) -> Served {
+        let (local, stop) = (self.local(), Arc::new(AtomicBool::new(false)));
+        let (stopping, user) = (Arc::clone(&stop), geteuid().as_raw());
+        let thread = thread::spawn(move || serve(&self.listener, &self.upstream, user, &stopping));
+        Served {
+            local,
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+/// A relay this process serves on a thread of its own. Dropping it stops the relay taking
+/// connections and waits for its thread; each connection it relays ends with the browser's
+/// side of it.
+pub(crate) struct Served {
+    /// Where Chromium finds it.
+    pub(crate) local: Upstream,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        TcpStream::connect((Ipv4Addr::LOCALHOST, self.local.port)).ok();
+        if let Some(thread) = self.thread.take() {
+            thread.join().ok();
+        }
     }
 }
 
@@ -96,7 +121,8 @@ pub(crate) fn run() -> io::Result<()> {
     let listener = TcpListener::from(io::stdout().as_fd().try_clone_to_owned()?);
     listener.local_addr()?;
     let upstream: Upstream = serde_json::from_reader(io::stdin().lock())?;
-    thread::spawn(move || serve(&listener, &upstream, geteuid().as_raw()));
+    let never = AtomicBool::new(false);
+    thread::spawn(move || serve(&listener, &upstream, geteuid().as_raw(), &never));
     let browser = getpgrp();
     poll::exit(browser, None, Duration::from_millis(500), || {
         !launch::alive(browser)
@@ -104,11 +130,14 @@ pub(crate) fn run() -> io::Result<()> {
     Ok(())
 }
 
-/// Accepts SOCKS5 clients without a login, each on its own thread. A client the user `user`
-/// did not open is dropped without an answer.
-pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream, user: u32) {
+/// Accepts SOCKS5 clients without a login, each on its own thread, until `stop` is set and a
+/// connection wakes it. A client the user `user` did not open is dropped without an answer.
+pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream, user: u32, stop: &AtomicBool) {
     let upstream = Arc::new(Resolved::new(upstream.clone()));
     for client in listener.incoming().flatten() {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
         let upstream = Arc::clone(&upstream);
         thread::spawn(move || relay(client, &upstream, user));
     }

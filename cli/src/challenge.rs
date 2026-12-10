@@ -136,8 +136,9 @@ impl Marker {
     }
 }
 
-/// A challenge that cleared by itself, and how long that took.
-pub(crate) struct Cleared(Marker, Duration);
+/// A challenge that cleared by itself, how long that took, and the HTTP status of the last
+/// document the tab loaded meanwhile, if it loaded one.
+pub(crate) struct Cleared(Marker, Duration, Option<Value>);
 
 /// Checks the page the tab landed on, given the response its document came in, and waits up
 /// to `wait` for a challenge to clear by itself. `None` for a page with no challenge; a
@@ -164,6 +165,7 @@ pub(crate) fn landed(
         return Ok(None);
     };
     page::watch_responses(connection, tab)?;
+    let mut status = None;
     loop {
         let left = wait.saturating_sub(started.elapsed());
         if left.is_zero() {
@@ -171,7 +173,10 @@ pub(crate) fn landed(
         }
         let next = |event: &_| page::is_document(event, tab);
         match connection.wait_for(next, POLL.min(left), "a new document") {
-            Ok(event) => headers = event.params.pointer("/response/headers").cloned(),
+            Ok(event) => {
+                headers = event.params.pointer("/response/headers").cloned();
+                status = event.params.pointer("/response/status").cloned();
+            }
             Err(failure) if failure.code == Code::Timeout => {}
             Err(failure) => return Err(failure),
         }
@@ -180,22 +185,24 @@ pub(crate) fn landed(
             Err(failure) => return Err(failure),
             Ok(now) => match now.marker() {
                 Some(marker) => (shown, url) = (marker, now.url),
-                None if now.ready => return Ok(Some(Cleared(shown, started.elapsed()))),
+                None if now.ready => return Ok(Some(Cleared(shown, started.elapsed(), status))),
                 None => {}
             },
         }
     }
 }
 
-/// Adds a challenge that cleared by itself to the output of the command that loaded the page.
+/// Adds a challenge that cleared by itself to the output of the command that loaded the page,
+/// with the `status` of the document it cleared to.
 pub(crate) fn mention(mut output: Output, landed: Result<Option<Cleared>>) -> Result<Output> {
-    let Some(Cleared(marker, waited)) = landed? else {
+    let Some(Cleared(marker, waited, status)) = landed? else {
         return Ok(output);
     };
     let ms = waited.as_millis();
     output.text = format!("{}\nchallenge cleared by itself after {ms} ms", output.text);
     if let Some(fields) = output.json.as_object_mut() {
         fields.insert("challenge".to_owned(), report(&marker, Some((true, ms))));
+        fields.extend(status.map(|status| ("status".to_owned(), status)));
     }
     Ok(output)
 }

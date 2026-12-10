@@ -86,7 +86,7 @@ pub(crate) enum NetworkCommand {
 }
 
 pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
-    let folder = context.store.folder(&context.session)?;
+    let folder = folder(context)?;
     let (pattern, body) = match command {
         ReportCommand::Console => return reports(&folder, |_, from| from != REQUEST, "nothing"),
         ReportCommand::Errors => {
@@ -166,14 +166,14 @@ pub(crate) fn records(command: &SessionCommand) -> bool {
 }
 
 /// Runs `command` beside a recorder of the session's browser: the one a long-lived `batch` or
-/// `mcp` keeps, else one of its own. With `--capture` patterns, it then waits briefly for the
-/// requests they matched to finish.
+/// `mcp` keeps, else one of its own. A pool's job runs one only once it asks with `--capture`.
+/// With `--capture` patterns, it then waits briefly for the requests they matched to finish.
 pub(crate) fn recorded(
     context: &Context,
     command: impl FnOnce() -> Result<Output>,
 ) -> Result<Output> {
     let found = context.store.load(&context.session);
-    let (Ok(Some(record)), Ok(folder)) = (found, context.store.folder(&context.session)) else {
+    let (Ok(Some(record)), Ok(folder)) = (found, folder(context)) else {
         return command();
     };
     let riding = context
@@ -189,7 +189,12 @@ pub(crate) fn recorded(
     }
     let own = Kept::default();
     let kept = context.held.as_ref().map_or(&own, |held| &held.recorder);
-    let start = || recorder::start(&record.ws_url, folder);
+    let within = context.held.as_ref().and_then(|held| held.within.as_ref());
+    if within.is_some() && context.capture.is_empty() && kept.with(|_| ()).is_none() {
+        return command();
+    }
+    let within = within.map(|within| within.context_id.as_str());
+    let start = || recorder::start(&record.ws_url, within, folder);
     kept.on(&record.ws_url, start, |recorder| {
         recorder::add(recorder, &context.capture);
     });
@@ -199,6 +204,15 @@ pub(crate) fn recorded(
     }
     own.end();
     outcome
+}
+
+/// Where the command's recorder writes and its reports read: its pool job's own folder, else
+/// the session's.
+fn folder(context: &Context) -> Result<PathBuf> {
+    match context.held.as_ref().and_then(|held| held.within.as_ref()) {
+        Some(within) => Ok(within.folder.clone()),
+        None => context.store.folder(&context.session),
+    }
 }
 
 /// The text of `key` in `entry`, or nothing.

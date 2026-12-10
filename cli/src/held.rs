@@ -6,6 +6,7 @@
 //! command each.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 
 use crate::cdp::Connection;
 use crate::dialog;
@@ -23,9 +24,28 @@ pub(crate) struct Held {
     pub(crate) overrides: overrides::Kept,
     /// How many connections it opened: one per browser, while that browser stays up.
     opened: Cell<usize>,
+    /// The browser context a pool's job keeps to; `None` for `batch` and `mcp`.
+    pub(crate) within: Option<Within>,
+}
+
+/// What a pool's job keeps to. Its watches attach to its browser context's tabs alone, and it
+/// records only once a command asks with `--capture`.
+pub(crate) struct Within {
+    /// The browser context's id.
+    pub(crate) context_id: String,
+    /// The folder its recorder writes to and its reports read, in place of the session's.
+    pub(crate) folder: PathBuf,
 }
 
 impl Held {
+    /// What a pool's job keeps for all its commands, keeping to `within`.
+    pub(crate) fn for_job(within: Within) -> Self {
+        Self {
+            within: Some(within),
+            ..Self::default()
+        }
+    }
+
     /// The session's running browser, through the connection kept from an earlier command
     /// while it still reaches the browser the record names. What Chromium sent between
     /// commands is dropped, so each command starts as on a new connection. A browser that

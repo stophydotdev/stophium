@@ -49,6 +49,11 @@ impl Launch {
     /// The launch options these flags ask for, after one lookup of the proxy's exit unless
     /// `--no-geo`.
     pub(crate) fn options(self) -> Result<Options, Failure> {
+        self.options_by(&Lookup::geojs())
+    }
+
+    /// [`Launch::options`], with the proxy's exit found by `lookup`.
+    pub(crate) fn options_by(self, lookup: &Lookup) -> Result<Options, Failure> {
         let shared_cache = match self.cache {
             Cache::Own => None,
             Cache::Shared => Some(crate::home::cache()?.join("http-cache")),
@@ -57,7 +62,7 @@ impl Launch {
         let proxy = proxy.map_err(|error| Failure::new(Code::Usage, error))?;
         let mut identity = self.identity;
         if let Some(proxy) = proxy.as_ref().filter(|_| !self.no_geo) {
-            Lookup::geojs().match_identity(proxy, &mut identity)?;
+            lookup.match_identity(proxy, &mut identity)?;
         }
         Ok(Options {
             block: block::engine(&self.block)?,

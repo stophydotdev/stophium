@@ -3,6 +3,7 @@
 //! goes away. The dialog guard and the network recorder are watches. A plain command runs its
 //! watches beside it; a long-lived `batch` or `mcp` keeps them in [`Kept`] for all its commands.
 
+mod handler;
 mod kept;
 
 use std::cell::{OnceCell, RefCell};
@@ -21,6 +22,7 @@ use serde_json::json;
 use crate::cdp::{Connection, Event, field, text};
 use crate::failure::Result;
 use crate::tab::Attached;
+pub(crate) use handler::{Handler, attached_to, opener};
 pub(crate) use kept::Kept;
 
 /// How long a command waits for a watch to attach to every tab.
@@ -82,45 +84,6 @@ impl Starting {
     }
 }
 
-/// What a watch does in each tab and with each event.
-pub(crate) trait Handler: Send + 'static {
-    /// Whether Chromium holds each new tab at its start until [`Handler::attach`] sends
-    /// [`RUN`] to it, so the tab does nothing the handler misses.
-    const HOLD: bool = false;
-    /// How long a stopping watch goes on reading what Chromium sends. It handles what it
-    /// already read in any case.
-    const DRAIN: Duration = Duration::ZERO;
-
-    /// Takes note that the tab `id` was opened by the tab `opener`, as Chromium attaches the
-    /// watch to it.
-    fn opened(&mut self, _id: &str, _opener: &str) {}
-
-    /// Turns on what the handler needs in a tab Chromium just attached the watch to: `open`
-    /// for one that was open when the watch started.
-    fn attach(&mut self, connection: &mut Connection, tab: &Attached, open: bool);
-
-    /// Runs once every tab open at the start is attached, before the watch says it is ready.
-    fn ready(&mut self, _connection: &mut Connection) {}
-
-    /// Handles any event but an attach.
-    fn event(&mut self, connection: &mut Connection, event: &Event);
-
-    /// Undoes, as the watch stops, what Chromium would keep after the watch's sessions go.
-    fn stop(&mut self, _connection: &mut Connection) {}
-}
-
-/// The tab Chromium attached a watch to in `event`: the watch's session on it, and its id.
-pub(crate) fn attached_to(event: &Event) -> Option<Attached> {
-    let session = text(&event.params, "/sessionId")?.to_owned();
-    let id = text(&event.params, "/targetInfo/targetId")?.to_owned();
-    Some(Attached { session, id })
-}
-
-/// The tab that opened the tab Chromium attached a watch to in `event`, if any.
-pub(crate) fn opener(event: &Event) -> Option<&str> {
-    text(&event.params, "/targetInfo/openerId")
-}
-
 /// A running watch, and `S`: what its handler shares with the commands.
 pub(crate) struct Watch<S> {
     ws_url: String,
@@ -133,14 +96,21 @@ pub(crate) struct Watch<S> {
 
 impl<S> Watch<S> {
     /// Starts `handler` on the browser at `ws_url`, sharing `shared` with it, without waiting
-    /// for it to attach: [`ready`] waits. `None` when no thread could start.
-    pub(crate) fn start(ws_url: &str, shared: Arc<S>, handler: impl Handler) -> Option<Self> {
+    /// for it to attach: [`ready`] waits. Only tabs of the browser context `within` reach the
+    /// handler, when it names one. `None` when no thread could start.
+    pub(crate) fn start(
+        ws_url: &str,
+        within: Option<&str>,
+        shared: Arc<S>,
+        handler: impl Handler,
+    ) -> Option<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready, attached) = mpsc::channel();
         let (wake, woken) = UnixStream::pair().ok()?;
         let (url, stopping) = (ws_url.to_owned(), Arc::clone(&stop));
+        let within = within.map(str::to_owned);
         let worker = thread::spawn(move || {
-            let watching = Watching::attach(&url, handler);
+            let watching = Watching::attach(&url, within, handler);
             ready.send(watching.is_ok()).ok();
             watching
                 .map(|mut watching| watching.watch(&stopping, &woken))
@@ -195,20 +165,22 @@ impl<S> Watch<S> {
     }
 }
 
-/// The watch's own thread: its connection and its handler.
+/// The watch's own thread: its connection, its handler, and the browser context it keeps to.
 struct Watching<H> {
     connection: Connection,
     handler: H,
+    within: Option<String>,
 }
 
 impl<H: Handler> Watching<H> {
     /// Attaches to every tab now open and to each that opens later. Chromium reports the open
     /// ones before it answers `Target.setAutoAttach`.
-    fn attach(ws_url: &str, handler: H) -> Result<Self> {
+    fn attach(ws_url: &str, within: Option<String>, handler: H) -> Result<Self> {
         let connection = Connection::open(ws_url)?;
         let mut watching = Self {
             connection,
             handler,
+            within,
         };
         let pages = json!({"autoAttach": true, "waitForDebuggerOnStart": H::HOLD,
             "flatten": true, "filter": [{"type": "page"}]});
@@ -258,13 +230,32 @@ impl<H: Handler> Watching<H> {
 
     /// Hands the event to the handler; `open` for a tab open when the watch started.
     fn handle(&mut self, event: &Event, open: bool) {
+        let context = text(&event.params, "/targetInfo/browserContextId");
+        let outside = (self.within.as_deref()).is_some_and(|within| context != Some(within));
         let Some(tab) = attached_to(event).filter(|_| attached(event)) else {
             return self.handler.event(&mut self.connection, event);
         };
+        if outside {
+            return self.leave(&tab);
+        }
         if let Some(opener) = opener(event) {
             self.handler.opened(&tab.id, opener);
         }
         self.handler.attach(&mut self.connection, &tab, open);
+    }
+
+    /// Lets go of a tab of another browser context: lets it run if the watch holds it at its
+    /// start, then detaches from it.
+    fn leave(&mut self, tab: &Attached) {
+        if H::HOLD {
+            self.connection
+                .send(RUN, json!({}), Some(&tab.session))
+                .ok();
+        }
+        let detach = json!({"sessionId": tab.session});
+        self.connection
+            .send("Target.detachFromTarget", detach, None)
+            .ok();
     }
 
     /// Handles what Chromium sent: with a [`Handler::DRAIN`], what was on its way when the

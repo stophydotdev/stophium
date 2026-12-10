@@ -3,10 +3,10 @@
 //! context in one, so a job runs the commands an agent runs, through the runner `batch` uses.
 //!
 //! A job names an identity. Its device and proxy exit are its browser's, and its cookies go
-//! from job to job, so its jobs run in browsers that show its device and exit: the browser it
-//! first landed in, or a new one started like it. An identity that gets blocked too often, or
-//! is used too often, retires with the browsers that show it; the next job under its name gets
-//! a new browser's device and exit and no cookies.
+//! from job to job, so its jobs run one at a time in browsers that show its device and exit:
+//! the browser it first landed in, or a new one started like it. An identity that gets blocked
+//! too often, or is used too often, retires with the browsers that show it; the next job under
+//! its name gets a new browser's device and exit and no cookies.
 
 mod lease;
 mod options;
@@ -15,23 +15,23 @@ mod state;
 mod tests;
 
 use std::fs;
+use std::mem;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use clap::Parser;
-use rustix::process::{Pid, WaitOptions, waitpid};
 
 use crate::allow::Allow;
 use crate::failure::{Code, Failure, Result};
 use crate::identity::random_seed;
-use crate::launch::Launch;
-use crate::proxy::{Relay, Upstream};
-use crate::session::Store;
+use crate::launch::{self, Launch};
+use crate::proxy::{Lookup, Relay, Served, Upstream};
+use crate::session::{Record, Store};
 pub use lease::Lease;
 pub use options::Options;
-use state::{Browser, Persona, State};
+use state::{Browser, Next, Persona, State};
 
 /// How often a job that waits for room checks the machine's load again, as Crawlee does.
 const POLL: Duration = Duration::from_millis(500);
@@ -52,8 +52,8 @@ pub struct Pool {
     shared: Arc<Shared>,
     options: Options,
     flags: PoolFlags,
-    /// Each proxy with a login, and the relay that serves it.
-    relays: Mutex<Vec<(Upstream, Upstream)>>,
+    /// Each proxy with a login, and the relay that serves it until the pool drops.
+    relays: Mutex<Vec<(Upstream, Served)>>,
     reaper: Option<JoinHandle<()>>,
 }
 
@@ -75,7 +75,11 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn wait<'a>(&self, state: Guard<'a>, limit: Duration) -> Guard<'a> {
+    /// Waits to be told of a change, for `limit` at most when there is one.
+    fn wait<'a>(&self, state: Guard<'a>, limit: Option<Duration>) -> Guard<'a> {
+        let Some(limit) = limit else {
+            return (self.changed.wait(state)).unwrap_or_else(PoisonError::into_inner);
+        };
         let waited = self.changed.wait_timeout(state, limit);
         waited.unwrap_or_else(PoisonError::into_inner).0
     }
@@ -94,7 +98,7 @@ impl Pool {
         })?;
         let dir = std::env::temp_dir().join(format!("stophium-pool-{:016x}", random_seed()));
         let shared = Arc::new(Shared {
-            store: Store::at(dir.join("sessions")),
+            store: Store::pooled(dir.join("sessions")),
             dir,
             state: Mutex::default(),
             changed: Condvar::new(),
@@ -112,9 +116,9 @@ impl Pool {
         })
     }
 
-    /// Takes room for one job of the identity `key` in a browser with room, starting one while
-    /// there are fewer than [`Options::browsers`] and the machine has room, else waiting for a
-    /// job to end. The job ends when the lease drops.
+    /// Takes room for one job of the identity `key` once its last job ended, in a browser with
+    /// room, starting one while there are fewer than [`Options::browsers`] and the machine has
+    /// room, else waiting for a job to end. The job ends when the lease drops.
     ///
     /// # Errors
     ///
@@ -124,10 +128,10 @@ impl Pool {
         let deadline = Instant::now().checked_add(self.options.wait_timeout);
         let mut state = self.shared.state();
         let slot = loop {
-            state = match state.take(key, &self.options) {
-                Some(slot) => break slot,
-                None if state.may_launch(&self.options) => self.start(state, key)?,
-                None => self.wait(state, deadline)?,
+            state = match state.next(key, &self.options) {
+                Next::Run(slot) => break slot,
+                Next::Start => self.start(state, key)?,
+                Next::Wait(retired) => self.wait(state, deadline, retired)?,
             };
         };
         drop(state);
@@ -137,27 +141,37 @@ impl Pool {
     /// Starts a browser for a job of `key`, letting go of the lock meanwhile.
     fn start<'a>(&'a self, mut state: Guard<'a>, key: &str) -> Result<Guard<'a>> {
         let id = state.number();
-        let persona = state.persona(key, &self.options, &self.flags.launch);
+        let persona = state.persona(key, &self.options, &self.flags.launch)?;
         state.launching = true;
         drop(state);
-        let started = persona.and_then(|persona| Ok((self.launch(id, &persona)?, persona)));
+        let started = self.launch(id, &persona);
         state = self.shared.state();
         state.launching = false;
         self.shared.changed.notify_all();
-        let (pid, shown) = started?;
-        state.add(id, pid, shown);
+        state.add(id, started?, persona);
         Ok(state)
     }
 
-    /// Waits for a job to end or a browser to close, until `deadline`; `None` waits for ever.
-    fn wait<'a>(&'a self, state: Guard<'a>, deadline: Option<Instant>) -> Result<Guard<'a>> {
+    /// Waits for a job to end or a browser to close, first waking the reaper when it `retired`
+    /// one; fails once `deadline` has passed, even when room came with it. `None` waits for
+    /// ever.
+    fn wait<'a>(
+        &'a self,
+        state: Guard<'a>,
+        deadline: Option<Instant>,
+        retired: bool,
+    ) -> Result<Guard<'a>> {
+        if retired {
+            self.shared.changed.notify_all();
+        }
         let left = deadline.map_or(POLL, |at| at.saturating_duration_since(Instant::now()));
-        if left.is_zero() {
+        let state = self.shared.wait(state, Some(left.min(POLL)));
+        if deadline.is_some_and(|at| Instant::now() >= at) {
             let waited = self.options.wait_timeout;
             let message = format!("no browser had room for the job within {waited:?}");
             return Err(Failure::new(Code::Timeout, message));
         }
-        Ok(self.shared.wait(state, left.min(POLL)))
+        Ok(state)
     }
 
     /// How many browsers are open, counting retired ones that still run jobs.
@@ -166,43 +180,64 @@ impl Pool {
         self.shared.state().browsers.len()
     }
 
-    /// Starts the browser `id` showing `persona`, with the pool's flags, and returns its pid.
-    fn launch(&self, id: u64, persona: &Persona) -> Result<i32> {
+    /// Starts the browser `id` showing `persona`, with the pool's flags, within
+    /// [`Options::launch_timeout`] from the proxy's exit lookup to its record.
+    fn launch(&self, id: u64, persona: &Persona) -> Result<launch::Browser> {
+        let (started, limit) = (Instant::now(), self.options.launch_timeout);
+        let left = || limit.saturating_sub(started.elapsed());
         let mut launch = self.flags.launch.clone();
         launch.identity.seed = Some(persona.seed);
         launch.identity.device.clone_from(&persona.device);
         launch.proxy = persona.proxy.clone().or(launch.proxy);
-        let mut options = launch.options()?;
+        let lookup = Lookup {
+            wait: left(),
+            ..Lookup::geojs()
+        };
+        let mut options = launch.options_by(&lookup)?;
         if let Some(upstream) = options.proxy.take_if(|proxy| proxy.login.is_some()) {
             options.proxy = Some(self.relay(upstream)?);
         }
-        options.allowed.clone_from(&self.flags.allow.allow);
-        options.limits = self.flags.allow.limit.unwrap_or_default();
-        options.ready = Some(self.options.launch_timeout);
-        let (record, ..) = self.shared.store.open(&state::session(id), &options)?;
-        Ok(record.pid)
+        options.ready = Some(left());
+        let launched = launch::launch_quiet(&options);
+        let chromium = launched.map_err(|error| Failure::new(Code::Launch, error))?;
+        let record = Record {
+            pid: chromium.pid().as_raw_nonzero().get(),
+            ws_url: chromium.ws_url.clone(),
+            shared_cache: chromium.shared_cache.clone(),
+            allowed: self.flags.allow.allow.clone(),
+            limits: self.flags.allow.limit.unwrap_or_default(),
+            ..Record::default()
+        };
+        self.shared.store.save(&state::session(id), &record)?;
+        Ok(chromium)
     }
 
-    /// The relay this process serves for `upstream`, started on first use.
+    /// The relay this pool serves for `upstream`, started on first use.
     fn relay(&self, upstream: Upstream) -> Result<Upstream> {
         let mut relays = self.relays.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, local)) = relays.iter().find(|(served, _)| *served == upstream) {
-            return Ok(local.clone());
+        if let Some((_, served)) = relays.iter().find(|(served, _)| *served == upstream) {
+            return Ok(served.local.clone());
         }
         let relay = Relay::bind(&upstream).map_err(|error| Failure::new(Code::Proxy, error))?;
-        let local = relay.spawn();
-        relays.push((upstream, local.clone()));
+        let served = relay.spawn();
+        let local = served.local.clone();
+        relays.push((upstream, served));
         Ok(local)
     }
 }
 
-/// Closes the browsers of a pool that drops, and removes its store.
+/// Closes the browsers of a pool that drops, waits for context openers that took too long,
+/// and removes its store. Its relays stop after.
 impl Drop for Pool {
     fn drop(&mut self) {
         self.shared.state().closing = true;
         self.shared.changed.notify_all();
         if let Some(reaper) = self.reaper.take() {
             reaper.join().ok();
+        }
+        let late = mem::take(&mut self.shared.state().late);
+        for opener in late {
+            opener.join().ok();
         }
         fs::remove_dir_all(&self.shared.dir).ok();
     }
@@ -216,31 +251,28 @@ fn reap(shared: &Shared) {
         let closing = state.retire_idle(shared.idle);
         state = if closing.is_empty() {
             let next = state.next_idle(shared.idle);
-            shared.wait(state, next.unwrap_or(shared.idle))
+            shared.wait(state, next)
         } else {
             drop(state);
-            close(shared, &closing)
+            close(shared, closing)
         };
     }
-    let all: Vec<_> = state.browsers.iter().map(Browser::named).collect();
+    let all = (state.browsers.iter_mut())
+        .filter_map(Browser::take)
+        .collect();
     drop(state);
-    drop(close(shared, &all));
+    drop(close(shared, all));
 }
 
-/// Closes the browsers `named`, each an id and a pid, and forgets them. A session's browser is
-/// a child of the process that started it, so this process reaps it: a program that runs for
-/// long would otherwise collect one exited process per browser.
-fn close<'a>(shared: &'a Shared, named: &[(u64, i32)]) -> Guard<'a> {
-    for (id, pid) in named {
-        shared.store.close(&state::session(*id)).ok();
-        if let Some(pid) = Pid::from_raw(*pid) {
-            waitpid(Some(pid), WaitOptions::NOHANG).ok();
-        }
+/// Closes each browser, by its id and its Chromium, and forgets them: their sessions go, and
+/// each Chromium is stopped and reaped as it drops.
+fn close(shared: &Shared, closing: Vec<(u64, launch::Browser)>) -> Guard<'_> {
+    for (id, chromium) in closing {
+        shared.store.close(&state::session(id)).ok();
+        drop(chromium);
     }
     let mut state = shared.state();
-    state
-        .browsers
-        .retain(|browser| !named.contains(&browser.named()));
+    state.forget_closed();
     shared.changed.notify_all();
     state
 }

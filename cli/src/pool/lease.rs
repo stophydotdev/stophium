@@ -1,11 +1,11 @@
 //! A job's lease: room in one of the pool's browsers, in a browser context of its own.
 
 use std::cell::Cell;
+use std::fs;
 use std::mem;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
 
 use serde_json::Value;
 
@@ -17,7 +17,8 @@ use crate::commands::{self, Context, Output};
 use crate::contexts::{self, ContextAction};
 use crate::cookies::{self, Cookie};
 use crate::failure::{Code, Failure, Result};
-use crate::held::Held;
+use crate::held::{Held, Within};
+use crate::network::{NetworkCommand, ReportCommand};
 use crate::session::Store;
 
 /// The statuses with which a site refuses an identity, as Crawlee counts them.
@@ -33,46 +34,60 @@ pub struct Lease<'pool> {
     pool: &'pool Pool,
     key: String,
     pub(super) slot: Slot,
-    held: Rc<Held>,
+    pub(super) held: Rc<Held>,
     /// Whether a page it loaded showed a challenge or a blocked status.
     bad: Cell<bool>,
-    /// Whether its browser went away.
-    lost: Cell<bool>,
 }
 
 impl<'pool> Lease<'pool> {
     /// Opens the job's context in the slot's browser with the identity's cookies, within the
-    /// pool's time. A browser that fails it retires.
+    /// pool's time. A browser that fails it retires. An opener that takes longer goes on, and
+    /// the pool waits for it before its store goes.
     pub(super) fn open(pool: &'pool Pool, key: &str, slot: Slot) -> Result<Self> {
         let (store, session) = (pool.shared.store.clone(), state::session(slot.browser));
         let (name, cookies) = (state::context(slot.job), slot.cookies.clone());
+        let (done, finished) = mpsc::channel();
+        let work = thread::spawn(move || {
+            done.send(open_context(store, session, name, &cookies)).ok();
+        });
         let limit = pool.options.open_timeout;
-        let opened = timed(limit, move || open_context(store, session, name, &cookies));
-        if let Err(failure) = opened {
-            pool.shared.state().leave(slot.browser, true);
+        let opened = finished.recv_timeout(limit).unwrap_or_else(|_| {
+            let mut state = pool.shared.state();
+            state.late.retain(|late| !late.is_finished());
+            state.late.push(work);
+            let message = format!("opening the job's browser context took longer than {limit:?}");
+            Err(Failure::maybe_ran(Code::Timeout, message))
+        });
+        let within = opened.inspect_err(|_| {
+            pool.shared.state().leave(key, &slot, true);
             pool.shared.changed.notify_all();
-            return Err(failure);
-        }
+        })?;
         Ok(Self {
             pool,
             key: key.to_owned(),
             slot,
-            held: Rc::default(),
+            held: Rc::new(Held::for_job(within)),
             bad: Cell::new(false),
-            lost: Cell::new(false),
         })
     }
 
     /// Runs one command in the job's context, as `stophium` runs `argv`: the words after the
     /// binary's name, such as `["open", "https://example.com"]` or `["click", "@e3"]`, with
     /// `--tab` and `--capture` as there. Its [`Output`] holds the text it prints and the JSON
-    /// it prints with `--json`. A page that showed a bot challenge or a blocked status counts
-    /// against the identity.
+    /// it prints with `--json`. A page that `open`, `back`, `forward` or `reload` ended on
+    /// with status 401, 403 or 429, or a bot challenge that did not clear, counts against the
+    /// identity.
+    ///
+    /// The job records its requests and what its pages report from its first command with
+    /// `--capture` on, and `network`, `console` and `errors` read only what it recorded.
     ///
     /// # Errors
     ///
-    /// The command's failure, as `stophium` reports it; `stophium.usage` for `--context`,
-    /// `context`, `record` and `trace`, as a job keeps to its own context and process.
+    /// The command's failure, as `stophium` reports it. `stophium.usage` for the commands that
+    /// reach past the job's own browser context: `--context`, `context` and `sessions`, which
+    /// reach other contexts and browsers; `close`, as the context closes when the lease drops;
+    /// `set`, `highlight`, `network route` and `network unroute`, which hold for every tab of
+    /// the browser; and `record` and `trace`, which run processes beside the browser.
     pub fn run<I>(&self, argv: I) -> Result<Output>
     where
         I: IntoIterator,
@@ -82,27 +97,37 @@ impl<'pool> Lease<'pool> {
         let line = Line::parse(&argv)?;
         let outside = matches!(
             line.command,
-            SessionCommand::Context { .. } | SessionCommand::Recording(_)
+            SessionCommand::Context { .. }
+                | SessionCommand::Sessions
+                | SessionCommand::Close
+                | SessionCommand::Set { .. }
+                | SessionCommand::Highlight { .. }
+                | SessionCommand::Report(ReportCommand::Network(NetworkCommand::Route(_)))
+                | SessionCommand::Recording(_)
         );
         if outside || line.context.is_some() {
-            let message = "a job keeps to its own context and process: `--context`, `context`, \
+            let message = "a job keeps to its own browser context: `--context`, `context`, \
+                `sessions`, `close`, `set`, `highlight`, `network route`, `network unroute`, \
                 `record` and `trace` are for the command line";
             return Err(Failure::new(Code::Usage, message));
         }
+        let navigates = matches!(
+            line.command,
+            SessionCommand::Open { .. }
+                | SessionCommand::Back(_)
+                | SessionCommand::Forward(_)
+                | SessionCommand::Reload(_)
+        );
         let outcome = line.run(&self.context(), Some(Rc::clone(&self.held)));
-        let status = |output: &Output| output.json.get("status").and_then(Value::as_u64);
-        let (bad, lost) = match &outcome {
-            Ok(output) => (
-                status(output).is_some_and(|status| BLOCKED.contains(&status)),
-                false,
-            ),
-            Err(failure) => (
-                failure.code == Code::Challenged,
-                matches!(failure.code, Code::Connection | Code::NoSession),
-            ),
+        let blocked = |output: &Output| {
+            let status = output.json.get("status").and_then(Value::as_u64);
+            navigates && status.is_some_and(|status| BLOCKED.contains(&status))
+        };
+        let bad = match &outcome {
+            Ok(output) => blocked(output),
+            Err(failure) => failure.code == Code::Challenged,
         };
         self.bad.set(self.bad.get() || bad);
-        self.lost.set(self.lost.get() || lost);
         outcome
     }
 
@@ -117,26 +142,29 @@ impl<'pool> Lease<'pool> {
     }
 }
 
-/// Ends the job: keeps the cookies it left for its identity, closes its context, then scores
-/// the identity and frees its room.
+/// Ends the job: keeps the cookies it left for its identity, closes its context and removes
+/// what it recorded, then scores the identity and frees its room. A browser that could not
+/// close the context retires.
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
         let context = self.context();
-        let alive = !self.lost.get() && matches!(context.session_browser(), Ok(Some(_)));
-        let cookies = alive.then(|| {
-            let (record, mut connection) = context.browser().ok().flatten()?;
+        let running = context.browser().ok().flatten();
+        let cookies = running.and_then(|(record, mut connection)| {
             cookies::all(&mut connection, record.context_id.as_deref()).ok()
         });
-        if alive {
-            contexts::close(&context, &state::context(self.slot.job)).ok();
-        }
+        let closed = contexts::close(&context, &state::context(self.slot.job)).is_ok();
         drop(context);
-        drop(mem::take(&mut self.held));
+        let held = mem::take(&mut self.held);
+        let folder = held.within.as_ref().map(|within| within.folder.clone());
+        drop(held);
+        if let Some(folder) = folder {
+            fs::remove_dir_all(folder).ok();
+        }
         let ended = Ended {
             slot: &self.slot,
             bad: self.bad.get(),
-            lost: !alive,
-            cookies: cookies.flatten(),
+            lost: !closed,
+            cookies,
         };
         let pool = self.pool;
         pool.shared.state().end(&self.key, ended, &pool.options);
@@ -144,35 +172,25 @@ impl Drop for Lease<'_> {
     }
 }
 
-/// Opens the context `name` in the browser of `session`, holding `cookies`.
-fn open_context(store: Store, session: String, name: String, cookies: &[Cookie]) -> Result<()> {
+/// Opens the context `name` in the browser of `session`, holding `cookies`, and returns what
+/// the job keeps to there.
+fn open_context(store: Store, session: String, name: String, cookies: &[Cookie]) -> Result<Within> {
+    let folder = store.folder(&session)?.join(&name);
     let context = Context::new(store, session);
     let proxy = None;
-    contexts::run(
-        &context,
-        ContextAction::New {
-            name: name.clone(),
-            proxy,
-        },
-    )?;
-    if cookies.is_empty() {
-        return Ok(());
-    }
-    let within = Context {
-        within: Some(name),
-        ..context
+    let new = ContextAction::New {
+        name: name.clone(),
+        proxy,
     };
-    let (record, mut connection) = commands::running(&within)?;
-    cookies::put(&mut connection, record.context_id.as_deref(), cookies)
-}
-
-/// Runs `work` on a thread of its own and waits `limit` for it. Work that takes longer goes on
-/// unwaited, as it ends once its browser closes.
-fn timed(limit: Duration, work: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
-    let (done, finished) = mpsc::channel();
-    thread::spawn(move || done.send(work()));
-    finished.recv_timeout(limit).unwrap_or_else(|_| {
-        let message = format!("opening the job's browser context took longer than {limit:?}");
-        Err(Failure::maybe_ran(Code::Timeout, message))
-    })
+    let opened = contexts::run(&context, new)?;
+    let context_id = crate::cdp::field(&opened.json, "/id", "context new")?;
+    if !cookies.is_empty() {
+        let within = Context {
+            within: Some(name),
+            ..context
+        };
+        let (record, mut connection) = commands::running(&within)?;
+        cookies::put(&mut connection, record.context_id.as_deref(), cookies)?;
+    }
+    Ok(Within { context_id, folder })
 }
