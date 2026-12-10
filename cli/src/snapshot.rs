@@ -111,13 +111,13 @@ impl fmt::Display for Line {
 
 /// A name or value at the end of a line, bare, or quoted when it could be misread: when it
 /// holds ` = ` or ends in ` =`, so it could pass for a name and a value; starts with `=`, as a
-/// value after no name does; starts with a quote, as a quoted name does; or has a line break or
-/// spaces at either end.
+/// value after no name does; starts with a quote, as a quoted name does; or has a line break
+/// (U+2028 and U+2029 included) or spaces at either end.
 pub(crate) fn unmistakable(text: &str) -> String {
     let unclear = text.contains(" = ")
         || text.ends_with(" =")
         || text.starts_with(['=', '"'])
-        || text.contains(char::is_control)
+        || text.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
         || text.trim() != text;
     if unclear {
         format!("{text:?}")

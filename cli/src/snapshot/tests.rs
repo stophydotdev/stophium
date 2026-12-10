@@ -89,6 +89,10 @@ fn a_name_that_could_pass_for_a_value_is_quoted() {
         line.to_string()
     };
     assert_eq!(line("Plan", Some("Pro")), "@3nwi textbox Plan = Pro");
+    assert_eq!(
+        line("Save\u{2028}now", None),
+        "@3nwi textbox \"Save\\u{2028}now\""
+    );
     assert_eq!(line("Plan = Pro", None), r#"@3nwi textbox "Plan = Pro""#);
     assert_eq!(line("", Some("Filled")), "@3nwi textbox = Filled");
     assert_eq!(line("= Filled", None), r#"@3nwi textbox "= Filled""#);
