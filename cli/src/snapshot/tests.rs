@@ -85,6 +85,7 @@ fn a_name_that_could_pass_for_a_value_is_quoted() {
             name: name.to_owned(),
             value: value.map(str::to_owned),
             states: Vec::new(),
+            row: None,
         };
         line.to_string()
     };
@@ -202,4 +203,25 @@ fn what_takes_clicks_or_scrolls_gets_a_ref() {
     let open = interactive();
     let options = "@ref clickable Choose ▾\n@ref clickable One\n@ref clickable Two\n";
     assert!(open.starts_with(options), "{open}");
+}
+
+#[test]
+fn controls_that_share_a_name_say_which_row_they_are_in() {
+    let items = ["Red scarf", "Blue mug", "Blue mug stand"]
+        .map(|item| format!("<li><span>{item}</span> <button>Delete</button></li>"));
+    let table = "<table><tr><td>Lamp</td><td>$5</td><td><a href=#1>Edit</a></td></tr>\
+                 <tr><td>Desk</td><td>$90</td><td><a href=#2>Edit</a></td></tr></table>";
+    let session = Session::open(&format!(
+        "<ul>{}</ul>{table}<button>Save</button>",
+        items.concat()
+    ));
+    let interactive = take(&mut session.scope().frame, true, MAX_CHARS).unwrap();
+    let named = "@ref button Delete (in Red scarf)\n@ref button Delete (in Blue mug)\n\
+                @ref button Delete (in Blue mug stand)\n@ref link Edit (in Lamp $5)\n\
+                @ref link Edit (in Desk $90)\n@ref button Save";
+    assert_eq!(body(&interactive), named);
+    assert_eq!(
+        interactive.refs[0].name, "Delete",
+        "the name stays the control's own"
+    );
 }

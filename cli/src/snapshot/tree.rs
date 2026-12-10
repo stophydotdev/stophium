@@ -1,6 +1,7 @@
 //! Reads `Accessibility.getFullAXTree` into snapshot lines.
 
 mod pointer;
+mod rows;
 
 use std::collections::{HashMap, HashSet};
 
@@ -35,6 +36,8 @@ fn listed(list: &str, role: &str) -> bool {
 
 /// The lines of `document`, `depth` deep, with the documents of its iframes nested under
 /// their `Iframe` lines.
+pub(super) use rows::twins;
+
 pub(super) fn lines(document: &Document, depth: usize) -> Vec<Line> {
     let nodes = document
         .tree
@@ -84,6 +87,8 @@ struct Scope<'s> {
     inside: &'s str,
     /// Its parent holds text itself, so a `generic` here is an inline `<span>`, not a block.
     in_text: bool,
+    /// The list item, table row or article it is in.
+    row: Option<&'s AxNode>,
 }
 
 impl<'t> Reader<'t> {
@@ -122,6 +127,7 @@ impl<'t> Reader<'t> {
     /// The node's lines and those inside it. A section with no name and nothing inside to read
     /// is left out.
     fn element(&mut self, node: &'t AxNode, scope: Scope<'_>) {
+        let scope = Self::in_row(node, scope);
         let (role, name) = (node.role(), node.name());
         if node.ignored && !self.clickable(node) {
             self.visit_children(node, scope);
@@ -211,6 +217,7 @@ impl<'t> Reader<'t> {
         if self.scrolls(node) {
             control.states.insert(0, "scrollable".to_owned());
         }
+        control.row = scope.row.map(|row| self.row_text(row, node));
         let label = |last: &Line| {
             last.role == "text"
                 && last.depth == scope.depth
