@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+use serde_json::json;
+
+use crate::cdp::unknown;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::reference::Ref;
@@ -48,8 +51,8 @@ pub(crate) struct Element {
 /// The element `target` names. A ref moves the frame to the frame it belongs to, anywhere in
 /// the tab, and must be from that frame's current document and still on the page: a removed
 /// element can live on detached, and the DOM domain answers for it as for any other, so the
-/// element itself says whether it is connected, from an isolated world. A selector takes the
-/// first match in the frame, in document order.
+/// browser reads whether it is connected, or else the element says so from an isolated world.
+/// A selector takes the first match in the frame, in document order.
 pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
     let selector = match target {
         Target::Css(selector) => selector,
@@ -62,11 +65,15 @@ pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
                 let stale = format!("{reference} is from an earlier page");
                 return Err(Failure::new(Code::StaleRef, stale));
             }
-            let connected = frame.call_on(
-                element.node,
-                "function () { return this.isConnected; }",
-                &[],
-            );
+            let node = json!({"backendNodeId": element.node});
+            let connected = match frame.read_node(node, "connected") {
+                Err(failure) if unknown(&failure) => frame.call_on(
+                    element.node,
+                    "function () { return this.isConnected; }",
+                    &[],
+                ),
+                read => read.map(|read| read.and_then(|(_, value)| value).unwrap_or_default()),
+            };
             if connected.map_err(|failure| lost(&element, failure))? != true {
                 let gone = format!("{reference} is no longer on the page");
                 return Err(Failure::new(Code::StaleRef, gone));

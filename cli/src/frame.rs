@@ -180,6 +180,31 @@ impl Frame {
         self.connection.together(calls, Some(&self.place.session))
     }
 
+    /// Reads a node with `DOM.readNode`, which runs no script: the element `node` names, or
+    /// the first one a selector matches in the frame's document, as [`Frame::first`] gives it;
+    /// and `what` it read, `None` for what only a script reads, such as the value of an element
+    /// that is no form field. `None` when a selector matches nothing. Fails as an unknown method
+    /// in a browser without stophium's patches.
+    pub(crate) fn read_node(
+        &mut self,
+        node: Value,
+        what: &str,
+    ) -> Result<Option<(u64, Option<Value>)>> {
+        let mut params = node;
+        if let Some(fields) = params.as_object_mut() {
+            fields.insert("what".to_owned(), what.into());
+        }
+        let reply = self.call("DOM.readNode", params)?;
+        let found = reply.get("nodeId").and_then(Value::as_u64);
+        Ok(found.map(|found| (found, reply.get("value").cloned())))
+    }
+
+    /// Names, for [`Frame::read_node`], the first element `selector` matches in the frame's
+    /// document.
+    pub(crate) fn first(&self, selector: &str) -> Value {
+        json!({"selector": selector, "frameId": self.place.id})
+    }
+
     /// The DOM node id of the frame's document, for `DOM.querySelector` and the like.
     pub(crate) fn document(&mut self) -> Result<i64> {
         let document = self.call("DOM.getDocument", json!({"depth": 0}))?;

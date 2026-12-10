@@ -120,29 +120,20 @@ pub(crate) fn placed(frame: &mut Frame, element: &Element) -> Result<(State, Rec
     Ok((state, viewport_of(metrics)?, ratio))
 }
 
-/// The first element `selector` matches in the frame and its state, asked together with its
-/// node id: the calls take the element as the object the selector found. `None` when nothing
+/// The first element `selector` matches in the frame and its state; `None` when nothing
 /// matches.
 pub(crate) fn state_of_first(
     frame: &mut Frame,
     selector: &str,
 ) -> Result<Option<(Element, State)>> {
-    let Some(object) = frame.query_object(selector)? else {
+    let Some(node) = frame.query(selector)? else {
         return Ok(None);
     };
-    let by = json!({"objectId": object});
-    let tree = json!({"objectId": object, "fetchRelatives": false});
-    let [described, tree, model] = frame.together([
-        ("DOM.describeNode", by.clone()),
-        ("Accessibility.getPartialAXTree", tree),
-        ("DOM.getBoxModel", by),
-    ])?;
-    let node = frame.hold(&described?, object)?;
     let element = Element {
         node,
         name: selector.to_owned(),
     };
-    let state = state_from(frame, &element, tree, model)?;
+    let state = state(frame, &element)?;
     Ok(Some((element, state)))
 }
 
