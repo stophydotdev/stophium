@@ -37,7 +37,16 @@ build() {
   [ "$kind" = release ] || args=$(printf '%s\n' "$args" | sed 's/^is_official_build = true$/is_official_build = false/')
   mkdir -p "$work/src/out/$kind"
   printf '%s\n' "$args" > "$work/src/out/$kind/args.gn"
-  (cd "$work/src" && gn gen "out/$kind" && autoninja -C "out/$kind" -k 0 chrome stophium_unittests)
+  (cd "$work/src" && gn gen "out/$kind" && autoninja -C "out/$kind" -k 0 chrome stophium_unittests) || return 1
+  build_block "$work/src/out/$kind"
+}
+
+build_block() {
+  local toolchain="$work/src/third_party/rust-toolchain/bin" library
+  PATH="$toolchain:$PATH" RUSTC="$toolchain/rustc" cargo build --quiet --release --locked \
+    --manifest-path "$here/../Cargo.toml" --package stophium-block --target-dir "$work/cargo" || return 1
+  library=$(ls "$work/cargo/release/"libstophium_block.{so,dylib} 2>/dev/null | head -n 1)
+  cp "$library" "$1/"
 }
 
 case $step in

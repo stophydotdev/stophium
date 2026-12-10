@@ -1,0 +1,33 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 6d325b2c6b..96302a4429 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1448,6 +1448,7 @@ source_set("core") {
+     "//stophium/noise",
+     "//stophium:persona",
+     "//stophium:persona_browser",
++    "//stophium/block",
+     "//ui/base:ozone_buildflags",
+     "//ui/display/util",
+     "//ui/events/blink:blink_features",
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 91daa841ff..16517de4ab 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -447,6 +447,7 @@
+ #include "stophium/network/webrtc.h"
+ #include "stophium/noise/noise.h"
+ #include "stophium/persona/persona.h"
++#include "stophium/block/block.h"
+ #include "stophium/persona/voices.h"
+ #include "storage/browser/file_system/in_memory_file_system_backend.h"
+ #include "third_party/blink/public/common/chrome_debug_urls.h"
+@@ -6942,6 +6943,8 @@ void ChromeContentBrowserClient::WillCreateURLLoaderFactory(
+     network::mojom::URLLoaderFactoryOverridePtr* factory_override,
+     scoped_refptr<base::SequencedTaskRunner> navigation_response_task_runner,
+     bool is_for_network_service) {
++  stophium::block::MaybeProxy(factory_builder);
++
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+   auto* web_request_api =
+       extensions::BrowserContextKeyedAPIFactory<extensions::WebRequestAPI>::Get(
