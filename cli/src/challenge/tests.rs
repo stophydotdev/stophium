@@ -21,6 +21,9 @@ fn pages(path: &str, _: u16) -> String {
         ),
         "/mitigated" => refused("cf-mitigated: challenge\r\n", "<p>One moment</p>"),
         "/akamai" => refused("Set-Cookie: _abck=0~-1~YAAQ; Path=/\r\n", "Access Denied"),
+        "/fastly" => "<title>Client Challenge</title>\
+                      <link href=/_fs-ch-1T1wmsGaOgGaSxcX/assets/styles.css rel=stylesheet>"
+            .to_owned(),
         "/clears" => "<title>Just a moment...</title><script>setTimeout(() => \
                       { document.title = 'Shop'; }, 400)</script>"
             .to_owned(),
@@ -61,6 +64,7 @@ fn open_fails_on_a_challenge_that_stays_and_says_when_one_clears() {
         "from the header alone"
     );
     assert_eq!(kind("/akamai")["vendor"], "akamai", "from the cookie alone");
+    assert_eq!(kind("/fastly")["vendor"], "fastly", "with a 200 status");
 
     let cleared = open("/clears", Duration::from_secs(5)).unwrap();
     let challenge = &cleared.json["challenge"];
@@ -78,7 +82,7 @@ fn open_fails_on_a_challenge_that_stays_and_says_when_one_clears() {
 #[test]
 fn markers_need_every_sign_and_durations_take_ms_or_s() {
     let table = markers();
-    assert_eq!(table.len(), 19);
+    assert_eq!(table.len(), 20);
     let shown = |headers: Value, status, cookies: &str, selector: &str| {
         let at = table
             .iter()
