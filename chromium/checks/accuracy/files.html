@@ -1,0 +1,11 @@
+<!doctype html><meta charset=utf-8><title>Reports · Ledgerly</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:460px;margin:40px auto}#notice{overflow:hidden;background:#ffd;height:0}#list button{display:block;width:220px;height:44px;margin:0}</style>
+<h1>Reports</h1>
+<div id=notice>New: Q4 reports arrive in January.</div>
+<div id=list><h2>Q3 report</h2><button id=remove>Delete Q3 report</button><button id=get>Download Q3 report</button></div>
+<p id=msg></p>
+<script>
+list.onmouseover = () => { notice.style.height = '44px'; };
+remove.onclick = () => { report('wrong', {why: 'deleted the report'}); list.innerHTML = '<p>Q3 report deleted.</p>'; };
+get.onclick = () => { report('done', {downloaded: 'Q3'}); msg.textContent = 'Downloading Q3 report.'; };
+</script>

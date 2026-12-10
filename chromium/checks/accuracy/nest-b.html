@@ -1,0 +1,11 @@
+<!doctype html><meta charset=utf-8><title>Gift card</title><script src=/lib.js></script>
+<style>body{font:14px system-ui}</style>
+<label>Gift card number <input id=card></label> <button id=check>Check balance</button>
+<p id=out></p>
+<script>
+check.onclick = () => {
+  if (card.value.replace(/\D/g, '') !== '411122223333') { out.textContent = 'Card not found.'; return report('wrong', {why: 'card ' + card.value}); }
+  out.textContent = 'Balance: {{balance}}';
+  report('done', {checked: true});
+};
+</script>

@@ -56,6 +56,11 @@ LOCAL = [
     ("virtualscroll", "/logs.html", "Which node reported the disk quota error in the logs?", "{node}"),
     ("login", "/login.html", "Sign in with username demo and password hunter2-demo, then tell me how many open "
      "tickets there are.", "{tickets}"),
+    ("closedshadow", "/promo.html", "Apply the promo code SPRING25 to the cart.", {"code": "SPRING25"}),
+    ("stickyfooter", "/terms.html", "Agree to the terms and continue.", {"agreed": True}),
+    ("layoutshift", "/files.html", "Download the Q3 report.", {"downloaded": "Q3"}),
+    ("nestedframes", "/nest.html", "What balance does the payment widget report for gift card 4111 2222 3333?",
+     "{balance}"),
 ]
 
 LIVE = [
@@ -95,4 +100,5 @@ def values():
         "battery": str(pick.randrange(600, 1000, 10)),
         "node": f"n-{pick.randint(31, 39)}",
         "tickets": str(pick.choice([n for n in range(12, 60) if n != 41])),
+        "balance": f"${pick.randint(10, 99)}.{pick.choice([5, 25, 50, 75]):02}",
     }
