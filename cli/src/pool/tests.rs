@@ -42,7 +42,7 @@ fn pages(path: &str, _: u16) -> String {
         "/cleared" => {
             "HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
              <title>Just a moment...</title><script>setTimeout(() => \
-             location.replace('/?cleared'), 200)</script>"
+             location.replace('/?cleared'), 1000)</script>"
         }
         _ => {
             "<p id=out></p><script>if (location.search) document.cookie = 'job=' + \

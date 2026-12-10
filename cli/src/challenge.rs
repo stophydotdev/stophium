@@ -140,6 +140,13 @@ impl Marker {
 /// document the tab loaded meanwhile, if it loaded one.
 pub(crate) struct Cleared(Marker, Duration, Option<Value>);
 
+impl Cleared {
+    /// The HTTP status of the last document the tab loaded while it cleared, if it loaded one.
+    pub(crate) fn status(&self) -> Option<Value> {
+        self.2.clone()
+    }
+}
+
 /// Checks the page the tab landed on, given the response its document came in, and waits up
 /// to `wait` for a challenge to clear by itself. `None` for a page with no challenge; a
 /// `challenged` failure for one that did not clear. The document is read only when the
@@ -192,17 +199,15 @@ pub(crate) fn landed(
     }
 }
 
-/// Adds a challenge that cleared by itself to the output of the command that loaded the page,
-/// with the `status` of the document it cleared to.
+/// Adds a challenge that cleared by itself to the output of the command that loaded the page.
 pub(crate) fn mention(mut output: Output, landed: Result<Option<Cleared>>) -> Result<Output> {
-    let Some(Cleared(marker, waited, status)) = landed? else {
+    let Some(Cleared(marker, waited, _)) = landed? else {
         return Ok(output);
     };
     let ms = waited.as_millis();
     output.text = format!("{}\nchallenge cleared by itself after {ms} ms", output.text);
     if let Some(fields) = output.json.as_object_mut() {
         fields.insert("challenge".to_owned(), report(&marker, Some((true, ms))));
-        fields.extend(status.map(|status| ("status".to_owned(), status)));
     }
     Ok(output)
 }

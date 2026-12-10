@@ -144,6 +144,19 @@ pub(crate) fn is_document(event: &Event, tab: &Attached) -> bool {
         && text(&event.params, "/frameId") == Some(&tab.id)
 }
 
+/// The HTTP status of the newest document response for the tab's main frame read so far,
+/// taking every one read.
+pub(crate) fn newest_status(connection: &mut Connection, tab: &Attached) -> Option<Value> {
+    let document = |event: &Event| is_document(event, tab);
+    let next = || {
+        connection
+            .wait_for(document, Duration::ZERO, "a document")
+            .ok()
+    };
+    let newest = iter::from_fn(next).last()?;
+    newest.params.pointer("/response/status").cloned()
+}
+
 /// Drops the load events of `frame`, a session and its frame's id, read so far, so [`follow`]
 /// sees only later ones.
 pub(crate) fn forget_loads(connection: &mut Connection, frame: (&str, &str)) {

@@ -12,6 +12,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::cdp::Connection;
+use crate::challenge::Cleared;
 use crate::failure::{Code, Failure, Result};
 use crate::held::Held;
 use crate::launch::Options;
@@ -143,8 +144,8 @@ pub(crate) fn travel(context: &Context, way: Move, wait: Duration) -> Result<Out
 }
 
 /// Loads a page in the command's tab with `go`, waits up to `wait` for a bot challenge on it
-/// to clear by itself, and describes the tab, with the HTTP status of the document it ends on
-/// when Chromium reported one.
+/// to clear by itself, and describes the tab, with the HTTP status of the newest document it
+/// loaded before Chromium described it, when Chromium reported one.
 fn land(
     context: &Context,
     wait: Duration,
@@ -153,12 +154,15 @@ fn land(
     let (mut record, mut connection, chosen, attached) = current_attached(context)?;
     tab::enable(&mut connection, &attached)?;
     let response = go(&mut connection, &attached)?;
-    let status = response
+    let first = response
         .as_ref()
         .and_then(|response| response.get("status"));
-    let status = status.cloned();
+    let first = first.cloned();
     let landed = challenge::landed(&mut connection, &attached, response, wait);
     let mut output = remember(context, &mut record, &mut connection, &chosen.id)?;
+    let cleared = landed.as_ref().ok().and_then(Option::as_ref);
+    let status = page::newest_status(&mut connection, &attached);
+    let status = (status.or_else(|| cleared.and_then(Cleared::status))).or(first);
     if let (Some(fields), Some(status)) = (output.json.as_object_mut(), status) {
         fields.insert("status".to_owned(), status);
     }
