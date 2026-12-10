@@ -17,15 +17,13 @@ run, and the time Chrome took to load the page with a fresh and a cached
 fontconfig config.
 """
 
-import http.server
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
-import threading
-import time
+
+from harness import Page, serve
 
 WINDOWS = [
     "Arial", "Arial Black", "Arial Narrow", "Bahnschrift", "Calibri",
@@ -154,125 +152,9 @@ window.probe = async (families) => {
 </script>"""
 
 
-class Page:
-    """Headless Chrome on `url`, attached over --remote-debugging-pipe."""
-
-    def __init__(self, chrome, url, flags, env):
-        self.profile = tempfile.mkdtemp(prefix='fonts-check-')
-        to_chrome, self.out = os.pipe()
-        self.inp, from_chrome = os.pipe()
-
-        def fds():
-            os.dup2(to_chrome, 100)
-            os.dup2(from_chrome, 101)
-            os.dup2(100, 3)
-            os.dup2(101, 4)
-            os.set_inheritable(3, True)
-            os.set_inheritable(4, True)
-
-        started = time.monotonic()
-        self.log = open(os.path.join(self.profile, 'stderr'), 'w+b')
-        self.proc = subprocess.Popen(
-            [chrome, '--headless', '--no-sandbox', '--remote-debugging-pipe',
-             '--no-first-run', f'--user-data-dir={self.profile}', *flags, url],
-            env=env, preexec_fn=fds, close_fds=False, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=self.log)
-        os.close(to_chrome)
-        os.close(from_chrome)
-        self.next_id = 0
-        self.replies = {}
-        self.ready = threading.Condition()
-        threading.Thread(target=self.read, daemon=True).start()
-        deadline = time.monotonic() + 60
-        while True:
-            if self.proc.poll() is not None:
-                self.log.seek(0)
-                raise RuntimeError('chrome exited: ' + self.log.read().decode()[-600:])
-            pages = [t for t in self.call('Target.getTargets')['targetInfos']
-                     if t['type'] == 'page' and t['url'].startswith(url)]
-            if pages:
-                break
-            if time.monotonic() > deadline:
-                raise RuntimeError('no page target')
-            time.sleep(0.05)
-        self.session = self.call('Target.attachToTarget',
-                                 {'targetId': pages[0]['targetId'], 'flatten': True})['sessionId']
-        while not self.eval("document.readyState === 'complete' && !!window.probe"):
-            if time.monotonic() > deadline:
-                raise RuntimeError('page did not load')
-            time.sleep(0.05)
-        self.ready_ms = round((time.monotonic() - started) * 1000)
-
-    def read(self):
-        buf = b''
-        while True:
-            chunk = os.read(self.inp, 1 << 16)
-            if not chunk:
-                return
-            buf += chunk
-            *msgs, buf = buf.split(b'\0')
-            for raw in msgs:
-                msg = json.loads(raw)
-                if 'id' in msg:
-                    with self.ready:
-                        self.replies[msg['id']] = msg
-                        self.ready.notify_all()
-
-    def call(self, method, params=None, session=None, timeout=60):
-        self.next_id += 1
-        ident = self.next_id
-        msg = {'id': ident, 'method': method, 'params': params or {}}
-        if session:
-            msg['sessionId'] = session
-        os.write(self.out, json.dumps(msg).encode() + b'\0')
-        with self.ready:
-            if not self.ready.wait_for(lambda: ident in self.replies, timeout):
-                raise RuntimeError(f'{method} timed out')
-            reply = self.replies.pop(ident)
-        if 'error' in reply:
-            raise RuntimeError(f"{method}: {reply['error']}")
-        return reply['result']
-
-    def eval(self, expression, gesture=False):
-        result = self.call('Runtime.evaluate', {
-            'expression': expression, 'returnByValue': True, 'awaitPromise': True,
-            'userGesture': gesture}, self.session)
-        if 'exceptionDetails' in result:
-            raise RuntimeError(json.dumps(result['exceptionDetails'])[:600])
-        return result['result'].get('value')
-
-    def close(self):
-        self.proc.terminate()
-        try:
-            self.proc.wait(5)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait()
-        os.close(self.out)
-        self.log.close()
-        shutil.rmtree(self.profile, ignore_errors=True)
-
-
-def serve():
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            body = PAGE.encode()
-            self.send_response(200)
-            self.send_header('content-type', 'text/html')
-            self.send_header('content-length', str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args):
-            pass
-
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
-
-
 def probe(chrome, origin, flags, env):
-    page = Page(chrome, origin + '/', flags, env)
+    command = [chrome, '--headless', '--no-sandbox', '--no-first-run', *flags]
+    page = Page(command, origin + '/', 'window.probe', env)
     try:
         page.call('Browser.grantPermissions', {'origin': origin, 'permissions': ['localFonts']})
         result = page.eval(f'probe({json.dumps(FAMILIES)})', gesture=True)
@@ -327,7 +209,7 @@ def verdict(name, record_fonts, result):
 
 def main():
     chrome = os.path.abspath('out/dev/chrome')
-    server = serve()
+    server = serve({'/': PAGE})
     origin = f'http://127.0.0.1:{server.server_address[1]}'
     work = tempfile.mkdtemp(prefix='fonts-check-')
     env = dict(os.environ, TMPDIR=work)
