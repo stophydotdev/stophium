@@ -8,6 +8,7 @@ mod block;
 mod capture;
 mod carried;
 mod cdp;
+mod challenge;
 mod commands;
 mod contexts;
 mod cookies;

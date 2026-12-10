@@ -204,6 +204,7 @@ mod tests {
         }
 
         run(a, &["tab", "new"]).unwrap();
+        assert_eq!(run(a, &["challenge"]).unwrap().text, "none");
         let count = |name| {
             run(name, &["tab", "list"])
                 .unwrap()

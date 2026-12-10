@@ -6,6 +6,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -46,7 +47,7 @@ impl Session {
             allowed: allowed.to_vec(),
             ..options()
         };
-        commands::open(&session.context, url, &options).unwrap();
+        commands::open(&session.context, url, &options, Duration::ZERO).unwrap();
         session
     }
 
@@ -91,7 +92,7 @@ pub(crate) fn run(context: &Context, words: &[&str]) -> Result<Output> {
 
 /// Opens `html`, served as a `data:` URL, as `open` does in `context`.
 pub(crate) fn open(context: &Context, html: &str) -> Output {
-    commands::open(context, &data_url(html), &options()).unwrap()
+    commands::open(context, &data_url(html), &options(), Duration::ZERO).unwrap()
 }
 
 pub(crate) fn data_url(html: &str) -> String {

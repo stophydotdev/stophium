@@ -1,0 +1,21 @@
+[
+  {"vendor": "cloudflare", "kind": "turnstile", "status": [403, 429, 503], "element": ".cf-turnstile, input[name='cf-turnstile-response']"},
+  {"vendor": "cloudflare", "kind": "js", "title": "Just a moment..."},
+  {"vendor": "cloudflare", "kind": "js", "status": [403, 429, 503], "element": "form#challenge-form"},
+  {"vendor": "cloudflare", "kind": "challenge", "header": ["cf-mitigated", "challenge"]},
+  {"vendor": "datadome", "kind": "device-check", "status": [403], "element": "iframe[src*='captcha-delivery.com'][src*='/interstitial/']"},
+  {"vendor": "datadome", "kind": "captcha", "status": [403], "element": "iframe[src*='captcha-delivery.com']"},
+  {"vendor": "perimeterx", "kind": "press-and-hold", "status": [403], "element": "meta[name='description'][content='px-captcha'], #px-captcha"},
+  {"vendor": "imperva", "kind": "block", "header": ["x-iinfo", ""], "element": "iframe[src*='/_Incapsula_Resource']"},
+  {"vendor": "aws-waf", "kind": "captcha", "header": ["x-amzn-waf-action", "captcha"]},
+  {"vendor": "aws-waf", "kind": "challenge", "header": ["x-amzn-waf-action", "challenge"]},
+  {"vendor": "aws-waf", "kind": "captcha", "status": [405], "element": "script[src$='/challenge.js']"},
+  {"vendor": "aws-waf", "kind": "challenge", "status": [202], "element": "script[src$='/challenge.js']"},
+  {"vendor": "hcaptcha", "kind": "captcha", "status": [403, 429, 503], "element": "iframe[src*='hcaptcha.com']"},
+  {"vendor": "recaptcha", "kind": "captcha", "status": [403, 429, 503], "element": "iframe[src*='/recaptcha/']"},
+  {"vendor": "cloudflare", "kind": "block", "status": [403, 429, 503], "header": ["server", "cloudflare"]},
+  {"vendor": "datadome", "kind": "block", "status": [403], "header": ["x-datadome", ""]},
+  {"vendor": "perimeterx", "kind": "block", "status": [403], "cookie": "_px"},
+  {"vendor": "akamai", "kind": "block", "status": [403], "cookie": "_abck"},
+  {"vendor": "akamai", "kind": "block", "status": [403], "cookie": "bm_sz"}
+]

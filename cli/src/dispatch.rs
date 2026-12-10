@@ -7,7 +7,9 @@ use clap::Subcommand;
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
 use crate::launch::{self, Launch};
-use crate::{act, allow, auth, capture, contexts, cookies, flow, read, recording, state, storage};
+use crate::{
+    act, allow, auth, capture, challenge, contexts, cookies, flow, read, recording, state, storage,
+};
 
 /// Commands that drive a named session's browser.
 #[derive(Subcommand)]
@@ -19,16 +21,20 @@ pub(crate) enum SessionCommand {
         launch: Box<Launch>,
         #[command(flatten)]
         allow: allow::Allow,
+        #[command(flatten)]
+        challenge: challenge::Wait,
         /// Load cookies and localStorage from this state file when this starts the browser.
         #[arg(long)]
         state: Option<PathBuf>,
     },
     /// Go back one page.
-    Back,
+    Back(challenge::Wait),
     /// Go forward one page.
-    Forward,
+    Forward(challenge::Wait),
     /// Load the page again.
-    Reload,
+    Reload(challenge::Wait),
+    /// Print the bot challenge the tab shows, as vendor (kind), or `none`.
+    Challenge,
     /// Print the tab's address or title.
     Get {
         #[command(subcommand)]
@@ -137,6 +143,7 @@ pub(crate) fn session_command(
             url,
             launch,
             allow,
+            challenge,
             state,
         } => {
             let options = launch::Options {
@@ -144,15 +151,16 @@ pub(crate) fn session_command(
                 limits: allow.limit.unwrap_or_default(),
                 ..launch.options()?
             };
-            let open = || commands::open(context, &url, &options);
+            let open = || commands::open(context, &url, &options, challenge.wait);
             match state {
                 Some(path) => state::open(context, &options, &path, open),
                 None => open(),
             }
         }
-        SessionCommand::Back => commands::travel(context, Move::Back),
-        SessionCommand::Forward => commands::travel(context, Move::Forward),
-        SessionCommand::Reload => commands::travel(context, Move::Reload),
+        SessionCommand::Back(wait) => commands::travel(context, Move::Back, wait.wait),
+        SessionCommand::Forward(wait) => commands::travel(context, Move::Forward, wait.wait),
+        SessionCommand::Reload(wait) => commands::travel(context, Move::Reload, wait.wait),
+        SessionCommand::Challenge => challenge::check(context),
         SessionCommand::Get {
             what: Get::Element(what),
         } => read::get(context, &what),
