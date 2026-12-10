@@ -105,6 +105,59 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
 }
 
 #[test]
+fn fields_are_clicked_into_filled_in_one_piece_and_typed_key_by_key() {
+    let session = Session::open(&format!(
+        "{LOG}<input id=name value=old><textarea id=notes></textarea>\
+         <input id=decoy onfocus=\"document.querySelector('#next').focus()\"><input id=next>"
+    ));
+    let value = |id: &str| session.eval(&format!("document.querySelector('#{id}').value"));
+    run(&session.context, &["fill", "#name", "Ada"]).unwrap();
+    assert_eq!(value("name"), "Ada");
+    let focus = || {
+        events(&session, "focus")
+            .into_iter()
+            .filter(|event| event["target"] == "name")
+    };
+    assert_eq!(focus().next().unwrap()["previous"], "mousedown");
+    let downs = events(&session, "keydown");
+    let keys: Vec<&str> = downs
+        .iter()
+        .filter_map(|down| down["key"].as_str())
+        .collect();
+    assert_eq!(keys, ["Control", "a"], "select all, then insert");
+    let inputs = events(&session, "input");
+    assert_eq!(inputs.len(), 1, "one input for the whole value");
+    assert_eq!(
+        (&inputs[0]["input"], &inputs[0]["trusted"]),
+        (&json!("insertText"), &json!(true))
+    );
+
+    run(&session.context, &["type", "#name", "!"]).unwrap();
+    assert_eq!(
+        focus().count(),
+        1,
+        "a field that has the focus is not clicked again"
+    );
+    run(&session.context, &["type", "#notes", "Hi!"]).unwrap();
+    run(&session.context, &["press", "Enter"]).unwrap();
+    assert_eq!(
+        (value("name"), value("notes")),
+        ("Ada!".into(), "Hi!\n".into())
+    );
+    let typed = events(&session, "keydown");
+    let trusted = typed.iter().all(|down| down["trusted"] == true);
+    assert!(trusted && typed.last().unwrap()["key"] == "Enter");
+
+    let stolen = run(&session.context, &["fill", "#decoy", "x"]).unwrap_err();
+    assert_eq!(stolen.code, Code::Covered, "{stolen}");
+    assert_eq!(
+        value("next"),
+        "",
+        "text never goes into the field that took the focus"
+    );
+}
+
+#[test]
 fn blocked_actions_name_what_blocks_them_and_check_ticks_once() {
     let session = Session::open(
         "<button id=under>under</button><button id=off disabled>off</button>\
@@ -129,6 +182,7 @@ fn blocked_actions_name_what_blocks_them_and_check_ticks_once() {
     );
     assert_eq!(failure(&["click", "#off"]).code, Code::Disabled);
     assert_eq!(failure(&["hover", "#gone"]).code, Code::Hidden);
+    assert_eq!(failure(&["fill", "#box", "x"]).code, Code::NotEditable);
     let hovered = failure(&["click", "#menu"]).message;
     assert_eq!(
         hovered, r#"#menu is covered by <div id="tip">"#,
@@ -137,5 +191,27 @@ fn blocked_actions_name_what_blocks_them_and_check_ticks_once() {
     assert_eq!(
         session.eval("document.querySelector('#under').textContent"),
         "under"
+    );
+}
+
+#[test]
+fn held_keys_stay_down_between_commands_and_go_with_later_clicks() {
+    let session = Session::open(&format!(
+        "{LOG}<button id=b onclick=\"this.textContent = event.shiftKey\">b</button>"
+    ));
+    let cli = |words: &[&str]| run(&session.context, words).unwrap().text;
+    assert_eq!(cli(&["keydown", "Shift"]), "holding Shift");
+    cli(&["click", "#b"]);
+    assert_eq!(cli(&["get", "text", "#b"]), "true");
+    let ups = || events(&session, "keyup").len();
+    assert_eq!(
+        (events(&session, "keydown")[0]["key"].clone(), ups()),
+        (json!("Shift"), 0)
+    );
+    cli(&["keyup", "Shift"]);
+    cli(&["click", "#b"]);
+    assert_eq!(
+        (cli(&["get", "text", "#b"]), ups()),
+        ("false".to_owned(), 1)
     );
 }
