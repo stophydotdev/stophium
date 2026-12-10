@@ -1,70 +1,59 @@
-//! Checks that no lint expresses: file size, the `AGENTS.md` budget, and plain comments.
+//! Checks that no lint expresses: file size, the `AGENTS.md` budget, plain comments, and the
+//! Chromium patch rules: `series` lists every patch exactly once, and no patch creates a file.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
-use std::process::Command;
 
-use crate::Problems;
+use crate::{GENERATED, Problems, has_extension};
 
 const MAX_TOKENS: usize = 3_000;
 const AGENTS_MAX_TOKENS: usize = 1_000;
 const BYTES_PER_TOKEN: usize = 4;
-const SKIPPED: &[&str] = &[
-    "Cargo.lock",
-    "packages/node/package-lock.json",
-    "packages/python/uv.lock",
-];
+const PATCHES: &str = "chromium/patches/";
 
 /// Files imported from Stophy's Chromium fork that are over the size limit.
 /// Split each one once a build can verify the change, then delete its line: a line for a file
 /// that is back under the limit, or gone, fails the check.
 const SIZE_EXCEPTIONS: &[&str] = &[
-    "chromium/src/fonts/config.cc",
-    "chromium/src/fonts/families.cc",
     "chromium/checks/gpu_check.py",
     "chromium/checks/gpu_probe.js",
     "chromium/checks/input_check.py",
+    "chromium/devices/capture.js",
+    "chromium/src/fonts/config.cc",
+    "chromium/src/fonts/families.cc",
     "chromium/src/persona/parse.cc",
     "chromium/src/persona/persona_unittest.cc",
-    "chromium/devices/capture.js",
 ];
 
-pub(crate) fn check() -> Result<(), Problems> {
-    let files = files().map_err(|problem| vec![problem])?;
+pub(crate) fn check() -> Problems {
+    let listed = match crate::output(
+        "git",
+        "ls-files -z --cached --others --exclude-standard",
+        &[],
+    ) {
+        Ok(listed) => listed,
+        Err(problem) => return vec![problem],
+    };
+    let files: Vec<&str> = listed.split('\0').filter(|path| !path.is_empty()).collect();
     let mut problems: Problems = files
         .iter()
-        .filter(|path| !SKIPPED.contains(&path.as_str()))
+        .filter(|path| !GENERATED.contains(path))
         .flat_map(|path| check_file(path))
         .collect();
-    problems.extend(stale_exceptions(&files));
-    problems.extend(crate::chromium::check(&files));
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        Err(problems)
-    }
+    problems.extend(SIZE_EXCEPTIONS.iter().filter_map(|exception| {
+        let bytes = fs::metadata(exception).map_or(0, |metadata| metadata.len());
+        let oversized = usize::try_from(bytes).map_or(true, |bytes| tokens(bytes) > MAX_TOKENS);
+        (!(files.contains(exception) && oversized)).then(|| {
+            format!("{exception}: no longer over the size limit. Remove it from SIZE_EXCEPTIONS.")
+        })
+    }));
+    problems.extend(patch_problems(&files));
+    problems
 }
 
-fn files() -> Result<Vec<String>, String> {
-    let output = Command::new("git")
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ])
-        .output()
-        .map_err(|error| format!("git ls-files: {error}"))?;
-    if !output.status.success() {
-        return Err("git ls-files failed".to_owned());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(str::to_owned)
-        .collect())
+fn tokens(bytes: usize) -> usize {
+    bytes / BYTES_PER_TOKEN
 }
 
 fn check_file(path: &str) -> Problems {
@@ -74,103 +63,146 @@ fn check_file(path: &str) -> Problems {
         Err(error) => return vec![format!("{path}: {error}")],
     };
     let mut problems: Problems = oversized(path, bytes.len()).into_iter().collect();
-    if Path::new(path)
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("rs"))
-    {
+    if has_extension(path, "rs") {
         problems.extend(plain_comments(path, &String::from_utf8_lossy(&bytes)));
     }
     problems
 }
 
-fn stale_exceptions(files: &[String]) -> Problems {
-    SIZE_EXCEPTIONS
-        .iter()
-        .filter(|exception| {
-            let size = fs::metadata(exception).map(|metadata| metadata.len());
-            let still_oversized = files.iter().any(|path| path == *exception)
-                && size.is_ok_and(|bytes| {
-                    usize::try_from(bytes).is_ok_and(|bytes| bytes / BYTES_PER_TOKEN > MAX_TOKENS)
-                });
-            !still_oversized
-        })
-        .map(|exception| {
-            format!("{exception}: no longer over the size limit. Remove it from SIZE_EXCEPTIONS.")
-        })
-        .collect()
-}
-
 fn oversized(path: &str, bytes: usize) -> Option<String> {
+    let tokens = tokens(bytes);
     if SIZE_EXCEPTIONS.contains(&path) {
-        return None;
-    }
-    let tokens = bytes / BYTES_PER_TOKEN;
-    if path == "AGENTS.md" {
-        return (tokens > AGENTS_MAX_TOKENS).then(|| {
-            format!(
-                "{path}: {tokens} tokens, over {AGENTS_MAX_TOKENS}. Every agent loads it on every turn: move detail into a doc it points to."
-            )
-        });
-    }
-    (tokens > MAX_TOKENS).then(|| {
-        format!(
+        None
+    } else if path == "AGENTS.md" {
+        (tokens > AGENTS_MAX_TOKENS).then(|| format!(
+            "{path}: {tokens} tokens, over {AGENTS_MAX_TOKENS}. Every agent loads it on every turn: move detail into a doc it points to."
+        ))
+    } else {
+        (tokens > MAX_TOKENS).then(|| format!(
             "{path}: {tokens} tokens, over {MAX_TOKENS}. Split it into files named for each job."
-        )
-    })
+        ))
+    }
 }
 
 fn plain_comments(path: &str, source: &str) -> Problems {
+    let plain = |line: &str| {
+        let line = line.trim_start();
+        let doc = ["///", "//!", "/**", "/*!"]
+            .iter()
+            .any(|doc| line.starts_with(doc));
+        (line.starts_with("//") || line.starts_with("/*")) && !doc
+    };
     source
         .lines()
         .enumerate()
-        .filter(|(_, line)| is_plain_comment(line))
-        .map(|(index, _)| {
-            format!(
-                "{path}:{}: plain comment. Name the code so it explains itself, or write /// docs on a public item.",
-                index + 1
-            )
-        })
+        .filter(|(_, line)| plain(line))
+        .map(|(index, _)| format!(
+            "{path}:{}: plain comment. Name the code so it explains itself, or write /// docs on a public item.",
+            index + 1
+        ))
         .collect()
 }
 
-fn is_plain_comment(line: &str) -> bool {
-    let line = line.trim_start();
-    let line_comment =
-        line.starts_with("//") && !line.starts_with("///") && !line.starts_with("//!");
-    let block_comment =
-        line.starts_with("/*") && !line.starts_with("/**") && !line.starts_with("/*!");
-    line_comment || block_comment
+fn patch_problems(files: &[&str]) -> Problems {
+    let on_disk: BTreeSet<&str> = files
+        .iter()
+        .filter_map(|path| path.strip_prefix(PATCHES))
+        .filter(|patch| has_extension(patch, "patch"))
+        .collect();
+    let series = match fs::read_to_string(format!("{PATCHES}series")) {
+        Ok(series) => series,
+        Err(_) if on_disk.is_empty() => return Vec::new(),
+        Err(error) => return vec![format!("{PATCHES}series: {error}")],
+    };
+    let mut problems = series_problems(&series, &on_disk);
+    for patch in &on_disk {
+        match fs::read_to_string(format!("{PATCHES}{patch}")) {
+            Ok(text) if creates_file(&text) => problems.push(format!(
+                "{PATCHES}{patch} creates a file. New files belong in chromium/src/, which build.sh copies into the tree as //stophium."
+            )),
+            Ok(_) => {}
+            Err(error) => problems.push(format!("{PATCHES}{patch}: {error}")),
+        }
+    }
+    problems
+}
+
+fn series_problems(series: &str, on_disk: &BTreeSet<&str>) -> Problems {
+    let mut listed = BTreeSet::new();
+    let mut problems = Vec::new();
+    for patch in series
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        if !listed.insert(patch) {
+            problems.push(format!("{PATCHES}series lists {patch} twice"));
+        }
+        if !on_disk.contains(patch) {
+            problems.push(format!(
+                "{PATCHES}series lists {patch}, which does not exist"
+            ));
+        }
+    }
+    let unlisted = on_disk.difference(&listed);
+    problems.extend(unlisted.map(|patch| format!("{PATCHES}{patch} is missing from series")));
+    problems
+}
+
+fn creates_file(patch: &str) -> bool {
+    patch
+        .lines()
+        .any(|line| line.starts_with("new file mode") || line == "--- /dev/null")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_plain_comment, oversized, plain_comments};
+    use std::collections::BTreeSet;
+
+    use super::{Problems, creates_file, oversized, plain_comments, series_problems};
 
     #[test]
-    fn docs_pass_and_plain_comments_fail() {
-        assert!(!is_plain_comment("/// Launches Chromium."));
-        assert!(!is_plain_comment("//! The crate."));
-        assert!(!is_plain_comment("let url = \"https://example.com\";"));
-        assert!(is_plain_comment("    // increment the counter"));
-        assert!(is_plain_comment("/* disabled */"));
+    fn plain_comments_fail_on_their_line_and_docs_pass() {
+        let source = "/// Launches.\n//! The crate.\nlet url = \"https://a.b\";\n    // why\n/* off */\n/** doc */\n";
+        let problems = plain_comments("a.rs", source);
+        assert_eq!(problems.len(), 2);
+        assert!(problems[0].starts_with("a.rs:4: plain comment"));
+        assert!(problems[1].starts_with("a.rs:5: plain comment"));
     }
 
     #[test]
-    fn plain_comments_report_their_line() {
-        let problems = plain_comments("a.rs", "fn a() {}\n// why\nfn b() {}\n");
-        assert_eq!(problems.len(), 1);
-        assert!(problems[0].starts_with("a.rs:2:"));
-    }
-
-    #[test]
-    fn size_limit_is_three_thousand_tokens() {
+    fn files_stay_under_three_thousand_tokens_and_agents_md_under_one_thousand() {
         assert!(oversized("a.rs", 12_000).is_none());
         assert!(oversized("a.rs", 12_004).is_some());
+        assert!(oversized("AGENTS.md", 4_000).is_none());
+        assert!(oversized("AGENTS.md", 4_004).is_some());
+        assert!(oversized("chromium/src/fonts/config.cc", 99_999).is_none());
     }
 
     #[test]
-    fn agents_md_limit_is_one_thousand_tokens() {
-        assert!(oversized("AGENTS.md", 4_000).is_none());
-        assert!(oversized("AGENTS.md", 4_004).is_some());
+    fn series_must_list_each_patch_on_disk_once() {
+        let on_disk = BTreeSet::from(["a.patch", "b.patch"]);
+        assert_eq!(
+            series_problems("a.patch\nb.patch\n", &on_disk),
+            Problems::new()
+        );
+        assert_eq!(
+            series_problems("a.patch\na.patch\nc.patch\n", &on_disk),
+            [
+                "chromium/patches/series lists a.patch twice",
+                "chromium/patches/series lists c.patch, which does not exist",
+                "chromium/patches/b.patch is missing from series",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_patch_that_adds_a_file_is_caught() {
+        assert!(creates_file(
+            "diff --git a/x b/x\nnew file mode 100644\n--- /dev/null\n"
+        ));
+        assert!(!creates_file(
+            "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
+        ));
     }
 }
