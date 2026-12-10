@@ -1,4 +1,4 @@
-//! What a long-lived `batch` keeps from one command to the next: the DevTools
+//! What a long-lived `batch` or `mcp` keeps from one command to the next: the DevTools
 //! connection to the session's browser, with the isolated worlds it made, the dialog guard and
 //! the network recorder.
 //! A plain command connects, starts a guard and makes a world each time; a held one pays for
@@ -84,7 +84,7 @@ mod tests {
         words.iter().map(|word| (*word).to_owned()).collect()
     }
 
-    /// A context on the session that keeps what `held` keeps, as `batch` does.
+    /// A context on the session that keeps what `held` keeps, as `batch` and `mcp` do.
     fn held(session: &Session) -> (Rc<Held>, Context) {
         let held = Rc::new(Held::default());
         let context = Context {

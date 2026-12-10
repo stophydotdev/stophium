@@ -32,7 +32,7 @@ pub(crate) enum Capability {
     Route,
 }
 
-/// The flags of `open` that hold for as long as the session runs.
+/// The flags of `open` and `mcp` that hold for as long as the session runs.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub(crate) struct Allow {
     /// Let the session do more than read and act on the page, for as long as it runs.
@@ -61,7 +61,7 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
 
 /// Runs a session command beside the dialog guard, and one that acts on the page beside the
 /// network recorder too, without checking what the session allows.
-/// A command that calls no page runs beside neither, unless a long-lived `batch`
+/// A command that calls no page runs beside neither, unless a long-lived `batch` or `mcp`
 /// keeps them.
 pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Output> {
     let records = network::records(&command);
