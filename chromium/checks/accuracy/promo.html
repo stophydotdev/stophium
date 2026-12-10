@@ -1,0 +1,21 @@
+<!doctype html><meta charset=utf-8><title>Cart · Summit Outfitters</title><script src=/lib.js></script>
+<style>body{font:15px system-ui;max-width:460px;margin:40px auto}</style>
+<h1>Your cart</h1>
+<p>Trail running shoes, Moss, size 42 · $124</p>
+<promo-box></promo-box>
+<script>
+customElements.define('promo-box', class extends HTMLElement {
+  constructor() {
+    super();
+    const root = this.attachShadow({mode: 'closed'});
+    root.innerHTML = '<label>Promo code <input></label> <button>Apply</button><p role=status></p>';
+    const [input, button, status] = root.querySelectorAll('input, button, p');
+    button.onclick = () => {
+      const code = input.value.trim().toUpperCase();
+      if (code !== 'SPRING25') { status.textContent = 'That code is not valid.'; return report('wrong', {why: 'code ' + code}); }
+      status.textContent = 'SPRING25 applied: 25% off.';
+      report('done', {code});
+    };
+  }
+});
+</script>
