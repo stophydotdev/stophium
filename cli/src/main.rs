@@ -14,6 +14,8 @@ mod dispatch;
 mod element;
 mod eval;
 mod failure;
+#[cfg(test)]
+mod fakes;
 mod flow;
 mod frame;
 mod home;
@@ -25,6 +27,7 @@ mod launch;
 mod login_site;
 mod page;
 mod poll;
+mod proxy;
 mod read;
 mod reference;
 mod sealed;
@@ -102,6 +105,10 @@ enum Commands {
     },
     /// Download the stophium browser this CLI needs, unless it is installed, and print its path.
     Install(install::Install),
+    /// Relays a launch's connections through a proxy that needs a login. `open` and `serve`
+    /// start it.
+    #[command(hide = true)]
+    Relay,
     #[command(flatten)]
     Session(SessionCommand),
 }
@@ -121,6 +128,7 @@ fn main() -> ExitCode {
         Commands::Serve(launch) => serve_browser(launch),
         Commands::Args { identity } => print_args(&identity),
         Commands::Install(install) => install.run(),
+        Commands::Relay => proxy::relay().map_err(|error| error.to_string()),
         Commands::Batch { file } => return batch::main(file.as_deref(), context(), json),
         Commands::Session(command) => {
             let ran = context().and_then(|context| allow::run(command, &context));
@@ -183,7 +191,7 @@ fn woken_by_signals() -> Result<UnixStream, String> {
 /// Starts the browser and prints its DevTools address, then waits for it to exit or for a
 /// signal to stop it.
 fn serve_browser(launch: Launch) -> Result<(), String> {
-    let options = launch.options();
+    let options = launch.options().map_err(|failure| failure.to_string())?;
     let stop = stop_on_signals()?;
     let mut browser = launch::launch(&options, &stop)?;
     let mut stdout = io::stdout().lock();

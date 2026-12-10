@@ -18,6 +18,7 @@ use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
 use crate::allow::Capability;
 use crate::identity::{Identity, random_seed};
 use crate::poll;
+use crate::proxy::{Relay, Upstream};
 pub(crate) use flags::Launch;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -32,7 +33,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub(crate) struct Options {
     pub(crate) identity: Identity,
     pub(crate) headed: bool,
-    pub(crate) proxy: Option<String>,
+    pub(crate) proxy: Option<Upstream>,
     pub(crate) user_data_dir: Option<PathBuf>,
     /// Kept in the session's record; the browser itself never sees it.
     pub(crate) allowed: Vec<Capability>,
@@ -141,9 +142,12 @@ pub(crate) fn stat(pid: i32, index: usize) -> Option<String> {
     )
 }
 
+/// Makes a fresh profile only once the proxy relay is bound.
 fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
     let device = options.identity.device()?;
     let chrome = options.identity.chrome()?;
+    let login = options.proxy.as_ref().filter(|proxy| proxy.login.is_some());
+    let relay = login.map(Relay::bind).transpose()?;
     let fresh = || {
         let dir = std::env::temp_dir().join(format!("stophium-{:016x}", random_seed()));
         fs::create_dir(&dir).map(|()| (dir, true))
@@ -153,8 +157,10 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
     let (profile, owns_profile) = made.map_err(|error| format!("profile: {error}"))?;
     let ready_file = profile.join("DevToolsActivePort");
     fs::remove_file(&ready_file).ok();
+    let mut options = options.clone();
+    options.proxy = relay.as_ref().map(Relay::local).or(options.proxy);
     let mut command = Command::new(&chrome);
-    let arguments = arguments(options, &profile, device.as_deref());
+    let arguments = arguments(&options, &profile, device.as_deref());
     command
         .args(arguments)
         .envs(options.identity.env())
@@ -178,6 +184,9 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
         owns_profile,
         ws_url,
     };
+    if let Some(relay) = relay {
+        relay.start(browser.child.id())?;
+    }
     browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file, stop)?;
     Ok(browser)
 }
@@ -193,7 +202,7 @@ fn arguments(options: &Options, profile: &Path, device: Option<&Path>) -> Vec<St
         args.push("--headless".to_owned());
         args.extend(window::switches(device));
     }
-    let proxy = options.proxy.as_ref();
+    let proxy = options.proxy.as_ref().map(Upstream::server);
     args.extend(proxy.map(|server| format!("--proxy-server={server}")));
     args.extend(options.identity.switches(device));
     args.push("about:blank".to_owned());

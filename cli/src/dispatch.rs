@@ -134,7 +134,7 @@ pub(crate) fn session_command(
         } => {
             let options = launch::Options {
                 allowed: allow.allow,
-                ..launch.options()
+                ..launch.options()?
             };
             let open = || commands::open(context, &url, &options);
             match state {
