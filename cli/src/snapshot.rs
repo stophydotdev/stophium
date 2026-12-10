@@ -1,9 +1,10 @@
 //! The page as compact text for an agent: every element it can act on carries a ref.
 //!
-//! [`take`] reads Chromium's accessibility trees; [`render`] turns them into text. Nothing here
-//! runs script, in the page or anywhere else.
+//! [`take`] reads Chromium's accessibility trees, and what the DOM says about which nodes take
+//! clicks and scroll; [`render`] turns them into text. Nothing here runs script in the page.
 
 mod ax;
+mod dom;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tree;
@@ -152,11 +153,12 @@ pub(crate) fn full_tree(frame: &mut Frame) -> Result<FullTree> {
         .call_as("Accessibility.getFullAXTree", params, session)
 }
 
-/// One document's accessibility tree, the tag its refs carry, and the documents of the
-/// iframes in it, by the backend node id of their `<iframe>`.
+/// One document's accessibility tree, the tag its refs carry, what the DOM says about its
+/// nodes, and the documents of the iframes in it, by the backend node id of their `<iframe>`.
 struct Document {
     tree: FullTree,
     tag: Tag,
+    dom: dom::Dom,
     frames: HashMap<u64, Document>,
 }
 
@@ -180,6 +182,7 @@ fn read(frame: &mut Frame, levels: usize) -> Result<Document> {
             "the page kept navigating while the snapshot read it",
         ));
     };
+    let dom = dom::read(frame).unwrap_or_default();
     let here = frame.place.clone();
     let mut frames = HashMap::new();
     let owners = tree.nodes.iter();
@@ -190,7 +193,12 @@ fn read(frame: &mut Frame, levels: usize) -> Result<Document> {
         frame.go(here.clone());
         frames.extend(inner.map(|document| (owner, document)));
     }
-    Ok(Document { tree, tag, frames })
+    Ok(Document {
+        tree,
+        tag,
+        dom,
+        frames,
+    })
 }
 
 /// The one step from Chromium's trees to text. Replace this to change how pages read.

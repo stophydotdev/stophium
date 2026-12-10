@@ -178,3 +178,28 @@ fn interactive_only_lists_refs_flat_and_the_cap_reports_the_cut() {
         capped.text
     );
 }
+
+/// A custom dropdown and two toggles a page made of `<div>`s and `<span>`s with a pointer
+/// cursor, a framework root that listens for clicks without one, and two regions styled to
+/// scroll, only one of which overflows.
+const POINTERS: &str =
+    "<meta charset=utf-8><style>.pick, .seg span { cursor: pointer } .menu { display: none }
+  .open .menu { display: block } .log { height: 40px; overflow: auto }</style>
+  <div class=pick onclick=\"this.classList.toggle('open')\"><span>Choose</span> ▾
+  <div class=menu><div>One</div><div>Two</div></div></div>
+  <div class=seg><span>Monthly</span><span>Yearly</span></div>
+  <div id=root onclick=\"\"><button>Real</button></div>
+  <div class=log><p>1</p><p>2</p><p>3</p><p>4</p></div><div class=log>short</div>";
+
+#[test]
+fn what_takes_clicks_or_scrolls_gets_a_ref() {
+    let session = Session::open(POINTERS);
+    let interactive = || body(&take(&mut session.scope().frame, true, MAX_CHARS).unwrap());
+    let shut = "@ref clickable Choose ▾\n@ref clickable Monthly\n@ref clickable Yearly\n\
+                @ref button Real\n@ref scrollable generic";
+    assert_eq!(interactive(), shut);
+    crate::testing::run(&session.context, &["click", ".pick"]).unwrap();
+    let open = interactive();
+    let options = "@ref clickable Choose ▾\n@ref clickable One\n@ref clickable Two\n";
+    assert!(open.starts_with(options), "{open}");
+}
