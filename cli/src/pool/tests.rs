@@ -277,14 +277,15 @@ fn a_second_job_of_an_identity_waits_for_the_first_and_never_shows_a_persona_it_
 fn an_idle_browser_of_another_identity_makes_room_for_a_job_at_the_cap() {
     let pool = Pool::new(Options {
         browsers: 1,
-        idle: Duration::from_secs(3),
-        wait_timeout: Duration::from_secs(2),
+        jobs: 2,
+        idle: Duration::from_mins(1),
+        wait_timeout: Duration::from_secs(20),
         ..options()
     })
     .unwrap();
-    drop(pool.lease("a").unwrap());
-    open_browsers(&pool, 0);
-    drop(pool.lease("b").unwrap());
+    for key in ["a", "a", "b"] {
+        drop(pool.lease(key).unwrap());
+    }
     let again = pool.lease("a").unwrap();
     assert_eq!(pool.browsers(), 1);
     drop(again);
