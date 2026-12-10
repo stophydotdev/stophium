@@ -42,8 +42,11 @@ codes! {
     NoSession "no_session" "Start one with `stophium open <url>`."
     NoTab "no_tab" "Pick a tab from `stophium tab list`."
     Io "io" "Check the path and its permissions."
+    StaleRef "stale_ref" "Take a new `stophium snapshot` and use its refs."
     NotFound "not_found"
         "Take a new `stophium snapshot`, then check the selector against it or act on the element's ref."
+    Hidden "hidden"
+        "Scroll to it or open what holds it, then check with `stophium is visible <ref>`."
     Denied "denied"
         "Do not retry. Only the user can start a session with the `--allow` this needs."
 }

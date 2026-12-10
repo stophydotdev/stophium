@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use super::Frame;
 use crate::cdp::text;
 use crate::failure::{Code, Failure, Result};
+use crate::input::Point;
+use crate::reference::Tag;
 
 /// Where one frame is: the DevTools session of the process it runs in, and the `<iframe>`s
 /// on the way there from the tab.
@@ -61,6 +63,23 @@ impl Frame {
         Ok(true)
     }
 
+    /// Moves to the frame whose current document `tag` names. False when no frame has it, as
+    /// after that frame navigated.
+    pub(crate) fn reach(&mut self, tag: Tag) -> Result<bool> {
+        if self.tag()? == tag {
+            return Ok(true);
+        }
+        if let Tag::Main(_) = tag {
+            self.go(self.tab.clone());
+            return Ok(self.tag()? == tag);
+        }
+        seek(self, |frame| {
+            let loader = text(frame, "/loaderId");
+            frame.get("parentId").is_some()
+                && loader.is_some_and(|loader| Tag::of(loader, false) == tag)
+        })
+    }
+
     /// The frame `id`, which runs in a process of its own and is held by the `<iframe>`
     /// `owner` in `parent`'s process, through a session on it.
     fn attach(&mut self, parent: &Place, id: &str, owner: u64) -> Result<Place> {
@@ -75,6 +94,35 @@ impl Frame {
             id: id.to_owned(),
             inner: false,
             hops: [parent.hops.as_slice(), &[hop]].concat(),
+        })
+    }
+
+    /// `point`, given in the viewport of the root frame of the frame's process, in the tab's
+    /// viewport.
+    pub(crate) fn in_tab(&mut self, point: Point) -> Result<Point> {
+        let hops = self.place.hops.clone();
+        let mut hops = hops.iter().rev();
+        hops.try_fold(point, |point, hop| self.through(hop, point))
+    }
+
+    /// `point`, given in the viewport of the frame `hop`'s `<iframe>` holds, in the viewport
+    /// of the process the `<iframe>` is in.
+    pub(crate) fn through(&mut self, hop: &Hop, point: Point) -> Result<Point> {
+        let model = self.connection.call(
+            "DOM.getBoxModel",
+            json!({"backendNodeId": hop.owner}),
+            Some(&hop.session),
+        )?;
+        let corner = |index: usize| model.pointer(&format!("/model/content/{index}"))?.as_f64();
+        let (Some(left), Some(top)) = (corner(0), corner(1)) else {
+            return Err(Failure::new(
+                Code::Hidden,
+                "the frame's <iframe> has no box on the page",
+            ));
+        };
+        Ok(Point {
+            x: point.x + left,
+            y: point.y + top,
         })
     }
 }

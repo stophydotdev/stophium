@@ -1,8 +1,12 @@
+use std::time::Duration;
+
 use serde_json::json;
 
 use crate::allow::Capability;
-use crate::reference::Tag;
-use crate::snapshot::tests::{body, named, snapshot};
+use crate::failure::Code;
+use crate::poll;
+use crate::reference::{Ref, Tag};
+use crate::snapshot::tests::{body, named, run, snapshot};
 use crate::testing::{self, Session};
 
 /// `/` is a shop on 127.0.0.1 with a form in a same-site iframe, which runs in the shop's
@@ -86,7 +90,33 @@ fn iframes_read_inline_in_snapshots() {
 }
 
 #[test]
-fn snapshots_read_three_iframes_deep() {
+fn iframe_refs_go_stale_when_the_iframe_navigates() {
+    let (session, port) = open("/");
+    let before = snapshot(&session);
+    let act = |words: &[&str], name: &str| {
+        let target = named(&before, name).to_string();
+        run(&session.context, &[&[words, &[target.as_str()]].concat()]).failure
+    };
+    session.eval(&format!(
+        "document.querySelector('#near').src = '/form?again';
+         document.querySelector('#far').src = 'http://localhost:{port}/form?again'"
+    ));
+    let again = || (snapshot(&session).text.matches("again send").count() == 2).then_some(());
+    assert!(
+        poll::until(Duration::from_secs(5), Duration::from_millis(100), again).is_some(),
+        "both iframes load again"
+    );
+    for who in ["near", "far"] {
+        let stale = act(&["get", "text"], &format!("{who} send")).unwrap();
+        assert!(
+            stale.code == Code::StaleRef && stale.message.ends_with("is from an earlier page"),
+            "{stale}"
+        );
+    }
+}
+
+#[test]
+fn snapshots_read_three_iframes_deep_and_reach_every_process() {
     let (session, _) = open("/nest/0");
     let nested = snapshot(&session);
     let expected = [
@@ -100,4 +130,12 @@ fn snapshots_read_three_iframes_deep() {
         "      @ref Iframe \"level 4\"",
     ];
     assert_eq!(body(&nested), expected.join("\n"));
+    let act = |words: &[&str], reference: Ref| {
+        run(
+            &session.context,
+            &[&[words, &[reference.to_string().as_str()]].concat()],
+        )
+    };
+    let read = act(&["get", "text"], named(&nested, "press 3"));
+    assert_eq!(read.outputs[0].text, "press 3", "{:?}", read.failure);
 }

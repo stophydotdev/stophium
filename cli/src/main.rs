@@ -7,10 +7,12 @@ mod cdp;
 mod commands;
 mod dialog;
 mod dispatch;
+mod element;
 mod failure;
 mod frame;
 mod home;
 mod identity;
+mod input;
 mod install;
 mod launch;
 mod page;
@@ -20,6 +22,7 @@ mod reference;
 mod session;
 mod snapshot;
 mod tab;
+mod target;
 #[cfg(test)]
 mod testing;
 
