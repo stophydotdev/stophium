@@ -35,6 +35,7 @@ mod mcp;
 mod network;
 mod overrides;
 mod page;
+mod parse;
 mod poll;
 mod proxy;
 mod read;
@@ -64,6 +65,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+
 use serde::Serialize;
 
 use crate::commands::{Context, Output};
@@ -168,7 +170,7 @@ fn main() -> ExitCode {
                 json,
                 capture,
             },
-    } = Cli::parse();
+    } = parse::cli();
     let context = || -> Result<Context, Failure> {
         Ok(Context {
             within,
