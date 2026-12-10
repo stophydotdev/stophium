@@ -156,7 +156,7 @@ impl Context {
 }
 
 /// The session's running browser and record, whatever context the command names.
-fn session(context: &Context) -> Result<(Record, Connection)> {
+pub(crate) fn session(context: &Context) -> Result<(Record, Connection)> {
     let stopped = || format!("session `{}` is not running", context.session);
     (context.session_browser()?).ok_or_else(|| Failure::new(Code::NoSession, stopped()))
 }

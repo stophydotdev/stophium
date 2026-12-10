@@ -1,14 +1,16 @@
 //! A real session for browser tests, closed and removed when it is dropped, and a local web
 //! server for pages that need real addresses.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Map, Value, json};
 
 use crate::allow::Capability;
 use crate::batch::Line;
@@ -135,6 +137,48 @@ pub(crate) fn listen(answer: impl Fn(TcpStream) + Send + Sync + 'static) -> Sock
         }
     });
     address
+}
+
+/// Serves a small site on a free port of 127.0.0.1 for the rest of the test run: `/headers`
+/// answers the request's headers as a JSON object, `/auth` answers `in` to the login `u:p`
+/// and asks for a login otherwise, `/api/...` answers JSON, and every other path a page.
+pub(crate) fn site() -> u16 {
+    let address = listen(|stream| {
+        let lines = BufReader::new(&stream).lines().map_while(io::Result::ok);
+        let head: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+        let path = head.first().and_then(|line| line.split(' ').nth(1));
+        let headers: Map<String, Value> = (head.iter().skip(1))
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().into()))
+            .collect();
+        let login = Value::from(format!("Basic {}", STANDARD.encode("u:p")));
+        let (status, kind, body) = match path.unwrap_or("/") {
+            "/headers" => (
+                "200 OK",
+                "application/json",
+                Value::from(headers).to_string(),
+            ),
+            "/auth" if headers.get("authorization") == Some(&login) => {
+                ("200 OK", "text/plain", "in".to_owned())
+            }
+            "/auth" => (
+                "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"site\"",
+                "text/plain",
+                "out".to_owned(),
+            ),
+            api if api.starts_with("/api/") => {
+                ("200 OK", "application/json", r#"{"real":true}"#.to_owned())
+            }
+            _ => ("200 OK", "text/html", "<title>site</title>".to_owned()),
+        };
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        );
+        (&stream).write_all(reply.as_bytes()).ok();
+    });
+    address.port()
 }
 
 fn answer(mut stream: &TcpStream, pages: Pages) {

@@ -14,6 +14,7 @@
 //! most two of each.
 
 mod recorder;
+pub(crate) mod route;
 #[cfg(test)]
 mod tests;
 
@@ -80,6 +81,8 @@ pub(crate) enum NetworkCommand {
         #[arg(long)]
         body: bool,
     },
+    #[command(flatten)]
+    Route(route::RouteCommand),
 }
 
 pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
@@ -95,6 +98,9 @@ pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
         }
         ReportCommand::Network(NetworkCommand::Requests { pattern, .. }) => (pattern, false),
         ReportCommand::Network(NetworkCommand::Responses { pattern, body }) => (pattern, body),
+        ReportCommand::Network(NetworkCommand::Route(command)) => {
+            return route::run(context, command);
+        }
     };
     let wanted = |url: &str| {
         pattern

@@ -15,7 +15,8 @@ use crate::dispatch::{Get, WindowAction};
 use crate::failure::{Code, Failure, Result};
 use crate::flow::FlowCommand;
 use crate::limit::Limits;
-use crate::{SessionCommand, TabAction, cookies, dialog, network};
+use crate::network::{NetworkCommand, ReportCommand, route};
+use crate::{SessionCommand, TabAction, cookies, dialog, network, overrides};
 
 /// Something a session may do only when `--allow` named it as the session started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
@@ -59,8 +60,8 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
     guarded(command, context)
 }
 
-/// Runs a session command beside the dialog guard, and one that acts on the page beside the
-/// network recorder too, without checking what the session allows.
+/// Runs a session command beside the dialog guard and the session's overrides, and one that
+/// acts on the page beside the network recorder too, without checking what the session allows.
 /// A command that calls no page runs beside neither, unless a long-lived `batch` or `mcp`
 /// keeps them.
 pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Output> {
@@ -75,7 +76,7 @@ pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Outp
         }
     };
     let outcome = if pages || context.held.is_some() {
-        dialog::guarded(context, recorded)
+        dialog::guarded(context, || overrides::applied(context, recorded))
     } else {
         recorded()
     };
@@ -97,6 +98,7 @@ fn calls_pages(command: &SessionCommand) -> bool {
                 action: None | Some(cookies::Action::Get),
             }
             | SessionCommand::Flow(FlowCommand::Dialog { .. })
+            | SessionCommand::Set { .. }
             | SessionCommand::Report(_)
     )
 }
@@ -138,6 +140,14 @@ fn needed(command: &SessionCommand) -> Vec<Capability> {
     } else if let SessionCommand::Eval(eval) = command {
         let file = eval.file.as_deref().filter(|path| !inside(path));
         return [Some(Capability::Eval), file.map(|_| Capability::Files)]
+            .into_iter()
+            .flatten()
+            .collect();
+    } else if let SessionCommand::Report(ReportCommand::Network(NetworkCommand::Route(route))) =
+        command
+    {
+        let file = route::body_file(route).filter(|path| !inside(path));
+        return [Some(Capability::Route), file.map(|_| Capability::Files)]
             .into_iter()
             .flatten()
             .collect();
