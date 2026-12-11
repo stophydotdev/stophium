@@ -64,16 +64,20 @@ def same(expected, got):
 
 
 def passed(check, shown, events, answer, live):
-    """A dict check passes when the page's last `done` holds it; a string, when the answer does."""
+    """A dict check passes when the page's last `done` holds it; a string, when the answer is it.
+
+    A local answer must be the expected one; a live one must match the check's pattern whole,
+    so an answer that also names something else fails.
+    """
     if isinstance(check, dict):
         done = [event for event in events if event.get("kind") == "done"]
         return bool(done) and same(check, done[-1])
     if answer is None:
         return False
+    answer = plain(answer.strip().strip("`'\""))
     if live:
-        return bool(re.search(check, answer, re.I))
-    expected = re.escape(plain(check.format(**shown)))
-    return bool(re.search(rf"(?<![a-z0-9]){expected}(?![a-z0-9])", plain(answer)))
+        return bool(re.fullmatch(check, answer, re.I))
+    return answer == plain(check.format(**shown))
 
 
 def spread(values):
@@ -85,23 +89,36 @@ def spread(values):
     return f"{mean:.3g} ± {deviation:.2g}"
 
 
-def report(results):
-    """Markdown: one row per harness, then each task's passes per harness."""
+def scheduled(results, schedule):
+    """Every run that was scheduled, as its result or, for one that never reported, an error."""
+    done = {(r["harness"], r["task"], r["rep"]) for r in results}
+    missing = [{**job, "error": "never reported"} for job in schedule
+               if (job["harness"], job["task"], job["rep"]) not in done]
+    return [*results, *missing]
+
+
+def report(results, schedule=()):
+    """Markdown: one row per harness, then each task's passes per harness.
+
+    Success counts every scheduled run, so a run that failed to set up or never reported fails;
+    `infra` says how many of those there were.
+    """
+    results = scheduled(results, schedule)
     by = defaultdict(list)
     for result in results:
         by[result["harness"]].append(result)
-    lines = ["| harness | success | per rep | local | live | steps | failed calls | wrong actions | tokens in (k) "
-             "| tool output (k chars) | wall s | cost $ |", "|" + "---|" * 12]
+    lines = ["| harness | success | per rep | infra | local | live | steps | failed calls | wrong actions "
+             "| tokens in (k) | tool output (k chars) | wall s | cost $ |", "|" + "---|" * 13]
     for which, runs in by.items():
         ok = [r for r in runs if "error" not in r]
-        rate = lambda rs: f"{sum(r['passed'] for r in rs)}/{len(rs)}" if rs else "–"
-        reps = sorted({r["rep"] for r in ok})
-        per_rep = [sum(r["passed"] for r in ok if r["rep"] == rep) / max(1, sum(r["rep"] == rep for r in ok))
+        rate = lambda rs: f"{sum(r.get('passed', False) for r in rs)}/{len(rs)}" if rs else "–"
+        reps = sorted({r["rep"] for r in runs})
+        per_rep = [sum(r.get("passed", False) for r in runs if r["rep"] == rep) / sum(r["rep"] == rep for r in runs)
                    for rep in reps]
         lines.append(" | ".join([
-            f"| {which}", f"{100 * sum(r['passed'] for r in ok) / max(1, len(ok)):.0f}% ({rate(ok)})",
-            f"{100 * min(per_rep, default=0):.0f}–{100 * max(per_rep, default=0):.0f}%",
-            rate([r for r in ok if not r["live"]]), rate([r for r in ok if r["live"]]),
+            f"| {which}", f"{100 * sum(r.get('passed', False) for r in runs) / len(runs):.0f}% ({rate(runs)})",
+            f"{100 * min(per_rep, default=0):.0f}–{100 * max(per_rep, default=0):.0f}%", str(len(runs) - len(ok)),
+            rate([r for r in runs if not r.get("live")]), rate([r for r in runs if r.get("live")]),
             spread([r["steps"] for r in ok]), spread([r["errors"] for r in ok]), spread([r["wrong"] for r in ok]),
             spread([r["tokens_in"] / 1000 for r in ok]), spread([r["read_chars"] / 1000 for r in ok]),
             spread([r["wall"] for r in ok]), spread([r["cost"] for r in ok]) + " |"]))
@@ -110,7 +127,15 @@ def report(results):
     for task in tasks:
         cells = []
         for runs in by.values():
-            mine = [r for r in runs if r["task"] == task and "error" not in r]
-            cells.append(f"{sum(r['passed'] for r in mine)}/{len(mine)} · {spread([r['steps'] for r in mine])}")
+            mine = [r for r in runs if r["task"] == task]
+            steps = spread([r["steps"] for r in mine if "error" not in r])
+            cells.append(f"{sum(r.get('passed', False) for r in mine)}/{len(mine)} · {steps}")
         lines.append(f"| {task} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
+
+
+def report_at(results):
+    """`report` of the runs in the file `results`, against the `schedule.json` beside it."""
+    schedule = results.with_name("schedule.json")
+    schedule = json.loads(schedule.read_text()) if schedule.exists() else []
+    return report([json.loads(line) for line in open(results)], schedule)

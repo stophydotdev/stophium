@@ -25,9 +25,8 @@ from pathlib import Path
 
 import accuracy_score
 import harness
-from accuracy_tasks import LIVE, LOCAL, PROMPT, RESUME, values
+from accuracy_tasks import LIVE, LOCAL, PAGES, PROMPT, RESUME, routes, values
 
-PAGES = Path(__file__).with_name("accuracy")
 TYPES = {".js": "text/javascript", ".json": "application/json"}
 PREAMBLE = """You control a web browser through {tool}. A fresh browser is set up for this task, and the
 environment already selects its session: do not name, create or switch sessions.{shell} How to use {tool}:
@@ -119,7 +118,7 @@ def run_one(args, spec, tool_paths, which, task, rep, out):
         pages = {}
         server = harness.serve(pages, events.append)
         shown["port"] = str(server.server_address[1])
-        for page in PAGES.iterdir():
+        for page in map(PAGES.joinpath, routes(start)):
             text = re.sub(r"\{\{(\w+)\}\}", lambda m: shown[m[1]], page.read_text())
             pages["/" + page.name] = (TYPES[page.suffix], text) if page.suffix in TYPES else text
         start = f"http://127.0.0.1:{shown['port']}{start}"
@@ -177,12 +176,16 @@ def run(args):
         try:
             result = run_one(args, specs[which], tool_paths, which, task, rep, out)
         except Exception as error:
-            result = {"harness": which, "task": task[0], "rep": rep, "error": repr(error)}
+            result = {"harness": which, "task": task[0], "rep": rep, "live": not task[1].startswith("/"),
+                      "error": repr(error)}
         with lock, open(out / "results.jsonl", "a") as results:
             results.write(json.dumps(result) + "\n")
             print(which, task[0], rep, "pass" if result.get("passed") else "FAIL", result.get("wall"), flush=True)
 
     jobs = [(which, task, rep) for rep in range(1, args.reps + 1) for task in tasks for which in chosen]
+    schedule = [{"harness": which, "task": task[0], "rep": rep, "live": not task[1].startswith("/")}
+                for which, task, rep in jobs]
+    (out / "schedule.json").write_text(json.dumps(schedule))
     with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(one, jobs))
 
@@ -213,7 +216,7 @@ def main():
     if args.command == "run":
         run(args)
     else:
-        print(accuracy_score.report([json.loads(line) for line in open(args.results)]))
+        print(accuracy_score.report_at(Path(args.results)))
 
 
 if __name__ == "__main__":

@@ -1,13 +1,17 @@
 """The accuracy eval's tasks: what the agent is asked, where it starts, and what counts as done.
 
 A local task's check is a dict, the end state its page reports with `done`, or a string, the
-answer the agent must end its reply with. `{name}` in either takes this run's value from
-`values`, which the pages show too, so no answer can come from an earlier run.
+answer the agent must end its reply with; a live task's, a pattern its whole answer must match.
+`{name}` in a local check takes this run's value from `values`, which the pages show too, so no
+answer can come from an earlier run.
 """
 
 import random
+import re
 import string
+from pathlib import Path
 
+PAGES = Path(__file__).with_name("accuracy")
 RESUME = "Alan Turing\nMathematician. Bletchley Park, 1939-1945.\nManchester, 1948-1954.\n"
 UNCHANGED = {"Fix login bug": "Doing", "Update docs": "To do", "Write release notes": "To do", "Ship v2": "Done"}
 
@@ -65,25 +69,24 @@ LOCAL = [
 
 LIVE = [
     ("python-docs", "https://docs.python.org/3/", "Using the Python documentation, find which Python version added "
-     "the tomllib module.", r"3\.11"),
+     "the tomllib module.", r"(python )?3\.11"),
     ("mdn-search", "https://developer.mozilla.org/en-US/", "Using the site's search, find MDN's page for HTTP status "
-     "418 and report the status text it documents.", "teapot"),
+     "418 and report the status text it documents.", r"(418 )?i['’]?m a teapot"),
     ("iana-menus", "https://www.iana.org/", "Find out from IANA's site which RFC reserved example.com for use in "
-     "documentation.", "2606"),
+     "documentation.", r"(rfc ?)?2606"),
     ("crates-spa", "https://crates.io/crates/serde", "What repository URL does the serde crate list?",
-     r"github\.com/serde-rs/serde"),
+     r"(https?://)?(www\.)?github\.com/serde-rs/serde/?"),
     ("wikipedia", "https://en.wikipedia.org/wiki/Mount_Kilimanjaro", "What elevation in metres does the infobox "
-     "give for Mount Kilimanjaro?", r"5,?895"),
+     "give for Mount Kilimanjaro?", r"5895 ?(m|metres|meters)?"),
     ("pypi-search", "https://pypi.org/", "Search PyPI for the requests package and report the license it declares.",
-     "apache"),
+     r"(apache software license|apache-2\.0|apache license( version)? 2\.0)( \((apache software license|apache-2\.0)\))?"),
 ]
 
 PROMPT = """{task}
 Start at {url}
 Use only the browser tool you have, and read every answer from the page; do not guess.
-When you finish, end your reply with one line: `ANSWER: <the answer>`, or `ANSWER: done` when the task is an action.
+When you finish, end your reply with one line: `ANSWER: <the answer alone>`, or `ANSWER: done` when the task is an action.
 If you cannot finish, end with `ANSWER: failed`."""
-
 
 
 def values():
@@ -102,3 +105,14 @@ def values():
         "tickets": str(pick.choice([n for n in range(12, 60) if n != 41])),
         "balance": f"${pick.randint(10, 99)}.{pick.choice([5, 25, 50, 75]):02}",
     }
+
+
+def routes(start):
+    """The pages a local task reaches: its start page, the pages it names, and theirs."""
+    found, todo = set(), [start.lstrip("/")]
+    while todo:
+        name = todo.pop()
+        if name not in found and (PAGES / name).is_file():
+            found.add(name)
+            todo += re.findall(r"[\w-]+\.(?:html|json|js)\b", (PAGES / name).read_text())
+    return found
