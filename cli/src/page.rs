@@ -163,11 +163,17 @@ pub(crate) fn documents(connection: &mut Connection, tab: &Attached) -> Vec<Valu
     iter::from_fn(next).map(|event| event.params).collect()
 }
 
-/// The loader of the document the tab's main frame shows now: a document it moved to has a
-/// new one, and an address that script changed keeps it.
-pub(crate) fn loader(connection: &mut Connection, tab: &Attached) -> Option<Value> {
+/// The address of the document the tab's main frame shows now, and that document's loader,
+/// read together: a document it moved to has a new loader, and an address that script changed
+/// keeps it.
+pub(crate) fn shown(connection: &mut Connection, tab: &Attached) -> Option<(String, Value)> {
     let tree = connection.call("Page.getFrameTree", json!({}), Some(&tab.session));
-    tree.ok()?.pointer("/frameTree/frame/loaderId").cloned()
+    let frame = tree.ok()?.pointer("/frameTree/frame")?.clone();
+    let url = [
+        text(&frame, "/url")?,
+        text(&frame, "/urlFragment").unwrap_or_default(),
+    ];
+    Some((url.concat(), frame.get("loaderId")?.clone()))
 }
 
 /// Drops the load events of `frame`, a session and its frame's id, read so far, so [`follow`]

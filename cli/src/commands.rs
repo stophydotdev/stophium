@@ -144,8 +144,9 @@ pub(crate) fn travel(context: &Context, way: Move, wait: Duration) -> Result<Out
 }
 
 /// Loads a page in the command's tab with `go`, waits up to `wait` for a bot challenge on it
-/// to clear by itself, and describes the tab, with the HTTP status of the document it shows:
-/// the one its main frame's loader got, whatever address script moved it to since.
+/// to clear by itself, and describes the tab with the address of the document its main frame
+/// shows and that document's HTTP status: the one its loader got, whatever address script
+/// moved it to since.
 fn land(
     context: &Context,
     wait: Duration,
@@ -155,22 +156,34 @@ fn land(
     tab::enable(&mut connection, &attached)?;
     let first = go(&mut connection, &attached)?;
     let landed = challenge::landed(&mut connection, &attached, first.as_ref(), wait);
-    let mut documents: Vec<Value> = first.into_iter().collect();
-    let mut output = remember(context, &mut record, &mut connection, &chosen.id)?;
     let cleared = landed.as_ref().ok().and_then(Option::as_ref);
+    let mut documents: Vec<Value> = first.into_iter().collect();
     documents.extend(cleared.and_then(Cleared::document));
+    let shown = page::shown(&mut connection, &attached);
     documents.extend(page::documents(&mut connection, &attached));
     page::quiet(&mut connection, &attached)?;
-    let loader = page::loader(&mut connection, &attached);
-    let shown = |document: &&Value| loader.is_some() && document.get("loaderId") == loader.as_ref();
-    let shown = documents.iter().rev().find(shown);
-    let status = shown
-        .and_then(|document| document.pointer("/response/status"))
-        .cloned();
-    if let (Some(fields), Some(status)) = (output.json.as_object_mut(), status) {
-        fields.insert("status".to_owned(), status);
+    let mut output = remember(context, &mut record, &mut connection, &chosen.id)?;
+    if let Some((url, loader)) = shown {
+        let loaded = |document: &&Value| document.get("loaderId") == Some(&loader);
+        let document = documents.iter().rev().find(loaded);
+        let status = document.and_then(|document| document.pointer("/response/status"));
+        output = showing(output, url, status.cloned());
     }
     challenge::mention(output, landed)
+}
+
+/// `output`, which describes a tab, with `url` for the tab's address and the `status` of the
+/// document there.
+fn showing(mut output: Output, url: String, status: Option<Value>) -> Output {
+    let listed = output.json.get("url").and_then(Value::as_str);
+    let text =
+        listed.and_then(|listed| Some(format!("{}{url}", output.text.strip_suffix(listed)?)));
+    output.text = text.unwrap_or(output.text);
+    if let Some(fields) = output.json.as_object_mut() {
+        fields.insert("url".to_owned(), url.into());
+        fields.extend(status.map(|status| ("status".to_owned(), status)));
+    }
+    output
 }
 
 /// The tab's address or title, read from Chromium's tab list without touching the page.
