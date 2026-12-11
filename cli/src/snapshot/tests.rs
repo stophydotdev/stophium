@@ -189,6 +189,7 @@ const POINTERS: &str =
   <div class=menu><div>One</div><div>Two</div></div></div>
   <div class=seg><span>Monthly</span><span>Yearly</span></div>
   <div id=root onclick=\"\"><button>Real</button></div>
+  <a href=#1><span style='cursor: pointer' onclick=''>[</span>1]</a>
   <div class=log><p>1</p><p>2</p><p>3</p><p>4</p></div><div class=log>short</div>";
 
 #[test]
@@ -196,7 +197,7 @@ fn what_takes_clicks_or_scrolls_gets_a_ref() {
     let session = Session::open(POINTERS);
     let interactive = || body(&take(&mut session.scope().frame, true, MAX_CHARS).unwrap());
     let shut = "@ref clickable Choose ▾\n@ref clickable Monthly\n@ref clickable Yearly\n\
-                @ref button Real\n@ref scrollable generic";
+                @ref button Real\n@ref link [1]\n@ref scrollable generic";
     assert_eq!(interactive(), shut);
     crate::testing::run(&session.context, &["click", ".pick"]).unwrap();
     let open = interactive();

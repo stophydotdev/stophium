@@ -16,6 +16,9 @@ const OVERFLOWS: &str = "function () {
   return this.scrollHeight > this.clientHeight + 1 || this.scrollWidth > this.clientWidth + 1;
 }";
 
+/// The most regions styled to scroll that a snapshot asks whether they overflow, in page order.
+const REGIONS: usize = 40;
+
 /// What one node does with the pointer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Fact {
@@ -100,7 +103,7 @@ pub(super) fn read(frame: &mut Frame) -> Result<Dom> {
         Some(document) => facts(document, strings, &mut dom),
         None => Vec::new(),
     };
-    for node in styled {
+    for node in styled.into_iter().take(REGIONS) {
         let overflows = frame.call_on(node, OVERFLOWS, &[]).ok();
         let fact = dom.entry(node).or_default();
         fact.scrolls = overflows == Some(true.into());

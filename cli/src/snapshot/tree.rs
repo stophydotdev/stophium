@@ -46,6 +46,7 @@ pub(super) fn lines(document: &Document, depth: usize) -> Vec<Line> {
     let mut reader = Reader {
         nodes,
         listed: listed.filter_map(|node| node.backend_dom_node_id).collect(),
+        in_control: 0,
         document,
         lines: Vec::new(),
         text: String::new(),
@@ -69,6 +70,8 @@ struct Reader<'t> {
     nodes: HashMap<&'t str, &'t AxNode>,
     /// The backend node id of each node in the tree.
     listed: HashSet<u64>,
+    /// How many controls, such as links and buttons, the nodes being read are inside.
+    in_control: usize,
     document: &'t Document,
     lines: Vec<Line>,
     text: String,
@@ -234,6 +237,8 @@ impl<'t> Reader<'t> {
         } else if field {
             self.select_options(node, depth);
         } else {
+            let real = listed(CONTROLS, node.role());
+            self.in_control += usize::from(real);
             self.visit_children(
                 node,
                 Scope {
@@ -242,6 +247,7 @@ impl<'t> Reader<'t> {
                     ..scope
                 },
             );
+            self.in_control -= usize::from(real);
         }
     }
 
