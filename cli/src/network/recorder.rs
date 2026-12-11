@@ -3,6 +3,7 @@
 //! `batch` or `mcp` keeps it.
 
 use std::collections::HashMap;
+use std::mem;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -10,7 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use super::{CONSOLE, NETWORK, REQUEST, append};
-use crate::cdp::{Connection, Event, text};
+use crate::cdp::{Answered, Connection, Event, text};
+use crate::dialog::Rider;
 use crate::tab;
 use crate::watch::{self, Handler, Opened, Watch};
 
@@ -136,29 +138,26 @@ impl Handler for Recording {
         connection.pipeline_for(enables, session, ENABLE_WAIT).ok();
     }
 
+    /// Records the event as on a guard's connection: a matched request's body is asked for
+    /// without waiting, so a large body holds up no other tab.
     fn event(&mut self, connection: &mut Connection, event: &Event) {
-        let params = &event.params;
-        let session = event.session.clone().unwrap_or_default();
-        let id = text(params, "/requestId").unwrap_or_default();
-        match event.method.as_str() {
-            "Target.detachedFromTarget" => self.detached(text(params, "/sessionId")),
-            "Network.requestWillBeSent" => self.sent(id, session, params),
-            "Network.responseReceived" => self.responded(id, params),
-            "Network.loadingFinished" | "Network.loadingFailed" => self.end(connection, id, params),
-            "Log.entryAdded" => self.logged(&session, params),
-            _ => {}
+        Rider::event(self, connection, event);
+    }
+
+    fn answer(&mut self, id: u64, result: Answered<'_>) {
+        Rider::answer(self, id, result);
+    }
+
+    /// Writes the matched requests whose bodies did not come before the recorder stopped,
+    /// without them.
+    fn stop(&mut self, _connection: &mut Connection) {
+        for (_, finished) in mem::take(&mut self.bodies) {
+            self.written(finished, &Value::Null);
         }
     }
 }
 
 impl Recording {
-    /// Writes a request that finished or failed, with its body when it matched.
-    fn end(&mut self, connection: &mut Connection, id: &str, params: &Value) {
-        if let Some(finished) = self.ended(id, params) {
-            self.write(connection, finished);
-        }
-    }
-
     /// A recorder that writes to `folder` what happens from now on, sharing `shared` with the
     /// commands.
     pub(crate) fn new(folder: PathBuf, shared: Arc<Mutex<Shared>>) -> Self {

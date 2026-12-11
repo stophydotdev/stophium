@@ -60,7 +60,7 @@ struct Sockets {
 }
 
 /// One connection a relay serves: what it keeps of its sockets until it ends.
-pub(super) struct Tracked {
+pub(crate) struct Tracked {
     open: Arc<Open>,
     number: u64,
 }
@@ -71,7 +71,7 @@ impl Open {
     }
 
     /// A new connection.
-    pub(super) fn track(open: &Arc<Self>) -> Tracked {
+    pub(crate) fn track(open: &Arc<Self>) -> Tracked {
         let mut sockets = open.sockets();
         sockets.counted += 1;
         let (open, number) = (Arc::clone(open), sockets.counted);
@@ -93,9 +93,14 @@ impl Open {
 }
 
 impl Tracked {
+    /// Whether its relay stopped.
+    pub(crate) fn stopped(&self) -> bool {
+        self.open.stopped()
+    }
+
     /// Keeps a clone of `socket` until the connection ends; once the relay stopped, shuts it
     /// down and fails instead.
-    pub(super) fn keep(&self, socket: &TcpStream) -> io::Result<()> {
+    pub(crate) fn keep(&self, socket: &TcpStream) -> io::Result<()> {
         let mut sockets = self.open.sockets();
         if sockets.stopped {
             socket.shutdown(Shutdown::Both).ok();

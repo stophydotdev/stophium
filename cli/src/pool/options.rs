@@ -9,7 +9,9 @@ use std::time::Duration;
 #[derive(Debug, Clone)]
 pub struct Options {
     /// Flags for every browser, as `stophium mcp` takes them: `--os windows`, `--block`,
-    /// `--allow eval` or `--limit time=30s`, for instance.
+    /// `--allow eval` or `--limit time=30s`, for instance. Not `--user-data-dir`: each browser
+    /// keeps a profile of its own, removed as it closes, and a job's cookies live with its
+    /// identity.
     pub flags: Vec<String>,
     /// Proxies, as `--proxy` takes them, that new identities take in turn. When empty, every
     /// browser uses the `--proxy` in `flags`, if any.
@@ -21,10 +23,11 @@ pub struct Options {
     /// A browser retires after this many jobs: it takes no new one and closes once its last
     /// one ends.
     pub jobs: usize,
-    /// How long a browser may take to start.
+    /// How long a browser may take to start, from its proxy's exit lookup to its record. One
+    /// that takes longer is closed by the pool, and the job waits no longer for that.
     pub launch_timeout: Duration,
-    /// How long opening a job's context may take. A browser that fails it, or takes longer,
-    /// retires.
+    /// How long opening a job's context may take, and closing it as the job ends. A browser
+    /// that fails either, or takes longer, retires.
     pub open_timeout: Duration,
     /// How long a job waits for room before it fails with `stophium.timeout`.
     pub wait_timeout: Duration,
@@ -36,7 +39,8 @@ pub struct Options {
     pub max_errors: f64,
     /// An identity retires after this many jobs.
     pub max_uses: u32,
-    /// The most identities kept; a new one past it replaces the one used longest ago.
+    /// The most identities kept between their jobs; one whose job runs is kept besides them.
+    /// Past it, the one whose last job ended longest ago is forgotten.
     pub identities: usize,
     /// No browser starts beyond the first while more than this share of the machine's memory
     /// is in use.

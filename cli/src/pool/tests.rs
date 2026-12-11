@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitOptions, kill_process_group, waitpid};
+use serde_json::json;
 
 use super::{Lease, Options, Pool, state};
 use crate::poll;
@@ -36,7 +37,7 @@ fn open_browsers(pool: &Pool, count: usize) {
 
 /// Sets a `job` cookie from the query and shows the page's cookies; `/blocked` answers 403,
 /// `/challenge` shows Cloudflare's challenge title, and `/cleared` shows it with 403, then
-/// moves on to `/?cleared`.
+/// moves on to `/moved`, which puts `/cleared` back in the address bar.
 fn pages(path: &str, _: u16) -> String {
     let page = match path {
         "/blocked" => "HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno",
@@ -44,8 +45,9 @@ fn pages(path: &str, _: u16) -> String {
         "/cleared" => {
             "HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
              <title>Just a moment...</title><script>setTimeout(() => \
-             location.replace('/?cleared'), 1000)</script>"
+             location.replace('/moved'), 1000)</script>"
         }
+        "/moved" => "<script>history.replaceState(null, '', '/cleared')</script>",
         _ => {
             "<p id=out></p><script>if (location.search) document.cookie = 'job=' + \
              location.search.slice(1); out.textContent = document.cookie || 'none'</script>"
@@ -103,12 +105,14 @@ fn jobs_fill_a_browser_then_open_another_wait_at_the_cap_and_idle_browsers_close
 
 #[test]
 fn a_browser_retires_after_its_jobs_once_lost_and_when_it_starts_or_opens_too_slowly() {
+    let site = format!("http://127.0.0.1:{}", serve(pages));
     let pool = Pool::new(Options {
         jobs: 2,
         ..options()
     })
     .unwrap();
     let first = pool.lease("a").unwrap();
+    first.run(["open", &format!("{site}/?kept")]).unwrap();
     let (browser, persona) = (first.slot.browser, first.slot.persona.clone());
     drop(first);
     let second = pool.lease("a").unwrap();
@@ -120,6 +124,12 @@ fn a_browser_retires_after_its_jobs_once_lost_and_when_it_starts_or_opens_too_sl
         third.slot.persona == persona,
         "a new browser shows the identity's persona"
     );
+    third.run(["open", &site]).unwrap();
+    let shown = third.run(["get", "text", "#out"]).unwrap().text;
+    assert_eq!(
+        shown, "job=kept",
+        "the identity's cookies outlive its browser"
+    );
     open_browsers(&pool, 1);
 
     let session = state::session(third.slot.browser);
@@ -129,16 +139,22 @@ fn a_browser_retires_after_its_jobs_once_lost_and_when_it_starts_or_opens_too_sl
     let lost = poll::until(Duration::from_secs(10), every, || {
         third.run(["get", "url"]).err()
     });
-    let code = lost.unwrap().code();
-    assert!(
-        ["stophium.connection", "stophium.no_session"].contains(&code),
-        "{code}"
-    );
-    let reopened = third.run(["open", "about:blank"]).err().unwrap();
-    assert_eq!(reopened.code(), "stophium.no_session");
-    assert!(
-        pool.shared.store.load(&session).unwrap().is_none(),
-        "no browser starts in place of a pool's"
+    for code in [
+        lost.unwrap(),
+        third.run(["open", "about:blank"]).err().unwrap(),
+    ]
+    .map(|lost| lost.code())
+    {
+        assert!(
+            ["stophium.connection", "stophium.no_session"].contains(&code),
+            "{code}"
+        );
+    }
+    let record = pool.shared.store.load(&session).unwrap();
+    assert_eq!(
+        record.map(|record| record.pid),
+        Some(pid),
+        "no browser starts in place of a pool's, and only the reaper removes its files"
     );
     drop(third);
     open_browsers(&pool, 0);
@@ -157,7 +173,7 @@ fn a_browser_retires_after_its_jobs_once_lost_and_when_it_starts_or_opens_too_sl
     .unwrap();
     let failure = slow.lease("a").err().unwrap();
     assert_eq!(failure.code(), "stophium.launch", "{failure}");
-    assert_eq!(slow.browsers(), 0);
+    open_browsers(&slow, 0);
     let stuck = Pool::new(Options {
         open_timeout: late,
         ..options()
@@ -165,6 +181,9 @@ fn a_browser_retires_after_its_jobs_once_lost_and_when_it_starts_or_opens_too_sl
     .unwrap();
     assert_eq!(stuck.lease("a").err().unwrap().code(), "stophium.timeout");
     open_browsers(&stuck, 0);
+    let flags = ["--user-data-dir", "kept"].map(str::to_owned).to_vec();
+    let kept = Pool::new(Options { flags, ..options() });
+    assert_eq!(kept.err().unwrap().code(), "stophium.usage");
 }
 
 #[test]
@@ -192,7 +211,9 @@ fn an_identity_keeps_its_cookies_and_browser_until_blocks_retire_it() {
 
     let cleared = pool.lease("shop").unwrap();
     let through = ["open", "--challenge-wait", "5s", &format!("{site}/cleared")];
-    assert_eq!(cleared.run(through).unwrap().json["status"], 200);
+    let landed = cleared.run(through).unwrap().json;
+    let seen = (&landed["url"], &landed["status"]);
+    assert_eq!(seen, (&json!(format!("{site}/cleared")), &json!(200)));
     drop(cleared);
 
     let blocked = pool.lease("shop").unwrap();

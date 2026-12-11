@@ -60,6 +60,14 @@ impl Within {
 }
 
 impl Held {
+    /// What a command keeps on `connection`, to the browser at `ws_url`.
+    pub(crate) fn on(ws_url: String, connection: Connection) -> Self {
+        Self {
+            connection: RefCell::new(Some((ws_url, connection))),
+            ..Self::default()
+        }
+    }
+
     /// What a pool's job keeps for all its commands, keeping to `within`.
     pub(crate) fn for_job(within: Within) -> Self {
         Self {

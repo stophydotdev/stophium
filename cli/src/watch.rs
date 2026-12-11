@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use crate::cdp::{Connection, Event, field, text};
+use crate::cdp::{Connection, Event, Watched, answered, field, text};
 use crate::failure::Result;
 pub(crate) use handler::{Handler, Opened, attached_to, opener};
 pub(crate) use kept::Kept;
@@ -205,14 +205,15 @@ impl<H: Handler> Watching<H> {
         Ok(watching)
     }
 
-    /// Handles each event, and each wake by [`Watch::waker`], until `stop` is set and `woken`
-    /// wakes it, then releases the tabs; returns at once when the browser goes away.
+    /// Handles each event and answer, and each wake by [`Watch::waker`], until `stop` is set
+    /// and `woken` wakes it, then releases the tabs; returns at once when the browser goes away.
     fn watch(&mut self, stop: &AtomicBool, woken: &UnixStream) {
         while !stop.load(Ordering::SeqCst) {
             match self.connection.next_event(woken.as_fd()) {
-                Ok(Some(event)) => self.handle(&event, false),
-                Ok(None) if !stop.load(Ordering::SeqCst) => self.woken(woken),
-                Ok(None) => (),
+                Ok(Watched::Event(event)) => self.handle(&event, false),
+                Ok(Watched::Answer(id, outcome)) => self.handler.answer(id, answered(&outcome)),
+                Ok(Watched::Woken) if !stop.load(Ordering::SeqCst) => self.woken(woken),
+                Ok(Watched::Woken) => (),
                 Err(_) => return,
             }
         }

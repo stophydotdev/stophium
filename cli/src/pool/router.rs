@@ -2,9 +2,11 @@
 //! for it. It finds the job whose browser context holds the tab, turns on that job's dialog
 //! guard in the tab, and its recorder once the job asked for one, and only then lets the tab
 //! run. No job lets another's tab run before that tab is guarded, and each tab is seen by one
-//! connection rather than one per job.
+//! connection rather than one per job. The watch is the one writer of a job's recordings, and
+//! removes them once the job ended and its last tab went.
 
 use std::collections::HashMap;
+use std::fs;
 use std::io::Write;
 use std::mem;
 use std::os::unix::net::UnixStream;
@@ -16,13 +18,15 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::cdp::{Connection, Event, text};
+use crate::cdp::{Answered, Connection, Event, text};
 use crate::dialog::{self, Dialogs};
 use crate::network::{self, Recording};
 use crate::watch::{Handler, Opened};
 
 /// How long a job waits for the watch to turn its recorder on in the tabs it has open.
 const RECORD_WAIT: Duration = Duration::from_secs(10);
+/// How long the watch asks Chromium for the browser context of a tab the attach did not name.
+const LOOKUP_WAIT: Duration = Duration::from_secs(1);
 
 /// What a browser's jobs share with its watch.
 #[derive(Default)]
@@ -83,9 +87,17 @@ impl Jobs {
         Arc::clone(job)
     }
 
-    /// Forgets the job of the browser context `id`, which is ending.
+    /// Forgets the job of the browser context `id`, which ended, and wakes the watch to drop
+    /// the context once its last tab went.
     pub(crate) fn forget(&self, id: &str) {
         self.routes().jobs.remove(id);
+        self.wake();
+    }
+
+    fn wake(&self) {
+        if let Some(mut waker) = self.waker.get() {
+            waker.write_all(&[1]).ok();
+        }
     }
 
     /// Matches `patterns` in the job's recorder too, once the watch records every tab of the
@@ -97,9 +109,7 @@ impl Jobs {
         }
         let mut routes = self.routes();
         routes.asked.push(Arc::clone(job));
-        if let Some(mut waker) = self.waker.get() {
-            waker.write_all(&[1]).ok();
-        }
+        self.wake();
         let waiting = |now: &mut Routes| !job.records() && !now.gone;
         drop(
             self.changed
@@ -149,6 +159,19 @@ impl Router {
         }
         job.records.store(true, Ordering::SeqCst);
     }
+
+    /// Forgets each browser context whose job ended and whose last tab went, and removes what
+    /// its recorder wrote: nothing writes there after.
+    fn prune(&mut self) {
+        let routes = self.jobs.routes();
+        let ended = (self.contexts)
+            .extract_if(|id, route| route.tabs.is_empty() && !routes.jobs.contains_key(id));
+        let ended: Vec<String> = ended.map(|(id, _)| id).collect();
+        drop(routes);
+        for id in ended {
+            fs::remove_dir_all(self.folder.join(id)).ok();
+        }
+    }
 }
 
 impl Route {
@@ -167,15 +190,21 @@ impl Route {
 impl Handler for Router {
     const HOLD: bool = true;
 
-    /// Finds the tab's browser context, asking Chromium when the attach did not say. Turns on
-    /// the guard of that context's job, and its recorder once it asked, then lets the tab run.
+    /// Finds the tab's browser context, asking Chromium for [`LOOKUP_WAIT`] at most when the
+    /// attach did not say. Turns on the guard of that context's job, and its recorder once it
+    /// asked, then lets the tab run. A tab whose context stays unknown has no guard to run
+    /// under, so it is closed without running.
     fn attach(&mut self, connection: &mut Connection, opened: &Opened) {
+        let target = json!({"targetId": opened.tab.id});
         let id = opened.context.clone().or_else(|| {
-            let target = json!({"targetId": opened.tab.id});
-            let info = connection.call("Target.getTargetInfo", target, None).ok()?;
-            text(&info, "/targetInfo/browserContextId").map(str::to_owned)
+            let asked = connection.send("Target.getTargetInfo", target.clone(), None);
+            let info = connection.reply(asked.ok()?, "Target.getTargetInfo", LOOKUP_WAIT);
+            text(&info.ok()?, "/targetInfo/browserContextId").map(str::to_owned)
         });
-        let id = id.unwrap_or_default();
+        let Some(id) = id else {
+            connection.send("Target.closeTarget", target, None).ok();
+            return;
+        };
         let route = self.contexts.entry(id.clone()).or_insert_with(|| {
             let job = self.jobs.job(&id);
             let dialogs = Dialogs::sharing(Arc::clone(&job.dialogs));
@@ -225,18 +254,26 @@ impl Handler for Router {
         }
         if detached {
             route.tabs.retain(|opened| opened.tab.session != session);
-            let gone = route.tabs.is_empty() && !self.jobs.routes().jobs.contains_key(&id);
             self.sessions.remove(session);
-            self.contexts.retain(|context, _| !gone || *context != id);
+            self.prune();
         }
     }
 
-    /// Turns on the recorders jobs asked for in every tab they have open.
+    fn answer(&mut self, id: u64, result: Answered<'_>) {
+        let recordings = (self.contexts.values_mut()).filter_map(|route| route.recording.as_mut());
+        for recording in recordings {
+            recording.answer(id, result);
+        }
+    }
+
+    /// Turns on the recorders jobs asked for in every tab they have open, and forgets the
+    /// contexts of jobs that ended with no tab left.
     fn woken(&mut self, connection: &mut Connection) {
         let asked = mem::take(&mut self.jobs.routes().asked);
         for job in asked {
             self.arm_recorder(connection, &job);
         }
+        self.prune();
         let _routes = self.jobs.routes();
         self.jobs.changed.notify_all();
     }

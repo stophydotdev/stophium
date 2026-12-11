@@ -20,7 +20,15 @@ pub(super) enum Incoming {
 
 /// A command's result, still as JSON text so the caller reads it into the type it wants, or
 /// Chromium's error message.
-pub(super) type Outcome = Result<Box<RawValue>, String>;
+pub(crate) type Outcome = Result<Box<RawValue>, String>;
+
+/// The outcome as a handler takes it: the result's JSON text, or Chromium's error message.
+pub(crate) fn answered(outcome: &Outcome) -> super::Answered<'_> {
+    outcome
+        .as_ref()
+        .map(|raw| raw.get())
+        .map_err(String::as_str)
+}
 
 #[derive(Deserialize)]
 struct Raw {

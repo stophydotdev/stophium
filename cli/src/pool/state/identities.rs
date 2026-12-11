@@ -1,5 +1,6 @@
 //! The identities a pool's jobs name: the persona each shows, its cookies and its score.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use super::{Persona, Slot, State};
@@ -19,9 +20,8 @@ pub(super) struct Identity {
     pub(super) cookies: Vec<Cookie>,
     uses: u32,
     errors: f64,
+    /// When its last job ended.
     pub(super) used: Instant,
-    /// Whether a job of it runs now.
-    pub(super) leased: bool,
 }
 
 /// How the job in `slot` went, and the cookies it left when its browser could still say.
@@ -34,9 +34,9 @@ pub(in crate::pool) struct Ended<'a> {
 }
 
 impl State {
-    /// The persona the identity `key` shows, once one of its jobs took one.
+    /// The persona the identity `key`, which runs no job, shows, once one of its jobs took one.
     pub(super) fn shown(&self, key: &str) -> Option<Persona> {
-        self.identities.get(key)?.persona.clone()
+        self.kept.get(key)?.persona.clone()
     }
 
     /// The persona of a new browser for `key`: its identity's, or else a random seed, a device
@@ -68,15 +68,20 @@ impl State {
         })
     }
 
-    /// Ends the job of `key` in `slot`: frees its room and, while the identity still shows the
-    /// slot's persona, keeps its cookies and scores it. An identity past a limit retires with
-    /// the browsers that show it.
+    /// Ends the job of `key` in `slot`: while the identity still shows the slot's persona,
+    /// keeps its cookies and scores it, retiring it past a limit with the browsers that show
+    /// it; then frees the job's room and keeps the identity, among the most the pool keeps.
     pub(in crate::pool) fn end(&mut self, key: &str, ended: Ended<'_>, options: &Options) {
-        let slot = ended.slot;
-        self.leave(key, slot, ended.lost);
+        let (slot, lost) = (ended.slot, ended.lost);
+        self.score(key, ended, options);
+        self.leave(key, slot, lost);
         self.trim(options.identities);
+    }
+
+    fn score(&mut self, key: &str, ended: Ended<'_>, options: &Options) {
+        let slot = ended.slot;
         let shown = |identity: &&mut Identity| identity.persona.as_ref() == Some(&slot.persona);
-        let Some(identity) = self.identities.get_mut(key).filter(shown) else {
+        let Some(identity) = self.active.get_mut(key).filter(shown) else {
             return;
         };
         identity.uses += 1;
@@ -85,7 +90,6 @@ impl State {
         } else {
             (identity.errors - GOOD).max(0.0)
         };
-        identity.used = Instant::now();
         if let Some(cookies) = ended.cookies {
             identity.cookies = cookies;
         }
@@ -105,24 +109,23 @@ impl State {
             *retired |= starting == persona;
         }
         let shows = |identity: &&mut Identity| identity.persona.as_ref() == Some(persona);
-        for identity in self.identities.values_mut().filter(shows) {
-            *identity = Identity {
-                leased: identity.leased,
-                ..Identity::new()
-            };
+        let all = self.kept.values_mut().chain(self.active.values_mut());
+        for identity in all.filter(shows) {
+            *identity = Identity::new();
         }
     }
 
-    /// Forgets the identities used longest ago that run no job while more than `most` are kept.
+    /// Forgets the kept identities whose last job ended longest ago while more than `most` are
+    /// kept.
     pub(in crate::pool) fn trim(&mut self, most: usize) {
-        let idle = (self.identities.iter()).filter(|(_, identity)| !identity.leased);
-        let mut idle: Vec<(Instant, String)> = idle
-            .map(|(key, identity)| (identity.used, key.clone()))
-            .collect();
-        idle.sort_unstable();
-        let over = self.identities.len().saturating_sub(most);
-        for (_, key) in idle.into_iter().take(over) {
-            self.identities.remove(&key);
+        let oldest = |kept: &HashMap<String, Identity>| {
+            let oldest = kept.iter().min_by_key(|(_, identity)| identity.used);
+            oldest.map(|(key, _)| key.clone())
+        };
+        while self.kept.len() > most
+            && let Some(key) = oldest(&self.kept)
+        {
+            self.kept.remove(&key);
         }
     }
 }
@@ -135,7 +138,6 @@ impl Identity {
             uses: 0,
             errors: 0.0,
             used: Instant::now(),
-            leased: false,
         }
     }
 }

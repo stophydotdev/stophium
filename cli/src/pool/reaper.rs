@@ -1,4 +1,5 @@
-//! The pool's reaper: the thread that closes retired browsers.
+//! The pool's reaper: the thread that closes retired browsers, and the only one that closes a
+//! browser or removes its files.
 
 use super::state::{self, Browser, Running};
 use super::{Guard, Shared};
@@ -37,19 +38,12 @@ fn close_all(shared: &Shared, closing: Vec<(u64, Running)>) -> Guard<'_> {
 }
 
 /// Closes the browser `id`: stops its Chromium, which gets a grace period before it is
-/// killed and reaped, then its watch and its context openers, which fail once it is gone, and
-/// only then removes its session's files, so no opener writes after.
-pub(super) fn close(store: &Store, id: u64, running: Running) {
-    let Running {
-        chromium,
-        watch,
-        late,
-        ..
-    } = running;
-    drop(chromium);
-    watch.stop();
-    for opener in late {
-        opener.join().ok();
+/// killed and reaped, then its watch, which ends once Chromium is gone, and only then removes
+/// its session's files. It runs no job, so nothing writes there after.
+fn close(store: &Store, id: u64, running: Running) {
+    drop(running.chromium);
+    if let Some(watch) = running.watch {
+        watch.stop();
     }
     store.forget(&state::session(id), &Record::default()).ok();
 }

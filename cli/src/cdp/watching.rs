@@ -6,14 +6,23 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, poll};
 
-use super::incoming::Incoming;
+use super::incoming::{Incoming, Outcome};
 use super::{Connection, Event, Link};
 use crate::failure::{Code, Failure, Result};
 
+/// What a watch's connection hands it next.
+pub(crate) enum Watched {
+    Event(Event),
+    /// The answer to a command sent with [`Outbox::ask`](super::Outbox::ask).
+    Answer(u64, Outcome),
+    /// The wake socket can be read.
+    Woken,
+}
+
 impl Connection {
-    /// The next event, queued or new, or `None` once `wake` can be read. Waits for one of the
-    /// two; fails once the browser has gone.
-    pub(crate) fn next_event(&mut self, wake: BorrowedFd<'_>) -> Result<Option<Event>> {
+    /// The next event or answer, queued or new, or [`Watched::Woken`] once `wake` can be read.
+    /// Waits for one of them; fails once the browser has gone.
+    pub(crate) fn next_event(&mut self, wake: BorrowedFd<'_>) -> Result<Watched> {
         next_event(&mut self.link.borrow_mut(), wake)
     }
 
@@ -45,28 +54,32 @@ impl Link {
     }
 }
 
-fn next_event(link: &mut Link, wake: BorrowedFd<'_>) -> Result<Option<Event>> {
+fn next_event(link: &mut Link, wake: BorrowedFd<'_>) -> Result<Watched> {
     loop {
-        if let Some(event) = take_event(link)? {
-            return Ok(Some(event));
+        if let Some(watched) = take_event(link)? {
+            return Ok(watched);
         }
         if woken(link, wake)? {
-            return Ok(None);
+            return Ok(Watched::Woken);
         }
     }
 }
 
-/// A queued event, else the next one already read or on the socket, without waiting.
-fn take_event(link: &mut Link) -> Result<Option<Event>> {
-    if let Some(event) = link.events.pop_front() {
-        return Ok(Some(event));
-    }
+/// A queued answer or event, else the next one already read or on the socket, without
+/// waiting.
+fn take_event(link: &mut Link) -> Result<Option<Watched>> {
     loop {
+        if let Some((id, outcome)) = link.answers.pop_front() {
+            return Ok(Some(Watched::Answer(id, outcome)));
+        }
+        if let Some(event) = link.events.pop_front() {
+            return Ok(Some(Watched::Event(event)));
+        }
         link.blocking(false)?;
         let read = link.read();
         link.blocking(true)?;
         match read? {
-            Some(Incoming::Event(event)) => return Ok(Some(event)),
+            Some(Incoming::Event(event)) => return Ok(Some(Watched::Event(event))),
             Some(Incoming::Answer(..) | Incoming::Other) => (),
             None => return Ok(None),
         }

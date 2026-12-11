@@ -7,11 +7,16 @@
 //! the browser it first landed in, or a new one started like it. An identity that gets blocked
 //! too often, or is used too often, retires with the browsers that show it; the next job under
 //! its name gets a new browser's device and exit and no cookies.
+//!
+//! Each browser keeps a profile of its own, made as it starts and removed as it closes, and a
+//! job's browser context keeps nothing on disk: its cookies go to its identity as the job
+//! ends. So the reaper stops a browser with signals, and nothing a job left is lost.
 
 mod lease;
 mod options;
 mod reaper;
 mod router;
+mod start;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -28,19 +33,19 @@ use crate::allow::Allow;
 use crate::block;
 use crate::failure::{Code, Failure, Result};
 use crate::identity::random_seed;
-use crate::launch::{self, Launch};
-use crate::proxy::{Lookup, Relay, Served, Upstream};
-use crate::session::{Record, Store};
-use crate::watch::Watch;
+use crate::launch::Launch;
+use crate::proxy::{Served, Upstream};
+use crate::session::Store;
 pub use lease::Lease;
 pub use options::Options;
-use reaper::{close, reap};
-use router::Router;
+use reaper::reap;
 pub(crate) use router::{Job, Jobs};
-use state::{Next, Persona, Running, State};
+use state::{Next, State};
 
 /// How often a job that waits for room checks the machine's load again, as Crawlee does.
 const POLL: Duration = Duration::from_millis(500);
+/// A wait longer than any clock here counts: 136 years.
+const NEVER: Duration = Duration::from_secs(1 << 32);
 
 /// The flags every browser of a pool starts with.
 #[derive(Parser)]
@@ -100,13 +105,17 @@ impl Pool {
     ///
     /// # Errors
     ///
-    /// `stophium.usage` when `options.flags` are not flags `stophium mcp` takes, and the
-    /// failure to get the filter lists `--block` needs.
+    /// `stophium.usage` when `options.flags` are not flags `stophium mcp` takes or hold
+    /// `--user-data-dir`, and the failure to get the filter lists `--block` needs.
     pub fn new(options: Options) -> Result<Self> {
         let flags = PoolFlags::try_parse_from(&options.flags).map_err(|error| {
             let message = error.render().to_string();
             Failure::new(Code::Usage, format!("pool flags: {}", message.trim_end()))
         })?;
+        if flags.launch.user_data_dir.is_some() {
+            let message = "pool flags: --user-data-dir: each browser keeps a profile of its own";
+            return Err(Failure::new(Code::Usage, message));
+        }
         let dir = std::env::temp_dir().join(format!("stophium-pool-{:016x}", random_seed()));
         let block = block::engine(&flags.launch.block)?;
         let block = block.map(|engine| keep(&engine, &dir)).transpose()?;
@@ -139,7 +148,7 @@ impl Pool {
     /// `stophium.timeout` once it waited [`Options::wait_timeout`], `stophium.launch` when a
     /// browser does not start in time, and the failure of the context it could not open.
     pub fn lease(&self, key: &str) -> Result<Lease<'_>> {
-        let deadline = Instant::now().checked_add(self.options.wait_timeout);
+        let deadline = by(self.options.wait_timeout);
         let mut state = self.shared.state();
         let slot = loop {
             state = match state.next(key, &self.options) {
@@ -152,40 +161,15 @@ impl Pool {
         Lease::open(self, key, slot)
     }
 
-    /// Starts a browser for a job of `key`, letting go of the lock meanwhile.
-    fn start<'a>(&'a self, mut state: Guard<'a>, key: &str) -> Result<Guard<'a>> {
-        let id = state.number();
-        let persona = state.persona(key, &self.options, &self.flags.launch)?;
-        state.launching = Some((persona.clone(), false));
-        drop(state);
-        let started = self.launch(id, &persona);
-        state = self.shared.state();
-        self.shared.changed.notify_all();
-        match started {
-            Ok(running) => state.add(id, running, persona),
-            Err(failure) => {
-                state.launching = None;
-                return Err(failure);
-            }
-        }
-        Ok(state)
-    }
-
     /// Waits for a job to end or a browser to close, first waking the reaper when it `retired`
-    /// one; fails once `deadline` has passed, even when room came with it. `None` waits for
-    /// ever.
-    fn wait<'a>(
-        &'a self,
-        state: Guard<'a>,
-        deadline: Option<Instant>,
-        retired: bool,
-    ) -> Result<Guard<'a>> {
+    /// one; fails once `deadline` has passed, even when room came with it.
+    fn wait<'a>(&'a self, state: Guard<'a>, deadline: Instant, retired: bool) -> Result<Guard<'a>> {
         if retired {
             self.shared.changed.notify_all();
         }
-        let left = deadline.map_or(POLL, |at| at.saturating_duration_since(Instant::now()));
+        let left = deadline.saturating_duration_since(Instant::now());
         let state = self.shared.wait(state, Some(left.min(POLL)));
-        if deadline.is_some_and(|at| Instant::now() >= at) {
+        if Instant::now() >= deadline {
             let waited = self.options.wait_timeout;
             let message = format!("no browser had room for the job within {waited:?}");
             return Err(Failure::new(Code::Timeout, message));
@@ -198,76 +182,12 @@ impl Pool {
     pub fn browsers(&self) -> usize {
         self.shared.state().browsers.len()
     }
+}
 
-    /// Starts the browser `id` showing `persona`, with the pool's flags, and its watch, within
-    /// [`Options::launch_timeout`] from the proxy's exit lookup to its record.
-    fn launch(&self, id: u64, persona: &Persona) -> Result<Running> {
-        let (started, limit) = (Instant::now(), self.options.launch_timeout);
-        let left = || limit.saturating_sub(started.elapsed());
-        let late = || Failure::new(Code::Launch, format!("no browser started within {limit:?}"));
-        let mut launch = self.flags.launch.clone();
-        launch.block = block::Flags::default();
-        launch.identity.seed = Some(persona.seed);
-        launch.identity.device.clone_from(&persona.device);
-        launch.proxy = persona.proxy.clone().or(launch.proxy);
-        let lookup = Lookup {
-            wait: left(),
-            ..Lookup::geojs()
-        };
-        let mut options = launch.options_by(&lookup)?;
-        options.block.clone_from(&self.block);
-        if let Some(upstream) = options.proxy.take_if(|proxy| proxy.login.is_some()) {
-            options.proxy = Some(self.relay(upstream)?);
-        }
-        if left().is_zero() {
-            return Err(late());
-        }
-        options.ready = Some(left());
-        let launched = launch::launch_quiet(&options);
-        let chromium = launched.map_err(|error| Failure::new(Code::Launch, error))?;
-        let (session, jobs) = (state::session(id), Arc::<Jobs>::default());
-        let router = Router::new(Arc::clone(&jobs), self.shared.store.folder(&session)?);
-        let watch = Watch::start(&chromium.ws_url, Arc::clone(&jobs), router);
-        let watch = watch.filter(|watch| watch.attached_within(left()));
-        let watch = watch.ok_or_else(late)?;
-        if let Some(waker) = watch.waker() {
-            jobs.waker.set(waker).ok();
-        }
-        let record = Record {
-            pid: chromium.pid().as_raw_nonzero().get(),
-            ws_url: chromium.ws_url.clone(),
-            shared_cache: chromium.shared_cache.clone(),
-            allowed: self.flags.allow.allow.clone(),
-            limits: self.flags.allow.limit.unwrap_or_default(),
-            ..Record::default()
-        };
-        let running = Running {
-            chromium,
-            watch,
-            jobs,
-            late: Vec::new(),
-        };
-        let saved = self.shared.store.save(&session, &record);
-        let ready = saved.and_then(|()| (!left().is_zero()).then_some(()).ok_or_else(late));
-        if let Err(failure) = ready {
-            close(&self.shared.store, id, running);
-            return Err(failure);
-        }
-        Ok(running)
-    }
-
-    /// The relay this pool serves for `upstream`, started on first use.
-    fn relay(&self, upstream: Upstream) -> Result<Upstream> {
-        let mut relays = self.relays.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, served)) = relays.iter().find(|(served, _)| *served == upstream) {
-            return Ok(served.local.clone());
-        }
-        let relay = Relay::bind(&upstream).map_err(|error| Failure::new(Code::Proxy, error))?;
-        let served = relay.spawn();
-        let local = served.local.clone();
-        relays.push((upstream, served));
-        Ok(local)
-    }
+/// When `limit` from now ends, or never for a limit past what a clock counts.
+fn by(limit: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(limit).unwrap_or_else(|| now + NEVER)
 }
 
 /// A copy in the pool's `dir` of the `--block` engine at `engine`, which a launch elsewhere

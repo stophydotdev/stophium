@@ -83,7 +83,7 @@ impl Recording {
         };
         let asked = finished.body().map(|(method, asked, session)| {
             let session = session.to_owned();
-            out.post(method, asked, Some(&session))
+            out.ask(method, asked, Some(&session))
         });
         match asked {
             Some(Ok(call)) => {

@@ -46,8 +46,6 @@ pub(crate) struct Options {
     pub(crate) shared_cache: Option<PathBuf>,
     /// The compiled `--block` engine file.
     pub(crate) block: Option<PathBuf>,
-    /// How long Chromium may take to open DevTools; 30 seconds when unset.
-    pub(crate) ready: Option<Duration>,
 }
 
 /// A running browser. Dropping it stops Chromium and removes a profile it created.
@@ -106,16 +104,16 @@ pub(crate) struct Detached {
     pub(crate) shared_cache: Option<PathBuf>,
 }
 
-/// Starts Chromium in its own process group with no terminal output. Dropping the browser
-/// stops it.
-pub(crate) fn launch_quiet(options: &Options) -> Result<Browser, String> {
-    start(options, true, &AtomicBool::new(false))
+/// [`launch_detached`]'s start, without waiting for DevTools: [`ready`] waits. Dropping the
+/// browser stops it.
+pub(crate) fn spawn_quiet(options: &Options) -> Result<Browser, String> {
+    spawn(options, true)
 }
 
 /// Starts Chromium in its own process group with no terminal output, so it outlives the
 /// command that started it. [`stop_group`] ends it.
 pub(crate) fn launch_detached(options: &Options) -> Result<Detached, String> {
-    let browser = launch_quiet(options)?;
+    let browser = start(options, true, &AtomicBool::new(false))?;
     let pid = i32::try_from(browser.child.id()).map_err(|error| format!("pid: {error}"))?;
     let browser = ManuallyDrop::new(browser);
     Ok(Detached {
@@ -188,9 +186,16 @@ pub(crate) fn can_block(chrome: &Path) -> Result<(), String> {
     ))
 }
 
+/// [`spawn`], then [`ready`].
+fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
+    let mut browser = spawn(options, quiet)?;
+    ready(&mut browser, stop, READY_TIMEOUT)?;
+    Ok(browser)
+}
+
 /// Refuses `--block` before the proxy relay or the shared cache is taken, and makes a fresh
 /// profile only once both are.
-fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
+fn spawn(options: &Options, quiet: bool) -> Result<Browser, String> {
     let device = options.identity.device()?;
     let chrome = options.identity.chrome()?;
     if options.block.is_some() {
@@ -235,7 +240,7 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
         format!("{}: {error}", chrome.display())
     })?;
     let ws_url = String::new();
-    let mut browser = Browser {
+    let browser = Browser {
         child,
         profile,
         owns_profile,
@@ -245,8 +250,6 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
     if let Some(relay) = relay {
         relay.start(browser.child.id())?;
     }
-    let ready = options.ready.unwrap_or(READY_TIMEOUT);
-    browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file, stop, ready)?;
     Ok(browser)
 }
 
@@ -275,27 +278,29 @@ fn arguments(
     args
 }
 
-/// Chromium writes `DevToolsActivePort` only when it picks the port itself, so the port is
-/// always 0.
-fn wait_for_endpoint(
-    child: &mut Child,
-    ready: &Path,
+/// Waits up to `limit`, or until `stop` is set, for the browser to open DevTools; keeps its
+/// address. Chromium writes `DevToolsActivePort` only when it picks the port itself, so the
+/// port is always 0.
+pub(crate) fn ready(
+    browser: &mut Browser,
     stop: &AtomicBool,
     limit: Duration,
-) -> Result<String, String> {
+) -> Result<(), String> {
+    let ready = browser.profile.join("DevToolsActivePort");
     let endpoint = poll::until(limit, POLL, || {
         if stop.load(Ordering::SeqCst) {
             return Some(Err("stopped before chromium was ready".to_owned()));
         }
-        let written = fs::read_to_string(ready).ok();
+        let written = fs::read_to_string(&ready).ok();
         if let Some(url) = written.as_deref().and_then(endpoint_from) {
             return Some(Ok(url));
         }
-        let exited = child.try_wait().ok().flatten();
+        let exited = browser.child.try_wait().ok().flatten();
         exited.map(|status| Err(format!("chromium exited before it was ready: {status}")))
     });
     let late = format!("chromium did not open DevTools within {limit:?}");
-    endpoint.unwrap_or(Err(late))
+    browser.ws_url = endpoint.unwrap_or(Err(late))?;
+    Ok(())
 }
 
 /// Reads Chromium's `DevToolsActivePort` file: the port, then the browser target path.

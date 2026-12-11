@@ -16,8 +16,9 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const STARTED: &str = "Page.frameStartedLoading";
 const STOPPED: &str = "Page.frameStoppedLoading";
 
-/// Opens `url` in the tab and waits for that document's load event. Returns the response the
-/// document came in, as `Network.Response`, when one came.
+/// Opens `url` in the tab and waits for that document's load event. Returns the
+/// `Network.responseReceived` its document came in, with its `loaderId` and `response`, when
+/// one came.
 pub(crate) fn goto(
     connection: &mut Connection,
     tab: &Attached,
@@ -58,7 +59,7 @@ pub(crate) fn lifecycle<'a>(
 }
 
 /// Goes `delta` entries through the tab's history: -1 is back, 1 is forward. Returns the
-/// response the document came in, when one came.
+/// `Network.responseReceived` the document came in, when one came.
 pub(crate) fn history(
     connection: &mut Connection,
     tab: &Attached,
@@ -123,8 +124,8 @@ pub(crate) fn quiet(connection: &mut Connection, tab: &Attached) -> Result<()> {
     Ok(())
 }
 
-/// Waits for `done`, and returns the response of the main frame's new document when it came
-/// first. Network events go on until [`quiet`].
+/// Waits for `done`, and returns the `Network.responseReceived` of the main frame's new
+/// document when it came first. Network events go on until [`quiet`].
 fn arrive(
     connection: &mut Connection,
     tab: &Attached,
@@ -139,7 +140,7 @@ fn arrive(
     }
     let left = deadline.saturating_duration_since(Instant::now());
     connection.wait_for(done, left, what)?;
-    Ok(first.params.get("response").cloned())
+    Ok(Some(first.params))
 }
 
 /// Whether the event is the response of a new document in the tab's main frame.
@@ -150,8 +151,8 @@ pub(crate) fn is_document(event: &Event, tab: &Attached) -> bool {
         && text(&event.params, "/frameId") == Some(&tab.id)
 }
 
-/// The responses of new documents in the tab's main frame read so far, oldest first, taking
-/// every one read.
+/// The `Network.responseReceived` of each new document in the tab's main frame read so far,
+/// oldest first, taking every one read.
 pub(crate) fn documents(connection: &mut Connection, tab: &Attached) -> Vec<Value> {
     let document = |event: &Event| is_document(event, tab);
     let next = || {
@@ -159,8 +160,14 @@ pub(crate) fn documents(connection: &mut Connection, tab: &Attached) -> Vec<Valu
             .wait_for(document, Duration::ZERO, "a document")
             .ok()
     };
-    let responses = iter::from_fn(next).filter_map(|event| event.params.get("response").cloned());
-    responses.collect()
+    iter::from_fn(next).map(|event| event.params).collect()
+}
+
+/// The loader of the document the tab's main frame shows now: a document it moved to has a
+/// new one, and an address that script changed keeps it.
+pub(crate) fn loader(connection: &mut Connection, tab: &Attached) -> Option<Value> {
+    let tree = connection.call("Page.getFrameTree", json!({}), Some(&tab.session));
+    tree.ok()?.pointer("/frameTree/frame/loaderId").cloned()
 }
 
 /// Drops the load events of `frame`, a session and its frame's id, read so far, so [`follow`]

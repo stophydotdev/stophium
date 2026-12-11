@@ -2,16 +2,23 @@
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
+use rustix::net::{AddressFamily, SocketFlags, SocketType, socket_with};
 
+use super::relay::Tracked;
 use super::{Login, Scheme, Upstream, authority};
 
-/// How long reaching the upstream and its handshake may take.
+/// How long looking the upstream up, reaching it and its handshake may take, all together.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
+/// How often a connection waiting for the upstream's lookup checks that its relay still runs.
+const LOOKUP_POLL: Duration = Duration::from_millis(20);
 
 /// The longest reply head stophium reads from an HTTP proxy.
 const MAX_HEAD: usize = 16 * 1024;
@@ -33,36 +40,61 @@ impl Resolved {
         Self { upstream, kept }
     }
 
-    /// The kept addresses, or new ones. Connections that come during a lookup wait for it.
-    fn addresses(&self) -> io::Result<Vec<SocketAddr>> {
+    /// The kept addresses, or new ones looked up by `deadline`. Connections that come during
+    /// a lookup wait for it. The lookup runs on a thread of its own, holding nothing but the
+    /// name, so a connection stops waiting for it at `deadline` or once its relay `stopped`.
+    fn addresses(
+        &self,
+        deadline: Instant,
+        stopped: impl Fn() -> bool,
+    ) -> io::Result<Vec<SocketAddr>> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((found, addresses)) = kept.as_ref()
             && found.elapsed() < ADDRESSES_KEPT
         {
             return Ok(addresses.clone());
         }
-        let (host, port) = (self.upstream.host.as_str(), self.upstream.port);
-        let addresses: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
+        let (host, port) = (self.upstream.host.clone(), self.upstream.port);
+        let (send, lookup) = mpsc::channel();
+        thread::spawn(move || {
+            let addresses = (host.as_str(), port).to_socket_addrs();
+            send.send(addresses.map(Iterator::collect)).ok();
+        });
+        let left = deadline.saturating_duration_since(Instant::now());
+        let stop = || io::Error::new(io::ErrorKind::Interrupted, "the relay stopped");
+        let looked = crate::poll::until(left, LOOKUP_POLL, || {
+            let found = lookup.try_recv().ok();
+            found.or_else(|| stopped().then(|| Err(stop())))
+        });
+        let late = || {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("{}: no address in time", self.upstream.host),
+            )
+        };
+        let addresses: Vec<SocketAddr> = looked.unwrap_or_else(|| Err(late()))?;
         *kept = Some((Instant::now(), addresses.clone()));
         Ok(addresses)
     }
 }
 
-/// A connection to `host:port` through the upstream, ready for the client's bytes, handed to
-/// `connected` before the handshake. Only the handshake is sent: no `User-Agent` or other
-/// header beyond `Host` and the login.
+/// A connection to `host:port` through the upstream, ready for the client's bytes, within
+/// [`HANDSHAKE_TIMEOUT`] in all. `tracked` keeps each socket from before it connects, so a
+/// relay that stops ends any wait. Only the handshake is sent: no `User-Agent` or other header
+/// beyond `Host` and the login.
 pub(crate) fn open(
     resolved: &Resolved,
     host: &str,
     port: u16,
-    connected: impl Fn(&TcpStream) -> io::Result<()>,
+    tracked: &Tracked,
 ) -> io::Result<TcpStream> {
     let upstream = &resolved.upstream;
+    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     let no_address = format!("{}: no address", upstream.host);
     let mut stream = Err(io::Error::new(io::ErrorKind::NotFound, no_address));
-    for address in resolved.addresses()? {
-        stream = TcpStream::connect_timeout(&address, HANDSHAKE_TIMEOUT);
-        if stream.is_ok() {
+    for address in resolved.addresses(deadline, || tracked.stopped())? {
+        stream = connect(&address, deadline, tracked);
+        if stream.is_ok() || tracked.stopped() {
             break;
         }
     }
@@ -70,9 +102,8 @@ pub(crate) fn open(
         *resolved.kept.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
     let mut stream = stream?;
-    connected(&stream)?;
-    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-    stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    stream.set_read_timeout(Some(left(deadline)?))?;
+    stream.set_write_timeout(Some(left(deadline)?))?;
     let login = upstream.login.as_ref();
     match upstream.scheme {
         Scheme::Http => http_connect(&mut stream, login, &authority(host, port))?,
@@ -82,6 +113,44 @@ pub(crate) fn open(
     stream.set_write_timeout(None)?;
     stream.set_nodelay(true)?;
     Ok(stream)
+}
+
+/// A connection to `address`, made by `deadline`. Its socket is kept by `tracked` before it
+/// connects, so the relay stopping shuts it down, which ends the wait at once.
+fn connect(address: &SocketAddr, deadline: Instant, tracked: &Tracked) -> io::Result<TcpStream> {
+    let family = if address.is_ipv4() {
+        AddressFamily::INET
+    } else {
+        AddressFamily::INET6
+    };
+    let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
+    let stream = TcpStream::from(socket_with(family, SocketType::STREAM, flags, None)?);
+    tracked.keep(&stream)?;
+    match rustix::net::connect(&stream, address) {
+        Ok(()) | Err(Errno::INPROGRESS) => {}
+        Err(error) => return Err(error.into()),
+    }
+    loop {
+        let wait = Timespec::try_from(left(deadline)?).map_err(io::Error::other)?;
+        match poll(&mut [PollFd::new(&stream, PollFlags::OUT)], Some(&wait)) {
+            Ok(0) | Err(Errno::INTR) => {}
+            Ok(_) => break,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if let Some(error) = stream.take_error()? {
+        return Err(error);
+    }
+    stream.peer_addr()?;
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
+/// What is left until `deadline`; a `TimedOut` error once nothing is.
+fn left(deadline: Instant) -> io::Result<Duration> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    let late = || io::Error::new(io::ErrorKind::TimedOut, "the upstream took too long");
+    (!left.is_zero()).then_some(left).ok_or_else(late)
 }
 
 /// Asks for the tunnel, then reads the reply up to its blank line one byte at a time, so no
@@ -174,9 +243,12 @@ pub(crate) fn read_array<const N: usize>(stream: &mut impl Read) -> io::Result<[
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     use super::{Resolved, open};
     use crate::proxy::Upstream;
+    use crate::proxy::relay::Open;
 
     #[test]
     fn the_upstreams_addresses_are_kept_until_none_of_them_answers() {
@@ -184,11 +256,16 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let upstream = Upstream::parse(&format!("http://localhost:{port}")).unwrap();
         let resolved = Resolved::new(upstream);
-        let found = resolved.addresses().unwrap();
+        let addresses = || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            resolved.addresses(deadline, || false).unwrap()
+        };
+        let found = addresses();
         assert!(found.iter().any(|address| address.port() == port));
-        assert_eq!(resolved.addresses().unwrap(), found);
+        assert_eq!(addresses(), found);
         drop(listener);
-        assert!(open(&resolved, "site.test", 80, |_| Ok(())).is_err());
+        let tracked = Open::track(&Arc::default());
+        assert!(open(&resolved, "site.test", 80, &tracked).is_err());
         assert!(resolved.kept.lock().unwrap().is_none());
     }
 }

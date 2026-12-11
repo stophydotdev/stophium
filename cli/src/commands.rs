@@ -145,8 +145,7 @@ pub(crate) fn travel(context: &Context, way: Move, wait: Duration) -> Result<Out
 
 /// Loads a page in the command's tab with `go`, waits up to `wait` for a bot challenge on it
 /// to clear by itself, and describes the tab, with the HTTP status of the document it shows:
-/// the newest one Chromium reported before it described the tab that came from the address
-/// the tab shows, else the newest.
+/// the one its main frame's loader got, whatever address script moved it to since.
 fn land(
     context: &Context,
     wait: Duration,
@@ -155,16 +154,19 @@ fn land(
     let (mut record, mut connection, chosen, attached) = current_attached(context)?;
     tab::enable(&mut connection, &attached)?;
     let first = go(&mut connection, &attached)?;
-    let mut responses: Vec<Value> = first.iter().cloned().collect();
-    let landed = challenge::landed(&mut connection, &attached, first, wait);
+    let landed = challenge::landed(&mut connection, &attached, first.as_ref(), wait);
+    let mut documents: Vec<Value> = first.into_iter().collect();
     let mut output = remember(context, &mut record, &mut connection, &chosen.id)?;
     let cleared = landed.as_ref().ok().and_then(Option::as_ref);
-    responses.extend(cleared.and_then(Cleared::response));
-    responses.extend(page::documents(&mut connection, &attached));
+    documents.extend(cleared.and_then(Cleared::document));
+    documents.extend(page::documents(&mut connection, &attached));
     page::quiet(&mut connection, &attached)?;
-    let url = |response: &&Value| response.get("url") == output.json.get("url");
-    let shown = responses.iter().rev().find(url).or(responses.last());
-    let status = shown.and_then(|response| response.get("status")).cloned();
+    let loader = page::loader(&mut connection, &attached);
+    let shown = |document: &&Value| loader.is_some() && document.get("loaderId") == loader.as_ref();
+    let shown = documents.iter().rev().find(shown);
+    let status = shown
+        .and_then(|document| document.pointer("/response/status"))
+        .cloned();
     if let (Some(fields), Some(status)) = (output.json.as_object_mut(), status) {
         fields.insert("status".to_owned(), status);
     }

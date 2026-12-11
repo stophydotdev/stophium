@@ -26,8 +26,7 @@ use super::pipe::pipe;
 use super::tunnel::{self, Resolved, read_array};
 use super::{Scheme, Upstream};
 use crate::{launch, poll};
-use served::Tracked;
-pub(crate) use served::{Open, Served};
+pub(crate) use served::{Open, Served, Tracked};
 
 /// A relay's listener, bound before the browser starts so the browser's command line can
 /// name it, and the upstream it will open connections through.
@@ -142,7 +141,7 @@ fn relay(
     }
     client.write_all(&[5, 0])?;
     let (host, port) = read_target(&mut client)?;
-    let site = tunnel::open(upstream, &host, port, |site| tracked.keep(site));
+    let site = tunnel::open(upstream, &host, port, tracked);
     client.write_all(&[5, u8::from(site.is_err()), 0, 1, 0, 0, 0, 0, 0, 0])?;
     pipe(&client, &site?)
 }

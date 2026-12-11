@@ -10,7 +10,7 @@ mod watching;
 mod wire;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::TcpStream;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -18,21 +18,22 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
 use crate::carried::World;
 use crate::failure::{Code, Failure, Result};
 use crate::limit::Budget;
-use incoming::{Incoming, Outcome};
-pub(crate) use incoming::{field, text};
+use incoming::Incoming;
+pub(crate) use incoming::{Outcome, answered, field, text};
 pub(crate) use inline::{Answered, Inline, Outbox};
 pub(crate) use pipeline::Call;
+pub(crate) use watching::Watched;
 
 /// How long a DevTools command may take before it fails.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Events nobody waited for are kept for a later wait, up to this many.
+/// Events nobody waited for are kept for a later wait, up to this many, besides `Target`
+/// events.
 const KEPT_EVENTS: usize = 1_000;
 
 /// Whether a call failed because the browser does not know its method, as Chromium without
@@ -69,6 +70,12 @@ struct Link {
     /// Methods this browser does not know, such as stophium's own in another Chromium: a
     /// call to one fails at once.
     unknown: Vec<String>,
+    /// The commands sent with [`Outbox::ask`] that Chromium has not answered yet.
+    asked: HashSet<u64>,
+    /// Chromium's answers to them, for the watch that reads the connection.
+    answers: VecDeque<(u64, Outcome)>,
+    /// When every wait on it gives up, for one opened with [`Connection::open_by`].
+    deadline: Option<Instant>,
 }
 
 /// An event Chromium sent, with the session it belongs to.
@@ -80,34 +87,20 @@ pub(crate) struct Event {
 }
 
 impl Connection {
-    /// Connects to a `ws://` DevTools address, as printed by `stophium serve`.
+    /// Connects to a `ws://` DevTools address, as printed by `stophium serve`, giving up when
+    /// the connection or its handshake takes longer than [`COMMAND_TIMEOUT`].
     pub(crate) fn open(ws_url: &str) -> Result<Self> {
-        let failed = |at: &str, error: &dyn std::fmt::Display| {
-            Failure::new(Code::Connection, format!("{at}: {error}"))
-        };
-        let host = ws_url
-            .strip_prefix("ws://")
-            .and_then(|rest| rest.split('/').next());
-        let host = host.ok_or_else(|| failed(ws_url, &"expected a ws:// address"))?;
-        let stream = TcpStream::connect(host).map_err(|error| failed(host, &error))?;
-        stream.set_nodelay(true).ok();
-        let config = WebSocketConfig::default()
-            .max_message_size(None)
-            .max_frame_size(None);
-        let (socket, _) = tungstenite::client::client_with_config(ws_url, stream, Some(config))
-            .map_err(|error| failed(ws_url, &error))?;
-        let link = Link {
-            socket,
-            next_id: 0,
-            events: VecDeque::new(),
-            sessions: HashMap::new(),
-            worlds: Vec::new(),
-            budget: None,
-            inline: None,
-            early: Vec::new(),
-            armed: None,
-            unknown: Vec::new(),
-        };
+        let link = wire::connect(ws_url, Instant::now() + COMMAND_TIMEOUT)?;
+        Ok(Self {
+            link: Rc::new(RefCell::new(link)),
+        })
+    }
+
+    /// [`Connection::open`], giving up at `deadline`: the connection, its handshake, and every
+    /// call and wait on it after.
+    pub(crate) fn open_by(ws_url: &str, deadline: Instant) -> Result<Self> {
+        let mut link = wire::connect(ws_url, deadline)?;
+        link.deadline = Some(deadline);
         Ok(Self {
             link: Rc::new(RefCell::new(link)),
         })
@@ -233,11 +226,15 @@ impl Link {
         }
     }
 
-    /// Keeps an event nobody waited for, for a later wait, up to [`KEPT_EVENTS`]. Gives nothing
-    /// back to the wait that read it.
+    /// Keeps an event nobody waited for, for a later wait. Past [`KEPT_EVENTS`] the oldest
+    /// goes, but never a `Target` event: a watch must see each tab come, go and wait to run.
+    /// Gives nothing back to the wait that read it.
     fn keep<T>(&mut self, event: Event) -> Option<T> {
-        if self.events.len() == KEPT_EVENTS {
-            self.events.pop_front();
+        let lifecycle = |kept: &Event| kept.method.starts_with("Target.");
+        if self.events.len() >= KEPT_EVENTS
+            && let Some(oldest) = self.events.iter().position(|kept| !lifecycle(kept))
+        {
+            self.events.remove(oldest);
         }
         self.events.push_back(event);
         None

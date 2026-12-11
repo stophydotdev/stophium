@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::cdp::{Connection, Event, text};
+use crate::cdp::{Answered, Connection, Event, text};
 use crate::tab::Attached;
 
 /// What a watch does in each tab and with each event.
@@ -22,6 +22,10 @@ pub(crate) trait Handler: Send + 'static {
 
     /// Handles any event but an attach.
     fn event(&mut self, connection: &mut Connection, event: &Event);
+
+    /// Takes the answer to a command it sent with [`Outbox::ask`](crate::cdp::Outbox::ask),
+    /// as JSON text or Chromium's error.
+    fn answer(&mut self, _id: u64, _result: Answered<'_>) {}
 
     /// Undoes, as the watch stops, what Chromium would keep after the watch's sessions go.
     fn stop(&mut self, _connection: &mut Connection) {}

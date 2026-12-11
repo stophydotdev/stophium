@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::{BODY_BYTES, CONSOLE, Finished, NETWORK, REQUEST, Recording, append};
-use crate::cdp::{Connection, text};
+use crate::cdp::text;
 
 impl Finished {
     /// The call for the request's body, and the session it goes to; `None` for a request that
@@ -49,7 +49,6 @@ impl Recording {
                 "text": text, "url": url});
             append(&self.folder.join(CONSOLE), &failed).ok();
         }
-        self.count(0, usize::from(request.matched));
         let (id, params) = (id.to_owned(), params.clone());
         request.matched.then_some(Finished {
             id,
@@ -59,18 +58,10 @@ impl Recording {
         })
     }
 
-    /// Writes a matched request with its body to the network file.
-    pub(super) fn write(&self, connection: &mut Connection, finished: Finished) {
-        let reply = match finished.body() {
-            Some((method, params, session)) => connection.call(method, params, Some(session)),
-            None => Ok(Value::Null),
-        };
-        self.written(finished, &reply.unwrap_or_default());
-    }
-
     /// Writes a matched request to the network file, with the body in `reply`, Chromium's
-    /// answer to [`Finished::body`].
+    /// answer to [`Finished::body`], and counts it as no longer open.
     pub(super) fn written(&self, finished: Finished, reply: &Value) {
+        self.count(0, 1);
         let Finished {
             tab,
             params,

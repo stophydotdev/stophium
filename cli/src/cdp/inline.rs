@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::incoming::Incoming;
+use super::incoming::{Incoming, answered};
 use super::{Connection, Event, Link};
 use crate::failure::Result;
 
@@ -15,6 +15,12 @@ use crate::failure::Result;
 pub(crate) trait Outbox {
     /// Sends a command without waiting for its answer.
     fn post(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64>;
+
+    /// Sends a command whose answer goes to the handler that sent it, as an inline handler
+    /// takes every answer it reads.
+    fn ask(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64> {
+        self.post(method, params, session)
+    }
 
     /// Uses `session`, which Chromium attached to `target` by itself, for later commands on it.
     fn adopt(&mut self, target: &str, session: &str);
@@ -49,6 +55,15 @@ impl Outbox for Link {
 impl Outbox for Connection {
     fn post(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64> {
         self.send(method, params, session)
+    }
+
+    /// Keeps the answer for the watch that reads the connection, whatever read it:
+    /// [`Connection::next_event`] hands it back.
+    fn ask(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64> {
+        let link = &mut *self.link.borrow_mut();
+        let id = link.send(method, params, session)?;
+        link.asked.insert(id);
+        Ok(id)
     }
 
     fn adopt(&mut self, target: &str, session: &str) {
@@ -120,10 +135,7 @@ impl Link {
         };
         let taken = match &incoming {
             Incoming::Event(event) => inline.event(self, event),
-            Incoming::Answer(id, outcome) => {
-                let result = outcome.as_ref().map(|raw| raw.get());
-                inline.answer(self, *id, result.map_err(String::as_str))
-            }
+            Incoming::Answer(id, outcome) => inline.answer(self, *id, answered(outcome)),
             Incoming::Other => false,
         };
         self.inline = Some(inline);

@@ -51,7 +51,8 @@ pub(crate) struct Record {
 #[derive(Clone)]
 pub(crate) struct Store {
     dir: PathBuf,
-    /// Whether a command may start a session's browser.
+    /// Whether a command may start a session's browser, and clear the files of one that is
+    /// gone. A pool's reaper does both for its own store.
     starts: bool,
 }
 
@@ -66,7 +67,8 @@ impl Store {
     }
 
     /// A store whose browsers a pool starts and stops: a command whose browser is gone fails
-    /// with `no_session` rather than start another under its name.
+    /// with `no_session` rather than start another under its name, and leaves its files to
+    /// the pool, which removes them once nothing writes there.
     pub(crate) fn pooled(dir: PathBuf) -> Self {
         Self { dir, starts: false }
     }
@@ -98,7 +100,9 @@ impl Store {
         if let Ok(connection) = Connection::open(&record.ws_url) {
             return Ok(Some((record, connection)));
         }
-        self.forget(name, &record)?;
+        if self.starts {
+            self.forget(name, &record)?;
+        }
         Ok(None)
     }
 
