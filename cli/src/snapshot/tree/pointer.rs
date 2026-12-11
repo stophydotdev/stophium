@@ -79,6 +79,7 @@ impl Reader<'_> {
             name: clip(&squash(words), WORDS),
             value: None,
             states: Vec::new(),
+            row: None,
         });
     }
 

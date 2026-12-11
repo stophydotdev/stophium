@@ -138,6 +138,7 @@ impl AxNode {
             name: clip(&self.name(), NAME_CHARS),
             value: value.filter(|value| !value.is_empty()),
             states: self.properties.iter().filter_map(state).collect(),
+            row: None,
         }
     }
 }
@@ -151,6 +152,7 @@ pub(super) fn text_line(words: String, depth: usize) -> Line {
         name: words,
         value: None,
         states: Vec::new(),
+        row: None,
     }
 }
 

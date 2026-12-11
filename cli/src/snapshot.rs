@@ -52,7 +52,8 @@ impl Labelled {
 /// One line of a snapshot: an element or a block of text, indented by depth. An element's
 /// states come before its role. On a line with a ref, the name runs to the end of the line, or
 /// to ` = ` and the value, quoted only when it could be misread ([`unmistakable`]); a line
-/// without one, such as a section, quotes them, so it cannot pass for text.
+/// without one, such as a section, quotes them, so it cannot pass for text. An element that
+/// shares its role and name with another ends with ` (in ...)` and the text of its row.
 ///
 /// ```text
 /// page "Sign in" https://example.com/login
@@ -75,6 +76,9 @@ struct Line {
     value: Option<String>,
     /// States Chromium reports, such as `checked` or `level=2`.
     states: Vec<String>,
+    /// The text of the list item, table row or article the element is in, shown when another
+    /// element has its role and name.
+    row: Option<String>,
 }
 
 impl fmt::Display for Line {
@@ -105,6 +109,9 @@ impl fmt::Display for Line {
         }
         if let Some(value) = &self.value {
             write!(f, " = {}", shown(value))?;
+        }
+        if let Some(row) = &self.row {
+            write!(f, " (in {row})")?;
         }
         Ok(())
     }
@@ -211,6 +218,7 @@ fn render(document: &Document, interactive: bool, max_chars: usize) -> Rendered 
         clip(url.unwrap_or_default(), URL_CHARS)
     )];
     let mut lines = tree::lines(document, 0);
+    tree::twins(&mut lines);
     if interactive {
         lines.retain(|line| line.reference.is_some());
         for line in &mut lines {
