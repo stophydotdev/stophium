@@ -1,9 +1,9 @@
 //! Opening a tunnel through the upstream proxy, with its login, for one connection.
 
+mod lookup;
+
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::{Mutex, PoisonError, mpsc};
-use std::thread;
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -13,70 +13,13 @@ use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketFlags, SocketType, socket_with};
 
 use super::relay::Tracked;
-use super::{Login, Scheme, Upstream, authority};
+use super::{Login, Scheme, authority};
+pub(crate) use lookup::Resolved;
 
 /// How long looking the upstream up, reaching it and its handshake may take, all together.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
-/// How often a connection waiting for the upstream's lookup checks that its relay still runs.
-const LOOKUP_POLL: Duration = Duration::from_millis(20);
-
 /// The longest reply head stophium reads from an HTTP proxy.
 const MAX_HEAD: usize = 16 * 1024;
-
-/// How long the upstream's addresses are kept before its name is looked up again.
-const ADDRESSES_KEPT: Duration = Duration::from_secs(30);
-
-/// The upstream and its addresses, looked up once for every connection: a lookup through the
-/// system's resolver takes about a millisecond. They are kept for [`ADDRESSES_KEPT`], and
-/// forgotten when none of them answers.
-pub(crate) struct Resolved {
-    pub(crate) upstream: Upstream,
-    kept: Mutex<Option<(Instant, Vec<SocketAddr>)>>,
-}
-
-impl Resolved {
-    pub(crate) fn new(upstream: Upstream) -> Self {
-        let kept = Mutex::new(None);
-        Self { upstream, kept }
-    }
-
-    /// The kept addresses, or new ones looked up by `deadline`. Connections that come during
-    /// a lookup wait for it. The lookup runs on a thread of its own, holding nothing but the
-    /// name, so a connection stops waiting for it at `deadline` or once its relay `stopped`.
-    fn addresses(
-        &self,
-        deadline: Instant,
-        stopped: impl Fn() -> bool,
-    ) -> io::Result<Vec<SocketAddr>> {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((found, addresses)) = kept.as_ref()
-            && found.elapsed() < ADDRESSES_KEPT
-        {
-            return Ok(addresses.clone());
-        }
-        let (host, port) = (self.upstream.host.clone(), self.upstream.port);
-        let (send, lookup) = mpsc::channel();
-        thread::spawn(move || {
-            let addresses = (host.as_str(), port).to_socket_addrs();
-            send.send(addresses.map(Iterator::collect)).ok();
-        });
-        let left = deadline.saturating_duration_since(Instant::now());
-        let stop = || io::Error::new(io::ErrorKind::Interrupted, "the relay stopped");
-        let looked = crate::poll::until(left, LOOKUP_POLL, || {
-            let found = lookup.try_recv().ok();
-            found.or_else(|| stopped().then(|| Err(stop())))
-        });
-        let late = || {
-            io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("{}: no address in time", self.upstream.host),
-            )
-        };
-        let addresses: Vec<SocketAddr> = looked.unwrap_or_else(|| Err(late()))?;
-        *kept = Some((Instant::now(), addresses.clone()));
-        Ok(addresses)
-    }
-}
 
 /// A connection to `host:port` through the upstream, ready for the client's bytes, within
 /// [`HANDSHAKE_TIMEOUT`] in all. `tracked` keeps each socket from before it connects, so a
@@ -99,15 +42,14 @@ pub(crate) fn open(
         }
     }
     if stream.is_err() {
-        *resolved.kept.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        resolved.forget();
     }
-    let mut stream = stream?;
-    stream.set_read_timeout(Some(left(deadline)?))?;
-    stream.set_write_timeout(Some(left(deadline)?))?;
+    let stream = stream?;
     let login = upstream.login.as_ref();
+    let mut bounded = Bounded(&stream, deadline);
     match upstream.scheme {
-        Scheme::Http => http_connect(&mut stream, login, &authority(host, port))?,
-        Scheme::Socks5 => socks5_connect(&mut stream, login, host, port)?,
+        Scheme::Http => http_connect(&mut bounded, login, &authority(host, port))?,
+        Scheme::Socks5 => socks5_connect(&mut bounded, login, host, port)?,
     }
     stream.set_read_timeout(None)?;
     stream.set_write_timeout(None)?;
@@ -129,6 +71,12 @@ fn connect(address: &SocketAddr, deadline: Instant, tracked: &Tracked) -> io::Re
     match rustix::net::connect(&stream, address) {
         Ok(()) | Err(Errno::INPROGRESS) => {}
         Err(error) => return Err(error.into()),
+    }
+    if tracked.stopped() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "the relay stopped",
+        ));
     }
     loop {
         let wait = Timespec::try_from(left(deadline)?).map_err(io::Error::other)?;
@@ -153,9 +101,35 @@ fn left(deadline: Instant) -> io::Result<Duration> {
     (!left.is_zero()).then_some(left).ok_or_else(late)
 }
 
+/// The upstream's socket during the handshake: each read and write waits only for what is left
+/// until the deadline.
+struct Bounded<'a>(&'a TcpStream, Instant);
+
+impl Read for Bounded<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.0.set_read_timeout(Some(left(self.1)?))?;
+        (&mut &*self.0).read(bytes)
+    }
+}
+
+impl Write for Bounded<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.set_write_timeout(Some(left(self.1)?))?;
+        (&mut &*self.0).write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Asks for the tunnel, then reads the reply up to its blank line one byte at a time, so no
 /// byte of the tunnel is consumed.
-fn http_connect(stream: &mut TcpStream, login: Option<&Login>, target: &str) -> io::Result<()> {
+fn http_connect(
+    stream: &mut (impl Read + Write),
+    login: Option<&Login>,
+    target: &str,
+) -> io::Result<()> {
     let token = login.map(|login| STANDARD.encode(format!("{}:{}", login.user, login.password)));
     let authorization = token.map_or_else(String::new, |token| {
         format!("Proxy-Authorization: Basic {token}\r\n")
@@ -183,7 +157,7 @@ fn http_connect(stream: &mut TcpStream, login: Option<&Login>, target: &str) -> 
 /// RFC 1928, with the RFC 1929 user name and password for a login. An IP address goes as
 /// itself, a name for the proxy to resolve.
 fn socks5_connect(
-    stream: &mut TcpStream,
+    stream: &mut (impl Read + Write),
     login: Option<&Login>,
     host: &str,
     port: u16,
@@ -266,6 +240,6 @@ mod tests {
         drop(listener);
         let tracked = Open::track(&Arc::default());
         assert!(open(&resolved, "site.test", 80, &tracked).is_err());
-        assert!(resolved.kept.lock().unwrap().is_none());
+        assert!(resolved.forgotten());
     }
 }
