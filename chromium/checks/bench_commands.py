@@ -45,6 +45,7 @@ is enabled | is enabled #go | | true
 is checked | is checked {agree} | | false
 fill | fill {name} Ada
 click | click {go}
+click (ignored) | click h1
 get text (changed) | get text #out | | Hello Ada
 type | type {email} hi
 press | press Tab
@@ -141,7 +142,8 @@ class Tool:
         if not self.ours:
             found = re.search(rf'{role} " ?{re.escape(name)} ?".*?ref=(e\d+)', text)
             return found and "@" + found.group(1)
-        found = re.search(rf'^\s*(@e?\d+[a-z]{{3}}) (?:\S+ )*?{role} "?{re.escape(name)}"?$', text, re.M)
+        found = re.search(rf'^\s*(@e?\d+[a-z]{{3}}) (?:\S+ )*?{role} "?{re.escape(name)}"?(?: = .*)?$',
+                          text, re.M)
         return found and found.group(1)
 
 

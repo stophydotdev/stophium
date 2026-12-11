@@ -24,9 +24,38 @@ function () {
     for (const [type, listener] of heard) root.addEventListener(type, listener, true);
   }
   watch.stop = () => { observer.disconnect(); for (const root of roots) for (const [type, listener] of heard) root.removeEventListener(type, listener, true); };
-  watch.read = () => {
-    const now = performance.now();
-    return {mutated: watch.mutated === null ? null : now - watch.mutated, typed: watch.typed || fields() !== watch.fields, scrolled: watch.scrolled, since: now - watch.at, shown: watch.shown.filter(text => text.length).join(' · ')};
+  const saw = typing => {
+    const typed = watch.typed || fields() !== watch.fields;
+    return watch.mutated !== null || (typed && !typing) ? 'changed' : watch.scrolled ? 'scrolled' : typing ? 'typed' : 'unchanged';
+  };
+  const tick = next => { const {port1, port2} = new MessageChannel(); port1.onmessage = next; port2.postMessage(null); };
+  const frame = () => new Promise(next => {
+    if (doc.hidden) return tick(next);
+    const done = () => { clearTimeout(late); doc.removeEventListener('visibilitychange', done); next(); };
+    const late = setTimeout(done, 100);
+    doc.addEventListener('visibilitychange', done);
+    requestAnimationFrame(done);
+  });
+  const turn = () => new Promise(next => doc.hidden ? tick(next) : setTimeout(next));
+  watch.settle = async ({typing, frames, acted, react, margin, limit}) => {
+    const start = performance.now();
+    watch.acted ??= start - acted;
+    let still = 0, last = start;
+    for (;;) {
+      await frame();
+      const now = performance.now();
+      still = watch.at > last ? 0 : still + 1;
+      last = now;
+      const answered = watch.mutated !== null && watch.mutated > watch.acted + margin;
+      const waiting = react > 0 && !answered && now < watch.acted + react;
+      let held = still >= frames && !waiting;
+      if (held) {
+        await turn();
+        held = watch.at <= last;
+        if (!held) [still, last] = [0, performance.now()];
+      }
+      if (held || now - start >= limit) return {seen: saw(typing), shown: watch.shown.join(' · '), still: held};
+    }
   };
   globalThis.stophiumWatch = watch;
 }

@@ -73,16 +73,19 @@ pub(super) fn with_hand(
         let element = target.map(|(target, find)| find(&mut scope.frame, target));
         let element = element.transpose()?;
         let watch = (watched != Watched::Not).then(|| {
-            let hover = watched == Watched::Hovering;
-            Watch::start(&mut scope.frame, element.as_ref(), within.as_deref(), hover)
+            Watch::start(
+                &mut scope.frame,
+                element.as_ref(),
+                within.as_deref(),
+                watched,
+            )
         });
         let watch = watch.transpose()?;
         let output = act(&mut scope.frame, &mut hand, element)?;
         let Some(watch) = watch else {
             return Ok(output);
         };
-        let typed = watched == Watched::Typing;
-        let effect = watch.settle(&mut scope.frame, within.as_deref(), typed)?;
+        let effect = watch.settle(&mut scope.frame, within.as_deref())?;
         if let Seen::Opened(opened) = &effect.seen {
             scope.tab = opened.clone();
         }

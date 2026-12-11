@@ -3,18 +3,14 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::QUIET;
 use crate::cdp::text;
 use crate::failure::Result;
 use crate::frame::Frame;
 use crate::snapshot;
 use crate::tab::{Attached, Tab};
-
-const READ: &str = "globalThis.stophiumWatch?.read() ?? null";
 
 /// What the action did.
 #[derive(Debug, PartialEq)]
@@ -37,56 +33,6 @@ pub(in crate::act) enum Seen {
 pub(in crate::act) struct Effect {
     pub(in crate::act) seen: Seen,
     pub(in crate::act) settled: bool,
-}
-
-/// What the watch saw: how long ago the DOM last changed, if it did; input in fields or new
-/// values in them; scrolling; and how long ago the last of these was, or the watch started.
-pub(super) struct Read {
-    pub(super) mutated: Option<Duration>,
-    pub(super) typed: bool,
-    pub(super) scrolled: bool,
-    pub(super) since: Duration,
-    /// The visible text the DOM's changes added, a few hundred characters at most.
-    pub(super) shown: String,
-}
-
-impl Read {
-    pub(super) fn active(&self) -> bool {
-        self.mutated.is_some() || self.typed || self.scrolled
-    }
-}
-
-/// What the watch saw so far. A document that is gone, as when its frame loaded another,
-/// counts as a DOM that changed [`QUIET`] ago.
-pub(super) fn read(frame: &mut Frame) -> Read {
-    let gone = Read {
-        mutated: Some(QUIET),
-        typed: false,
-        scrolled: false,
-        since: QUIET,
-        shown: String::new(),
-    };
-    let Ok(read) = frame.evaluate(READ) else {
-        return gone;
-    };
-    let ago = |name: &str| {
-        let ms = read.get(name).and_then(Value::as_f64)?;
-        Duration::try_from_secs_f64(ms.max(0.0) / 1_000.0).ok()
-    };
-    let flag = |name: &str| read.get(name).and_then(Value::as_bool);
-    let (Some(since), Some(typed), Some(scrolled)) =
-        (ago("since"), flag("typed"), flag("scrolled"))
-    else {
-        return gone;
-    };
-    let shown = read.get("shown").and_then(Value::as_str);
-    Read {
-        mutated: ago("mutated"),
-        typed,
-        scrolled,
-        since,
-        shown: shown.unwrap_or_default().to_owned(),
-    }
 }
 
 /// The tab's main document and address, with its fragment.

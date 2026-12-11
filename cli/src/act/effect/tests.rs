@@ -1,3 +1,4 @@
+use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -9,7 +10,12 @@ use crate::testing::{self, Session, options, run};
 /// A page whose controls each do one kind of thing, and the pages its links lead to.
 fn pages(path: &str, _: u16) -> String {
     match path {
-        "/next" => "<title>Next</title><p>the next page</p>".to_owned(),
+        "/next" | "/next?" => "<title>Next</title><p>the next page</p>".to_owned(),
+        "/slow" => {
+            thread::sleep(Duration::from_millis(300));
+            "slow".to_owned()
+        }
+        "/later" => "<script src=/slow></script><title>Later</title>".to_owned(),
         "/fastly" => "<title>Client Challenge</title>\
                       <link href=/_fs-ch-1T1wmsGaOgGaSxcX/assets/styles.css rel=stylesheet>"
             .to_owned(),
@@ -22,13 +28,15 @@ const HOME: &str = "<title>Home</title>
   #menu:hover ul { display: block }</style>
 <button id=change onclick=\"out.textContent = 'changed'\">change</button>
 <button id=nothing>nothing</button>
-<button id=later onclick=\"setTimeout(() => out.textContent = 'later', 300)\">later</button>
+<button id=later onclick=\"requestAnimationFrame(() => setTimeout(() => out.textContent = 'later'))\">later</button>
+<button id=fetch onclick=\"fetch('/slow').then(() => out.textContent = 'fetched')\">fetch</button>
+<form action=/next><button id=submit>submit</button></form>
 <p id=out></p>
 <div id=menu><span>Account</span><ul><li><a href=#billing>Billing</a></ul></div>
 <input id=search oninput=\"clearTimeout(this.timer); this.timer = setTimeout(() => hints.textContent = 'hints for ' + this.value, 300)\">
 <p id=hints></p>
 <promo-box></promo-box>
-<a id=part href=#part>part</a> <a id=next href=/next>next</a> <a id=tab href=/next target=_blank>tab</a> <a id=challenge href=/fastly>challenge</a>
+<a id=part href=#part>part</a> <a id=next href=/next>next</a> <a id=tab href=/later target=_blank>tab</a> <a id=challenge href=/fastly>challenge</a>
 <script>customElements.define('promo-box', class extends HTMLElement {
   constructor() {
     super();
@@ -59,7 +67,12 @@ fn an_action_says_what_it_did_to_the_page_once_the_page_settles() {
         "ok",
         "focus need not show"
     );
-    assert_eq!(effect(&["click", "#later"]), "changed", "within the wait");
+    assert_eq!(effect(&["click", "#later"]), "changed", "in the next frame");
+    assert_eq!(
+        said(&["click", "#fetch"]).text,
+        "the page changed: \"fetched\"",
+        "once the request it started ended"
+    );
     assert_eq!(
         effect(&["hover", "#menu span"]),
         "changed",
@@ -87,13 +100,21 @@ fn an_action_says_what_it_did_to_the_page_once_the_page_settles() {
     );
 
     open();
+    let submitted = said(&["click", "#submit"]).json;
+    assert_eq!(submitted["effect"]["page"], "navigated", "{submitted}");
+
+    open();
     let tab = said(&["click", "#tab"]);
     assert_eq!(tab.json["effect"]["page"], "opened", "{}", tab.text);
     assert!(tab.text.starts_with("opened tab "), "{}", tab.text);
     assert_eq!(
+        tab.json["effect"]["settled"], true,
+        "the hidden opener held still"
+    );
+    assert_eq!(
         said(&["get", "title"]).text,
-        "Next",
-        "commands use the new tab"
+        "Later",
+        "commands use the new tab, once it loaded"
     );
 
     open();
