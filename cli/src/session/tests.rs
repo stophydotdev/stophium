@@ -1,8 +1,16 @@
+use std::cell::Cell;
+
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::json;
 
 use super::{Record, Store};
 use crate::failure::Code;
+
+thread_local! {
+    /// Makes a record unable to tell on this thread whether its process runs on its profile,
+    /// as on a platform without `/proc`.
+    pub(super) static NO_PROC: Cell<bool> = const { Cell::new(false) };
+}
 
 fn store() -> (Store, std::path::PathBuf) {
     let seed = crate::identity::random_seed();
@@ -80,18 +88,38 @@ fn closing_keeps_cookies_set_just_before_it() {
 }
 
 #[test]
-fn a_paused_browser_keeps_its_record_and_profile_and_listing_says_it_does_not_answer() {
+fn a_paused_browser_keeps_its_record_and_profile_where_proc_cannot_tell_and_others_still_list() {
     let session = crate::testing::Session::open("<p>paused</p>");
     let store = &session.context.store;
+    let answering = crate::testing::listen(|stream| {
+        if let Ok(mut socket) = tungstenite::accept(stream) {
+            socket.read().ok();
+        }
+    });
+    let other = Record {
+        pid: std::process::id().cast_signed(),
+        ws_url: format!("ws://{answering}/devtools/browser/x"),
+        ..Record::default()
+    };
+    store.save("other", &other).unwrap();
     let record = store.load("test").unwrap().unwrap();
     let group = Pid::from_raw(record.pid).unwrap();
     kill_process_group(group, Signal::STOP).unwrap();
-    let listed = crate::commands::sessions(store).map(|listed| listed.json);
+    NO_PROC.set(true);
+    let listed = crate::commands::sessions(store);
+    NO_PROC.set(false);
     kill_process_group(group, Signal::CONT).unwrap();
-    assert_eq!(listed.unwrap_err().code, Code::Timeout);
+    let listed = listed.unwrap();
+    assert_eq!(listed.json, json!(["other", "test"]));
+    assert!(
+        listed.text.starts_with("other\ntest (not answering: "),
+        "{}",
+        listed.text
+    );
     assert_eq!(store.load("test").unwrap(), Some(record.clone()));
     assert!(
         record.profile.is_dir(),
         "the profile of a running browser stays"
     );
+    store.forget("other", &other).unwrap();
 }

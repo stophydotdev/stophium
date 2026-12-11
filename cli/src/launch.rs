@@ -161,12 +161,14 @@ pub(crate) fn stat(pid: i32, index: usize) -> Option<String> {
     )
 }
 
-/// Whether the command line of the process `pid` holds `text`, in one argument or across them.
-pub(crate) fn runs_with(pid: i32, text: &str) -> bool {
-    let words = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-    words
-        .windows(text.len())
-        .any(|part| part == text.as_bytes())
+/// Whether process `pid`'s command line holds `text`; `None` without `/proc`, as on macOS.
+pub(crate) fn runs_with(pid: i32, text: &str) -> Option<bool> {
+    let words = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    Some(
+        words
+            .windows(text.len())
+            .any(|part| part == text.as_bytes()),
+    )
 }
 
 /// Fails unless the browser at `chrome` loads `--stophium-block`: stophium's Chromium keeps

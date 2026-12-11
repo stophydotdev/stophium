@@ -190,7 +190,7 @@ fn load(store: &Store, session: &str, kind: &str) -> Result<Option<Running>> {
 /// Whether the process is still the recorder of `kind`: a pid alone may have passed to another
 /// process since.
 fn alive(running: &Running, kind: &str) -> bool {
-    launch::runs_with(running.pid, &format!("{kind}-helper"))
+    launch::runs_with(running.pid, &format!("{kind}-helper")) == Some(true)
         && Pid::from_raw(running.pid).is_some_and(launch::alive)
 }
 

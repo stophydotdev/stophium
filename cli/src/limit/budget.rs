@@ -182,8 +182,9 @@ fn renderers(group: i32) -> impl Iterator<Item = (i32, u64)> {
     let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
     let pids = entries.filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok());
     let group = Some(group.to_string());
-    let renderer =
-        move |pid: &i32| launch::stat(*pid, 2) == group && launch::runs_with(*pid, RENDERER);
+    let renderer = move |pid: &i32| {
+        launch::stat(*pid, 2) == group && launch::runs_with(*pid, RENDERER) == Some(true)
+    };
     pids.filter(renderer).filter_map(|pid| {
         let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
         let held = kb(&status, "VmRSS:")?.checked_add(kb(&status, "VmSwap:").unwrap_or(0))?;

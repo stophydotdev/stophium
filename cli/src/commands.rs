@@ -221,14 +221,20 @@ pub(crate) fn close(context: &Context) -> Result<Output> {
     Ok(Output::new(text, json))
 }
 
+/// The sessions whose browser runs. One that runs but does not answer, as when it is paused,
+/// is listed too, marked in the text.
 pub(crate) fn sessions(store: &Store) -> Result<Output> {
-    let mut running = Vec::new();
+    let (mut running, mut lines) = (Vec::new(), Vec::new());
     for name in store.names()? {
-        if store.running(&name)?.is_some() {
-            running.push(name);
-        }
+        let line = match store.running(&name) {
+            Ok(None) => continue,
+            Ok(Some(_)) => name.clone(),
+            Err(failure) => format!("{name} (not answering: {})", failure.message),
+        };
+        running.push(name);
+        lines.push(line);
     }
-    Ok(Output::new(running.join("\n"), json!(running)))
+    Ok(Output::new(lines.join("\n"), json!(running)))
 }
 
 /// The session's running browser, or `no_session`.
