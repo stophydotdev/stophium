@@ -61,6 +61,16 @@ struct PoolFlags {
 /// share it between threads, and take a [`Lease`] on the thread that runs the job.
 pub struct Pool {
     shared: Arc<Shared>,
+    reaper: Option<JoinHandle<()>>,
+}
+
+/// What the pool shares with the threads that start and close its browsers.
+struct Shared {
+    store: Store,
+    dir: PathBuf,
+    state: Mutex<State>,
+    /// Told whenever a browser or a job comes or goes.
+    changed: Condvar,
     options: Options,
     flags: PoolFlags,
     /// The `--block` engine every browser loads, compiled as the pool starts and kept in its
@@ -68,17 +78,6 @@ pub struct Pool {
     block: Option<PathBuf>,
     /// Each proxy with a login, and the relay that serves it until the pool drops.
     relays: Mutex<Vec<(Upstream, Served)>>,
-    reaper: Option<JoinHandle<()>>,
-}
-
-/// What the pool shares with the thread that closes retired browsers.
-struct Shared {
-    store: Store,
-    dir: PathBuf,
-    state: Mutex<State>,
-    /// Told whenever a browser or a job comes or goes.
-    changed: Condvar,
-    idle: Duration,
 }
 
 /// The pool's state, locked.
@@ -124,19 +123,14 @@ impl Pool {
             dir,
             state: Mutex::default(),
             changed: Condvar::new(),
-            idle: options.idle,
-        });
-        let reaping = Arc::clone(&shared);
-        let reaper = Some(thread::spawn(move || reap(&reaping)));
-        let relays = Mutex::default();
-        Ok(Self {
-            shared,
             options,
             flags,
             block,
-            relays,
-            reaper,
-        })
+            relays: Mutex::default(),
+        });
+        let reaping = Arc::clone(&shared);
+        let reaper = Some(thread::spawn(move || reap(&reaping)));
+        Ok(Self { shared, reaper })
     }
 
     /// Takes room for one job of the identity `key` once its last job ended, in a browser with
@@ -148,17 +142,18 @@ impl Pool {
     /// `stophium.timeout` once it waited [`Options::wait_timeout`], `stophium.launch` when a
     /// browser does not start in time, and the failure of the context it could not open.
     pub fn lease(&self, key: &str) -> Result<Lease<'_>> {
-        let deadline = by(self.options.wait_timeout);
-        let mut state = self.shared.state();
+        let shared = &self.shared;
+        let deadline = by(shared.options.wait_timeout);
+        let mut state = shared.state();
         let slot = loop {
-            state = match state.next(key, &self.options) {
+            state = match state.next(key, &shared.options) {
                 Next::Run(slot) => break slot,
-                Next::Start => self.start(state, key)?,
+                Next::Start => start::start(shared, state, key)?,
                 Next::Wait(retired) => self.wait(state, deadline, retired)?,
             };
         };
         drop(state);
-        Lease::open(self, key, slot)
+        Lease::open(shared, key, slot)
     }
 
     /// Waits for a job to end or a browser to close, first waking the reaper when it `retired`
@@ -170,7 +165,7 @@ impl Pool {
         let left = deadline.saturating_duration_since(Instant::now());
         let state = self.shared.wait(state, Some(left.min(POLL)));
         if Instant::now() >= deadline {
-            let waited = self.options.wait_timeout;
+            let waited = self.shared.options.wait_timeout;
             let message = format!("no browser had room for the job within {waited:?}");
             return Err(Failure::new(Code::Timeout, message));
         }
@@ -199,10 +194,16 @@ fn keep(engine: &Path, dir: &Path) -> Result<PathBuf> {
     Ok(kept)
 }
 
-/// Closes the browsers of a pool that drops and removes its store. Its relays stop after.
+/// Closes the browsers of a pool that drops, once one still starting started, and removes its
+/// store. Its relays stop after.
 impl Drop for Pool {
     fn drop(&mut self) {
-        self.shared.state().closing = true;
+        let mut state = self.shared.state();
+        while state.launching.is_some() {
+            state = self.shared.wait(state, None);
+        }
+        state.closing = true;
+        drop(state);
         self.shared.changed.notify_all();
         if let Some(reaper) = self.reaper.take() {
             reaper.join().ok();

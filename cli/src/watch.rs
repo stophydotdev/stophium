@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use crate::cdp::{Connection, Event, Watched, answered, field, text};
+use crate::cdp::{Connection, Event, Outbox, Outcome, Watched, answered, field, text};
 use crate::failure::Result;
 pub(crate) use handler::{Handler, Opened, attached_to, opener};
 pub(crate) use kept::Kept;
@@ -211,13 +211,19 @@ impl<H: Handler> Watching<H> {
         while !stop.load(Ordering::SeqCst) {
             match self.connection.next_event(woken.as_fd()) {
                 Ok(Watched::Event(event)) => self.handle(&event, false),
-                Ok(Watched::Answer(id, outcome)) => self.handler.answer(id, answered(&outcome)),
+                Ok(Watched::Answer(id, outcome)) => self.answer(id, &outcome),
                 Ok(Watched::Woken) if !stop.load(Ordering::SeqCst) => self.woken(woken),
                 Ok(Watched::Woken) => (),
                 Err(_) => return,
             }
         }
         self.release();
+    }
+
+    /// Hands the handler the answer to a command it sent with [`Outbox::ask`].
+    fn answer(&mut self, id: u64, outcome: &Outcome) {
+        self.handler
+            .answer(&mut self.connection, id, answered(outcome));
     }
 
     /// Reads what woke the watch and hands the wake to the handler.
@@ -227,13 +233,21 @@ impl<H: Handler> Watching<H> {
         }
     }
 
-    /// Handles what Chromium sent before it answers a [`BARRIER`], within [`Handler::DRAIN`].
+    /// Handles what Chromium sent before it answers a [`BARRIER`], and the answers to what the
+    /// handler asked for meanwhile, within [`Handler::DRAIN`].
     fn drain(&mut self) {
-        let Ok(id) = self.connection.send(BARRIER, json!({}), None) else {
+        let Ok(barrier) = self.connection.ask(BARRIER, json!({}), None) else {
             return;
         };
-        for event in self.connection.events_before(id, H::DRAIN) {
-            self.handle(&event, false);
+        let deadline = Instant::now() + H::DRAIN;
+        while self.connection.asking()
+            && let Ok(next) = self.connection.next_by(deadline)
+        {
+            match next {
+                Some(Watched::Event(event)) => self.handle(&event, false),
+                Some(Watched::Answer(id, outcome)) if id != barrier => self.answer(id, &outcome),
+                Some(Watched::Answer(..) | Watched::Woken) | None => (),
+            }
         }
         self.handle_queued();
     }

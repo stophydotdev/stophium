@@ -13,20 +13,19 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::cdp::{Answered, Connection, Event, text};
+use super::Shared;
+use crate::cdp::{Answered, Connection, Event, Outbox, text};
 use crate::dialog::{self, Dialogs};
 use crate::network::{self, Recording};
 use crate::watch::{Handler, Opened};
 
 /// How long a job waits for the watch to turn its recorder on in the tabs it has open.
 const RECORD_WAIT: Duration = Duration::from_secs(10);
-/// How long the watch asks Chromium for the browser context of a tab the attach did not name.
-const LOOKUP_WAIT: Duration = Duration::from_secs(1);
 
 /// What a browser's jobs share with its watch.
 #[derive(Default)]
@@ -51,7 +50,7 @@ struct Routes {
 /// What one job shares with its browser's watch.
 pub(crate) struct Job {
     /// Its browser context's id.
-    pub(super) id: String,
+    pub(crate) id: String,
     /// What its guard found.
     pub(crate) dialogs: Arc<dialog::Shared>,
     /// What its recorder matches and has open.
@@ -72,8 +71,8 @@ impl Jobs {
         self.routes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The job of the browser context `id`, made when new: the watch may see its first tab
-    /// before the job takes it.
+    /// Names the browser context `id` a job's, before the context opens its first tab: the
+    /// watch guards only the tabs of named contexts.
     pub(crate) fn job(&self, id: &str) -> Arc<Job> {
         let mut routes = self.routes();
         let job = routes.jobs.entry(id.to_owned()).or_insert_with(|| {
@@ -128,9 +127,13 @@ pub(super) struct Router {
     jobs: Arc<Jobs>,
     /// The folder each job's recorder writes in, named for its browser context's id.
     folder: PathBuf,
+    /// The pool, whose reaper kills the browser once its watch stopped.
+    pool: Weak<Shared>,
     contexts: HashMap<String, Route>,
     /// The browser context of each of the watch's sessions.
     sessions: HashMap<String, String>,
+    /// The held tabs whose browser context Chromium was asked for, by the number of the ask.
+    looking: HashMap<u64, Opened>,
 }
 
 /// One browser context, on the watch's side.
@@ -142,12 +145,14 @@ struct Route {
 }
 
 impl Router {
-    pub(super) fn new(jobs: Arc<Jobs>, folder: PathBuf) -> Self {
+    pub(super) fn new(jobs: Arc<Jobs>, folder: PathBuf, pool: Weak<Shared>) -> Self {
         Self {
             jobs,
             folder,
+            pool,
             contexts: HashMap::new(),
             sessions: HashMap::new(),
+            looking: HashMap::new(),
         }
     }
 
@@ -158,6 +163,41 @@ impl Router {
             route.record(connection, &self.folder, &tabs);
         }
         job.records.store(true, Ordering::SeqCst);
+    }
+
+    /// Turns on the guard of the job whose browser context `id` holds the tab, and its
+    /// recorder once the job asked, then lets the tab run. A tab of a context no job holds now,
+    /// as one a job opened as it ended, stays held: no guard runs for it.
+    fn route(&mut self, connection: &mut Connection, opened: &Opened, id: &str) {
+        let Some(job) = self.jobs.routes().jobs.get(id).cloned() else {
+            return;
+        };
+        let route = self.contexts.entry(id.to_owned()).or_insert_with(|| Route {
+            dialogs: Dialogs::sharing(Arc::clone(&job.dialogs)),
+            job,
+            recording: None,
+            tabs: Vec::new(),
+        });
+        if route.job.records() {
+            route.record(connection, &self.folder, slice::from_ref(opened));
+        }
+        route.dialogs.attach(connection, opened);
+        route.tabs.push(opened.clone());
+        self.sessions
+            .insert(opened.tab.session.clone(), id.to_owned());
+    }
+
+    /// Routes a held tab once Chromium named its browser context.
+    fn looked_up(&mut self, connection: &mut Connection, opened: &Opened, result: Answered<'_>) {
+        let info = result
+            .ok()
+            .and_then(|info| serde_json::from_str::<Value>(info).ok());
+        let context = info
+            .as_ref()
+            .and_then(|info| text(info, "/targetInfo/browserContextId"));
+        if let Some(context) = context {
+            self.route(connection, opened, context);
+        }
     }
 
     /// Forgets each browser context whose job ended and whose last tab went, and removes what
@@ -190,38 +230,17 @@ impl Route {
 impl Handler for Router {
     const HOLD: bool = true;
 
-    /// Finds the tab's browser context, asking Chromium for [`LOOKUP_WAIT`] at most when the
-    /// attach did not say. Turns on the guard of that context's job, and its recorder once it
-    /// asked, then lets the tab run. A tab whose context stays unknown has no guard to run
-    /// under, so it is closed without running.
+    /// Routes the tab to the job whose browser context holds it. When the attach does not say
+    /// which context that is, Chromium is asked without waiting, and the tab stays held until
+    /// it answers.
     fn attach(&mut self, connection: &mut Connection, opened: &Opened) {
-        let target = json!({"targetId": opened.tab.id});
-        let id = opened.context.clone().or_else(|| {
-            let asked = connection.send("Target.getTargetInfo", target.clone(), None);
-            let info = connection.reply(asked.ok()?, "Target.getTargetInfo", LOOKUP_WAIT);
-            text(&info.ok()?, "/targetInfo/browserContextId").map(str::to_owned)
-        });
-        let Some(id) = id else {
-            connection.send("Target.closeTarget", target, None).ok();
-            return;
-        };
-        let route = self.contexts.entry(id.clone()).or_insert_with(|| {
-            let job = self.jobs.job(&id);
-            let dialogs = Dialogs::sharing(Arc::clone(&job.dialogs));
-            let (recording, tabs) = (None, Vec::new());
-            Route {
-                job,
-                dialogs,
-                recording,
-                tabs,
-            }
-        });
-        if route.job.records() {
-            route.record(connection, &self.folder, slice::from_ref(opened));
+        if let Some(id) = &opened.context {
+            return self.route(connection, opened, id);
         }
-        route.dialogs.attach(connection, opened);
-        route.tabs.push(opened.clone());
-        self.sessions.insert(opened.tab.session.clone(), id);
+        let target = json!({"targetId": opened.tab.id});
+        let asked = connection.ask("Target.getTargetInfo", target, None);
+        self.looking
+            .extend(asked.ok().map(|asked| (asked, opened.clone())));
     }
 
     fn ready(&mut self, connection: &mut Connection) {
@@ -259,10 +278,15 @@ impl Handler for Router {
         }
     }
 
-    fn answer(&mut self, id: u64, result: Answered<'_>) {
+    /// Routes a tab once Chromium named its browser context, else hands the answer to the
+    /// recorders.
+    fn answer(&mut self, connection: &mut Connection, id: u64, result: Answered<'_>) {
+        if let Some(opened) = self.looking.remove(&id) {
+            return self.looked_up(connection, &opened, result);
+        }
         let recordings = (self.contexts.values_mut()).filter_map(|route| route.recording.as_mut());
         for recording in recordings {
-            recording.answer(id, result);
+            recording.answer(connection, id, result);
         }
     }
 
@@ -279,10 +303,15 @@ impl Handler for Router {
     }
 }
 
-/// Tells the jobs that wait for the watch that it stopped.
+/// Tells the jobs that wait for the watch that it stopped, and wakes the pool's reaper to
+/// kill the browser.
 impl Drop for Router {
     fn drop(&mut self) {
         self.jobs.routes().gone = true;
         self.jobs.changed.notify_all();
+        if let Some(pool) = self.pool.upgrade() {
+            let _state = pool.state();
+            pool.changed.notify_all();
+        }
     }
 }

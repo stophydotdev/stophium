@@ -10,9 +10,9 @@ use crate::session::{Record, Store};
 pub(super) fn reap(shared: &Shared) {
     let mut state = shared.state();
     while !state.closing {
-        let closing = state.retire_idle(shared.idle);
+        let closing = state.retire_idle(shared.options.idle);
         state = if closing.is_empty() {
-            let next = state.next_idle(shared.idle);
+            let next = state.next_idle(shared.options.idle);
             shared.wait(state, next)
         } else {
             drop(state);
@@ -40,7 +40,7 @@ fn close_all(shared: &Shared, closing: Vec<(u64, Running)>) -> Guard<'_> {
 /// Closes the browser `id`: stops its Chromium, which gets a grace period before it is
 /// killed and reaped, then its watch, which ends once Chromium is gone, and only then removes
 /// its session's files. It runs no job, so nothing writes there after.
-fn close(store: &Store, id: u64, running: Running) {
+pub(super) fn close(store: &Store, id: u64, running: Running) {
     drop(running.chromium);
     if let Some(watch) = running.watch {
         watch.stop();

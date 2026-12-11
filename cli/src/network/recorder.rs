@@ -144,7 +144,7 @@ impl Handler for Recording {
         Rider::event(self, connection, event);
     }
 
-    fn answer(&mut self, id: u64, result: Answered<'_>) {
+    fn answer(&mut self, _connection: &mut Connection, id: u64, result: Answered<'_>) {
         Rider::answer(self, id, result);
     }
 

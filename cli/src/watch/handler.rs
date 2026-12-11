@@ -25,7 +25,7 @@ pub(crate) trait Handler: Send + 'static {
 
     /// Takes the answer to a command it sent with [`Outbox::ask`](crate::cdp::Outbox::ask),
     /// as JSON text or Chromium's error.
-    fn answer(&mut self, _id: u64, _result: Answered<'_>) {}
+    fn answer(&mut self, _connection: &mut Connection, _id: u64, _result: Answered<'_>) {}
 
     /// Undoes, as the watch stops, what Chromium would keep after the watch's sessions go.
     fn stop(&mut self, _connection: &mut Connection) {}

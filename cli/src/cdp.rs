@@ -171,6 +171,7 @@ impl Link {
         let failed =
             |error: &dyn std::fmt::Display| Failure::new(Code::Connection, error.to_string());
         let text = command(id, method, params, session).map_err(|error| failed(&error))?;
+        self.arm_writes(method)?;
         self.socket
             .send(Message::text(text))
             .map_err(|error| failed(&error))?;

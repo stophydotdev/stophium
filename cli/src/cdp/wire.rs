@@ -1,5 +1,5 @@
 //! The WebSocket under a [`Link`]: opened by a deadline, then one message at a time, read
-//! before a deadline.
+//! before a deadline, and written before the connection's own when it has one.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
@@ -144,6 +144,22 @@ impl Link {
             self.forget_early(gone.as_deref());
         }
         Ok(Some(incoming))
+    }
+
+    /// Gives the socket's writes what is left until the connection's own deadline, for one
+    /// opened with [`Connection::open_by`](super::Connection::open_by); fails once none is.
+    pub(super) fn arm_writes(&mut self, what: &str) -> Result<()> {
+        let Some(deadline) = self.deadline else {
+            return Ok(());
+        };
+        let left = deadline.checked_duration_since(Instant::now());
+        let left = left.filter(|left| !left.is_zero());
+        let late = || Failure::new(Code::Timeout, format!("{what}: no time left to send it"));
+        let set = self
+            .socket
+            .get_mut()
+            .set_write_timeout(Some(left.ok_or_else(late)?));
+        set.map_err(|error| Failure::new(Code::Connection, error.to_string()))
     }
 
     /// Gives the socket's reads `wait` as their timeout, unless the timeout they have is within

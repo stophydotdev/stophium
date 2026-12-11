@@ -1,9 +1,11 @@
-//! What jobs share: a browser's watch, a persona, and a browser that stops answering.
+//! What jobs share: a browser's watch, a persona, and a browser that stops answering or whose
+//! connection breaks.
 
 use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustix::io::Errno;
 use rustix::net::{Shutdown, shutdown};
@@ -11,9 +13,11 @@ use rustix::process::{Pid, Signal, WaitOptions, kill_process_group, waitpid};
 use rustix::process::{PidfdFlags, PidfdGetfdFlags, getpid, pidfd_getfd, pidfd_open};
 
 use super::{open_browsers, options, pages};
+use crate::launch;
 use crate::poll;
 use crate::pool::{Lease, Options, Pool, state};
-use crate::testing::serve;
+use crate::session::Record;
+use crate::testing::{listen, serve};
 
 /// A button that opens a popup whose first line asks to confirm, then for a text, and shows
 /// both answers in the opener.
@@ -106,6 +110,18 @@ fn a_browser_whose_watch_fails_takes_no_job_and_its_jobs_fail() {
         (!jobs.runs()).then_some(())
     });
     assert!(gone.is_some(), "the watch ends with its connection");
+    let session = state::session(lease.slot.browser);
+    let pid = pool.shared.store.load(&session).unwrap().unwrap().pid;
+    let pid = Pid::from_raw(pid).unwrap();
+    let killed = poll::until(Duration::from_secs(10), every, || {
+        (!launch::alive(pid)).then_some(())
+    });
+    assert!(
+        killed.is_some(),
+        "its Chromium stops while its job still runs"
+    );
+    let kept = pool.shared.store.load(&session).unwrap();
+    assert!(kept.is_some(), "its files stay until its last job ends");
     let failed = lease.run(["get", "url"]).err();
     assert_eq!(
         failed.map(|failed| failed.code()),
@@ -115,6 +131,7 @@ fn a_browser_whose_watch_fails_takes_no_job_and_its_jobs_fail() {
     assert_ne!(other.slot.browser, lease.slot.browser);
     drop(lease);
     open_browsers(&pool, 1);
+    assert_eq!(pool.shared.store.load(&session).unwrap(), None);
 }
 
 #[test]
@@ -181,4 +198,34 @@ fn a_browser_that_stops_answering_frees_its_job_in_time_and_is_killed_reaped_and
     assert_eq!(reaped.err(), Some(Errno::CHILD));
     let left = fs::read_dir(pool.shared.dir.join("sessions")).map(Iterator::count);
     assert_eq!(left.unwrap_or(0), 0, "the browser's files are gone");
+}
+
+#[test]
+fn a_job_ends_in_time_when_its_connection_breaks_and_the_browser_stops_answering() {
+    let accepted = AtomicUsize::new(0);
+    let devtools = listen(move |stream| {
+        if accepted.fetch_add(1, Ordering::SeqCst) == 0 {
+            drop(tungstenite::accept(stream));
+        } else {
+            thread::sleep(Duration::from_mins(2));
+        }
+    });
+    let pool = Pool::new(Options {
+        open_timeout: Duration::from_secs(3),
+        ..options()
+    })
+    .unwrap();
+    let lease = pool.lease("a").unwrap();
+    let session = state::session(lease.slot.browser);
+    let record = pool.shared.store.load(&session).unwrap().unwrap();
+    let ws_url = format!("ws://{devtools}/devtools/browser/x");
+    let stalled = Record { ws_url, ..record };
+    pool.shared.store.save(&session, &stalled).unwrap();
+    let started = Instant::now();
+    drop(lease);
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the job's end took {:?}",
+        started.elapsed()
+    );
 }

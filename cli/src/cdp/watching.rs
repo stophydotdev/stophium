@@ -2,7 +2,7 @@
 //! sleeps until Chromium sends something or another thread wakes it, with no timer.
 
 use std::os::fd::{AsFd, BorrowedFd};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use rustix::event::{PollFd, PollFlags, poll};
 
@@ -26,21 +26,24 @@ impl Connection {
         next_event(&mut self.link.borrow_mut(), wake)
     }
 
-    /// The events Chromium sends before it answers the command [`Connection::send`] numbered
-    /// `id`, read for `limit` at most. A browser-wide command answers after every event Chromium
-    /// sent before it, so this reads exactly what was on its way when the command went.
-    pub(crate) fn events_before(&mut self, id: u64, limit: Duration) -> Vec<Event> {
+    /// The next queued answer or event, else the next one read by `deadline`; `None` for
+    /// anything else read.
+    pub(crate) fn next_by(&mut self, deadline: Instant) -> Result<Option<Watched>> {
         let link = &mut *self.link.borrow_mut();
-        let deadline = Instant::now() + limit;
-        let mut events = Vec::new();
-        while let Ok(incoming) = link.next(deadline, "events") {
-            match incoming {
-                Incoming::Answer(answered, _) if answered == id => break,
-                Incoming::Event(event) => events.push(event),
-                Incoming::Answer(..) | Incoming::Other => (),
-            }
+        if let Some(watched) = queued(link) {
+            return Ok(Some(watched));
         }
-        events
+        Ok(match link.next(deadline, "events")? {
+            Incoming::Event(event) => Some(Watched::Event(event)),
+            Incoming::Answer(..) | Incoming::Other => None,
+        })
+    }
+
+    /// Whether the answer to a command sent with [`Outbox::ask`](super::Outbox::ask) is on its
+    /// way, or was read and not taken yet.
+    pub(crate) fn asking(&self) -> bool {
+        let link = self.link.borrow();
+        !link.asked.is_empty() || !link.answers.is_empty()
     }
 }
 
@@ -69,11 +72,8 @@ fn next_event(link: &mut Link, wake: BorrowedFd<'_>) -> Result<Watched> {
 /// waiting.
 fn take_event(link: &mut Link) -> Result<Option<Watched>> {
     loop {
-        if let Some((id, outcome)) = link.answers.pop_front() {
-            return Ok(Some(Watched::Answer(id, outcome)));
-        }
-        if let Some(event) = link.events.pop_front() {
-            return Ok(Some(Watched::Event(event)));
+        if let Some(watched) = queued(link) {
+            return Ok(Some(watched));
         }
         link.blocking(false)?;
         let read = link.read();
@@ -84,6 +84,14 @@ fn take_event(link: &mut Link) -> Result<Option<Watched>> {
             None => return Ok(None),
         }
     }
+}
+
+/// A queued answer, else a queued event.
+fn queued(link: &mut Link) -> Option<Watched> {
+    if let Some((id, outcome)) = link.answers.pop_front() {
+        return Some(Watched::Answer(id, outcome));
+    }
+    link.events.pop_front().map(Watched::Event)
 }
 
 /// Waits until Chromium sends something or `wake` can be read: true for the second.

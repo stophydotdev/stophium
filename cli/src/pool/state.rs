@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rustix::process::{Signal, kill_process_group};
+
 use super::Options;
 use super::router::Jobs;
 use crate::cookies::Cookie;
@@ -89,6 +91,16 @@ impl Browser {
     /// Its id and what runs it, unless the reaper took it.
     pub(super) fn take(&mut self) -> Option<(u64, Running)> {
         Some((self.id, self.running.take()?))
+    }
+
+    /// Retires it once it ran no job for `idle`, and at once when its watch stopped, killing
+    /// its Chromium then.
+    fn retire(&mut self, now: Instant, idle: Duration) {
+        if let Some(lost) = (self.running.as_ref()).filter(|running| !running.jobs.runs()) {
+            kill_process_group(lost.chromium.pid(), Signal::KILL).ok();
+            self.retired = true;
+        }
+        self.retired |= self.leases == 0 && now.duration_since(self.used) >= idle;
     }
 
     /// Whether its watch still runs: without it, no new tab of a job is guarded.
@@ -179,10 +191,9 @@ impl State {
         self.named
     }
 
-    /// Adds the browser `id` a job started, with the persona it launched. One that was not
-    /// `ready` in time, or whose persona retired while it started, takes no job, and the
-    /// reaper closes it.
-    pub(super) fn add(&mut self, id: u64, running: Running, ready: bool) {
+    /// Adds the browser `id` a job started, with the persona it launched. One whose persona
+    /// retired while it started takes no job, and the reaper closes it.
+    pub(super) fn add(&mut self, id: u64, running: Running) {
         let Some((persona, retired)) = self.launching.take() else {
             return;
         };
@@ -192,7 +203,7 @@ impl State {
             persona,
             leases: 0,
             jobs: 0,
-            retired: retired || !ready,
+            retired,
             used: Instant::now(),
         });
     }
@@ -212,16 +223,19 @@ impl State {
         }
     }
 
-    /// Retires each browser that ran no job for `idle`, or whose watch stopped, and takes what
-    /// runs each retired one whose last job ended, for the reaper to close.
+    /// Retires each browser that ran no job for `idle`, and each whose watch stopped, whose
+    /// Chromium is killed at once, so its jobs' commands fail rather than wait on a tab no
+    /// watch lets run. Takes what runs each retired one whose last job ended, for the reaper to
+    /// close and remove.
     pub(super) fn retire_idle(&mut self, idle: Duration) -> Vec<(u64, Running)> {
         let now = Instant::now();
-        let free = (self.browsers.iter_mut()).filter(|browser| browser.leases == 0);
-        let closing = free.filter_map(|browser| {
-            browser.retired |= now.duration_since(browser.used) >= idle || !browser.watched();
-            browser.retired.then(|| browser.take()).flatten()
-        });
-        closing.collect()
+        for browser in &mut self.browsers {
+            browser.retire(now, idle);
+        }
+        let done = |browser: &&mut Browser| browser.retired && browser.leases == 0;
+        (self.browsers.iter_mut().filter(done))
+            .filter_map(Browser::take)
+            .collect()
     }
 
     /// Forgets the browsers the reaper took and closed.

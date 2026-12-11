@@ -41,6 +41,14 @@ pub(crate) struct Within {
     pub(crate) job: Arc<Job>,
 }
 
+/// Forgets the job as it ends, which lets its browser's watch drop the job's context once its
+/// last tab went.
+impl Drop for Within {
+    fn drop(&mut self) {
+        self.jobs.forget(&self.job.id);
+    }
+}
+
 impl Within {
     /// Runs `command` with the job's recorder on in its tabs once the job asked with `capture`
     /// patterns, then waits briefly for the requests they matched to finish.
@@ -60,14 +68,6 @@ impl Within {
 }
 
 impl Held {
-    /// What a command keeps on `connection`, to the browser at `ws_url`.
-    pub(crate) fn on(ws_url: String, connection: Connection) -> Self {
-        Self {
-            connection: RefCell::new(Some((ws_url, connection))),
-            ..Self::default()
-        }
-    }
-
     /// What a pool's job keeps for all its commands, keeping to `within`.
     pub(crate) fn for_job(within: Within) -> Self {
         Self {
