@@ -6,6 +6,7 @@ mod fields;
 mod find;
 mod focus;
 mod hand;
+mod mouse;
 mod next;
 mod perform;
 mod ready;
@@ -176,7 +177,7 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
                 context,
                 Some((&source, target::find)),
                 Watched::Acting,
-                |frame, hand, _| perform::drag(frame, hand, &source, &target),
+                |frame, hand, _| mouse::drag(frame, hand, &source, &target),
             )
         }
         ActCommand::Find {
@@ -212,7 +213,7 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
             Ok(format!("typed {} characters", text.chars().count()))
         }),
         ActCommand::Mouse { action } => freehand(context, Watched::Acting, |frame, hand| {
-            perform::mouse(frame, hand, action)
+            mouse::by_hand(frame, hand, action)
         }),
         ActCommand::NextPage => with_hand(context, None, Watched::Not, |frame, hand, _| {
             next::next_page(frame, hand)
@@ -280,7 +281,7 @@ fn scrolled(
     with_hand(context, target, Watched::Acting, |frame, hand, found| {
         let done = match found {
             Some(element) => region::wheel(frame, hand, &element, (dx, dy))?,
-            None => perform::mouse(frame, hand, MouseAction::Wheel { dy, dx })?,
+            None => mouse::by_hand(frame, hand, MouseAction::Wheel { dy, dx })?,
         };
         let mouse = json!({"x": hand.mouse.x, "y": hand.mouse.y});
         Ok(Output::new("ok", json!({"action": done, "mouse": mouse})))

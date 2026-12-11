@@ -55,7 +55,7 @@ codes! {
     NotRecording "not_recording"
         "Start one with `stophium record start` or `stophium trace start`."
     Challenged "challenged"
-        "Retry later, or `stophium close` and open it again with another `--os`, `--device` or `--proxy`. Never try to solve the challenge."
+        "Never try to solve it. Reach the same information another way, such as the item's own page instead of a search, or retry later."
     Proxy "proxy"
         "Check the proxy address and login. --no-geo skips the exit lookup; then set --timezone, --locale and --webrtc-ip yourself."
     Lists "lists" "Check the network and HTTPS_PROXY, then run `stophium lists update`."
@@ -87,6 +87,8 @@ pub(crate) struct Failure {
     pub(crate) message: String,
     /// More fields for the JSON error object, such as the challenge that stopped `open`.
     pub(crate) extra: Option<Value>,
+    /// What to do now, when this failure needs other advice than its code gives.
+    pub(crate) next: Option<String>,
 }
 
 /// The result of every fallible CLI step.
@@ -100,7 +102,20 @@ impl Failure {
             ran: Ran::No,
             message: message.into(),
             extra: None,
+            next: None,
         }
+    }
+
+    /// The failure with `next` as what to do now, in place of its code's advice.
+    pub(crate) fn advising(self, next: impl Into<String>) -> Self {
+        Self {
+            next: Some(next.into()),
+            ..self
+        }
+    }
+
+    fn next(&self) -> &str {
+        self.next.as_deref().unwrap_or(self.code.next())
     }
 
     /// A file operation on `path` that failed with `error`.
@@ -126,7 +141,7 @@ impl Failure {
     }
 
     pub(crate) fn json(&self) -> Value {
-        let (code, ran, next) = (self.code.name(), self.ran().0, self.code.next());
+        let (code, ran, next) = (self.code.name(), self.ran().0, self.next());
         let mut error = json!({"code": code, "ran": ran, "message": self.message, "next": next});
         if let (Some(fields), Some(Value::Object(extra))) = (error.as_object_mut(), &self.extra) {
             fields.extend(extra.clone());
@@ -137,7 +152,7 @@ impl Failure {
 
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (code, ran, next) = (self.code.name(), self.ran().1, self.code.next());
+        let (code, ran, next) = (self.code.name(), self.ran().1, self.next());
         write!(f, "{code}: {}{ran}\nnext: {next}", self.message)
     }
 }
@@ -163,6 +178,17 @@ mod tests {
         assert_eq!(
             nothing_ran.to_string(),
             format!("stophium.no_session: x\nnext: {start}")
+        );
+    }
+
+    #[test]
+    fn a_failure_can_advise_other_than_its_code() {
+        let failure = Failure::new(Code::Covered, "x").advising("Snapshot, then retry.");
+        assert_eq!(failure.json()["error"]["next"], "Snapshot, then retry.");
+        assert!(
+            failure
+                .to_string()
+                .ends_with("\nnext: Snapshot, then retry.")
         );
     }
 

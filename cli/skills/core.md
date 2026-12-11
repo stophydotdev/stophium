@@ -17,7 +17,7 @@ A failed command exits non-zero and prints its code, a stable name such as `stop
 
 `stophium.denied` means the session lacks a capability. Do not retry and do not work around it.
 
-`stophium.challenged` means the site answered with a bot challenge, such as Cloudflare Turnstile, that did not clear by itself within `--challenge-wait` (15s by default); stophium detects challenges and never solves them. Retry later, or `stophium close` and open the page again with another `--os`, `--device` or `--proxy`, and never try to solve the challenge yourself.
+`stophium.challenged` means the site answered with a bot challenge, such as Cloudflare Turnstile, that did not clear within `--challenge-wait` (15s); stophium checks every page it loads, never solves them. Never try to: reach the same information another way, such as the item's own page instead of a search, or retry later.
 
 ## Output
 

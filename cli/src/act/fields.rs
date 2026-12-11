@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::focus::{focus, keeps_focus};
-use super::perform::Detail;
+use super::perform::{Detail, refocus};
 use super::ready::{Use, ready};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
@@ -119,7 +119,7 @@ fn index_of(choices: &Choices, value: &str, element: &Element) -> Result<usize> 
 /// The arrows skip disabled options, as they do for a person.
 fn arrow_to(frame: &mut Frame, hand: &mut Hand, element: &Element, index: usize) -> Result<()> {
     focus(frame, element)?;
-    keeps_focus(frame, element)?;
+    keeps_focus(frame, element).map_err(refocus)?;
     let target = i64::try_from(index).unwrap_or(i64::MAX);
     let steps = options(frame, element)?.options.len();
     for _ in 0..=steps {

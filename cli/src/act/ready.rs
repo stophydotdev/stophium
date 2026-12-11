@@ -54,6 +54,10 @@ pub(super) enum Use {
     Choose,
 }
 
+/// What to do to set a slider or a spin button, which take keys, not text.
+const SLIDER: &str = "It takes keys: `focus <ref>`, then `press ArrowRight` or `ArrowLeft` a step \
+    at a time, or `Home` or `End`, until its value reads right.";
+
 /// Waits until the element can be used this way. For [`Use::Hover`] and [`Use::Press`], scrolls
 /// it into view with the wheel and returns where the pointer should go.
 pub(super) fn ready(
@@ -97,7 +101,11 @@ pub(super) fn attempt(
     }
     if purpose == Use::Type && !state.editable() {
         let message = format!("{name} is a {}, not a text field", state.role);
-        return Err(Failure::new(Code::NotEditable, message));
+        let failure = Failure::new(Code::NotEditable, message);
+        return Err(match state.role.as_str() {
+            "slider" | "spinbutton" => failure.advising(SLIDER),
+            _ => failure,
+        });
     }
     if purpose == Use::Type && state.readonly() {
         return blocked(Code::Disabled, "is read-only");

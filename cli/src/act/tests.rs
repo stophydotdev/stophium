@@ -1,3 +1,4 @@
+mod hints;
 mod named;
 mod shadow;
 
