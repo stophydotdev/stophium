@@ -1,6 +1,8 @@
 //! Reads `Accessibility.getFullAXTree` into snapshot lines.
 
-use std::collections::HashMap;
+mod pointer;
+
+use std::collections::{HashMap, HashSet};
 
 use super::ax::{AxNode, NAME_CHARS, TEXT_CHARS, clip, said, squash, text_line};
 use super::{Document, Line};
@@ -40,8 +42,10 @@ pub(super) fn lines(document: &Document, depth: usize) -> Vec<Line> {
         .iter()
         .map(|node| (node.node_id.as_str(), node))
         .collect();
+    let listed = document.tree.nodes.iter();
     let mut reader = Reader {
         nodes,
+        listed: listed.filter_map(|node| node.backend_dom_node_id).collect(),
         document,
         lines: Vec::new(),
         text: String::new(),
@@ -63,6 +67,8 @@ pub(super) fn lines(document: &Document, depth: usize) -> Vec<Line> {
 /// Walks the tree in page order and keeps the lines worth reading.
 struct Reader<'t> {
     nodes: HashMap<&'t str, &'t AxNode>,
+    /// The backend node id of each node in the tree.
+    listed: HashSet<u64>,
     document: &'t Document,
     lines: Vec<Line>,
     text: String,
@@ -105,7 +111,9 @@ impl<'t> Reader<'t> {
 
     fn static_text(&mut self, node: &AxNode, scope: Scope<'_>) {
         let words = node.raw_text();
-        if !said(&words, scope.inside) {
+        if let Some(holder) = self.held(node) {
+            self.held_text(&words, holder, scope.depth);
+        } else if !said(&words, scope.inside) {
             self.text_depth = scope.depth;
             self.text.push_str(&words);
         }
@@ -115,7 +123,7 @@ impl<'t> Reader<'t> {
     /// is left out.
     fn element(&mut self, node: &'t AxNode, scope: Scope<'_>) {
         let (role, name) = (node.role(), node.name());
-        if node.ignored {
+        if node.ignored && !self.clickable(node) {
             self.visit_children(node, scope);
         } else if let Some(reference) = self.reference(node, &name, scope) {
             self.control(node, reference, scope);
@@ -168,14 +176,18 @@ impl<'t> Reader<'t> {
             .filter_map(|id| self.nodes.get(id.as_str()).copied())
     }
 
-    /// A ref for an element an agent can act on: a control, or anything focusable that has
-    /// a name the control around it does not already say, a value, or editable text.
+    /// A ref for an element an agent can act on: a control, anything focusable that has a name
+    /// the control around it does not already say, a value, or editable text, and what takes
+    /// clicks or scrolls by what the DOM says.
     fn reference(&self, node: &AxNode, name: &str, scope: Scope<'_>) -> Option<Ref> {
         let role = node.role();
         let content = (!name.is_empty() && !said(name, scope.inside))
             || node.has_value()
             || node.property("editable").is_some();
-        let acts = listed(CONTROLS, role) || (role != "RootWebArea" && node.focusable() && content);
+        let acts = listed(CONTROLS, role)
+            || (role != "RootWebArea" && node.focusable() && content)
+            || self.clickable(node)
+            || self.scrolls(node);
         let document = self.document.tag;
         node.backend_dom_node_id
             .filter(|_| acts)
@@ -188,6 +200,16 @@ impl<'t> Reader<'t> {
         let mut control = node.line(Some(reference), scope.depth);
         if control.name.is_empty() {
             control.name = clip(&self.description(node), NAME_CHARS);
+        }
+        let plain = matches!(control.role.as_str(), "generic" | "none");
+        if plain && self.clickable(node) {
+            "clickable".clone_into(&mut control.role);
+        }
+        if control.name.is_empty() && control.role == "clickable" {
+            control.name = self.words(node);
+        }
+        if self.scrolls(node) {
+            control.states.insert(0, "scrollable".to_owned());
         }
         let label = |last: &Line| {
             last.role == "text"
