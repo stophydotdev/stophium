@@ -81,7 +81,7 @@ impl Frame {
         match self.evaluate(&expression)? {
             Value::Array(found) => Ok(Some(found.first().cloned().unwrap_or_default())),
             Value::String(invalid) if invalid == "invalid" => {
-                let message = format!("`{selector}` is not a valid CSS selector");
+                let message = format!("`{selector}` is not a valid CSS selector{}", target::OTHERS);
                 Err(Failure::new(Code::Usage, message))
             }
             Value::Null
@@ -134,7 +134,7 @@ impl Frame {
             frame.call("Runtime.evaluate", params)
         })?;
         if found.get("exceptionDetails").is_some() {
-            let message = format!("`{selector}` is not a valid CSS selector");
+            let message = format!("`{selector}` is not a valid CSS selector{}", target::OTHERS);
             return Err(Failure::new(Code::Usage, message));
         }
         Ok(crate::cdp::text(&found, "/result/objectId").map(str::to_owned))

@@ -1,9 +1,11 @@
-//! What a command acts on: a ref from `stophium snapshot`, or a CSS selector as a fallback.
+//! What a command acts on: a ref from `stophium snapshot`; an element found by its text or its
+//! role and name, as `find` finds one; or a CSS selector as a fallback.
 
 use std::fmt;
 
 use serde_json::json;
 
+use crate::act::{By, locate};
 use crate::cdp::unknown;
 use crate::element;
 use crate::failure::{Code, Failure, Result};
@@ -15,13 +17,33 @@ use crate::reference::Ref;
 pub(crate) enum Target {
     Ref(Ref),
     Css(String),
+    /// `text=Save`, or `role=button[name="Save"]`: the first element in page order that shows
+    /// the text, or has the role and a name with these words, ignoring case.
+    Found {
+        by: By,
+        value: String,
+        name: Option<String>,
+    },
 }
 
 impl Target {
-    /// A ref when it is written like one, `@42kqv` or `42kqv`; a CSS selector otherwise.
+    /// A ref when it is written like one, `@42kqv` or `42kqv`; `text=` and `role=` as
+    /// [`Target::Found`]; a CSS selector otherwise.
     pub(crate) fn parse(text: &str) -> Result<Self> {
         if text.starts_with('@') || text.parse::<Ref>().is_ok() {
             return text.parse().map(Self::Ref);
+        }
+        if let Some(shown) = text.strip_prefix("text=") {
+            let (by, value, name) = (By::Text, unquoted(shown), None);
+            return Ok(Self::Found { by, value, name });
+        }
+        if let Some(role) = text.strip_prefix("role=") {
+            let (role, name) = role.split_once('[').unwrap_or((role, ""));
+            let name = name
+                .strip_suffix(']')
+                .and_then(|name| name.strip_prefix("name="));
+            let (by, value, name) = (By::Role, role.trim().to_owned(), name.map(unquoted));
+            return Ok(Self::Found { by, value, name });
         }
         if text.trim().is_empty() {
             return Err(Failure::new(
@@ -33,11 +55,26 @@ impl Target {
     }
 }
 
+/// The text with the quotes around it, if any, taken off.
+fn unquoted(text: &str) -> String {
+    let text = text.trim();
+    let quoted = ['"', '\'']
+        .into_iter()
+        .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote));
+    quoted.unwrap_or(text).to_owned()
+}
+
 impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Ref(reference) => reference.fmt(f),
             Self::Css(selector) => f.write_str(selector),
+            Self::Found {
+                by: By::Role,
+                value,
+                name: Some(name),
+            } => write!(f, "role={value}[name={name:?}]"),
+            Self::Found { by, value, .. } => write!(f, "{}={value}", by.word()),
         }
     }
 }
@@ -67,6 +104,7 @@ pub(crate) fn find_placing(frame: &mut Frame, target: &Target) -> Result<Element
 fn find_reading(frame: &mut Frame, target: &Target, placing: bool) -> Result<Element> {
     let selector = match target {
         Target::Css(selector) => selector,
+        Target::Found { by, value, name } => return locate(frame, *by, value, name.as_deref()),
         Target::Ref(reference) => {
             let element = Element {
                 node: reference.node,
@@ -113,6 +151,10 @@ fn find_reading(frame: &mut Frame, target: &Target, placing: bool) -> Result<Ele
     })
 }
 
+/// What else names an element, for a selector that is not valid CSS.
+pub(crate) const OTHERS: &str =
+    ": name it by a ref, `text=<words it shows>` or `role=<role>[name=<its name>]`";
+
 /// The failure for a selector that matches no element.
 pub(crate) fn unmatched(selector: &str) -> Failure {
     Failure::new(Code::NotFound, format!("no element matches `{selector}`"))
@@ -122,7 +164,7 @@ pub(crate) fn unmatched(selector: &str) -> Failure {
 /// not valid CSS.
 pub(crate) fn invalid(selector: &str, failure: Failure) -> Failure {
     if failure.message.contains("while querying") {
-        let message = format!("`{selector}` is not a valid CSS selector");
+        let message = format!("`{selector}` is not a valid CSS selector{OTHERS}");
         Failure::new(Code::Usage, message)
     } else {
         failure
@@ -152,7 +194,33 @@ pub(crate) fn lost(element: &Element, failure: Failure) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::Target;
+    use crate::act::By;
     use crate::failure::Code;
+
+    #[test]
+    fn text_and_role_targets_are_read_with_or_without_quotes() {
+        let found = |by, value: &str, name: Option<&str>| Target::Found {
+            by,
+            value: value.to_owned(),
+            name: name.map(str::to_owned),
+        };
+        let cases = [
+            ("text=Select a plan", found(By::Text, "Select a plan", None)),
+            ("text=\"Account\"", found(By::Text, "Account", None)),
+            (
+                "role=button[name=\"Save\"]",
+                found(By::Role, "button", Some("Save")),
+            ),
+            (
+                "role=link[name='Next ›']",
+                found(By::Role, "link", Some("Next ›")),
+            ),
+            ("role=checkbox", found(By::Role, "checkbox", None)),
+        ];
+        for (text, wanted) in cases {
+            assert_eq!(Target::parse(text).unwrap(), wanted, "{text}");
+        }
+    }
 
     #[test]
     fn refs_and_selectors_are_told_apart() {

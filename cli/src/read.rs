@@ -86,7 +86,7 @@ pub(crate) fn run(context: &Context, command: ReadCommand) -> Result<Output> {
             let (element, state) = match Target::parse(target)? {
                 Target::Css(selector) => element::state_of_first(frame, &selector)?
                     .ok_or_else(|| target::unmatched(&selector))?,
-                reference @ Target::Ref(_) => {
+                reference @ (Target::Ref(_) | Target::Found { .. }) => {
                     let element = target::find(frame, &reference)?;
                     let state = element::state(frame, &element)?;
                     (element, state)

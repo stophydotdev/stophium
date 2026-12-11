@@ -51,8 +51,20 @@ pub(crate) struct Wanted<'w> {
     pub(crate) name: Option<&'w str>,
 }
 
+impl By {
+    /// How a command line writes it, as in `text=`.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Role => "role",
+            Self::Text => "text",
+            Self::Label => "label",
+            Self::Placeholder => "placeholder",
+        }
+    }
+}
+
 /// The first element in page order that matches, and how many matched.
-fn find(frame: &mut Frame, wanted: &Wanted<'_>) -> Result<(AxNode, usize)> {
+pub(super) fn find(frame: &mut Frame, wanted: &Wanted<'_>) -> Result<(AxNode, usize)> {
     let nodes = full_tree(frame)?.nodes;
     let by_id: HashMap<&str, &AxNode> = nodes.iter().map(|node| (&*node.node_id, node)).collect();
     let mut found: Vec<&AxNode> = nodes
@@ -62,7 +74,7 @@ fn find(frame: &mut Frame, wanted: &Wanted<'_>) -> Result<(AxNode, usize)> {
         .collect();
     found.dedup_by(|one, other| one.backend_dom_node_id == other.backend_dom_node_id);
     let Some(first) = found.first() else {
-        let by = format!("{:?}", wanted.by).to_lowercase();
+        let by = wanted.by.word();
         let named = wanted
             .name
             .map_or_default(|name| format!(" and a name with {name:?}"));
