@@ -5,11 +5,20 @@ stophium drives a stealth Chromium one command at a time. Each command connects 
 ## The loop
 
 1. `stophium open <url>` starts the session's browser if needed and loads the page.
-2. `stophium snapshot -i` lists the elements you can act on, a line each: `@12kqv required textbox Email = ada@example.com` is the ref, any states, the role, the name and ` = ` the value.
+2. `stophium snapshot -i` lists the elements you can act on, a line each: `@12kqv required textbox Email = ada@example.com` is the ref, any states, the role, the name and ` = ` the value. What a page made clickable without a role shows as `clickable`, a region that scrolls as `scrollable`, and controls that share a name end with `(in <their row>)`.
 3. Act on a ref: `stophium click @12kqv`, `stophium fill @3abc "text"`, `stophium press Enter`. An action waits for the page to settle and prints what it did: `the page changed: "<new text>"`, `navigated to "Title" <url>`, `opened tab <id> ...` (commands use that tab from then on), or `no visible change`, which means the page ignored it: look before you go on. A fill the page took without changing anything else prints `ok`.
 4. Run `stophium snapshot -i` again. Anything that changes the page can change its refs.
 
 Use refs from the latest snapshot. After a navigation, every ref is stale: take a new snapshot before you act. A stale ref fails with `stophium.stale_ref` instead of reaching the wrong element.
+
+## When the obvious way fails
+
+- **Dialogs**: plan the answer to every confirm or prompt an action opens, one per dialog, in order, before the action: `stophium dialog accept; stophium dialog accept DELETE; stophium click @17abc`.
+- **No ref**: `text=<words it shows>` or `role=<role>[name=<name>]` works wherever a ref does: `stophium click "text=Select a plan"`.
+- **Hidden menus**: `stophium hover <ref>` opens a menu that shows only on hover; its items get refs.
+- **Long lists**: `stophium scroll <ref> --until-end` scrolls a `scrollable` region to its end and prints every line it showed; `stophium scroll --until-end` loads an infinite page.
+- **Repeats**: `stophium batch` runs a JSON array of commands in one call.
+- **More**: `stophium skills get core --full` has every command.
 
 ## Errors
 

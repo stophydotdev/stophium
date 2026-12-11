@@ -14,7 +14,7 @@ A context is an isolated job inside one session's browser: its own cookies, stor
 
 ## Reading
 
-A CSS selector works wherever a ref does.
+A CSS selector works wherever a ref does, and so do `text=<words it shows>` and `role=<role>[name=<words in its name>]`, which name the first match in page order, ignoring case.
 
 - `snapshot` prints the page as text. `-i` keeps only elements with refs.
 - Iframes show in the snapshot, three levels deep, indented under their `Iframe` line. Their refs carry five letters, such as `@7kqvab`, and work like any other: no `frame` needed. `frame <ref>` reads and selects inside one iframe from then on; `frame main` goes back.
@@ -32,8 +32,8 @@ A CSS selector works wherever a ref does.
 - `fill <ref> <text>` replaces a field's text: it clicks into the field, selects what is there and inserts the text in one piece, as a paste does. `type <ref> <text>` types at the cursor, clicking into the field and pressing each key as a person does.
 - `select <ref> <value>...` picks options by value or label. `press <key>` presses a key in the focused element, such as `Enter` or `Control+a`.
 - `keydown <key>` holds a key down across commands until `keyup <key>`; a held Shift goes with the clicks that follow.
-- `scroll down 500`, `drag <ref> <ref>`, `upload <ref> <path>...`.
-- `scroll --until-end [--max 50] [--idle 1.5s]` scrolls an infinite feed until the page stops growing, and prints the rounds and whether it reached the end.
+- `scroll down 500`, `drag <ref> <ref>`, `upload <ref> <path>...`. `scroll <ref> down 500` turns the wheel over that element, as for a `scrollable` region.
+- `scroll --until-end [--max 50] [--idle 1.5s]` scrolls an infinite feed until the page stops growing, and prints the rounds and whether it reached the end. `scroll <ref> --until-end` does it inside the element, up to 200 rounds, and prints each line of text it showed, so a list that draws only the rows in view reads whole.
 - `next-page` clicks the `rel=next` link or the Next, Load more or Show more control and waits for the page to settle; on `not_found`, snapshot and click the control by ref.
 - `find role button click --name Save` acts on what a person would name. Its output carries the element's ref.
 
@@ -73,7 +73,7 @@ Commands record while they act on the page; `batch` and `mcp` keep recording bet
 
 ## Dialogs
 
-Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer first: `dialog accept [text]` or `dialog dismiss`, one per dialog in the order they open, then the action that opens them; the last answer also takes any later ones in that action. Planned answers go to the tab the action uses and the popups it opens; confirms and prompts in other tabs are dismissed. A dialog that opens between commands, as from a timer, is dismissed unread by the next command that reads or acts on a page, which says so.
+Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer first: `dialog accept [text]` or `dialog dismiss`, one per dialog in the order they open, then the action that opens them; the last answer also takes any later ones in that action. An accepted prompt's line says the text it got. Planned answers go to the tab the action uses and the popups it opens; confirms and prompts in other tabs are dismissed. A dialog that opens between commands, as from a timer, is dismissed unread by the next command that reads or acts on a page, which says so.
 
 `dialog clear` drops planned answers no dialog took.
 
