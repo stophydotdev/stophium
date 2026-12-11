@@ -154,6 +154,11 @@ impl Frame {
         self.place.session == self.tab.session
     }
 
+    /// The tab's main frame.
+    pub(crate) fn top(&self) -> &Place {
+        &self.tab
+    }
+
     /// Whether the frame is the tab's main frame.
     pub(crate) fn in_main(&self) -> bool {
         self.place.id == self.tab.id

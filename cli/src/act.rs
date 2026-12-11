@@ -1,9 +1,11 @@
 //! Commands that act on the page with real mouse and keyboard input. Elements are named by a
 //! ref from `stophium snapshot`, or by a CSS selector.
 
+mod effect;
 mod fields;
 mod find;
 mod focus;
+mod hand;
 mod next;
 mod perform;
 mod ready;
@@ -14,16 +16,14 @@ pub(crate) mod tests;
 use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
-use serde_json::json;
 
-use crate::carried::Pointer;
 use crate::commands::{Context, Output};
-use crate::failure::{Failure, Ran, Result};
-use crate::frame::{Frame, Scope};
-use crate::input::{Button, Hand};
+use crate::failure::Result;
+use crate::input::Button;
 use crate::target::{self, Target};
 use find::{By, Wanted};
-use perform::{Action, Detail, perform};
+use hand::{Watched, done, freehand, on, with_hand};
+use perform::Action;
 
 /// Commands that act on the page.
 #[derive(Subcommand)]
@@ -169,9 +169,12 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
         ActCommand::Upload { target, paths } => on(context, &target, &Action::Upload(paths)),
         ActCommand::Drag { source, target } => {
             let (source, target) = (Target::parse(&source)?, Target::parse(&target)?);
-            with_hand(context, |frame, hand| {
-                perform::drag(frame, hand, &source, &target)
-            })
+            with_hand(
+                context,
+                Some((&source, target::find)),
+                Watched::Acting,
+                |frame, hand, _| perform::drag(frame, hand, &source, &target),
+            )
         }
         ActCommand::Find {
             by,
@@ -186,135 +189,72 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
                 value: &value,
                 name: name.as_deref(),
             };
-            with_hand(context, |frame, hand| {
+            with_hand(context, None, Watched::of(&action), |frame, hand, _| {
                 find::act(frame, hand, &wanted, &action)
             })
         }
         ActCommand::Press { key }
         | ActCommand::Keyboard {
             action: KeyboardAction::Press { key },
-        } => freehand(context, |frame, hand| {
+        } => freehand(context, Watched::Acting, |frame, hand| {
             hand.press(frame, &key)?;
             Ok(format!("pressed {key}"))
         }),
-        ActCommand::Keydown { key } => freehand(context, |frame, hand| {
-            hand.key_down(frame, &key)?;
-            Ok(format!("holding {key}"))
-        }),
-        ActCommand::Keyup { key } => freehand(context, |frame, hand| {
-            hand.key_up(frame, &key)?;
-            Ok(format!("let go of {key}"))
-        }),
+        ActCommand::Keydown { key } => held(context, &key, true),
+        ActCommand::Keyup { key } => held(context, &key, false),
         ActCommand::Keyboard {
             action: KeyboardAction::Type { text },
-        } => freehand(context, |frame, hand| {
+        } => freehand(context, Watched::Typing, |frame, hand| {
             hand.type_text(frame, &text)?;
             Ok(format!("typed {} characters", text.chars().count()))
         }),
-        ActCommand::Mouse { action } => {
-            freehand(context, |frame, hand| perform::mouse(frame, hand, action))
-        }
-        ActCommand::NextPage => with_hand(context, next::next_page),
+        ActCommand::Mouse { action } => freehand(context, Watched::Acting, |frame, hand| {
+            perform::mouse(frame, hand, action)
+        }),
+        ActCommand::NextPage => with_hand(context, None, Watched::Not, |frame, hand, _| {
+            next::next_page(frame, hand)
+        }),
         ActCommand::Scroll {
             direction: Some(direction),
             pixels,
             until_end: false,
             ..
         } => {
-            let (dx, dy) = match direction {
-                Direction::Up => (0.0, -pixels),
-                Direction::Down => (0.0, pixels),
-                Direction::Left => (-pixels, 0.0),
-                Direction::Right => (pixels, 0.0),
-            };
+            let (dx, dy) = direction.wheel(pixels);
             let wheel = MouseAction::Wheel { dy, dx };
-            freehand(context, |frame, hand| perform::mouse(frame, hand, wheel))
+            freehand(context, Watched::Acting, |frame, hand| {
+                perform::mouse(frame, hand, wheel)
+            })
         }
-        ActCommand::Scroll { rounds, .. } => with_hand(context, |frame, hand| {
-            scroll::until_end(frame, hand, &rounds)
-        }),
+        ActCommand::Scroll { rounds, .. } => {
+            with_hand(context, None, Watched::Not, |frame, hand, _| {
+                scroll::until_end(frame, hand, &rounds)
+            })
+        }
     }
 }
 
-/// Runs `act` in the session's frame with its hand, then saves the tab and where the mouse
-/// ended up, even when the action failed partway. File pickers stay closed while it runs.
-fn with_hand(
-    context: &Context,
-    act: impl FnOnce(&mut Frame, &mut Hand) -> Result<Output>,
-) -> Result<Output> {
-    let mut scope = Scope::open(context)?;
-    let tab = scope.tab.id.clone();
-    let last = scope.record.carried.mouse.take();
-    let last = last.filter(|pointer| pointer.tab == tab);
-    let last_at = last.as_ref().map(|pointer| (pointer.at, pointer.held));
-    let mut hand = Hand::new(&mut scope.frame, last_at)?;
-    hand.keys = last.map_or_default(|pointer| pointer.keys);
-    let intercept = json!({"enabled": true});
-    scope
-        .frame
-        .top_send("Page.setInterceptFileChooserDialog", intercept)?;
-    let outcome = act(&mut scope.frame, &mut hand);
-    let (at, held, keys) = (hand.mouse, hand.held, hand.keys);
-    scope.record.carried.mouse = Some(Pointer {
-        tab,
-        at,
-        held,
-        keys,
-    });
-    match (outcome, scope.save(context)) {
-        (outcome, Ok(())) => outcome,
-        (Ok(_), Err(failure)) => Err(Failure {
-            ran: Ran::Maybe,
-            ..failure
-        }),
-        (Err(failure), Err(_)) => Err(failure),
-    }
-}
-
-/// Input that needs no element: the JSON says what `act` did and where the mouse is; the text,
-/// only that it worked, as the agent knows what it asked for.
-fn freehand(
-    context: &Context,
-    act: impl FnOnce(&mut Frame, &mut Hand) -> Result<String>,
-) -> Result<Output> {
-    with_hand(context, |frame, hand| {
-        let done = act(frame, hand)?;
-        let mouse = json!({"x": hand.mouse.x, "y": hand.mouse.y});
-        Ok(Output::new("ok", json!({"action": done, "mouse": mouse})))
-    })
-}
-
-/// Does `action` to the element `target` names.
-fn on(context: &Context, target: &str, action: &Action) -> Result<Output> {
-    let target = Target::parse(target)?;
-    with_hand(context, |frame, hand| {
-        let element = if action.places() {
-            target::find_placing(frame, &target)?
+/// Holds `key` down, or lets go of it, which by itself does nothing to see.
+fn held(context: &Context, key: &str, down: bool) -> Result<Output> {
+    freehand(context, Watched::Not, |frame, hand| {
+        if down {
+            hand.key_down(frame, key)?;
+            Ok(format!("holding {key}"))
         } else {
-            target::find(frame, &target)?
-        };
-        let detail = perform(frame, hand, &element, action)?;
-        Ok(done(action, &element.name, None, detail))
+            hand.key_up(frame, key)?;
+            Ok(format!("let go of {key}"))
+        }
     })
 }
 
-/// What an action on the element `name` prints, with the fields `details` add to its JSON. The
-/// text says `ok`, and `shown` after it: what the agent did not name itself.
-fn done(
-    action: &Action,
-    name: &str,
-    shown: Option<&str>,
-    details: impl IntoIterator<Item = Detail>,
-) -> Output {
-    let mut text = shown.map_or_else(|| "ok".to_owned(), |shown| format!("ok {shown}"));
-    let mut json = json!({"action": action.done(), "target": name});
-    for (key, value) in details {
-        if key == "file_chooser" {
-            text = format!("{text}\n{}", perform::CHOOSER_KEPT_CLOSED);
-        }
-        if let Some(fields) = json.as_object_mut() {
-            fields.insert(key.to_owned(), value);
+impl Direction {
+    /// The wheel's turn across and down, in pixels, that scrolls `pixels` this way.
+    fn wheel(self, pixels: f64) -> (f64, f64) {
+        match self {
+            Self::Up => (0.0, -pixels),
+            Self::Down => (0.0, pixels),
+            Self::Left => (-pixels, 0.0),
+            Self::Right => (pixels, 0.0),
         }
     }
-    Output { text, json }
 }
