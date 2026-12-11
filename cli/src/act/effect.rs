@@ -141,7 +141,7 @@ impl Watch {
         } else if loader != self.loader || url != self.url {
             Seen::Navigated(url, title(frame, &self.tab)?)
         } else if inside == Seen::Unchanged && looked != self.looks {
-            Seen::Changed
+            Seen::Changed(String::new())
         } else {
             inside
         })
@@ -210,7 +210,7 @@ fn quiet(seen: &Read, after: Duration, typed: bool) -> bool {
 /// What the action did inside the document, by what the watch saw.
 fn inside(seen: &Read, typed: bool) -> Seen {
     if seen.mutated.is_some() || (seen.typed && !typed) {
-        Seen::Changed
+        Seen::Changed(seen.shown.clone())
     } else if seen.scrolled {
         Seen::Scrolled
     } else if typed {

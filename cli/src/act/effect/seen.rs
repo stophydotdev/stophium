@@ -25,7 +25,8 @@ pub(in crate::act) enum Seen {
     Opened(Tab),
     /// The tab started loading another page, which has not come yet.
     Loading,
-    Changed,
+    /// The page changed, showing this text new, if any.
+    Changed(String),
     Scrolled,
     /// Typing that the page took without changing anything else.
     Typed,
@@ -45,6 +46,8 @@ pub(super) struct Read {
     pub(super) typed: bool,
     pub(super) scrolled: bool,
     pub(super) since: Duration,
+    /// The visible text the DOM's changes added, a few hundred characters at most.
+    pub(super) shown: String,
 }
 
 impl Read {
@@ -61,6 +64,7 @@ pub(super) fn read(frame: &mut Frame) -> Read {
         typed: false,
         scrolled: false,
         since: QUIET,
+        shown: String::new(),
     };
     let Ok(read) = frame.evaluate(READ) else {
         return gone;
@@ -75,11 +79,13 @@ pub(super) fn read(frame: &mut Frame) -> Read {
     else {
         return gone;
     };
+    let shown = read.get("shown").and_then(Value::as_str);
     Read {
         mutated: ago("mutated"),
         typed,
         scrolled,
         since,
+        shown: shown.unwrap_or_default().to_owned(),
     }
 }
 
@@ -120,7 +126,7 @@ impl Effect {
         let still = match &self.seen {
             _ if self.settled => "",
             Seen::Navigated(..) | Seen::Opened(_) | Seen::Loading => ", still loading",
-            Seen::Changed | Seen::Scrolled | Seen::Typed | Seen::Unchanged => ", still changing",
+            Seen::Changed(_) | Seen::Scrolled | Seen::Typed | Seen::Unchanged => ", still changing",
         };
         let said = match &self.seen {
             Seen::Navigated(url, title) => format!("navigated to {title:?} {url}"),
@@ -131,7 +137,8 @@ impl Effect {
                 tab.url
             ),
             Seen::Loading => "started loading another page".to_owned(),
-            Seen::Changed => "the page changed".to_owned(),
+            Seen::Changed(shown) if shown.is_empty() => "the page changed".to_owned(),
+            Seen::Changed(shown) => format!("the page changed: {:?}", clipped(shown)),
             Seen::Scrolled => "scrolled".to_owned(),
             Seen::Typed if self.settled => return None,
             Seen::Typed => "typed".to_owned(),
@@ -145,11 +152,25 @@ impl Effect {
             Seen::Navigated(url, _) => ("navigated", Some(url.as_str()), None),
             Seen::Opened(tab) => ("opened", Some(tab.url.as_str()), Some(tab.short_id())),
             Seen::Loading => ("loading", None, None),
-            Seen::Changed => ("changed", None, None),
+            Seen::Changed(_) => ("changed", None, None),
             Seen::Scrolled => ("scrolled", None, None),
             Seen::Typed => ("typed", None, None),
             Seen::Unchanged => ("unchanged", None, None),
         };
-        json!({"page": seen, "url": url, "tab": tab, "settled": self.settled})
+        let mut json = json!({"page": seen, "url": url, "tab": tab, "settled": self.settled});
+        if let (Some(fields), Seen::Changed(shown)) = (json.as_object_mut(), &self.seen) {
+            fields.insert("shown".to_owned(), shown.as_str().into());
+        }
+        json
     }
+}
+
+/// How much of the text an action showed its line quotes.
+const SHOWN: usize = 200;
+
+fn clipped(text: &str) -> String {
+    if text.chars().count() <= SHOWN {
+        return text.to_owned();
+    }
+    text.chars().take(SHOWN).chain(['…']).collect()
 }

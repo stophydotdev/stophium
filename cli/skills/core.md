@@ -6,7 +6,7 @@ stophium drives a stealth Chromium one command at a time. Each command connects 
 
 1. `stophium open <url>` starts the session's browser if needed and loads the page.
 2. `stophium snapshot -i` lists the elements you can act on, a line each: `@12kqv required textbox Email = ada@example.com` is the ref, any states, the role, the name and ` = ` the value.
-3. Act on a ref: `stophium click @12kqv`, `stophium fill @3abc "text"`, `stophium press Enter`. An action waits for the page to settle and prints what it did: `the page changed`, `navigated to "Title" <url>`, `opened tab <id> ...` (commands use that tab from then on), or `no visible change`, which means the page ignored it: look before you go on. A fill the page took without changing anything else prints `ok`.
+3. Act on a ref: `stophium click @12kqv`, `stophium fill @3abc "text"`, `stophium press Enter`. An action waits for the page to settle and prints what it did: `the page changed: "<new text>"`, `navigated to "Title" <url>`, `opened tab <id> ...` (commands use that tab from then on), or `no visible change`, which means the page ignored it: look before you go on. A fill the page took without changing anything else prints `ok`.
 4. Run `stophium snapshot -i` again. Anything that changes the page can change its refs.
 
 Use refs from the latest snapshot. After a navigation, every ref is stale: take a new snapshot before you act. A stale ref fails with `stophium.stale_ref` instead of reaching the wrong element.

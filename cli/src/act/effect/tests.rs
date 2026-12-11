@@ -49,7 +49,10 @@ fn an_action_says_what_it_did_to_the_page_once_the_page_settles() {
     let effect = |words: &[&str]| said(words).json["effect"]["page"].clone();
     let read = |target: &str| said(&["get", "text", target]).text;
 
-    assert_eq!(said(&["click", "#change"]).text, "the page changed");
+    assert_eq!(
+        said(&["click", "#change"]).text,
+        "the page changed: \"changed\""
+    );
     assert_eq!(said(&["click", "#nothing"]).text, "no visible change");
     assert_eq!(effect(&["click", "#later"]), "changed", "within the wait");
     assert_eq!(
@@ -57,7 +60,8 @@ fn an_action_says_what_it_did_to_the_page_once_the_page_settles() {
         "changed",
         "CSS shows the menu"
     );
-    assert_eq!(said(&["fill", "#search", "abc"]).text, "the page changed");
+    let typed = said(&["fill", "#search", "abc"]).text;
+    assert_eq!(typed, "the page changed: \"hints for abc\"");
     assert_eq!(read("#hints"), "hints for abc", "the fill waited for them");
 
     let snapshot = said(&["snapshot", "-i"]).text;
