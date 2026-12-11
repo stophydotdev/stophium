@@ -208,6 +208,15 @@ fn what_takes_clicks_or_scrolls_gets_a_ref() {
 }
 
 #[test]
+fn a_region_that_scrolls_gets_a_ref_after_many_styled_to_that_do_not() {
+    let boxes = "<div style='overflow: auto'>box</div>".repeat(42);
+    let log = "<div style='overflow: auto; height: 40px'><p>1</p><p>2</p><p>3</p><p>4</p></div>";
+    let session = Session::open(&format!("{boxes}{log}"));
+    let interactive = body(&take(&mut session.scope().frame, true, MAX_CHARS).unwrap());
+    assert_eq!(interactive, "@ref scrollable generic");
+}
+
+#[test]
 fn controls_that_share_a_name_say_which_row_they_are_in() {
     let items = ["Red scarf", "Blue mug", "Blue mug stand"]
         .map(|item| format!("<li><span>{item}</span> <button>Delete</button></li>"));

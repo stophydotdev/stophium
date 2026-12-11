@@ -11,12 +11,15 @@ use serde_json::json;
 use crate::failure::Result;
 use crate::frame::Frame;
 
-/// Whether a region's content is taller or wider than the region.
-const OVERFLOWS: &str = "function () {
-  return this.scrollHeight > this.clientHeight + 1 || this.scrollWidth > this.clientWidth + 1;
+/// Whether each region's content is taller or wider than the region.
+const OVERFLOWS: &str = "function (...regions) {
+  return regions.map(region => !!region && (region.scrollHeight > region.clientHeight + 1
+    || region.scrollWidth > region.clientWidth + 1));
 }";
 
 /// The most regions styled to scroll that a snapshot asks whether they overflow, in page order.
+const STYLED: usize = 1_000;
+/// The most regions that overflow a snapshot marks as scrolling, in page order.
 const REGIONS: usize = 40;
 
 /// What one node does with the pointer.
@@ -99,14 +102,20 @@ pub(super) fn read(frame: &mut Frame) -> Result<Dom> {
     let strings = &captured.strings;
     let own = |document: &&Document| strings.get(document.frame_id) == Some(&frame.place.id);
     let mut dom = Dom::new();
-    let styled = match captured.documents.iter().find(own) {
+    let mut styled = match captured.documents.iter().find(own) {
         Some(document) => facts(document, strings, &mut dom),
         None => Vec::new(),
     };
-    for node in styled.into_iter().take(REGIONS) {
-        let overflows = frame.call_on(node, OVERFLOWS, &[]).ok();
-        let fact = dom.entry(node).or_default();
-        fact.scrolls = overflows == Some(true.into());
+    styled.truncate(STYLED);
+    if styled.is_empty() {
+        return Ok(dom);
+    }
+    let read = frame.call_with(&styled, OVERFLOWS).unwrap_or_default();
+    let overflows = read.as_array().map_or(&[][..], Vec::as_slice);
+    let scrolling = styled.iter().zip(overflows);
+    let scrolling = scrolling.filter(|(_, overflow)| **overflow == true);
+    for (node, _) in scrolling.take(REGIONS) {
+        dom.entry(*node).or_default().scrolls = true;
     }
     Ok(dom)
 }

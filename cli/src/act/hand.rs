@@ -10,6 +10,7 @@ use crate::commands::{Context, Output};
 use crate::failure::{Failure, Ran, Result};
 use crate::frame::{Frame, Scope};
 use crate::input::Hand;
+use crate::tab;
 use crate::target::{self, Element, Target};
 
 /// How [`with_hand`] watches what an action does to the page.
@@ -85,9 +86,17 @@ pub(super) fn with_hand(
         let Some(watch) = watch else {
             return Ok(output);
         };
-        let effect = watch.settle(&mut scope.frame, within.as_deref())?;
-        if let Seen::Opened(opened) = &effect.seen {
-            scope.tab = opened.clone();
+        let effect = match watch.settle(&mut scope.frame, within.as_deref()) {
+            Ok(effect) => effect,
+            Err(failure) => closed(&mut scope.frame, &tab, within.as_deref())
+                .and_then(|closed| closed.ok_or(failure))
+                .map_err(|failure| Failure {
+                    ran: Ran::Yes,
+                    ..failure
+                })?,
+        };
+        if let Seen::Opened(now) | Seen::Closed(Some(now)) = &effect.seen {
+            scope.tab = now.clone();
         }
         let quiet = watched == Watched::Quietly && effect.seen == Seen::Unchanged;
         Ok(told(output, &effect, quiet))
@@ -107,6 +116,20 @@ pub(super) fn with_hand(
         }),
         (Err(failure), Err(_)) => Err(failure),
     }
+}
+
+/// What an action whose settling failed did when that was because it closed the tab `tab`, as
+/// a popup's close button does: `None` while the tab is still open.
+fn closed(frame: &mut Frame, tab: &str, within: Option<&str>) -> Result<Option<Effect>> {
+    let open = tab::list(&mut frame.connection, within)?;
+    if open.iter().any(|each| each.id == tab) {
+        return Ok(None);
+    }
+    let seen = Seen::Closed(open.into_iter().next());
+    Ok(Some(Effect {
+        seen,
+        settled: true,
+    }))
 }
 
 /// The output with what the action did to the page: in place of a bare `ok`, or on the line

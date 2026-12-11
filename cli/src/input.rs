@@ -4,6 +4,7 @@
 
 mod keyboard;
 mod keys;
+mod wheel;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,14 +13,11 @@ use serde_json::{Value, json};
 
 use crate::failure::Result;
 use crate::frame::Frame;
+pub(crate) use wheel::NOTCH;
 
 /// The force sent while a button is down. A mouse senses no pressure, so Pointer Events
 /// report 0.5 for it while a button is pressed; CDP's own default reports 0.
 const PRESSED_FORCE: f64 = 0.5;
-/// Pixels one notch of a mouse wheel scrolls in Chrome on Windows.
-const NOTCH: f64 = 100.0;
-/// The most notches one turn of the wheel takes.
-const MAX_NOTCHES: f64 = 50.0;
 /// How far a press lands from the element's middle: a normal spread with this standard
 /// deviation, as a share of the way to its edge, cut off at the edge.
 const SCATTER: f64 = 0.35;
@@ -208,25 +206,6 @@ impl Hand {
         event
     }
 
-    /// Turns the wheel where the mouse is by the whole number of notches nearest each delta:
-    /// at least one for a delta that is not zero, and at most [`MAX_NOTCHES`]. Each notch waits
-    /// for the one before to land: Chromium merges wheel events that queue up, and the page
-    /// would see one event of several notches.
-    pub(crate) fn wheel(&mut self, frame: &mut Frame, delta_x: f64, delta_y: f64) -> Result<()> {
-        let (across, down) = (notches(delta_x), notches(delta_y));
-        self.scale(frame)?;
-        let mut turned = 0.0;
-        while turned < across.abs().max(down.abs()) {
-            let (x, y) = (self.mouse.x, self.mouse.y);
-            let (step_x, step_y) = (notch(across, turned), notch(down, turned));
-            let wheel = json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": step_x,
-                "deltaY": step_y, "modifiers": self.modifiers()});
-            frame.top_call("Input.dispatchMouseEvent", wheel)?;
-            turned += 1.0;
-        }
-        Ok(())
-    }
-
     /// A number in `low..high`.
     fn between(&mut self, low: f64, high: f64) -> f64 {
         self.rng ^= self.rng << 13;
@@ -242,26 +221,6 @@ impl Hand {
         let (radius, turn) = (self.between(f64::EPSILON, 1.0), self.between(0.0, 1.0));
         let normal = (-2.0 * radius.ln()).sqrt() * (std::f64::consts::TAU * turn).cos();
         (normal * SCATTER).clamp(-1.0, 1.0)
-    }
-}
-
-/// How many notches of the wheel come closest to `delta` pixels, signed.
-fn notches(delta: f64) -> f64 {
-    if delta == 0.0 {
-        return 0.0;
-    }
-    (delta.abs() / NOTCH)
-        .round()
-        .clamp(1.0, MAX_NOTCHES)
-        .copysign(delta)
-}
-
-/// The pixels the notch after `turned` others scrolls, on the way to `notches` notches.
-fn notch(notches: f64, turned: f64) -> f64 {
-    if turned < notches.abs() {
-        NOTCH.copysign(notches)
-    } else {
-        0.0
     }
 }
 
@@ -293,7 +252,8 @@ pub(crate) fn ratio_of(metrics: &Value) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Point, notches, on_pixel};
+    use super::wheel::notches;
+    use super::{Point, on_pixel};
 
     #[test]
     fn the_wheel_turns_whole_notches_and_the_pointer_lands_on_pixels() {

@@ -152,8 +152,10 @@ impl Found {
             .as_ref()
             .map_or_default(|text| format!(" with {text:?}"));
         let hint = if accepted || planned { "" } else { ACCEPT };
-        let entry = json!({"tab": tab, "type": kind, "message": message, "accepted": accepted,
-            "text": text});
+        let mut entry = json!({"tab": tab, "type": kind, "message": message, "accepted": accepted});
+        if let (Some(fields), Some(text)) = (entry.as_object_mut(), text) {
+            fields.insert("text".to_owned(), text.as_str().into());
+        }
         (
             format!("dialog {kind} {message:?} {how}{with}{hint}"),
             Some(entry),

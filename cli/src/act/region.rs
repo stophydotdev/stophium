@@ -13,7 +13,7 @@ use super::scroll::Rounds;
 use crate::commands::Output;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
-use crate::input::Hand;
+use crate::input::{Hand, NOTCH};
 use crate::poll;
 use crate::target::{Element, lost};
 
@@ -28,6 +28,8 @@ const STILL: Duration = Duration::from_millis(300);
 const ROUNDS: usize = 200;
 /// The most characters of the lines `--until-end` prints.
 const SHOWN: usize = 40_000;
+/// What `--until-end` says when a turn moved the element farther than it shows.
+const GAPS: &str = ", but a turn moved it farther than it shows, so lines may be missing";
 
 /// Moves the mouse over the element, then turns the wheel `dx`, `dy` there.
 pub(super) fn wheel(
@@ -42,9 +44,12 @@ pub(super) fn wheel(
 }
 
 /// Scrolls the element down round after round until it stops at its end and does not grow
-/// within `rounds.idle`, or `rounds.max` rounds, [`ROUNDS`] by default. Each round turns the
-/// wheel under half of what the element shows, so even a turn that runs into the next skips no
-/// line. Prints each line of text it showed on the way, in order, once.
+/// within `rounds.idle`, or `rounds.max` rounds, [`ROUNDS`] by default; an element already at
+/// its end is given `rounds.idle` to grow first. Each round turns the wheel under half of what
+/// the element shows, in whole notches where a notch fits in that, else by fewer pixels, as a
+/// trackpad scrolls, so even a turn that runs into the next skips no line. Prints each line
+/// of text it showed on the way, in order, once, and says when a turn moved the element
+/// farther than it shows, as a page that scrolls on its own can, so lines may be missing.
 pub(super) fn to_end(
     frame: &mut Frame,
     hand: &mut Hand,
@@ -55,14 +60,26 @@ pub(super) fn to_end(
     let mut now = region(frame, element)?;
     let mut lines = Lines::default();
     lines.add(&now.text);
+    if now.at_end() {
+        now = rest(frame, element, &now, (0.0, rounds.idle))?;
+        lines.add(&now.text);
+    }
     let most = rounds.max.unwrap_or(ROUNDS);
-    let (mut turned, mut ended, mut stuck) = (0, now.at_end(), false);
+    let (mut turned, mut ended, mut stuck, mut whole) = (0, now.at_end(), false, true);
     while turned < most && !ended && !stuck {
         turned += 1;
-        let turn = (now.shown * 0.45 / 100.0).floor().max(1.0) * 100.0;
-        hand.wheel(frame, 0.0, turn)?;
+        let notches = (now.shown * 0.45 / NOTCH).floor() * NOTCH;
+        let turn = if notches > 0.0 {
+            hand.wheel(frame, 0.0, notches)?;
+            notches
+        } else {
+            let pixels = (now.shown * 0.45).floor().max(1.0);
+            hand.wheel_by(frame, pixels)?;
+            pixels
+        };
         let after = rest(frame, element, &now, (turn, rounds.idle))?;
         lines.add(&after.text);
+        whole &= after.top - now.top <= now.shown;
         (stuck, ended) = (after.top <= now.top, after.at_end());
         now = after;
     }
@@ -71,12 +88,14 @@ pub(super) fn to_end(
         (false, true) => "the wheel did not move it".to_owned(),
         (false, false) => format!("stopped at --max {most}, so there may be more"),
     };
+    let gaps = if whole { "" } else { GAPS };
     let head = format!(
-        "scrolled {} {turned} rounds and {verdict}; the lines it showed:",
+        "scrolled {} {turned} rounds and {verdict}{gaps}; the lines it showed:",
         element.name
     );
     let text = lines.shown(&head);
-    let json = json!({"action": head, "rounds": turned, "reached_end": ended, "lines": lines.all});
+    let json = json!({"action": head, "rounds": turned, "reached_end": ended, "complete": whole,
+        "lines": lines.all});
     Ok(Output { text, json })
 }
 
@@ -207,6 +226,49 @@ mod tests {
       list.onscroll = draw;
       draw();
     </script>";
+
+    /// A list 40 pixels high of 20-pixel rows that draws only those in view, with one row until
+    /// a moment after it loads; it notes each wheel event's `deltaY`.
+    const SHORT: &str = "<div id=list style='height:40px;overflow:auto;position:relative'>
+      <div id=space></div></div><script>
+      let count = 1; const wheels = [];
+      const draw = () => {
+        space.style.height = count * 20 + 'px';
+        const first = Math.floor(list.scrollTop / 20);
+        space.innerHTML = [first, first + 1, first + 2].filter(n => n < count)
+          .map(n => `<div style='position:absolute;top:${n * 20}px'>row ${n}</div>`).join('');
+      };
+      list.onscroll = draw;
+      list.onwheel = event => {
+        wheels.push(event.deltaY);
+        list.dataset.wheels = JSON.stringify(wheels);
+      };
+      draw();
+      setTimeout(() => { count = 30; draw(); }, 400);
+    </script>";
+
+    #[test]
+    fn until_end_waits_for_a_region_at_its_end_and_skips_no_row_of_a_short_one() {
+        let session = Session::open(SHORT);
+        let words = ["scroll", "#list", "down", "--until-end", "--idle", "1s"];
+        let read = run(&session.context, &words).unwrap();
+        assert_eq!(
+            (&read.json["reached_end"], &read.json["complete"]),
+            (&true.into(), &true.into()),
+            "{}",
+            read.text
+        );
+        let rows: Vec<String> = (0..30).map(|n| format!("row {n}")).collect();
+        assert_eq!(read.json["lines"], serde_json::json!(rows), "{}", read.text);
+        let wheels = session.eval("JSON.parse(list.dataset.wheels)");
+        let deltas = wheels.as_array().unwrap().iter();
+        let deltas = deltas.filter_map(serde_json::Value::as_f64);
+        assert!(
+            deltas.clone().count() > 0
+                && deltas.into_iter().all(|delta| delta > 0.0 && delta < 40.0),
+            "no turn passes more than the list shows: {wheels}"
+        );
+    }
 
     #[test]
     fn the_wheel_scrolls_inside_an_element_and_reads_every_row_it_passes() {

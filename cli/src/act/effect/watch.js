@@ -28,6 +28,7 @@ function () {
     const typed = watch.typed || fields() !== watch.fields;
     return watch.mutated !== null || (typed && !typing) ? 'changed' : watch.scrolled ? 'scrolled' : typing ? 'typed' : 'unchanged';
   };
+  watch.seen = () => ({seen: saw(false), shown: watch.shown.join(' · ')});
   const tick = next => { const {port1, port2} = new MessageChannel(); port1.onmessage = next; port2.postMessage(null); };
   const frame = () => new Promise(next => {
     if (doc.hidden) return tick(next);
@@ -54,7 +55,7 @@ function () {
         held = watch.at <= last;
         if (!held) [still, last] = [0, performance.now()];
       }
-      if (held || now - start >= limit) return {seen: saw(typing), shown: watch.shown.join(' · '), still: held};
+      if (held || now - start >= limit) return {...watch.seen(), seen: saw(typing), still: held};
     }
   };
   globalThis.stophiumWatch = watch;

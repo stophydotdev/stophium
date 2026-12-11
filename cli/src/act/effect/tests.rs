@@ -126,3 +126,58 @@ fn an_action_says_what_it_did_to_the_page_once_the_page_settles() {
     let vendor = &challenged.json()["error"]["challenge"]["vendor"];
     assert_eq!(vendor, &Value::from("fastly"));
 }
+
+/// A page whose button shows a line at once and then waits on a request that takes longer
+/// than settling waits.
+fn long(path: &str, _: u16) -> String {
+    if path == "/long" {
+        thread::sleep(Duration::from_secs(7));
+    }
+    "<p id=out></p><button onclick=\"out.textContent = 'building the report'; fetch('/long')\">\
+     go</button>"
+        .to_owned()
+}
+
+#[test]
+fn a_long_request_leaves_what_the_page_showed_meanwhile() {
+    let session = Session::new();
+    let port = testing::serve(long);
+    let home = format!("http://127.0.0.1:{port}/");
+    commands::open(&session.context, &home, &options(), Duration::ZERO).unwrap();
+    let went = run(&session.context, &["click", "button"]).unwrap();
+    let effect = &went.json["effect"];
+    assert_eq!(
+        (&effect["settled"], &effect["shown"]),
+        (&false.into(), &"building the report".into()),
+        "{}",
+        went.text
+    );
+}
+
+#[test]
+fn a_button_in_a_frame_that_changes_the_page_around_it_changed_the_page() {
+    let session = Session::open(
+        "<p id=out></p><iframe srcdoc=\"<button onclick=&quot;parent.out.textContent = \
+         'told'&quot;>Tell</button>\"></iframe>",
+    );
+    let snapshot = run(&session.context, &["snapshot", "-i"]).unwrap().text;
+    let tell = snapshot.lines().find(|line| line.ends_with("button Tell"));
+    let tell = tell.and_then(|line| line.split(' ').next()).unwrap();
+    let told = run(&session.context, &["click", tell]).unwrap();
+    assert_eq!(told.text, "the page changed: \"told\"");
+}
+
+#[test]
+fn a_click_that_closes_its_tab_ran_and_says_so() {
+    let session = Session::open(
+        "<title>Opener</title><button id=pop onclick=\"window.open('about:blank').document.write(\
+         '<title>Popup</title><button id=close onclick=window.close()>Close</button>')\">pop</button>",
+    );
+    let said = |words: &[&str]| run(&session.context, words);
+    let opened = said(&["click", "#pop"]).unwrap();
+    assert_eq!(opened.json["effect"]["page"], "opened", "{}", opened.text);
+    let closed = said(&["click", "#close"]).unwrap();
+    assert_eq!(closed.json["effect"]["page"], "closed", "{}", closed.text);
+    assert!(closed.text.starts_with("closed the tab"), "{}", closed.text);
+    assert_eq!(said(&["get", "title"]).unwrap().text, "Opener");
+}

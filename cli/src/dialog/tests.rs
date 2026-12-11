@@ -38,6 +38,9 @@ fn planned_answers_go_in_order_and_the_last_holds_for_the_rest_of_the_action() {
         );
         let clicked = command(&["click", "button"]).json;
         assert_eq!(shown(), "true|DELETE", "{clicked}");
+        let texts = clicked["dialogs"].as_array().unwrap().iter();
+        let texts: Vec<_> = texts.map(|dialog| dialog.get("text")).collect();
+        assert_eq!(texts, [None, Some(&json!("DELETE"))], "only a prompt's");
         assert!(planned().is_empty(), "every planned answer was taken");
 
         command(&["dialog", "accept", "both"]);

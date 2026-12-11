@@ -69,6 +69,30 @@ impl Connection {
         collect(link, &sent, &mut results)?;
         Ok(results.map(|result| result.unwrap_or(Ok(Value::Null))))
     }
+
+    /// [`Connection::together`] for a number of calls known only when it runs, [`WINDOW`] at a
+    /// time.
+    pub(crate) fn all_together(
+        &mut self,
+        calls: Vec<Call>,
+        at: Option<&str>,
+    ) -> Result<Vec<Result<Value>>> {
+        let link = &mut *self.link.borrow_mut();
+        let (mut calls, mut results) = (calls.into_iter().peekable(), Vec::new());
+        while calls.peek().is_some() {
+            let sent = calls.by_ref().take(WINDOW);
+            let sent = sent.map(|(method, params)| Ok((link.send(method, params, at)?, method)));
+            let sent: Vec<_> = sent.collect::<Result<_>>()?;
+            let mut window: Vec<_> = std::iter::repeat_with(|| None).take(sent.len()).collect();
+            collect(link, &sent, &mut window)?;
+            results.extend(
+                window
+                    .into_iter()
+                    .map(|result| result.unwrap_or(Ok(Value::Null))),
+            );
+        }
+        Ok(results)
+    }
 }
 
 /// Reads until each command in `sent` has its result in `results`, keeping the events between.

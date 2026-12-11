@@ -13,7 +13,7 @@ use crate::snapshot;
 use crate::tab::{Attached, Tab};
 
 /// What the action did.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::act) enum Seen {
     /// The tab went to another page: its address and title.
     Navigated(String, String),
@@ -21,6 +21,8 @@ pub(in crate::act) enum Seen {
     Opened(Tab),
     /// The tab started loading another page, which has not come yet.
     Loading,
+    /// The action closed the tab; commands use this one from now on, when one is left.
+    Closed(Option<Tab>),
     /// The page changed, showing this text new, if any.
     Changed(String),
     Scrolled,
@@ -71,7 +73,9 @@ impl Effect {
     pub(in crate::act) fn said(&self) -> Option<String> {
         let still = match &self.seen {
             _ if self.settled => "",
-            Seen::Navigated(..) | Seen::Opened(_) | Seen::Loading => ", still loading",
+            Seen::Navigated(..) | Seen::Opened(_) | Seen::Loading | Seen::Closed(_) => {
+                ", still loading"
+            }
             Seen::Changed(_) | Seen::Scrolled | Seen::Typed | Seen::Unchanged => ", still changing",
         };
         let said = match &self.seen {
@@ -83,6 +87,13 @@ impl Effect {
                 tab.url
             ),
             Seen::Loading => "started loading another page".to_owned(),
+            Seen::Closed(Some(tab)) => format!(
+                "closed the tab; commands use tab {} {:?} {} from now on",
+                tab.short_id(),
+                tab.title,
+                tab.url
+            ),
+            Seen::Closed(None) => "closed the tab, the last one open".to_owned(),
             Seen::Changed(shown) if shown.is_empty() => "the page changed".to_owned(),
             Seen::Changed(shown) => format!("the page changed: {:?}", clipped(shown)),
             Seen::Scrolled => "scrolled".to_owned(),
@@ -98,6 +109,11 @@ impl Effect {
             Seen::Navigated(url, _) => ("navigated", Some(url.as_str()), None),
             Seen::Opened(tab) => ("opened", Some(tab.url.as_str()), Some(tab.short_id())),
             Seen::Loading => ("loading", None, None),
+            Seen::Closed(tab) => (
+                "closed",
+                tab.as_ref().map(|tab| tab.url.as_str()),
+                tab.as_ref().map(Tab::short_id),
+            ),
             Seen::Changed(_) => ("changed", None, None),
             Seen::Scrolled => ("scrolled", None, None),
             Seen::Typed => ("typed", None, None),

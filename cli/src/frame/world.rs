@@ -4,6 +4,8 @@
 //! its document, so a world made in the frame's current document by an earlier command, or on
 //! a kept connection, is used again; once the frame shows another document, a new one is made.
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
 use super::{Frame, thrown};
@@ -44,6 +46,42 @@ impl Frame {
             "Runtime.callFunctionOn",
             json!({"objectId": object, "functionDeclaration": function, "arguments": arguments, "returnByValue": true, "awaitPromise": true}),
         )
+    }
+
+    /// Calls `function` in the frame's isolated world with the elements `nodes` names as its
+    /// arguments, all resolved at once, and returns the JSON value it gives back. An element
+    /// that is gone comes as `null`.
+    pub(crate) fn call_with(&mut self, nodes: &[u64], function: &str) -> Result<Value> {
+        let reply = self.in_world(|frame, world| frame.call_with_in(world, nodes, function))?;
+        if let Some(thrown) = thrown(&reply) {
+            return Err(Failure::maybe_ran(Code::Protocol, thrown));
+        }
+        Ok(reply.pointer("/result/value").cloned().unwrap_or_default())
+    }
+
+    /// [`Frame::call_with`] in the world `world`.
+    fn call_with_in(&mut self, world: i64, nodes: &[u64], function: &str) -> Result<Value> {
+        let resolve = |node| {
+            let params = json!({"backendNodeId": node, "executionContextId": world});
+            ("DOM.resolveNode", params)
+        };
+        self.document = None;
+        let session = Some(self.place.session.as_str());
+        let calls = nodes.iter().map(resolve).collect();
+        let resolved = self.connection.all_together(calls, session)?;
+        let argument = |reply: Result<Value>| {
+            let object = reply
+                .ok()
+                .and_then(|reply| reply.pointer("/object/objectId").cloned());
+            object.map_or_else(
+                || json!({"value": null}),
+                |object| json!({"objectId": object}),
+            )
+        };
+        let arguments: Vec<Value> = resolved.into_iter().map(argument).collect();
+        let params = json!({"executionContextId": world, "functionDeclaration": function,
+            "arguments": arguments, "returnByValue": true});
+        self.call("Runtime.callFunctionOn", params)
     }
 
     /// The element as an object in the frame's isolated world.
@@ -94,15 +132,40 @@ impl Frame {
 
     /// The value of `expression` in the frame's isolated world, awaited.
     pub(crate) fn evaluate(&mut self, expression: &str) -> Result<Value> {
-        let reply = self.in_world(|frame, world| {
-            let params = json!({"expression": expression, "contextId": world, "silent": true,
-                "returnByValue": true, "awaitPromise": true});
-            frame.call("Runtime.evaluate", params)
-        })?;
+        self.evaluating(expression, None)
+    }
+
+    /// [`Frame::evaluate`], failing with `timeout` once `limit` passes without an answer, as
+    /// from a page too busy to run it.
+    pub(crate) fn evaluate_for(&mut self, expression: &str, limit: Duration) -> Result<Value> {
+        self.evaluating(expression, Some(limit))
+    }
+
+    fn evaluating(&mut self, expression: &str, limit: Option<Duration>) -> Result<Value> {
+        let reply = self.in_world(|frame, world| frame.evaluate_in(world, expression, limit))?;
         if let Some(thrown) = thrown(&reply) {
             return Err(Failure::maybe_ran(Code::Protocol, thrown));
         }
         Ok(reply.pointer("/result/value").cloned().unwrap_or_default())
+    }
+
+    /// `Runtime.evaluate` of `expression` in the world `world`, waiting up to `limit` for its
+    /// answer, or as long as any call waits for `None`.
+    fn evaluate_in(
+        &mut self,
+        world: i64,
+        expression: &str,
+        limit: Option<Duration>,
+    ) -> Result<Value> {
+        let params = json!({"expression": expression, "contextId": world, "silent": true,
+            "returnByValue": true, "awaitPromise": true});
+        let Some(limit) = limit else {
+            return self.call("Runtime.evaluate", params);
+        };
+        self.document = None;
+        let session = Some(self.place.session.as_str());
+        let id = self.connection.send("Runtime.evaluate", params, session)?;
+        self.connection.reply(id, "Runtime.evaluate", limit)
     }
 
     /// The backend node id of the first element `selector` matches in the frame's document,

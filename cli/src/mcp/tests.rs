@@ -110,13 +110,32 @@ fn a_batch_gives_each_command_its_own_text() {
             outputs,
             failure: None,
         };
-        let blocks = results(&ran, None).into_iter();
+        let blocks = results(&ran, Vec::new()).into_iter();
         blocks
             .map(|block| block["text"].clone())
             .collect::<Vec<_>>()
     };
     assert_eq!(texts(["A\nB", "C"]), ["A\nB", "C"]);
     assert_eq!(texts(["A", "B\nC"]), ["A", "B\nC"]);
+}
+
+#[test]
+fn a_batch_shows_the_page_its_changing_command_ran_in() {
+    let launch = Launch {
+        identity: options().identity,
+        ..Launch::default()
+    };
+    let client = Client::start(launch);
+    let first = client.content("open", &json!({"url": data_url("<title>A</title>a")}));
+    let a = first.split_whitespace().next().unwrap();
+    client.content("contexts", &json!({"action": "new", "name": "job"}));
+    let other =
+        data_url("<title>B</title><button onclick=\"this.textContent = 'pressed'\">press</button>");
+    let second = client.content("open", &json!({"url": other, "context": "job"}));
+    let b = second.split_whitespace().next().unwrap();
+    let click = ["click", "--context", "job", "--tab", b, "button"];
+    let ran = client.content("batch", &json!({"tab": a, "commands": [click]}));
+    assert!(ran.ends_with("button pressed"), "{ran}");
 }
 
 #[test]

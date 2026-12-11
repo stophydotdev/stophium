@@ -10,6 +10,7 @@ mod seen;
 mod settling;
 #[cfg(test)]
 mod tests;
+mod top;
 mod typing;
 
 use std::collections::HashSet;
@@ -35,7 +36,8 @@ use settling::Settling;
 /// asked of the next frame, as a `requestAnimationFrame` callback, and the second what that
 /// frame's rendering set off, as an `IntersectionObserver` callback. A task turn after them
 /// runs the zero-delay timers set before it, which Chromium can let a due frame overtake. A
-/// page that changed nothing by then and started no request ignored the action.
+/// page that changed nothing by then and started no request shows no change from the action,
+/// though a timer it set may change it later.
 const FRAMES: u32 = 2;
 /// How long typing into a field that answers typing, as [`typing::answers`] tells, waits for
 /// the page to start answering, as a debounced autocomplete does a few hundred milliseconds
@@ -75,6 +77,8 @@ pub(super) struct Watch {
     typed: bool,
     /// How long the page has to start answering typing.
     react: Duration,
+    /// Whether the action is in a frame inside the tab, so the top document is watched too.
+    top: bool,
 }
 
 impl Watch {
@@ -99,6 +103,7 @@ impl Watch {
             event.method.starts_with("Network.") || heard::read(event, &tab.session)
         };
         while frame.connection.wait_for(stale, Duration::ZERO, "").is_ok() {}
+        let around = top::watch(frame)?;
         match element {
             Some(element) => frame.call_on(element.node, WATCH, &[])?,
             None => frame.evaluate(&format!("({WATCH}).call(document)"))?,
@@ -116,6 +121,7 @@ impl Watch {
             looks,
             typed,
             react: if answers { GRACE } else { Duration::ZERO },
+            top: around,
         })
     }
 
@@ -162,6 +168,13 @@ impl Watch {
         let inside = match settling.read {
             Some(read) if settling.heard.leaving == Leaving::No => read.seen,
             _ => Seen::Changed(String::new()),
+        };
+        let around = self.top.then(|| top::seen_there(frame)).transpose()?;
+        let inside = match around {
+            Some(Seen::Changed(shown)) if !matches!(inside, Seen::Changed(_)) => {
+                Seen::Changed(shown)
+            }
+            _ => inside,
         };
         Ok(
             if let Some(opened) = self.opened(frame, within, settling.heard.opening)? {
