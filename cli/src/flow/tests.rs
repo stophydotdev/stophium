@@ -124,7 +124,10 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
     );
     assert_eq!(dismissed.json["dialogs"][0]["type"], "confirm");
     run(&session.context, &["dialog", "accept", "Ada"]).unwrap();
-    run(&session.context, &["click", "#prompt"]).unwrap();
+    let prompted = run(&session.context, &["click", "#prompt"]).unwrap();
+    let with = "dialog prompt \"name?\" accepted with \"Ada\"";
+    assert!(prompted.text.ends_with(with), "{}", prompted.text);
+    assert_eq!(prompted.json["dialogs"][0]["text"], "Ada");
     let text = snapshot(&session);
     let answered = ["button after", "button false", "button Ada"]
         .iter()
