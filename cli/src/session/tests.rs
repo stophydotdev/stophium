@@ -1,3 +1,4 @@
+use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::json;
 
 use super::{Record, Store};
@@ -76,4 +77,21 @@ fn closing_keeps_cookies_set_just_before_it() {
     assert!(names.into_iter().any(|name| name == "kept"), "{cookies}");
     store.close("cookies").unwrap();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_paused_browser_keeps_its_record_and_profile_and_listing_says_it_does_not_answer() {
+    let session = crate::testing::Session::open("<p>paused</p>");
+    let store = &session.context.store;
+    let record = store.load("test").unwrap().unwrap();
+    let group = Pid::from_raw(record.pid).unwrap();
+    kill_process_group(group, Signal::STOP).unwrap();
+    let listed = crate::commands::sessions(store).map(|listed| listed.json);
+    kill_process_group(group, Signal::CONT).unwrap();
+    assert_eq!(listed.unwrap_err().code, Code::Timeout);
+    assert_eq!(store.load("test").unwrap(), Some(record.clone()));
+    assert!(
+        record.profile.is_dir(),
+        "the profile of a running browser stays"
+    );
 }

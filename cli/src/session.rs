@@ -10,6 +10,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use rustix::process::Pid;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -45,6 +46,16 @@ pub(crate) struct Record {
     /// own for a `stophium context`. `None`, where Chromium did not name it, uses every tab.
     #[serde(default)]
     pub(crate) context_id: Option<String>,
+}
+
+impl Record {
+    /// Whether its browser still runs: its process is alive and, for a record that names a
+    /// profile, runs on it, so a process that took the id since does not count.
+    fn runs(&self) -> bool {
+        let profile = self.profile.to_string_lossy();
+        let on_profile = profile.is_empty() || launch::runs_with(self.pid, &profile);
+        Pid::from_raw(self.pid).is_some_and(launch::alive) && on_profile
+    }
 }
 
 /// The folder that holds one file per session.
@@ -92,13 +103,19 @@ impl Store {
         self.beside(name, "contexts")
     }
 
-    /// The running browser for `name`, after clearing a record whose browser is gone.
+    /// The running browser for `name`, after clearing a record whose browser is gone. A browser
+    /// that runs but does not answer, as when it is paused, keeps its record and profile, and
+    /// the failure to reach it is returned.
     pub(crate) fn running(&self, name: &str) -> Result<Option<(Record, Connection)>> {
         let Some(record) = self.load(name)? else {
             return Ok(None);
         };
-        if let Ok(connection) = Connection::open(&record.ws_url) {
-            return Ok(Some((record, connection)));
+        let failed = match Connection::open(&record.ws_url) {
+            Ok(connection) => return Ok(Some((record, connection))),
+            Err(failed) => failed,
+        };
+        if record.runs() {
+            return Err(failed);
         }
         if self.starts {
             self.forget(name, &record)?;
