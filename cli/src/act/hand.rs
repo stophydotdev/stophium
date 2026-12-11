@@ -22,6 +22,9 @@ pub(super) enum Watched {
     Typing,
     /// Hovering, which can show what CSS reveals under the pointer without a DOM change.
     Hovering,
+    /// Focusing or scrolling an element into view, which done right often changes nothing
+    /// to see, so it says what it did only when something changed.
+    Quietly,
 }
 
 impl Watched {
@@ -29,14 +32,13 @@ impl Watched {
         match action {
             Action::Fill(_) | Action::Type(_) => Self::Typing,
             Action::Hover => Self::Hovering,
+            Action::Focus | Action::ScrollIntoView => Self::Quietly,
             Action::Click
             | Action::Dblclick
-            | Action::Focus
             | Action::Check
             | Action::Uncheck
             | Action::Select(_)
-            | Action::Upload(_)
-            | Action::ScrollIntoView => Self::Acting,
+            | Action::Upload(_) => Self::Acting,
         }
     }
 }
@@ -84,7 +86,8 @@ pub(super) fn with_hand(
         if let Seen::Opened(opened) = &effect.seen {
             scope.tab = opened.clone();
         }
-        Ok(told(output, &effect))
+        let quiet = watched == Watched::Quietly && effect.seen == Seen::Unchanged;
+        Ok(told(output, &effect, quiet))
     })();
     let (at, held, keys) = (hand.mouse, hand.held, hand.keys);
     scope.record.carried.mouse = Some(Pointer {
@@ -104,9 +107,9 @@ pub(super) fn with_hand(
 }
 
 /// The output with what the action did to the page: in place of a bare `ok`, or on the line
-/// after the first; and in its JSON as `effect`.
-fn told(mut output: Output, effect: &Effect) -> Output {
-    if let Some(said) = effect.said() {
+/// after the first, unless it is `quiet`; and in its JSON as `effect`.
+fn told(mut output: Output, effect: &Effect, quiet: bool) -> Output {
+    if let Some(said) = effect.said().filter(|_| !quiet) {
         output.text = match output.text.split_once('\n') {
             _ if output.text == "ok" => said,
             Some((first, rest)) => format!("{first}\n{said}\n{rest}"),
