@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::focus::{focus, keeps_focus};
 use super::perform::{Detail, refocus};
 use super::ready::{Use, ready};
+use crate::element;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::input::Hand;
@@ -116,10 +117,15 @@ fn index_of(choices: &Choices, value: &str, element: &Element) -> Result<usize> 
 }
 
 /// Focuses the `<select>` and presses the arrow keys until the option at `index` is chosen.
-/// The arrows skip disabled options, as they do for a person.
+/// The arrows skip disabled options, as they do for a person. A list an earlier click opened is
+/// closed with Escape first, which keeps the chosen option: inside the open list the arrows
+/// move only a highlight, which the next click elsewhere would choose.
 fn arrow_to(frame: &mut Frame, hand: &mut Hand, element: &Element, index: usize) -> Result<()> {
     focus(frame, element)?;
     keeps_focus(frame, element).map_err(refocus)?;
+    if element::state(frame, element)?.expanded() {
+        hand.press(frame, "Escape")?;
+    }
     let target = i64::try_from(index).unwrap_or(i64::MAX);
     let steps = options(frame, element)?.options.len();
     for _ in 0..=steps {
