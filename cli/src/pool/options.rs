@@ -27,9 +27,11 @@ pub struct Options {
     /// that takes longer is closed by the pool, and the job waits no longer for that.
     pub launch_timeout: Duration,
     /// How long opening a job's context may take, and closing it as the job ends. A browser
-    /// that fails either, or takes longer, retires.
+    /// that fails either retires; one that takes longer is killed at once, as Crawlee bounds
+    /// each browser operation, and its other jobs' commands fail with `stophium.connection`.
     pub open_timeout: Duration,
-    /// How long a job waits for room before it fails with `stophium.timeout`.
+    /// How long a job waits for room, the start of a browser for it included, before it fails
+    /// with `stophium.timeout`.
     pub wait_timeout: Duration,
     /// A browser that runs no job for this long retires.
     pub idle: Duration,

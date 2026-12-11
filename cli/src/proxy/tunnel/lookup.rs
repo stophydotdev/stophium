@@ -44,9 +44,11 @@ impl Resolved {
     }
 
     /// The kept addresses, or new ones looked up by `deadline`. One lookup runs at a time, on
-    /// a thread holding nothing but the name, and every connection that comes meanwhile waits
-    /// for it, until `deadline` or until its relay `stopped`. A lookup nobody waits for any
-    /// more ends by itself, and the next connection takes what it found.
+    /// a thread holding nothing but the name and port, and every connection that comes
+    /// meanwhile waits for it, until `deadline` or until its relay `stopped`. The system's
+    /// resolver cannot be cancelled, so a lookup nobody waits for any more ends by itself,
+    /// even after the relay stopped, holding no socket or login; the next connection takes
+    /// what it found.
     pub(super) fn addresses(
         &self,
         deadline: Instant,

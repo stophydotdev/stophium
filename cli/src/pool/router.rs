@@ -13,13 +13,12 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use rustix::process::{Pid, Signal, kill_process_group};
 
-use super::Shared;
-use crate::cdp::{Answered, Connection, Event, Outbox, text};
+use crate::cdp::{Answered, Connection, Event, text};
 use crate::dialog::{self, Dialogs};
 use crate::network::{self, Recording};
 use crate::watch::{Handler, Opened};
@@ -28,13 +27,15 @@ use crate::watch::{Handler, Opened};
 const RECORD_WAIT: Duration = Duration::from_secs(10);
 
 /// What a browser's jobs share with its watch.
-#[derive(Default)]
 pub(crate) struct Jobs {
     routes: Mutex<Routes>,
     /// Told when the watch turned recorders on, or stopped.
     changed: Condvar,
-    /// Wakes the watch for [`Handler::woken`].
+    /// Wakes the watch for [`Handler::woken`]. Writes to it never block: a wake that finds the
+    /// socket full finds the watch with wakes still to read.
     pub(super) waker: OnceLock<UnixStream>,
+    /// The process group of the browser's Chromium, which [`Jobs::fail`] kills.
+    chromium: Pid,
 }
 
 #[derive(Default)]
@@ -67,6 +68,15 @@ impl Job {
 }
 
 impl Jobs {
+    pub(super) fn new(chromium: Pid) -> Self {
+        Self {
+            routes: Mutex::default(),
+            changed: Condvar::new(),
+            waker: OnceLock::new(),
+            chromium,
+        }
+    }
+
     fn routes(&self) -> MutexGuard<'_, Routes> {
         self.routes.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -120,6 +130,24 @@ impl Jobs {
     pub(crate) fn runs(&self) -> bool {
         !self.routes().gone
     }
+
+    /// Retires the browser, as Crawlee retires one that fails rather than mend it: kills its
+    /// Chromium at once, which ends every wait on it, and fails its jobs' commands from now on
+    /// with `stophium.connection`. The reaper closes it once its last job ended.
+    pub(super) fn fail(&self) {
+        let mut routes = self.routes();
+        if !mem::replace(&mut routes.gone, true) {
+            kill_process_group(self.chromium, Signal::KILL).ok();
+        }
+        drop(routes);
+        self.changed.notify_all();
+    }
+
+    /// Marks the watch stopped as the reaper closes the browser, so no [`Jobs::fail`] signals a
+    /// process group that may be another's once Chromium is reaped.
+    pub(super) fn close(&self) {
+        self.routes().gone = true;
+    }
 }
 
 /// The watch's side: each browser context's guard, recorder and tabs.
@@ -127,13 +155,9 @@ pub(super) struct Router {
     jobs: Arc<Jobs>,
     /// The folder each job's recorder writes in, named for its browser context's id.
     folder: PathBuf,
-    /// The pool, whose reaper kills the browser once its watch stopped.
-    pool: Weak<Shared>,
     contexts: HashMap<String, Route>,
     /// The browser context of each of the watch's sessions.
     sessions: HashMap<String, String>,
-    /// The held tabs whose browser context Chromium was asked for, by the number of the ask.
-    looking: HashMap<u64, Opened>,
 }
 
 /// One browser context, on the watch's side.
@@ -145,14 +169,12 @@ struct Route {
 }
 
 impl Router {
-    pub(super) fn new(jobs: Arc<Jobs>, folder: PathBuf, pool: Weak<Shared>) -> Self {
+    pub(super) fn new(jobs: Arc<Jobs>, folder: PathBuf) -> Self {
         Self {
             jobs,
             folder,
-            pool,
             contexts: HashMap::new(),
             sessions: HashMap::new(),
-            looking: HashMap::new(),
         }
     }
 
@@ -187,19 +209,6 @@ impl Router {
             .insert(opened.tab.session.clone(), id.to_owned());
     }
 
-    /// Routes a held tab once Chromium named its browser context.
-    fn looked_up(&mut self, connection: &mut Connection, opened: &Opened, result: Answered<'_>) {
-        let info = result
-            .ok()
-            .and_then(|info| serde_json::from_str::<Value>(info).ok());
-        let context = info
-            .as_ref()
-            .and_then(|info| text(info, "/targetInfo/browserContextId"));
-        if let Some(context) = context {
-            self.route(connection, opened, context);
-        }
-    }
-
     /// Forgets each browser context whose job ended and whose last tab went, and removes what
     /// its recorder wrote: nothing writes there after.
     fn prune(&mut self) {
@@ -230,17 +239,13 @@ impl Route {
 impl Handler for Router {
     const HOLD: bool = true;
 
-    /// Routes the tab to the job whose browser context holds it. When the attach does not say
-    /// which context that is, Chromium is asked without waiting, and the tab stays held until
-    /// it answers.
+    /// Routes the tab to the job whose browser context holds it. A tab whose attach names no
+    /// context could never be routed and would stay held for good: its browser fails.
     fn attach(&mut self, connection: &mut Connection, opened: &Opened) {
-        if let Some(id) = &opened.context {
-            return self.route(connection, opened, id);
+        match &opened.context {
+            Some(id) => self.route(connection, opened, id),
+            None => self.jobs.fail(),
         }
-        let target = json!({"targetId": opened.tab.id});
-        let asked = connection.ask("Target.getTargetInfo", target, None);
-        self.looking
-            .extend(asked.ok().map(|asked| (asked, opened.clone())));
     }
 
     fn ready(&mut self, connection: &mut Connection) {
@@ -278,12 +283,8 @@ impl Handler for Router {
         }
     }
 
-    /// Routes a tab once Chromium named its browser context, else hands the answer to the
-    /// recorders.
+    /// Hands the answer to the recorders.
     fn answer(&mut self, connection: &mut Connection, id: u64, result: Answered<'_>) {
-        if let Some(opened) = self.looking.remove(&id) {
-            return self.looked_up(connection, &opened, result);
-        }
         let recordings = (self.contexts.values_mut()).filter_map(|route| route.recording.as_mut());
         for recording in recordings {
             recording.answer(connection, id, result);
@@ -303,15 +304,9 @@ impl Handler for Router {
     }
 }
 
-/// Tells the jobs that wait for the watch that it stopped, and wakes the pool's reaper to
-/// kill the browser.
+/// A watch that stops fails its browser, unless the reaper is closing it.
 impl Drop for Router {
     fn drop(&mut self) {
-        self.jobs.routes().gone = true;
-        self.jobs.changed.notify_all();
-        if let Some(pool) = self.pool.upgrade() {
-            let _state = pool.state();
-            pool.changed.notify_all();
-        }
+        self.jobs.fail();
     }
 }

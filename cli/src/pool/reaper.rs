@@ -5,8 +5,9 @@ use super::state::{self, Browser, Running};
 use super::{Guard, Shared};
 use crate::session::{Record, Store};
 
-/// Retires browsers idle for longer than the pool allows and closes retired ones once their
-/// last job ends, until the pool drops; then closes every browser.
+/// Fails browsers a job's step is late in, retires browsers idle for longer than the pool
+/// allows, and closes retired ones once their last job ends, until the pool drops; then closes
+/// every browser.
 pub(super) fn reap(shared: &Shared) {
     let mut state = shared.state();
     while !state.closing {
@@ -41,6 +42,7 @@ fn close_all(shared: &Shared, closing: Vec<(u64, Running)>) -> Guard<'_> {
 /// killed and reaped, then its watch, which ends once Chromium is gone, and only then removes
 /// its session's files. It runs no job, so nothing writes there after.
 pub(super) fn close(store: &Store, id: u64, running: Running) {
+    running.jobs.close();
     drop(running.chromium);
     if let Some(watch) = running.watch {
         watch.stop();

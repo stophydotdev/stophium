@@ -1,14 +1,15 @@
 //! Starting a pool's browsers, each on a thread of its own and by one deadline, from its
 //! proxy's exit lookup to its record. The thread owns the browser until then: it hands one
 //! that was ready in time to the pool and closes one that was not. The job that asked for it
-//! waits until the deadline at most.
+//! waits until that deadline or its own, whichever comes first.
 
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, PoisonError, mpsc};
 use std::thread;
 use std::time::Instant;
 
-use super::router::Router;
+use super::router::{Jobs, Router};
 use super::state::{self, Persona, Running};
 use super::{Guard, Shared, by, reaper};
 use crate::block;
@@ -19,11 +20,14 @@ use crate::session::Record;
 use crate::watch::Watch;
 
 /// Starts a browser for a job of `key`, letting go of the lock meanwhile, and waits for it
-/// until [`Options::launch_timeout`](super::Options::launch_timeout) passed.
+/// until [`Options::launch_timeout`](super::Options::launch_timeout) passed, or the job's own
+/// `room` deadline, which fails with `stophium.timeout`. A browser that starts after the job
+/// gave up joins the pool for the next.
 pub(super) fn start<'a>(
     shared: &'a Arc<Shared>,
     mut state: Guard<'a>,
     key: &str,
+    room: Instant,
 ) -> Result<Guard<'a>> {
     let id = state.number();
     let persona = state.persona(key, &shared.options, &shared.flags.launch)?;
@@ -31,14 +35,28 @@ pub(super) fn start<'a>(
     let (done, started) = mpsc::channel();
     let starting = Arc::clone(shared);
     state.launching = Some((persona.clone(), false));
-    thread::spawn(move || {
-        let launched = starting.launch(id, &persona, deadline);
-        done.send(starting.started(id, launched)).ok();
+    let spawned = thread::Builder::new().spawn(move || {
+        let launch = AssertUnwindSafe(|| starting.launch(id, &persona, deadline));
+        let launched = panic::catch_unwind(launch);
+        let failed = || Failure::new(Code::Launch, "the browser's start panicked");
+        done.send(starting.started(id, launched.unwrap_or_else(|_| Err(failed()))))
+            .ok();
     });
+    if let Err(error) = spawned {
+        state.launching = None;
+        shared.changed.notify_all();
+        let message = format!("no thread to start a browser: {error}");
+        return Err(Failure::new(Code::Launch, message));
+    }
     drop(state);
-    let left = deadline.saturating_duration_since(Instant::now());
-    let ready = (started.recv_timeout(left)).unwrap_or_else(|_| Err(shared.late()));
-    ready.map(|()| shared.state())
+    let left = deadline.min(room).saturating_duration_since(Instant::now());
+    let late = if room < deadline {
+        Shared::no_room
+    } else {
+        Shared::late
+    };
+    let ready = (started.recv_timeout(left)).unwrap_or_else(|_| Err(late(shared)));
+    ready.and_then(|()| shared.within(shared.state(), room))
 }
 
 impl Shared {
@@ -54,7 +72,7 @@ impl Shared {
     /// Starts the browser `id` showing `persona`, with the pool's flags, by `deadline`: from
     /// the proxy's exit lookup to its record. One that runs but was not ready in time is
     /// closed.
-    fn launch(self: &Arc<Self>, id: u64, persona: &Persona, deadline: Instant) -> Result<Running> {
+    fn launch(&self, id: u64, persona: &Persona, deadline: Instant) -> Result<Running> {
         let mut launch = self.flags.launch.clone();
         launch.block = block::Flags::default();
         launch.identity.seed = Some(persona.seed);
@@ -74,10 +92,11 @@ impl Shared {
         }
         let chromium = launch::spawn_quiet(&options);
         let chromium = chromium.map_err(|error| Failure::new(Code::Launch, error))?;
+        let jobs = Arc::new(Jobs::new(chromium.pid()));
         let mut running = Running {
             chromium,
             watch: None,
-            jobs: Arc::default(),
+            jobs,
         };
         match self.ready(&mut running, &state::session(id), deadline) {
             Ok(()) => Ok(running),
@@ -90,23 +109,21 @@ impl Shared {
 
     /// Waits until `deadline` at most for the browser `session` to open DevTools and for its
     /// watch to attach, then saves its record, and checks it did all that in time.
-    fn ready(
-        self: &Arc<Self>,
-        running: &mut Running,
-        session: &str,
-        deadline: Instant,
-    ) -> Result<()> {
+    fn ready(&self, running: &mut Running, session: &str, deadline: Instant) -> Result<()> {
         let left = || deadline.saturating_duration_since(Instant::now());
         let chromium = &mut running.chromium;
         let opened = launch::ready(chromium, &AtomicBool::new(false), left());
         opened.map_err(|error| Failure::new(Code::Launch, error))?;
         let jobs = Arc::clone(&running.jobs);
         let folder = self.store.folder(session)?;
-        let router = Router::new(Arc::clone(&jobs), folder, Arc::downgrade(self));
+        let router = Router::new(Arc::clone(&jobs), folder);
         running.watch = Watch::start(&chromium.ws_url, jobs, router);
         let watch = (running.watch.as_ref()).filter(|watch| watch.attached_within(left()));
         let watch = watch.ok_or_else(|| self.late())?;
-        if let Some(waker) = watch.waker() {
+        let waker = watch
+            .waker()
+            .filter(|waker| waker.set_nonblocking(true).is_ok());
+        if let Some(waker) = waker {
             running.jobs.waker.set(waker).ok();
         }
         let record = Record {

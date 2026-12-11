@@ -126,7 +126,7 @@ fn relay(
     user: u32,
     tracked: &Tracked,
 ) -> io::Result<()> {
-    tracked.keep(&client)?;
+    tracked.keep(&client, || Ok(()))?;
     if !opened_by(&client, user) {
         let other = "another user's connection";
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, other));

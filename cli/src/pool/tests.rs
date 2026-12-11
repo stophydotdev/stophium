@@ -61,7 +61,7 @@ fn jobs_fill_a_browser_then_open_another_wait_at_the_cap_and_idle_browsers_close
     let pool = Pool::new(Options {
         browsers: 2,
         contexts: 2,
-        wait_timeout: Duration::from_millis(500),
+        wait_timeout: Duration::from_secs(10),
         idle: Duration::from_secs(2),
         ..options()
     })
@@ -80,7 +80,7 @@ fn jobs_fill_a_browser_then_open_another_wait_at_the_cap_and_idle_browsers_close
     let started = Instant::now();
     let full = pool.lease("e").err().unwrap();
     assert_eq!(full.code(), "stophium.timeout");
-    assert!(started.elapsed() >= Duration::from_millis(500));
+    assert!(started.elapsed() >= Duration::from_secs(10));
     for (lease, text) in leases.iter().zip(["a", "b", "c", "d"]) {
         lease
             .run(["open", &data_url(&format!("<p id=out>{text}</p>"))])
@@ -104,7 +104,7 @@ fn jobs_fill_a_browser_then_open_another_wait_at_the_cap_and_idle_browsers_close
 }
 
 #[test]
-fn a_browser_retires_after_its_jobs_once_lost_and_when_it_starts_or_opens_too_slowly() {
+fn a_browser_retires_after_its_jobs_and_once_lost() {
     let site = format!("http://127.0.0.1:{}", serve(pages));
     let pool = Pool::new(Options {
         jobs: 2,
@@ -164,7 +164,10 @@ fn a_browser_retires_after_its_jobs_once_lost_and_when_it_starts_or_opens_too_sl
         Some(Errno::CHILD),
         "the pool reaps the browsers it closes"
     );
+}
 
+#[test]
+fn a_start_or_open_that_runs_late_fails_and_a_start_keeps_to_the_jobs_wait() {
     let late = Duration::from_millis(1);
     let slow = Pool::new(Options {
         launch_timeout: late,
@@ -174,12 +177,24 @@ fn a_browser_retires_after_its_jobs_once_lost_and_when_it_starts_or_opens_too_sl
     let failure = slow.lease("a").err().unwrap();
     assert_eq!(failure.code(), "stophium.launch", "{failure}");
     open_browsers(&slow, 0);
+    let hurried = Pool::new(Options {
+        wait_timeout: late,
+        ..options()
+    })
+    .unwrap();
+    let started = Instant::now();
+    assert_eq!(hurried.lease("a").err().unwrap().code(), "stophium.timeout");
+    assert!(
+        started.elapsed() < Duration::from_millis(300),
+        "a start keeps to the job's wait"
+    );
     let stuck = Pool::new(Options {
         open_timeout: late,
         ..options()
     })
     .unwrap();
-    assert_eq!(stuck.lease("a").err().unwrap().code(), "stophium.timeout");
+    let killed = stuck.lease("a").err().unwrap();
+    assert_eq!(killed.code(), "stophium.connection", "{killed}");
     open_browsers(&stuck, 0);
     let flags = ["--user-data-dir", "kept"].map(str::to_owned).to_vec();
     let kept = Pool::new(Options { flags, ..options() });

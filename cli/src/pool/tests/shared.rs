@@ -1,8 +1,9 @@
-//! What jobs share: a browser's watch, a persona, and a browser that stops answering or whose
-//! connection breaks.
+//! What jobs share: a browser's watch, a persona, and a browser that stops answering or runs
+//! late.
 
 use std::fs;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::io::{self, Read, Write};
+use std::net::TcpStream;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -200,32 +201,46 @@ fn a_browser_that_stops_answering_frees_its_job_in_time_and_is_killed_reaped_and
     assert_eq!(left.unwrap_or(0), 0, "the browser's files are gone");
 }
 
+/// Relays `client` to the DevTools port of the browser `pid`, and the browser's bytes back one
+/// every 200 ms, each well within any read's timeout, until the browser is gone.
+fn drip(client: &TcpStream, port: u16, pid: Pid) {
+    let browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let (mut up, mut down) = (browser.try_clone().unwrap(), client.try_clone().unwrap());
+    thread::spawn(move || io::copy(&mut down, &mut up));
+    let (mut from, mut to) = (browser, client);
+    let mut byte = [0];
+    while launch::alive(pid) && from.read_exact(&mut byte).is_ok() && to.write_all(&byte).is_ok() {
+        thread::sleep(Duration::from_millis(200));
+    }
+    client.shutdown(std::net::Shutdown::Both).ok();
+}
+
 #[test]
-fn a_job_ends_in_time_when_its_connection_breaks_and_the_browser_stops_answering() {
-    let accepted = AtomicUsize::new(0);
-    let devtools = listen(move |stream| {
-        if accepted.fetch_add(1, Ordering::SeqCst) == 0 {
-            drop(tungstenite::accept(stream));
-        } else {
-            thread::sleep(Duration::from_mins(2));
-        }
-    });
+fn a_job_whose_end_runs_late_kills_its_browser_which_ends_the_wait() {
     let pool = Pool::new(Options {
-        open_timeout: Duration::from_secs(3),
+        open_timeout: Duration::from_secs(2),
         ..options()
     })
     .unwrap();
     let lease = pool.lease("a").unwrap();
     let session = state::session(lease.slot.browser);
     let record = pool.shared.store.load(&session).unwrap().unwrap();
-    let ws_url = format!("ws://{devtools}/devtools/browser/x");
-    let stalled = Record { ws_url, ..record };
-    pool.shared.store.save(&session, &stalled).unwrap();
+    let (chromium, pid) = (port(&pool, &lease), Pid::from_raw(record.pid).unwrap());
+    let slow = listen(move |client| drip(&client, chromium, pid));
+    let ws_url = (record.ws_url).replacen(&format!("127.0.0.1:{chromium}"), &slow.to_string(), 1);
+    let dripping = Record { ws_url, ..record };
+    pool.shared.store.save(&session, &dripping).unwrap();
     let started = Instant::now();
     drop(lease);
     assert!(
-        started.elapsed() < Duration::from_secs(10),
+        started.elapsed() < Duration::from_secs(6),
         "the job's end took {:?}",
         started.elapsed()
     );
+    let every = Duration::from_millis(10);
+    let killed = poll::until(Duration::from_secs(5), every, || {
+        (!launch::alive(pid)).then_some(())
+    });
+    assert!(killed.is_some(), "the browser it ran late in was killed");
+    open_browsers(&pool, 0);
 }

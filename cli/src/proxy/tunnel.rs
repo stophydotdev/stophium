@@ -57,8 +57,9 @@ pub(crate) fn open(
     Ok(stream)
 }
 
-/// A connection to `address`, made by `deadline`. Its socket is kept by `tracked` before it
-/// connects, so the relay stopping shuts it down, which ends the wait at once.
+/// A connection to `address`, made by `deadline`. Its socket is kept by `tracked`, which starts
+/// the connect under the lock the relay's stop takes, so a stop shuts it down whenever it comes,
+/// which ends the wait at once.
 fn connect(address: &SocketAddr, deadline: Instant, tracked: &Tracked) -> io::Result<TcpStream> {
     let family = if address.is_ipv4() {
         AddressFamily::INET
@@ -67,17 +68,10 @@ fn connect(address: &SocketAddr, deadline: Instant, tracked: &Tracked) -> io::Re
     };
     let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
     let stream = TcpStream::from(socket_with(family, SocketType::STREAM, flags, None)?);
-    tracked.keep(&stream)?;
-    match rustix::net::connect(&stream, address) {
-        Ok(()) | Err(Errno::INPROGRESS) => {}
-        Err(error) => return Err(error.into()),
-    }
-    if tracked.stopped() {
-        return Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "the relay stopped",
-        ));
-    }
+    tracked.keep(&stream, || match rustix::net::connect(&stream, address) {
+        Ok(()) | Err(Errno::INPROGRESS) => Ok(()),
+        Err(error) => Err(error.into()),
+    })?;
     loop {
         let wait = Timespec::try_from(left(deadline)?).map_err(io::Error::other)?;
         match poll(&mut [PollFd::new(&stream, PollFlags::OUT)], Some(&wait)) {

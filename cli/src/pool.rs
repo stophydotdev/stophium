@@ -88,6 +88,23 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The failure of a job that found no room within [`Options::wait_timeout`].
+    fn no_room(&self) -> Failure {
+        let waited = self.options.wait_timeout;
+        Failure::new(
+            Code::Timeout,
+            format!("no browser had room for the job within {waited:?}"),
+        )
+    }
+
+    /// `state`, unless the job's `deadline` for room has passed, even when room came with it.
+    fn within<'a>(&self, state: Guard<'a>, deadline: Instant) -> Result<Guard<'a>> {
+        if Instant::now() >= deadline {
+            return Err(self.no_room());
+        }
+        Ok(state)
+    }
+
     /// Waits to be told of a change, for `limit` at most when there is one.
     fn wait<'a>(&self, state: Guard<'a>, limit: Option<Duration>) -> Guard<'a> {
         let Some(limit) = limit else {
@@ -148,7 +165,7 @@ impl Pool {
         let slot = loop {
             state = match state.next(key, &shared.options) {
                 Next::Run(slot) => break slot,
-                Next::Start => start::start(shared, state, key)?,
+                Next::Start => start::start(shared, state, key, deadline)?,
                 Next::Wait(retired) => self.wait(state, deadline, retired)?,
             };
         };
@@ -164,12 +181,7 @@ impl Pool {
         }
         let left = deadline.saturating_duration_since(Instant::now());
         let state = self.shared.wait(state, Some(left.min(POLL)));
-        if Instant::now() >= deadline {
-            let waited = self.shared.options.wait_timeout;
-            let message = format!("no browser had room for the job within {waited:?}");
-            return Err(Failure::new(Code::Timeout, message));
-        }
-        Ok(state)
+        self.shared.within(state, deadline)
     }
 
     /// How many browsers are open, counting retired ones that still run jobs.

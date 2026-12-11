@@ -40,10 +40,10 @@ impl Connection {
     }
 
     /// Whether the answer to a command sent with [`Outbox::ask`](super::Outbox::ask) is on its
-    /// way, or was read and not taken yet.
-    pub(crate) fn asking(&self) -> bool {
+    /// way, or an answer or event was read and not taken yet.
+    pub(crate) fn pending(&self) -> bool {
         let link = self.link.borrow();
-        !link.asked.is_empty() || !link.answers.is_empty()
+        !link.asked.is_empty() || !link.answers.is_empty() || !link.events.is_empty()
     }
 }
 

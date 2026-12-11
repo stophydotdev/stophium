@@ -74,8 +74,6 @@ struct Link {
     asked: HashSet<u64>,
     /// Chromium's answers to them, for the watch that reads the connection.
     answers: VecDeque<(u64, Outcome)>,
-    /// When every wait on it gives up, for one opened with [`Connection::open_by`].
-    deadline: Option<Instant>,
 }
 
 /// An event Chromium sent, with the session it belongs to.
@@ -91,16 +89,6 @@ impl Connection {
     /// the connection or its handshake takes longer than [`COMMAND_TIMEOUT`].
     pub(crate) fn open(ws_url: &str) -> Result<Self> {
         let link = wire::connect(ws_url, Instant::now() + COMMAND_TIMEOUT)?;
-        Ok(Self {
-            link: Rc::new(RefCell::new(link)),
-        })
-    }
-
-    /// [`Connection::open`], giving up at `deadline`: the connection, its handshake, and every
-    /// call and wait on it after.
-    pub(crate) fn open_by(ws_url: &str, deadline: Instant) -> Result<Self> {
-        let mut link = wire::connect(ws_url, deadline)?;
-        link.deadline = Some(deadline);
         Ok(Self {
             link: Rc::new(RefCell::new(link)),
         })
@@ -171,7 +159,6 @@ impl Link {
         let failed =
             |error: &dyn std::fmt::Display| Failure::new(Code::Connection, error.to_string());
         let text = command(id, method, params, session).map_err(|error| failed(&error))?;
-        self.arm_writes(method)?;
         self.socket
             .send(Message::text(text))
             .map_err(|error| failed(&error))?;

@@ -108,13 +108,14 @@ impl<S> Watch<S> {
         let (ready, attached) = mpsc::channel();
         let (wake, woken) = UnixStream::pair().ok()?;
         let (url, stopping) = (ws_url.to_owned(), Arc::clone(&stop));
-        let worker = thread::spawn(move || {
+        let worker = thread::Builder::new().spawn(move || {
             let watching = Watching::attach(&url, handler);
             ready.send(watching.is_ok()).ok();
             watching
                 .map(|mut watching| watching.watch(&stopping, &woken))
                 .ok();
         });
+        let worker = worker.ok()?;
         let starting = Arc::new(Starting {
             attached: Mutex::new(Some(attached)),
             result: OnceLock::new(),
@@ -233,14 +234,15 @@ impl<H: Handler> Watching<H> {
         }
     }
 
-    /// Handles what Chromium sent before it answers a [`BARRIER`], and the answers to what the
-    /// handler asked for meanwhile, within [`Handler::DRAIN`].
+    /// Handles what Chromium sent before it answers a [`BARRIER`], the answers to what the
+    /// handler asked for meanwhile, and what those led to, within [`Handler::DRAIN`]. What was
+    /// read by then is handled even past it.
     fn drain(&mut self) {
         let Ok(barrier) = self.connection.ask(BARRIER, json!({}), None) else {
-            return;
+            return self.handle_queued();
         };
         let deadline = Instant::now() + H::DRAIN;
-        while self.connection.asking()
+        while self.connection.pending()
             && let Ok(next) = self.connection.next_by(deadline)
         {
             match next {
@@ -249,7 +251,6 @@ impl<H: Handler> Watching<H> {
                 Some(Watched::Answer(..) | Watched::Woken) | None => (),
             }
         }
-        self.handle_queued();
     }
 
     /// Handles the events read while the handler waited for its own answers.
@@ -279,8 +280,9 @@ impl<H: Handler> Watching<H> {
     /// auto-attach off detaches every session it made, so each tab held since the last event
     /// is let run through a session of its own.
     fn release(&mut self) {
-        self.handle_queued();
-        if !H::DRAIN.is_zero() {
+        if H::DRAIN.is_zero() {
+            self.handle_queued();
+        } else {
             self.drain();
         }
         self.handler.stop(&mut self.connection);

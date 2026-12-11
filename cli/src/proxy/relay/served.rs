@@ -98,16 +98,21 @@ impl Tracked {
         self.open.stopped()
     }
 
-    /// Keeps a clone of `socket` until the connection ends; once the relay stopped, shuts it
-    /// down and fails instead.
-    pub(crate) fn keep(&self, socket: &TcpStream) -> io::Result<()> {
+    /// Keeps a clone of `socket` until the connection ends, then runs `start` with the relay
+    /// unable to stop meanwhile, so a stop that comes after finds the socket and shuts it down.
+    /// Once the relay stopped, shuts it down and fails instead.
+    pub(crate) fn keep(
+        &self,
+        socket: &TcpStream,
+        start: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut sockets = self.open.sockets();
         if sockets.stopped {
             socket.shutdown(Shutdown::Both).ok();
             return Err(io::Error::new(ErrorKind::Interrupted, "the relay stopped"));
         }
         sockets.kept.push((self.number, socket.try_clone()?));
-        Ok(())
+        start()
     }
 }
 
