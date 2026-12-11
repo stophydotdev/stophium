@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::perform::{Detail, focus, keeps_focus};
+use super::focus::{focus, keeps_focus};
+use super::perform::Detail;
 use super::ready::{Use, ready};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;

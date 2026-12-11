@@ -1,12 +1,11 @@
 //! `wait`: for a time, an element, text, an address or a load state, one per call.
 
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use clap::{ArgGroup, ValueEnum};
 use serde_json::{Value, json};
 
-use crate::commands::{Context, Output, current, current_attached};
+use crate::commands::{self, Context, Output, current, current_attached};
 use crate::failure::{Code, Failure, Result};
 use crate::frame::{Frame, Scope};
 use crate::page;
@@ -14,7 +13,7 @@ use crate::poll;
 use crate::snapshot;
 use crate::tab;
 use crate::target::{self, Target};
-use crate::{dialog, element, eval};
+use crate::{element, eval};
 
 mod glob;
 
@@ -88,21 +87,27 @@ pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     Ok(Output::new(text, json!({"waited": what, "detail": detail})))
 }
 
-/// Waits for `time`, the guard's start included, reading its connection so it answers
-/// dialogs as they open.
+/// Waits for `time`, the guard's start included. While the session's browser runs, the plan
+/// answers the dialogs of the tab other commands would pick, and a plain command reads its
+/// guard's connection so the guard answers them as they open. A wait that names a `--context`
+/// or `--tab` needs the browser, as every command that acts in one does; a bare one is a plain
+/// timer without it.
 fn pause(context: &Context, time: Duration) -> Result<()> {
-    let (record, begun) = (context.store.load(&context.session)?, Instant::now());
-    if let Some(record) = &record {
-        context.budget.begin(record);
+    let begun = Instant::now();
+    let browser = if context.within.is_some() || context.tab.is_some() {
+        commands::running(context).map(Some)?
+    } else {
+        context.browser()?
+    };
+    let Some((record, mut connection)) = browser else {
+        return context.budget.sleep(time);
+    };
+    commands::pick(context, &record, &mut connection)?;
+    let left = time.saturating_sub(begun.elapsed());
+    if context.held.is_some() {
+        return context.budget.sleep(left);
     }
-    match record.and_then(|record| dialog::guarding(&record.ws_url)) {
-        Some(mut connection) => {
-            connection.spend(Rc::clone(&context.budget));
-            let left = time.saturating_sub(begun.elapsed());
-            connection.read_until(left, "wait", || false)
-        }
-        None => context.budget.sleep(time),
-    }
+    connection.read_until(left, "wait", || false)
 }
 
 /// Waits until the element `--ref` names is visible, `--fn` is truthy, or else until the page
@@ -226,6 +231,21 @@ mod tests {
     use serde_json::json;
 
     use super::truthy;
+    use crate::failure::Code;
+    use crate::testing::{Session, run};
+
+    /// With no browser running, a timed wait in a context or tab the command names fails as
+    /// `get title` does there, and a bare one is a plain timer.
+    #[test]
+    fn a_timed_wait_in_a_named_context_or_tab_needs_the_browser() {
+        let session = Session::new();
+        for named in [["--context", "missing"], ["--tab", "x"]] {
+            let words = [&named[..], &["wait", "1"]].concat();
+            let failed = run(&session.context, &words).unwrap_err();
+            assert_eq!(failed.code, Code::NoSession, "{named:?}: {failed}");
+        }
+        run(&session.context, &["wait", "1"]).unwrap();
+    }
 
     #[test]
     fn script_values_are_truthy_as_in_javascript() {

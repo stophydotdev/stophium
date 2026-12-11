@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use super::MouseAction;
 use super::fields::{select, upload};
-use super::ready::{Aim, Use, attempt, confirm, ready};
+use super::focus::{click_into, focus};
+use super::ready::{Aim, Use, confirm, ready};
 use super::scroll::into_view;
 use crate::cdp::{Event, unknown};
 use crate::commands::Output;
@@ -16,7 +17,7 @@ use crate::element;
 use crate::failure::{Code, Failure, Result};
 use crate::frame::Frame;
 use crate::input::{Button, Hand, Point};
-use crate::target::{self, Element, Target, lost};
+use crate::target::{self, Element, Target};
 
 /// What a click that asked for a file picker prints.
 pub(super) const CHOOSER_KEPT_CLOSED: &str =
@@ -24,16 +25,6 @@ pub(super) const CHOOSER_KEPT_CLOSED: &str =
 
 /// What [`settled`] calls in an isolated world in a browser without stophium's patches.
 const SETTLED: &str = "function () {}";
-
-/// Whether the element has the focus, looking through shadow roots, or for an editable region
-/// whether the focus is inside it; and whether the browser presents itself as a Mac's, where
-/// shortcuts take Meta for Control.
-const FOCUSED: &str = "function () {
-  let active = document.activeElement;
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-  const focused = active === this || (this.isContentEditable && this.contains(active));
-  return [focused, navigator.platform.startsWith('Mac')];
-}";
 
 /// Something to do to one element.
 #[derive(Debug, Clone, PartialEq)]
@@ -161,61 +152,6 @@ fn press(frame: &mut Frame, hand: &mut Hand, element: &Element, count: u8) -> Re
     hand.move_to(frame, to)?;
     confirm(frame, element, aim)?;
     hand.clicks(frame, count)
-}
-
-/// Puts the text cursor in the element as a person does, with a click, unless it has the
-/// focus already. Nothing is checked between the move and the click, so the move is not waited
-/// for: Chromium answers a move only at the next frame, and dispatches a queued move as soon as
-/// a press follows it, so the page still sees the move first. An element no pointer reaches right now, such as a field drawn off screen
-/// under a custom control, is focused directly instead. Fails when the page moves the focus
-/// elsewhere as the element takes it, so text never goes into another field. Says whether the
-/// browser presents itself as a Mac's.
-fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<bool> {
-    let (focused, mac) = focused(frame, element)?;
-    if focused {
-        return Ok(mac);
-    }
-    if let Some(aim) = attempt(frame, hand, element, Use::Press)?.ok().flatten() {
-        let to = frame.in_tab(aim.at)?;
-        hand.move_sending(frame, to)?;
-        hand.clicks(frame, 1)?;
-    } else {
-        focus(frame, element)?;
-    }
-    keeps_focus(frame, element)
-}
-
-/// Fails unless the element has the focus; says whether the browser presents itself as a
-/// Mac's.
-pub(super) fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<bool> {
-    let (focused, mac) = focused(frame, element)?;
-    if focused {
-        return Ok(mac);
-    }
-    let message = format!(
-        "{} lost the focus to another element as it took it",
-        element.name
-    );
-    Err(Failure::new(Code::Covered, message))
-}
-
-/// Whether the element has the focus, and whether the browser presents itself as a Mac's.
-fn focused(frame: &mut Frame, element: &Element) -> Result<(bool, bool)> {
-    let node = json!({"backendNodeId": element.node});
-    let focused = match frame.read_node(node, "focused") {
-        Err(failure) if unknown(&failure) => frame.call_on(element.node, FOCUSED, &[]),
-        read => read.map(|read| read.and_then(|(_, value)| value).unwrap_or_default()),
-    };
-    let focused = focused.map_err(|failure| lost(element, failure))?;
-    let yes = |index: usize| focused.get(index) == Some(&Value::Bool(true));
-    Ok((yes(0), yes(1)))
-}
-
-pub(super) fn focus(frame: &mut Frame, element: &Element) -> Result<()> {
-    frame
-        .call("DOM.focus", json!({"backendNodeId": element.node}))
-        .map_err(|failure| lost(element, failure))?;
-    Ok(())
 }
 
 /// Clicks a checkbox, radio or switch when it is not already as wanted, then checks it took.

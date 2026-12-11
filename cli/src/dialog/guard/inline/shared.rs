@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::{Dialogs, Ridden};
 use crate::cdp::{Answered, Call, Event, Inline, Outbox};
 use crate::tab::Attached;
-use crate::watch::{self, RUN};
+use crate::watch::{self, Handler, RUN};
 
 /// The guard and its riders, held both by the connection, as it reads, and by the command.
 #[derive(Clone)]
@@ -45,6 +45,9 @@ impl Shared {
         }
         let dialogs = &mut self.dialogs.borrow_mut();
         dialogs.tabs.insert(tab.session.clone(), tab.id.clone());
+        if let Some(opener) = watch::opener(event) {
+            dialogs.opened(&tab.id, opener);
+        }
         enabled
             .and_then(|_| out.post(RUN, json!({}), session))
             .is_ok()
@@ -73,7 +76,7 @@ impl Inline for Shared {
         calls.into_iter().any(|(called, _)| called == method)
     }
 
-    fn answer(&mut self, id: u64, result: Answered<'_>) -> bool {
+    fn answer(&mut self, out: &mut dyn Outbox, id: u64, result: Answered<'_>) -> bool {
         let rode = self
             .riders
             .iter()
@@ -83,6 +86,7 @@ impl Inline for Shared {
             return rode;
         };
         dialogs.settle(answer, result.is_ok());
+        dialogs.resume(out);
         true
     }
 }

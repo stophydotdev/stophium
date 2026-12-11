@@ -111,9 +111,9 @@
   {
     "name": "dialog",
     "argv": ["dialog", "{action}"],
-    "description": "Plan the answer to the next confirm or prompt, before the action that opens it. Unplanned ones are dismissed; alerts are accepted.",
+    "description": "Plan answers, one per confirm or prompt in order, before the action that opens them in its tab or popups; clear drops them. Unplanned ones are dismissed; alerts are accepted.",
     "args": {
-      "action": {"type": "string", "enum": ["accept", "dismiss"]},
+      "action": {"type": "string", "enum": ["accept", "dismiss", "clear"]},
       "text": {"type": "string", "description": "accept: a prompt's answer.", "argv": 1}
     },
     "required": ["action"]

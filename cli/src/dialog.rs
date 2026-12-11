@@ -2,10 +2,11 @@
 //! any DevTools call waiting on them, until something answers it. With no daemon, every
 //! command runs beside a guard: a second connection attached to every tab and popup that
 //! accepts `alert` and `beforeunload`, and answers `confirm` and `prompt` the way
-//! `stophium dialog` set, or dismisses them. A dialog that opened while no command ran is
-//! dismissed unread by the next command's guard. A long-lived `batch` or `mcp` keeps one guard
-//! for all its commands instead: it answers dialogs between commands too, without the plan, and
-//! the next command that calls a page lists them.
+//! `stophium dialog` planned, in order, in the tab the command acts on and the tabs it opened,
+//! or dismisses them. A dialog that opened while no command ran is dismissed unread by the
+//! next command's guard. A long-lived `batch` or `mcp` keeps one guard for all its commands
+//! instead: it answers dialogs between commands too, without the plan, and the next command
+//! that calls a page lists them.
 
 mod guard;
 #[cfg(test)]
@@ -18,18 +19,18 @@ use crate::commands::{Context, Output};
 use crate::failure::Result;
 use crate::session::Record;
 use crate::tab::short;
-pub(crate) use guard::{Kept, Rider, guarding, pump, ride, running};
+pub(crate) use guard::{Kept, Rider, pump, ride, running};
 
 /// What the guard found in a tab, by the tab's id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Found {
-    /// A dialog it answered, with the answer `stophium dialog` set when this dialog took it.
+    /// A dialog it answered, and whether it took an answer `stophium dialog` planned.
     Dialog {
         tab: String,
         kind: String,
         message: String,
         accepted: bool,
-        planned: Option<Answer>,
+        planned: bool,
     },
     /// A dialog that opened while no command ran holds the tab. No session can read it, so the
     /// guard dismissed it unread.
@@ -45,37 +46,49 @@ pub(crate) fn guarded(
     command: impl FnOnce() -> Result<Output>,
 ) -> Result<Output> {
     let before = context.record().ok().flatten();
+    let plan = before
+        .as_ref()
+        .map_or_default(|before| before.carried.dialogs.clone());
     let (outcome, found) = if let Some(held) = &context.held {
         let mut found = before.map_or_default(|before| begin(&held.guard, before));
         let outcome = command();
-        let during = held.guard.with(|guard| guard.shared().swap(None));
+        let during = held.guard.with(|guard| guard.shared().swap(Vec::new()));
         found.extend(during.unwrap_or_default());
         held.detach();
         (outcome, found)
     } else {
-        if let Some(before) = before {
-            guard::wait(before.carried.dialog);
+        if before.is_some() {
+            guard::wait(plan.clone());
         }
         let outcome = command();
         (outcome, guard::finish())
     };
-    let used = found.iter().find_map(|found| match found {
-        Found::Dialog { planned, .. } => planned.as_ref(),
-        Found::Held(_) | Found::Crashed(_) => None,
-    });
-    if let (Some(used), Ok(Some(mut record))) = (used, context.record())
-        && record.carried.dialog.as_ref() == Some(used)
+    let planned = |each: &&Found| matches!(each, Found::Dialog { planned: true, .. });
+    let taken = found.iter().filter(planned).count();
+    if taken > 0
+        && let Ok(Some(mut record)) = context.record()
+        && record.carried.dialogs == plan
     {
-        record.carried.dialog = None;
+        record.carried.dialogs.drain(..taken.min(plan.len()));
         context.save(&record)?;
     }
     outcome.map(|output| mention(output, &found))
 }
 
+/// Lets the plan answer the confirms and prompts of `tab`, the tab the command acts on, and of
+/// the tabs it opens. Those of other tabs are dismissed as if nothing were planned.
+pub(crate) fn act_on(context: &Context, tab: &str) {
+    if let Some(held) = &context.held {
+        held.guard.with(|guard| guard.shared().act_on(tab));
+    } else {
+        guard::act_on(tab);
+    }
+}
+
 /// What the kept guard found since the last command, once it watches the record's browser and
 /// takes the record's plan for this command.
 fn begin(kept: &Kept, record: Record) -> Vec<Found> {
-    let (url, plan) = (record.ws_url, record.carried.dialog);
+    let (url, plan) = (record.ws_url, record.carried.dialogs);
     let first = plan.clone();
     let found = kept.on(
         &url,
@@ -119,7 +132,7 @@ impl Found {
                 message,
                 accepted,
                 planned,
-            } => (short(tab), kind, message, *accepted, planned),
+            } => (short(tab), kind, message, *accepted, *planned),
             Self::Held(tab) => {
                 let entry =
                     json!({"tab": short(tab), "type": null, "message": null, "accepted": false});
@@ -132,11 +145,7 @@ impl Found {
             Self::Crashed(tab) => return (format!("tab {} {CRASHED}", short(tab)), None),
         };
         let how = if accepted { "accepted" } else { "dismissed" };
-        let hint = if accepted || planned.is_some() {
-            ""
-        } else {
-            ACCEPT
-        };
+        let hint = if accepted || planned { "" } else { ACCEPT };
         let entry = json!({"tab": tab, "type": kind, "message": message, "accepted": accepted});
         (
             format!("dialog {kind} {message:?} {how}{hint}"),
@@ -145,20 +154,36 @@ impl Found {
     }
 }
 
-const ACCEPT: &str = ": to accept it, run `stophium dialog accept` and repeat the action";
+const ACCEPT: &str = ": plan one `stophium dialog accept [text]` per dialog, in order, then repeat \
+    the action; plans answer the tab it acts on and the popups it opens";
 const CRASHED: &str =
     "crashed, as when `--limit memory` kills its renderer: `stophium reload` loads it again";
 
-/// Sets how the next `confirm` or `prompt` is answered.
-pub(crate) fn plan(context: &Context, answer: Answer) -> Result<Output> {
+/// Plans `answer` for the confirm or prompt after those already planned, or with `None` drops
+/// every planned answer, and lists those left.
+pub(crate) fn plan(context: &Context, answer: Option<Answer>) -> Result<Output> {
     let (mut record, _) = crate::commands::running(context)?;
-    let text = match (&answer.accept, &answer.text) {
-        (true, Some(text)) => format!("the next confirm or prompt will be accepted with {text:?}"),
-        (true, None) => "the next confirm or prompt will be accepted".to_owned(),
-        (false, _) => "the next confirm or prompt will be dismissed".to_owned(),
+    let Some(answer) = answer else {
+        record.carried.dialogs.clear();
+        context.save(&record)?;
+        let text = "planned: none, so confirms and prompts are dismissed".to_owned();
+        return Ok(Output {
+            text,
+            json: json!({"planned": []}),
+        });
     };
-    let json = json!({"accept": answer.accept, "text": answer.text});
-    record.carried.dialog = Some(answer);
+    let (accept, text) = (answer.accept, answer.text.clone());
+    record.carried.dialogs.push(answer);
     context.save(&record)?;
-    Ok(Output { text, json })
+    let planned = &record.carried.dialogs;
+    let said = planned.iter().map(|each| match (each.accept, &each.text) {
+        (true, Some(typed)) => format!("accept {typed:?}"),
+        (true, None) => "accept".to_owned(),
+        (false, _) => "dismiss".to_owned(),
+    });
+    let said: Vec<String> = said.collect();
+    Ok(Output {
+        text: format!("planned, in order: {}", said.join(", ")),
+        json: json!({"accept": accept, "text": text, "planned": planned}),
+    })
 }

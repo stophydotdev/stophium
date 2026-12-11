@@ -28,9 +28,9 @@ pub(crate) trait Inline {
     /// Handles an event; true when nothing else needs it, which drops it.
     fn event(&mut self, out: &mut dyn Outbox, event: &Event) -> bool;
 
-    /// Takes the answer to a command it posted, as JSON text or Chromium's error; true when it
-    /// was one.
-    fn answer(&mut self, id: u64, result: Answered<'_>) -> bool;
+    /// Takes the answer to a command it posted, as JSON text or Chromium's error, sending what
+    /// it needs next without waiting; true when it was one.
+    fn answer(&mut self, out: &mut dyn Outbox, id: u64, result: Answered<'_>) -> bool;
 
     /// Whether it needs the domain `method` turns on to stay on in the tabs.
     fn keeps(&self, method: &str) -> bool;
@@ -122,7 +122,7 @@ impl Link {
             Incoming::Event(event) => inline.event(self, event),
             Incoming::Answer(id, outcome) => {
                 let result = outcome.as_ref().map(|raw| raw.get());
-                inline.answer(*id, result.map_err(String::as_str))
+                inline.answer(self, *id, result.map_err(String::as_str))
             }
             Incoming::Other => false,
         };
