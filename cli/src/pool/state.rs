@@ -1,18 +1,20 @@
 //! What a pool keeps under its lock: its browsers, and the identities its jobs name.
 
+mod identities;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use super::Options;
+use super::router::Jobs;
 use crate::cookies::Cookie;
-use crate::failure::{Code, Failure, Result};
-use crate::identity::random_seed;
-use crate::launch::{self, Launch};
-
-/// How much a good job takes off its identity's error score, as in Crawlee.
-const GOOD: f64 = 0.5;
+use crate::launch;
+use crate::watch::Watch;
+pub(super) use identities::Ended;
+use identities::Identity;
 
 /// The pool's browsers and identities.
 #[derive(Default)]
@@ -23,11 +25,9 @@ pub(super) struct State {
     named: u64,
     /// The proxy the next new persona takes.
     turn: usize,
-    /// Whether a job is starting a browser. One starts at a time, so the jobs that wait
-    /// meanwhile fill it before another starts.
-    pub(super) launching: bool,
-    /// Context openers that took too long, which end before the pool's store goes.
-    pub(super) late: Vec<JoinHandle<()>>,
+    /// The persona of the browser a job is starting, and whether it retired meanwhile. One
+    /// starts at a time, so the jobs that wait meanwhile fill it before another starts.
+    pub(super) launching: Option<(Persona, bool)>,
     /// Whether the pool is dropping.
     pub(super) closing: bool,
 }
@@ -35,8 +35,8 @@ pub(super) struct State {
 /// One browser: the session in the pool's store named for its id.
 pub(super) struct Browser {
     id: u64,
-    /// Its Chromium, which the pool started and stops; the reaper takes it to close it.
-    chromium: Option<launch::Browser>,
+    /// What runs it, until the reaper takes it to close it.
+    running: Option<Running>,
     persona: Persona,
     /// The jobs running in it.
     leases: usize,
@@ -47,6 +47,15 @@ pub(super) struct Browser {
     used: Instant,
 }
 
+/// What the pool started for a browser and stops: its Chromium, the watch that guards and
+/// records its tabs, and the context openers that took too long.
+pub(super) struct Running {
+    pub(super) chromium: launch::Browser,
+    pub(super) watch: Watch<Jobs>,
+    pub(super) jobs: Arc<Jobs>,
+    pub(super) late: Vec<JoinHandle<()>>,
+}
+
 /// What a browser shows every site: its device, the seed of its noise, and its proxy.
 #[derive(Clone, PartialEq)]
 pub(super) struct Persona {
@@ -55,33 +64,14 @@ pub(super) struct Persona {
     pub(super) proxy: Option<String>,
 }
 
-/// What the jobs under one name share. They run one at a time.
-struct Identity {
-    /// The persona of its browsers, once its first job took one.
-    persona: Option<Persona>,
-    cookies: Vec<Cookie>,
-    uses: u32,
-    errors: f64,
-    used: Instant,
-    /// Whether a job of it runs now.
-    leased: bool,
-}
-
-/// The room a job took: its browser, the number of its context, and what it shows.
+/// The room a job took: its browser and what the browser's jobs share with its watch, the
+/// number of its context, and what it shows.
 pub(super) struct Slot {
     pub(super) browser: u64,
+    pub(super) jobs: Arc<Jobs>,
     pub(super) job: u64,
     pub(super) persona: Persona,
     pub(super) cookies: Vec<Cookie>,
-}
-
-/// How the job in `slot` went, and the cookies it left when its browser could still say.
-pub(super) struct Ended<'a> {
-    pub(super) slot: &'a Slot,
-    pub(super) bad: bool,
-    /// Whether its context did not close: its browser is gone or failed to close it.
-    pub(super) lost: bool,
-    pub(super) cookies: Option<Vec<Cookie>>,
 }
 
 /// The session in the pool's store of the browser `id`.
@@ -95,9 +85,9 @@ pub(super) fn context(id: u64) -> String {
 }
 
 impl Browser {
-    /// Its id and its Chromium, unless the reaper took it.
-    pub(super) fn take(&mut self) -> Option<(u64, launch::Browser)> {
-        Some((self.id, self.chromium.take()?))
+    /// Its id and what runs it, unless the reaper took it.
+    pub(super) fn take(&mut self) -> Option<(u64, Running)> {
+        Some((self.id, self.running.take()?))
     }
 }
 
@@ -131,25 +121,32 @@ impl State {
     /// Takes room for a job of `key` in the first browser with room that shows its identity's
     /// persona, or any for a new identity, so browsers fill in turn.
     fn take(&mut self, key: &str, options: &Options) -> Option<Slot> {
-        let wanted = self.identity(key, options.identities).persona.clone();
+        let wanted = self.shown(key);
         let browser = self.browsers.iter_mut().find(|browser| {
             let shows = wanted
                 .as_ref()
                 .is_none_or(|persona| *persona == browser.persona);
             shows && !browser.retired && browser.leases < options.contexts
         })?;
+        let jobs = Arc::clone(&browser.running.as_ref()?.jobs);
         browser.leases += 1;
         browser.jobs += 1;
         browser.retired = browser.jobs >= options.jobs;
         browser.used = Instant::now();
         let (id, persona) = (browser.id, browser.persona.clone());
         let job = self.number();
-        let identity = self.identity(key, options.identities);
+        let identity = self
+            .identities
+            .entry(key.to_owned())
+            .or_insert_with(Identity::new);
         identity.persona = Some(persona.clone());
         identity.leased = true;
+        identity.used = Instant::now();
         let cookies = identity.cookies.clone();
+        self.trim(options.identities);
         Some(Slot {
             browser: id,
+            jobs,
             job,
             persona,
             cookies,
@@ -160,7 +157,8 @@ impl State {
     /// the machine is below its ceilings unless no browser runs at all.
     fn may_launch(&self, options: &Options) -> bool {
         let none = self.browsers.is_empty();
-        !self.launching && self.browsers.len() < options.browsers && (none || !options.overloaded())
+        let free = self.launching.is_none() && self.browsers.len() < options.browsers;
+        free && (none || !options.overloaded())
     }
 
     /// Retires a browser that runs no job, when the most browsers are open and none is closing:
@@ -180,45 +178,29 @@ impl State {
         self.named
     }
 
-    /// The persona of a new browser for `key`: its identity's, or else a random seed, a device
-    /// picked with it from `launch`, and the next proxy.
-    pub(super) fn persona(
-        &mut self,
-        key: &str,
-        options: &Options,
-        launch: &Launch,
-    ) -> Result<Persona> {
-        if let Some(persona) = &self.identity(key, options.identities).persona {
-            return Ok(persona.clone());
-        }
-        let seed = random_seed();
-        let identity = crate::identity::Identity {
-            seed: Some(seed),
-            ..launch.identity.clone()
-        };
-        let device = identity
-            .device()
-            .map_err(|error| Failure::new(Code::Usage, error))?;
-        let turn = self.turn % options.proxies.len().max(1);
-        self.turn += 1;
-        let proxy = options.proxies.get(turn).cloned();
-        Ok(Persona {
-            device,
-            seed,
-            proxy,
-        })
-    }
-
-    pub(super) fn add(&mut self, id: u64, chromium: launch::Browser, persona: Persona) {
+    /// Adds the browser a job started. One whose persona retired while it started takes no
+    /// job, and the reaper closes it.
+    pub(super) fn add(&mut self, id: u64, running: Running, persona: Persona) {
+        let retired = self.launching.take().is_some_and(|(_, retired)| retired);
         self.browsers.push(Browser {
             id,
-            chromium: Some(chromium),
+            running: Some(running),
             persona,
             leases: 0,
             jobs: 0,
-            retired: false,
+            retired,
             used: Instant::now(),
         });
+    }
+
+    /// Keeps a context opener of the browser `id` that took too long, for the reaper to wait
+    /// for before it removes the browser's files.
+    pub(super) fn late(&mut self, id: u64, opener: JoinHandle<()>) {
+        let browser = self.browsers.iter_mut().find(|browser| browser.id == id);
+        match browser.and_then(|browser| browser.running.as_mut()) {
+            Some(running) => running.late.push(opener),
+            None => drop(opener.join()),
+        }
     }
 
     /// Frees the room of the job of `key` in `slot`, retiring its browser when the job `lost`
@@ -235,42 +217,9 @@ impl State {
         }
     }
 
-    /// Ends the job of `key` in `slot`: frees its room and, while the identity still shows the
-    /// slot's persona, keeps its cookies and scores it. An identity past a limit retires with
-    /// the browsers that show it.
-    pub(super) fn end(&mut self, key: &str, ended: Ended<'_>, options: &Options) {
-        let slot = ended.slot;
-        self.leave(key, slot, ended.lost);
-        let shown = |identity: &&mut Identity| identity.persona.as_ref() == Some(&slot.persona);
-        let Some(identity) = self.identities.get_mut(key).filter(shown) else {
-            return;
-        };
-        identity.uses += 1;
-        identity.errors = if ended.bad {
-            identity.errors + 1.0
-        } else {
-            (identity.errors - GOOD).max(0.0)
-        };
-        identity.used = Instant::now();
-        if let Some(cookies) = ended.cookies {
-            identity.cookies = cookies;
-        }
-        if identity.errors >= options.max_errors || identity.uses >= options.max_uses {
-            self.identities.remove(key);
-            self.retire(&slot.persona);
-        }
-    }
-
-    /// Retires the browsers that show `persona`.
-    fn retire(&mut self, persona: &Persona) {
-        for browser in (self.browsers.iter_mut()).filter(|browser| browser.persona == *persona) {
-            browser.retired = true;
-        }
-    }
-
-    /// Retires each browser that ran no job for `idle`, and takes the Chromium of each retired
-    /// one whose last job ended, for the reaper to close.
-    pub(super) fn retire_idle(&mut self, idle: Duration) -> Vec<(u64, launch::Browser)> {
+    /// Retires each browser that ran no job for `idle`, and takes what runs each retired one
+    /// whose last job ended, for the reaper to close.
+    pub(super) fn retire_idle(&mut self, idle: Duration) -> Vec<(u64, Running)> {
         let now = Instant::now();
         let free = (self.browsers.iter_mut()).filter(|browser| browser.leases == 0);
         let closing = free.filter_map(|browser| {
@@ -280,9 +229,9 @@ impl State {
         closing.collect()
     }
 
-    /// Forgets the browsers whose Chromium the reaper took and closed.
+    /// Forgets the browsers the reaper took and closed.
     pub(super) fn forget_closed(&mut self) {
-        self.browsers.retain(|browser| browser.chromium.is_some());
+        self.browsers.retain(|browser| browser.running.is_some());
     }
 
     /// How long until the next browser that runs no job has been idle for `idle`; `None` when
@@ -292,33 +241,5 @@ impl State {
         let free = (self.browsers.iter()).filter(|browser| browser.leases == 0);
         let due = free.filter_map(|browser| browser.used.checked_add(idle));
         due.map(|at| at.saturating_duration_since(now)).min()
-    }
-
-    /// The identity `key`, made when new; a new one past `most` replaces the one used longest
-    /// ago that runs no job.
-    fn identity(&mut self, key: &str, most: usize) -> &mut Identity {
-        if !self.identities.contains_key(key) && self.identities.len() >= most {
-            self.forget_oldest();
-        }
-        let identity = self.identities.entry(key.to_owned());
-        let identity = identity.or_insert_with(|| Identity {
-            persona: None,
-            cookies: Vec::new(),
-            uses: 0,
-            errors: 0.0,
-            used: Instant::now(),
-            leased: false,
-        });
-        identity.used = Instant::now();
-        identity
-    }
-
-    /// Forgets the identity used longest ago that runs no job.
-    fn forget_oldest(&mut self) {
-        let idle = (self.identities.iter()).filter(|(_, identity)| !identity.leased);
-        let oldest = idle.min_by_key(|(_, identity)| identity.used);
-        if let Some(oldest) = oldest.map(|(oldest, _)| oldest.clone()) {
-            self.identities.remove(&oldest);
-        }
     }
 }

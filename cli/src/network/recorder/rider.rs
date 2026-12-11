@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::{Recording, SETTLE_LIMIT, Shared, lock, quiet};
+use super::{Recording, SETTLE_LIMIT, Shared, quiet};
 use crate::cdp::{Answered, Call, Event, Outbox, text};
 use crate::dialog::{self, Rider};
 use crate::tab::{self, Attached};
@@ -22,14 +22,9 @@ impl Riding {
     /// Records on the connection of the command's dialog guard, writing to `folder` and
     /// matching `patterns`; `None` when no guard waits for the command to connect.
     pub(crate) fn start(folder: PathBuf, patterns: &[String]) -> Option<Self> {
-        let recording = Recording::new(folder);
-        let shared = Arc::clone(&recording.shared);
-        {
-            let known = &mut lock(&shared).patterns;
-            known.extend_from_slice(patterns);
-            known.sort();
-            known.dedup();
-        }
+        let shared = Arc::default();
+        super::add(&shared, patterns);
+        let recording = Recording::new(folder, Arc::clone(&shared));
         dialog::ride(Rc::new(RefCell::new(recording))).then_some(Self(shared))
     }
 

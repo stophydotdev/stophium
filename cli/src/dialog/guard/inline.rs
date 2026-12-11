@@ -168,7 +168,7 @@ fn attach(connection: &mut Connection, shared: &Shared) -> Result<()> {
         let dialogs = &mut shared.dialogs.borrow_mut();
         dialogs.tabs.insert(tab.session.clone(), tab.id.clone());
         if let Some(opener) = watch::opener(&event) {
-            dialogs.opened(&tab.id, opener);
+            dialogs.openers.insert(tab.id.clone(), opener.to_owned());
         }
         open.push((tab, enable, riding));
     }

@@ -25,12 +25,12 @@ use std::path::{Path, PathBuf};
 use clap::Subcommand;
 use serde_json::{Map, Value, json};
 
-use crate::SessionCommand;
 use crate::commands::{Context, Output};
 use crate::failure::{Failure, Result};
 use crate::flow::FlowCommand;
 use crate::wait;
-pub(crate) use recorder::Kept;
+use crate::{SessionCommand, TabAction};
+pub(crate) use recorder::{Kept, Recording, Shared, add, settle};
 
 /// How many entries a listing shows at most: the newest.
 const SHOWN: usize = 500;
@@ -152,8 +152,8 @@ fn summary(entry: &Entry) -> String {
     line
 }
 
-/// Whether `command` acts on the page, and so runs beside a recorder. `open` starts its own,
-/// once the browser runs.
+/// Whether `command` acts on the page or opens one, and so runs beside a recorder. `open`
+/// starts its own, once the browser runs.
 pub(crate) fn records(command: &SessionCommand) -> bool {
     matches!(
         command,
@@ -162,6 +162,10 @@ pub(crate) fn records(command: &SessionCommand) -> bool {
             | SessionCommand::Reload(_)
             | SessionCommand::Act(_)
             | SessionCommand::Flow(FlowCommand::Wait(_))
+            | SessionCommand::Tab {
+                action: Some(TabAction::New { .. })
+            }
+            | SessionCommand::Window { .. }
     )
 }
 
@@ -187,20 +191,18 @@ pub(crate) fn recorded(
         }
         return outcome;
     }
+    if let Some(within) = context.held.as_ref().and_then(|held| held.within.as_ref()) {
+        return within.recorded(&context.capture, command);
+    }
     let own = Kept::default();
     let kept = context.held.as_ref().map_or(&own, |held| &held.recorder);
-    let within = context.held.as_ref().and_then(|held| held.within.as_ref());
-    if within.is_some() && context.capture.is_empty() && kept.with(|_| ()).is_none() {
-        return command();
-    }
-    let within = within.map(|within| within.context_id.as_str());
-    let start = || recorder::start(&record.ws_url, within, folder);
+    let start = || recorder::start(&record.ws_url, folder);
     kept.on(&record.ws_url, start, |recorder| {
-        recorder::add(recorder, &context.capture);
+        add(recorder.shared(), &context.capture);
     });
     let outcome = command();
     if !context.capture.is_empty() {
-        kept.with(recorder::settle);
+        kept.with(|recorder| settle(recorder.shared(), || recorder.running()));
     }
     own.end();
     outcome

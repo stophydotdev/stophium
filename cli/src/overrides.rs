@@ -18,8 +18,8 @@ use crate::commands::Context;
 use crate::failure::{Code, Failure, Result};
 use crate::network::route::{self, Route};
 use crate::storage::origin_of;
-use crate::tab::Attached;
-use crate::watch::{self, Handler, RUN, Watch};
+
+use crate::watch::{self, Handler, Opened, RUN, Watch};
 
 /// How long a tab may take to take each override. A tab held by a dialog takes no more.
 const APPLY_WAIT: Duration = Duration::from_secs(1);
@@ -158,7 +158,7 @@ pub(crate) fn applied<T>(context: &Context, command: impl FnOnce() -> Result<T>)
             sessions: Vec::new(),
             answered: HashSet::new(),
         };
-        Watch::start(&url, None, Arc::new(set.clone()), applying)
+        Watch::start(&url, Arc::new(set.clone()), applying)
     };
     let Some(held) = &context.held else {
         let watch = (!set.is_empty()).then(start).flatten();
@@ -189,7 +189,8 @@ impl Handler for Applying {
 
     /// Applies every override to the target, all sent at once and answered within
     /// [`APPLY_WAIT`], then lets it run if it is held at its start.
-    fn attach(&mut self, connection: &mut Connection, tab: &Attached, _open: bool) {
+    fn attach(&mut self, connection: &mut Connection, opened: &Opened) {
+        let tab = &opened.tab;
         let session = Some(tab.session.as_str());
         self.sessions.push(tab.session.clone());
         let calls = self.overrides.calls_for(&tab.id);

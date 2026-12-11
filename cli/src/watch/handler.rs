@@ -14,13 +14,8 @@ pub(crate) trait Handler: Send + 'static {
     /// already read in any case.
     const DRAIN: Duration = Duration::ZERO;
 
-    /// Takes note that the tab `id` was opened by the tab `opener`, as Chromium attaches the
-    /// watch to it.
-    fn opened(&mut self, _id: &str, _opener: &str) {}
-
-    /// Turns on what the handler needs in a tab Chromium just attached the watch to: `open`
-    /// for one that was open when the watch started.
-    fn attach(&mut self, connection: &mut Connection, tab: &Attached, open: bool);
+    /// Turns on what the handler needs in a tab Chromium just attached the watch to.
+    fn attach(&mut self, connection: &mut Connection, opened: &Opened);
 
     /// Runs once every tab open at the start is attached, before the watch says it is ready.
     fn ready(&mut self, _connection: &mut Connection) {}
@@ -30,6 +25,22 @@ pub(crate) trait Handler: Send + 'static {
 
     /// Undoes, as the watch stops, what Chromium would keep after the watch's sessions go.
     fn stop(&mut self, _connection: &mut Connection) {}
+
+    /// Runs on the watch's thread each time [`Watch::waker`](super::Watch::waker) wakes it.
+    fn woken(&mut self, _connection: &mut Connection) {}
+}
+
+/// A tab Chromium attached a watch to.
+#[derive(Clone)]
+pub(crate) struct Opened {
+    /// The watch's session on the tab, and the tab's id.
+    pub(crate) tab: Attached,
+    /// The browser context Chromium said the tab is in.
+    pub(crate) context: Option<String>,
+    /// The tab that opened it, if any.
+    pub(crate) opener: Option<String>,
+    /// Whether the tab was open when the watch started.
+    pub(crate) open: bool,
 }
 
 /// The tab Chromium attached a watch to in `event`: the watch's session on it, and its id.

@@ -20,7 +20,7 @@ use crate::failure::Result;
 use crate::held::Held;
 use crate::session::Record;
 use crate::tab::short;
-pub(crate) use guard::{Kept, Rider, pump, ride, running};
+pub(crate) use guard::{Dialogs, Kept, Rider, Shared, pump, ride, running};
 
 /// What the guard found in a tab, by the tab's id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +53,10 @@ pub(crate) fn guarded(
     let (outcome, found) = if let Some(held) = &context.held {
         let mut found = before.map_or_default(|before| begin(held, before));
         let outcome = command();
-        let during = held.guard.with(|guard| guard.shared().swap(Vec::new()));
+        let during = match &held.within {
+            Some(within) => Some(within.job.dialogs.swap(Vec::new())),
+            None => held.guard.with(|guard| guard.shared().swap(Vec::new())),
+        };
         found.extend(during.unwrap_or_default());
         held.detach();
         (outcome, found)
@@ -79,22 +82,27 @@ pub(crate) fn guarded(
 /// Lets the plan answer the confirms and prompts of `tab`, the tab the command acts on, and of
 /// the tabs it opens. Those of other tabs are dismissed as if nothing were planned.
 pub(crate) fn act_on(context: &Context, tab: &str) {
-    if let Some(held) = &context.held {
-        held.guard.with(|guard| guard.shared().act_on(tab));
-    } else {
-        guard::act_on(tab);
+    match context.held.as_deref() {
+        Some(Held {
+            within: Some(within),
+            ..
+        }) => within.job.dialogs.act_on(tab),
+        Some(held) => drop(held.guard.with(|guard| guard.shared().act_on(tab))),
+        None => guard::act_on(tab),
     }
 }
 
-/// What the kept guard found since the last command, once it watches the record's browser, or
-/// the browser context a pool's job keeps to, and takes the record's plan for this command.
+/// What the kept guard found since the last command, once it watches the record's browser, and
+/// takes the record's plan for this command. A pool's job uses its browser's guard.
 fn begin(held: &Held, record: Record) -> Vec<Found> {
     let (url, plan) = (record.ws_url, record.carried.dialogs);
-    let (first, within) = (plan.clone(), held.within.as_ref());
-    let within = within.map(|within| within.context_id.as_str());
+    if let Some(within) = &held.within {
+        return within.job.dialogs.swap(plan);
+    }
+    let first = plan.clone();
     let found = held.guard.on(
         &url,
-        || guard::start(&url, within, first),
+        || guard::start(&url, first),
         |guard| guard.shared().swap(plan),
     );
     found.unwrap_or_default()

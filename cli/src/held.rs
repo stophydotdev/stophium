@@ -7,12 +7,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::cdp::Connection;
+use crate::commands::Output;
 use crate::dialog;
 use crate::failure::Result;
 use crate::network;
 use crate::overrides;
+use crate::pool::{Job, Jobs};
 use crate::session::{Record, Store};
 
 #[derive(Default)]
@@ -28,13 +31,32 @@ pub(crate) struct Held {
     pub(crate) within: Option<Within>,
 }
 
-/// What a pool's job keeps to. Its watches attach to its browser context's tabs alone, and it
-/// records only once a command asks with `--capture`.
+/// What a pool's job keeps to: its browser context, which its browser's watch guards, and
+/// records once a command of the job asks with `--capture`.
 pub(crate) struct Within {
-    /// The browser context's id.
-    pub(crate) context_id: String,
     /// The folder its recorder writes to and its reports read, in place of the session's.
     pub(crate) folder: PathBuf,
+    /// What the jobs of its browser share with the watch.
+    pub(crate) jobs: Arc<Jobs>,
+    pub(crate) job: Arc<Job>,
+}
+
+impl Within {
+    /// Runs `command` with the job's recorder on in its tabs once the job asked with `capture`
+    /// patterns, then waits briefly for the requests they matched to finish.
+    pub(crate) fn recorded(
+        &self,
+        capture: &[String],
+        command: impl FnOnce() -> Result<Output>,
+    ) -> Result<Output> {
+        if capture.is_empty() {
+            return command();
+        }
+        self.jobs.record(&self.job, capture);
+        let outcome = command();
+        network::settle(&self.job.recording, || self.jobs.runs());
+        outcome
+    }
 }
 
 impl Held {

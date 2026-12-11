@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::fs;
 use std::mem;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 
 use serde_json::Value;
@@ -43,7 +43,7 @@ pub struct Lease<'pool> {
 impl<'pool> Lease<'pool> {
     /// Opens the job's context in the slot's browser with the identity's cookies, within the
     /// pool's time. A browser that fails it retires. An opener that takes longer goes on, and
-    /// the pool waits for it before its store goes.
+    /// the pool waits for it before the browser's files go.
     pub(super) fn open(pool: &'pool Pool, key: &str, slot: Slot) -> Result<Self> {
         let (store, session) = (pool.shared.store.clone(), state::session(slot.browser));
         let (name, cookies) = (state::context(slot.job), slot.cookies.clone());
@@ -53,14 +53,22 @@ impl<'pool> Lease<'pool> {
         });
         let limit = pool.options.open_timeout;
         let opened = finished.recv_timeout(limit).unwrap_or_else(|_| {
-            let mut state = pool.shared.state();
-            state.late.retain(|late| !late.is_finished());
-            state.late.push(work);
+            pool.shared.state().late(slot.browser, work);
             let message = format!("opening the job's browser context took longer than {limit:?}");
             Err(Failure::maybe_ran(Code::Timeout, message))
         });
-        let within = opened.inspect_err(|_| {
-            pool.shared.state().leave(key, &slot, true);
+        let folder = pool.shared.store.folder(&state::session(slot.browser));
+        let within = opened.and_then(|id| {
+            Ok(Within {
+                folder: folder?.join(&id),
+                job: slot.jobs.job(&id),
+                jobs: Arc::clone(&slot.jobs),
+            })
+        });
+        let within = within.inspect_err(|_| {
+            let mut state = pool.shared.state();
+            state.leave(key, &slot, true);
+            state.trim(pool.options.identities);
             pool.shared.changed.notify_all();
         })?;
         Ok(Self {
@@ -160,6 +168,9 @@ impl Drop for Lease<'_> {
         let cookies = running.and_then(|(record, mut connection)| {
             cookies::all(&mut connection, record.context_id.as_deref()).ok()
         });
+        if let Some(within) = &self.held.within {
+            within.jobs.forget(&within.job.id);
+        }
         let closed = contexts::close(&context, &state::context(self.slot.job)).is_ok();
         drop(context);
         let held = mem::take(&mut self.held);
@@ -180,10 +191,8 @@ impl Drop for Lease<'_> {
     }
 }
 
-/// Opens the context `name` in the browser of `session`, holding `cookies`, and returns what
-/// the job keeps to there.
-fn open_context(store: Store, session: String, name: String, cookies: &[Cookie]) -> Result<Within> {
-    let folder = store.folder(&session)?.join(&name);
+/// Opens the context `name` in the browser of `session`, holding `cookies`, and returns its id.
+fn open_context(store: Store, session: String, name: String, cookies: &[Cookie]) -> Result<String> {
     let context = Context::new(store, session);
     let proxy = None;
     let new = ContextAction::New {
@@ -200,5 +209,5 @@ fn open_context(store: Store, session: String, name: String, cookies: &[Cookie])
         let (record, mut connection) = commands::running(&within)?;
         cookies::put(&mut connection, record.context_id.as_deref(), cookies)?;
     }
-    Ok(Within { context_id, folder })
+    Ok(context_id)
 }

@@ -31,7 +31,7 @@ use crate::carried::Answer as Planned;
 use crate::cdp::{Connection, Event, Outbox, text};
 use crate::failure::{Code, Result};
 use crate::tab::Attached;
-use crate::watch::{self, Handler, RUN, Watch};
+use crate::watch::{self, Handler, Opened, RUN, Watch};
 
 /// How long a command waits for its guard to finish answering a dialog.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
@@ -42,16 +42,11 @@ const PROBE: Duration = Duration::from_secs(1);
 /// The guard a long-lived `batch` or `mcp` keeps.
 pub(crate) type Kept = watch::Kept<Shared>;
 
-/// A guard on every tab of the browser at `ws_url`, or of its browser context `within`,
-/// answering the next confirms and prompts with `plan`; `None` when it could not attach in
-/// time.
-pub(super) fn start(
-    ws_url: &str,
-    within: Option<&str>,
-    plan: Vec<Planned>,
-) -> Option<Watch<Shared>> {
+/// A guard on every tab of the browser at `ws_url`, answering the next confirms and prompts
+/// with `plan`; `None` when it could not attach in time.
+pub(super) fn start(ws_url: &str, plan: Vec<Planned>) -> Option<Watch<Shared>> {
     let dialogs = Dialogs::new(plan);
-    Watch::start(ws_url, within, Arc::clone(&dialogs.shared), dialogs)
+    Watch::start(ws_url, Arc::clone(&dialogs.shared), dialogs)
 }
 
 /// The guard's side of the watch: the tab behind each of its sessions, the tab that opened
@@ -59,7 +54,7 @@ pub(super) fn start(
 /// waiting, each as the dialog it lists once Chromium takes it, and the confirms and prompts
 /// that wait until a planned answer on its way is taken or refused.
 #[derive(Default)]
-pub(super) struct Dialogs {
+pub(crate) struct Dialogs {
     pub(super) shared: Arc<Shared>,
     tabs: HashMap<String, String>,
     openers: HashMap<String, String>,
@@ -71,14 +66,15 @@ pub(super) struct Dialogs {
 impl Handler for Dialogs {
     const HOLD: bool = true;
 
-    fn opened(&mut self, id: &str, opener: &str) {
-        self.openers.insert(id.to_owned(), opener.to_owned());
-    }
-
-    /// Arms the tab, and probes it when it was open as the guard started.
-    fn attach(&mut self, connection: &mut Connection, tab: &Attached, open: bool) {
+    /// Notes the tab's opener, arms the tab, and probes it when it was open as the guard
+    /// started.
+    fn attach(&mut self, connection: &mut Connection, opened: &Opened) {
+        let tab = &opened.tab;
+        if let Some(opener) = &opened.opener {
+            self.openers.insert(tab.id.clone(), opener.clone());
+        }
         if let Ok(enable) = self.arm(connection, tab)
-            && open
+            && opened.open
         {
             let reply = connection.reply(enable, "Page.enable", PROBE);
             self.probe(connection, tab, reply.map(drop));
@@ -161,6 +157,14 @@ impl Dialogs {
         let dialogs = Self::default();
         dialogs.shared.lock().plan = plan;
         dialogs
+    }
+
+    /// A guard that shares `shared` with the commands.
+    pub(crate) fn sharing(shared: Arc<Shared>) -> Self {
+        Self {
+            shared,
+            ..Self::default()
+        }
     }
 
     /// Turns on dialog events in the tab, then lets it run if it is held at its start: a new

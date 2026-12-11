@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::{CONSOLE, NETWORK, REQUEST, append};
 use crate::cdp::{Connection, Event, text};
-use crate::tab::{self, Attached};
-use crate::watch::{self, Handler, Watch};
+use crate::tab;
+use crate::watch::{self, Handler, Opened, Watch};
 
 mod entries;
 mod rider;
@@ -90,27 +90,27 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A recorder on every tab of the browser at `ws_url`, or of its browser context `within`,
-/// writing to `folder`; `None` when it could not attach in time.
-pub(super) fn start(ws_url: &str, within: Option<&str>, folder: PathBuf) -> Option<Recorder> {
-    let recording = Recording::new(folder);
-    Watch::start(ws_url, within, Arc::clone(&recording.shared), recording)
+/// A recorder on every tab of the browser at `ws_url`, writing to `folder`; `None` when it
+/// could not attach in time.
+pub(super) fn start(ws_url: &str, folder: PathBuf) -> Option<Recorder> {
+    let recording = Recording::new(folder, Arc::default());
+    Watch::start(ws_url, Arc::clone(&recording.shared), recording)
 }
 
 /// Matches `patterns` too from now on.
-pub(super) fn add(recorder: &Recorder, patterns: &[String]) {
-    let known = &mut lock(recorder.shared()).patterns;
+pub(crate) fn add(shared: &Mutex<Shared>, patterns: &[String]) {
+    let known = &mut lock(shared).patterns;
     known.extend_from_slice(patterns);
     known.sort();
     known.dedup();
 }
 
 /// Waits until no matched request is open and none started or finished for [`QUIET`], or
-/// for [`SETTLE_LIMIT`] at most.
-pub(super) fn settle(recorder: &Recorder) {
+/// for [`SETTLE_LIMIT`] at most, while the recorder still `runs`.
+pub(crate) fn settle(shared: &Mutex<Shared>, runs: impl Fn() -> bool) {
     let begun = Instant::now();
     poll::until(SETTLE_LIMIT, Duration::from_millis(10), || {
-        (quiet(recorder.shared(), begun) || !recorder.running()).then_some(())
+        (quiet(shared, begun) || !runs()).then_some(())
     });
 }
 
@@ -127,7 +127,8 @@ impl Handler for Recording {
     const DRAIN: Duration = Duration::from_millis(100);
 
     /// Turns on `Network`, then `Log`, in the tab, waiting at most [`ENABLE_WAIT`] for both.
-    fn attach(&mut self, connection: &mut Connection, tab: &Attached, _open: bool) {
+    fn attach(&mut self, connection: &mut Connection, opened: &Opened) {
+        let tab = &opened.tab;
         let short = tab::short(&tab.id).to_owned();
         self.tabs.insert(tab.session.clone(), short);
         let enables = vec![("Network.enable", json!({})), ("Log.enable", json!({}))];
@@ -158,11 +159,13 @@ impl Recording {
         }
     }
 
-    /// A recorder that writes to `folder` what happens from now on.
-    fn new(folder: PathBuf) -> Self {
+    /// A recorder that writes to `folder` what happens from now on, sharing `shared` with the
+    /// commands.
+    pub(crate) fn new(folder: PathBuf, shared: Arc<Mutex<Shared>>) -> Self {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let since = now.unwrap_or_default().as_secs_f64() * 1e3;
         Self {
+            shared,
             folder,
             since,
             ..Self::default()

@@ -1,3 +1,5 @@
+mod shared;
+
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -226,14 +228,12 @@ fn jobs_in_one_browser_record_only_their_own_requests_and_keep_off_browser_wide_
     let (a, b) = (pool.lease("a").unwrap(), pool.lease("b").unwrap());
     assert_eq!(a.slot.browser, b.slot.browser);
     b.run(["open", &site]).unwrap();
-    assert!(
-        b.held.recorder.with(|_| ()).is_none(),
-        "no recorder for a job that did not ask"
-    );
-    for (lease, name) in [(&a, "a"), (&b, "b")] {
-        let page = format!("{site}/?{name}");
-        lease.run(["--capture", "*?*", "open", &page]).unwrap();
-    }
+    let records = |lease: &Lease<'_>| lease.held.within.as_ref().unwrap().job.records();
+    assert!(!records(&b), "no recorder for a job that did not ask");
+    a.run(["--capture", "*?*", "open", &format!("{site}/?a")])
+        .unwrap();
+    let opened = ["--capture", "*?*", "tab", "new", &format!("{site}/?b")];
+    b.run(opened).unwrap();
     let captured = |lease: &Lease<'_>| {
         let requests = lease.run(["network", "requests"]).unwrap().json;
         let urls = requests.as_array().unwrap().iter();

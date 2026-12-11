@@ -10,12 +10,13 @@
 
 mod lease;
 mod options;
+mod reaper;
+mod router;
 mod state;
 #[cfg(test)]
 mod tests;
 
 use std::fs;
-use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -30,9 +31,13 @@ use crate::identity::random_seed;
 use crate::launch::{self, Launch};
 use crate::proxy::{Lookup, Relay, Served, Upstream};
 use crate::session::{Record, Store};
+use crate::watch::Watch;
 pub use lease::Lease;
 pub use options::Options;
-use state::{Browser, Next, Persona, State};
+use reaper::{close, reap};
+use router::Router;
+pub(crate) use router::{Job, Jobs};
+use state::{Next, Persona, Running, State};
 
 /// How often a job that waits for room checks the machine's load again, as Crawlee does.
 const POLL: Duration = Duration::from_millis(500);
@@ -151,13 +156,18 @@ impl Pool {
     fn start<'a>(&'a self, mut state: Guard<'a>, key: &str) -> Result<Guard<'a>> {
         let id = state.number();
         let persona = state.persona(key, &self.options, &self.flags.launch)?;
-        state.launching = true;
+        state.launching = Some((persona.clone(), false));
         drop(state);
         let started = self.launch(id, &persona);
         state = self.shared.state();
-        state.launching = false;
         self.shared.changed.notify_all();
-        state.add(id, started?, persona);
+        match started {
+            Ok(running) => state.add(id, running, persona),
+            Err(failure) => {
+                state.launching = None;
+                return Err(failure);
+            }
+        }
         Ok(state)
     }
 
@@ -189,9 +199,9 @@ impl Pool {
         self.shared.state().browsers.len()
     }
 
-    /// Starts the browser `id` showing `persona`, with the pool's flags, within
+    /// Starts the browser `id` showing `persona`, with the pool's flags, and its watch, within
     /// [`Options::launch_timeout`] from the proxy's exit lookup to its record.
-    fn launch(&self, id: u64, persona: &Persona) -> Result<launch::Browser> {
+    fn launch(&self, id: u64, persona: &Persona) -> Result<Running> {
         let (started, limit) = (Instant::now(), self.options.launch_timeout);
         let left = || limit.saturating_sub(started.elapsed());
         let late = || Failure::new(Code::Launch, format!("no browser started within {limit:?}"));
@@ -215,6 +225,14 @@ impl Pool {
         options.ready = Some(left());
         let launched = launch::launch_quiet(&options);
         let chromium = launched.map_err(|error| Failure::new(Code::Launch, error))?;
+        let (session, jobs) = (state::session(id), Arc::<Jobs>::default());
+        let router = Router::new(Arc::clone(&jobs), self.shared.store.folder(&session)?);
+        let watch = Watch::start(&chromium.ws_url, Arc::clone(&jobs), router);
+        let watch = watch.filter(|watch| watch.attached_within(left()));
+        let watch = watch.ok_or_else(late)?;
+        if let Some(waker) = watch.waker() {
+            jobs.waker.set(waker).ok();
+        }
         let record = Record {
             pid: chromium.pid().as_raw_nonzero().get(),
             ws_url: chromium.ws_url.clone(),
@@ -223,14 +241,19 @@ impl Pool {
             limits: self.flags.allow.limit.unwrap_or_default(),
             ..Record::default()
         };
-        let session = state::session(id);
+        let running = Running {
+            chromium,
+            watch,
+            jobs,
+            late: Vec::new(),
+        };
         let saved = self.shared.store.save(&session, &record);
         let ready = saved.and_then(|()| (!left().is_zero()).then_some(()).ok_or_else(late));
         if let Err(failure) = ready {
-            self.shared.store.forget(&session, &record).ok();
+            close(&self.shared.store, id, running);
             return Err(failure);
         }
-        Ok(chromium)
+        Ok(running)
     }
 
     /// The relay this pool serves for `upstream`, started on first use.
@@ -256,8 +279,7 @@ fn keep(engine: &Path, dir: &Path) -> Result<PathBuf> {
     Ok(kept)
 }
 
-/// Closes the browsers of a pool that drops, waits for context openers that took too long,
-/// and removes its store. Its relays stop after.
+/// Closes the browsers of a pool that drops and removes its store. Its relays stop after.
 impl Drop for Pool {
     fn drop(&mut self) {
         self.shared.state().closing = true;
@@ -265,44 +287,6 @@ impl Drop for Pool {
         if let Some(reaper) = self.reaper.take() {
             reaper.join().ok();
         }
-        let late = mem::take(&mut self.shared.state().late);
-        for opener in late {
-            opener.join().ok();
-        }
         fs::remove_dir_all(&self.shared.dir).ok();
     }
-}
-
-/// Retires browsers idle for longer than the pool allows and closes retired ones once their
-/// last job ends, until the pool drops; then closes every browser.
-fn reap(shared: &Shared) {
-    let mut state = shared.state();
-    while !state.closing {
-        let closing = state.retire_idle(shared.idle);
-        state = if closing.is_empty() {
-            let next = state.next_idle(shared.idle);
-            shared.wait(state, next)
-        } else {
-            drop(state);
-            close(shared, closing)
-        };
-    }
-    let all = (state.browsers.iter_mut())
-        .filter_map(Browser::take)
-        .collect();
-    drop(state);
-    drop(close(shared, all));
-}
-
-/// Closes each browser, by its id and its Chromium, and forgets them: their sessions go, and
-/// each Chromium is stopped and reaped as it drops.
-fn close(shared: &Shared, closing: Vec<(u64, launch::Browser)>) -> Guard<'_> {
-    for (id, chromium) in closing {
-        shared.store.close(&state::session(id)).ok();
-        drop(chromium);
-    }
-    let mut state = shared.state();
-    state.forget_closed();
-    shared.changed.notify_all();
-    state
 }
