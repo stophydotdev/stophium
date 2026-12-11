@@ -1,7 +1,7 @@
 [
   {
     "name": "open",
-    "description": "Load a url, starting the browser if needed. The result starts with the tab id other tools take as `tab`.",
+    "description": "Load a url, starting the browser if needed. The result starts with the tab id other tools take as `tab`, then lists the page's elements.",
     "args": {
       "url": {"type": "string"},
       "tab": {"type": "string", "description": "Default: the last used."},
@@ -12,7 +12,7 @@
   {
     "name": "snapshot",
     "argv": ["snapshot"],
-    "description": "The elements you can act on, iframes included, each with a ref such as @12kqv; interactive false adds the page's text. A navigation makes refs stale: snapshot again after anything that changes the page.",
+    "description": "The elements you can act on, iframes included, each with a ref such as @12kqv; interactive false adds the page's text. open, act and wait list the elements already when the page changed. A navigation makes refs stale.",
     "args": {
       "interactive": {"type": "boolean", "default": true, "argv": "--interactive"},
       "max_chars": {"type": "integer", "description": "Default 20000.", "argv": "--max-chars"}
@@ -21,7 +21,7 @@
   {
     "name": "act",
     "argv": ["{action}"],
-    "description": "Act with real mouse and keyboard input.",
+    "description": "Act with real mouse and keyboard input. Waits for the page to settle, says what the action did, and lists the page's elements when it changed.",
     "args": {
       "action": {"type": "string", "enum": ["click", "dblclick", "fill", "type", "press", "keydown", "keyup", "hover", "focus", "select", "check", "uncheck", "scroll", "scrollintoview", "drag", "upload"]},
       "ref": {"type": "string", "description": "A ref or CSS selector. Not for press, keydown, keyup, scroll.", "argv": 1, "not": ["press", "keydown", "keyup", "scroll"]},
@@ -85,7 +85,7 @@
   {
     "name": "wait",
     "argv": ["wait"],
-    "description": "Wait for one thing: ms, an element, text, a url or a load state.",
+    "description": "Wait for one thing: ms, an element, text, a url or a load state; then lists the page's elements.",
     "args": {
       "ms": {"type": "integer", "argv": 1},
       "ref": {"type": "string", "description": "Until visible; a ref or CSS selector.", "argv": "--ref"},

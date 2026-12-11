@@ -34,13 +34,15 @@ impl Client {
         }
     }
 
-    /// The result of the tool `name`, as `(failed, its last text content)`.
+    /// The result of the tool `name`, as `(failed, its text contents a line apart)`.
     fn call(&self, name: &str, arguments: &Value) -> (bool, String) {
         let params = json!({"name": name, "arguments": arguments});
         let result = self.server.call(&params).unwrap();
-        let content = result["content"].as_array().unwrap().last().unwrap();
-        let text = content["text"].as_str().unwrap().to_owned();
-        (result["isError"] == true, text)
+        let content = result["content"].as_array().unwrap().iter();
+        let texts: Vec<_> = content
+            .map(|block| block["text"].as_str().unwrap())
+            .collect();
+        (result["isError"] == true, texts.join("\n"))
     }
 
     fn content(&self, name: &str, arguments: &Value) -> String {
@@ -108,7 +110,7 @@ fn a_batch_gives_each_command_its_own_text() {
             outputs,
             failure: None,
         };
-        let blocks = results(&ran).into_iter();
+        let blocks = results(&ran, None).into_iter();
         blocks
             .map(|block| block["text"].clone())
             .collect::<Vec<_>>()
@@ -127,6 +129,7 @@ fn an_agent_opens_reads_acts_and_closes_through_tools() {
     let page = "<title>Form</title><input aria-label=Name><button onclick=\"this.textContent = 'sent'\">Send</button>";
     let opened = client.content("open", &json!({"url": data_url(page)}));
     let tab = opened.split_whitespace().next().unwrap().to_owned();
+    assert!(opened.ends_with("button Send"), "with the page: {opened}");
     assert_eq!(client.content("challenge", &json!({"tab": tab})), "none");
 
     let snapshot = client.content("snapshot", &json!({"tab": tab, "interactive": true}));
@@ -137,9 +140,14 @@ fn an_agent_opens_reads_acts_and_closes_through_tools() {
         .collect();
     let (field, send) = (refs[0], refs[1]);
     let fill = json!({"tab": tab, "action": "fill", "ref": field, "text": "-Ada"});
-    client.content("act", &fill);
+    assert_eq!(client.content("act", &fill), "ok", "nothing new to see");
     let click = json!({"tab": tab, "action": "click", "ref": send});
-    client.content("act", &click);
+    let clicked = client.content("act", &click);
+    let after = clicked.strip_prefix("the page changed: \"sent\"\npage \"Form\" ");
+    assert!(
+        after.is_some_and(|after| after.ends_with("button sent")),
+        "{clicked}"
+    );
     let read = |what, target| json!({"tab": tab, "what": what, "ref": target});
     assert_eq!(client.content("get", &read("value", field)), "-Ada");
     assert_eq!(client.content("get", &read("text", send)), "sent");
