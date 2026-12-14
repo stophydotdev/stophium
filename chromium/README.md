@@ -29,15 +29,29 @@ chromium/build.sh build ~/w release     # the optimised release build
 
 ## Test a browser
 
-On Linux with Node 24, run the same local workload with either driver:
+On Linux with Node 24 and Python 3.10+, compare existing binaries without compiling Chromium.
+Point `STOPHIUM_BIN` at the CLI or put it on `PATH`.
 
 ```sh
 npm ci --prefix packages/node
-node packages/node/test/browser.ts /path/to/chrome playwright 50 4
-node packages/node/test/browser.ts /path/to/chrome patchright 50 4
+export STOPHIUM_BIN="$PWD/target/debug/stophium"
+python3 chromium/checks/compare.py --stophium /path/to/stophium/chrome \
+  --chrome /path/to/stock/chrome --camoufox /path/to/camoufox \
+  --twinr /path/to/twinr --rounds 4 --cycles 10 --concurrency 2
 ```
 
-Each run opens 50 fresh contexts, four at a time. It checks input, cookie and local storage isolation, reloads and cleanup. JSON lines report launch time, memory after each batch (PSS of processes reported by CDP), and context latency and throughput. Compare only completed runs on an idle host. A short run does not establish long-term memory stability.
+Stophium uses the Node wrapper. Playwright and Patchright share stock Chrome. Camoufox uses a compatible Playwright Firefox driver because its download protocol differs. Omit `--camoufox` to skip it. The optional `--twinr` checks the reported version against local Twinr build metadata. A matching version says nothing about network behavior.
+
+Each round rotates launch order. Each fresh browser loads one local page per concurrent context for a memory sample. Loaded MiB per context divides Linux process-tree PSS by the number of open contexts, including shared browser overhead. Timed cycles check input, cookie and local storage isolation, reload and cleanup. The last JSON line reports medians across launches. Compare runs at equal concurrency on an idle host. A failed cycle exits nonzero and suppresses performance targets. The observed 99.9% target needs at least 1,000 cycles. It describes only the measured workload.
+
+For a single run with memory samples after each batch, or to check a local device record before and after reload, run
+
+```sh
+node packages/node/test/browser.ts /path/to/chrome patchright 50 4
+node packages/node/test/device.ts /path/to/stophium/chrome /path/to/record.json
+```
+
+The device check covers supplied navigator and screen fields. It prints only the version and mismatched field names. Keep personal records outside the repository. Twinr network profiles cannot serve as device records.
 
 ## AWS build
 
