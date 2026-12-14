@@ -302,10 +302,7 @@ struct LaunchArgs {
 fn print_args(identity: &Identity, block: &block::Flags) -> Result<(), String> {
     let device = identity.device()?;
     let chrome = identity.chrome()?;
-    let engine = block::engine(block).map_err(|failure| failure.to_string())?;
-    if engine.is_some() {
-        launch::can_block(&chrome)?;
-    }
+    let engine = block::for_browser(block, &chrome)?;
     let mut args = identity.switches(device.as_deref());
     args.extend(engine.as_deref().map(block::switch));
     let launch = LaunchArgs {

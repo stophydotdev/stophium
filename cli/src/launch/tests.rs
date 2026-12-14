@@ -53,7 +53,6 @@ fn serve_adds_its_own_switches_around_the_identity_and_headed_drops_headless_and
             ..Identity::default()
         },
         proxy: Some(Upstream::parse("http://user:pass@127.0.0.1:8080").unwrap()),
-        block: Some("/c/engines/ab.dat".into()),
         ..Options::default()
     };
     let args = arguments(&options, Path::new("/tmp/profile"), None, None);
@@ -63,7 +62,6 @@ fn serve_adds_its_own_switches_around_the_identity_and_headed_drops_headless_and
         "--headless",
         "--window-size=1920,1032",
         "--proxy-server=http://127.0.0.1:8080",
-        "--stophium-block=/c/engines/ab.dat",
         "--stophium-seed=7",
     ] {
         assert!(args.iter().any(|arg| arg == expected), "missing {expected}");

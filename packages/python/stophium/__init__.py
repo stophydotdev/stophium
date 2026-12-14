@@ -81,13 +81,13 @@ def launch_args(**identity: Unpack[Identity]) -> LaunchArgs:
     instead. Match ``timezone`` and ``webrtc_ip`` to your proxy's exit. The CLI is
     ``STOPHIUM_BIN``, else the one the stophium wheel installed, else ``stophium`` on ``PATH``.
 
-    ``block`` is what the browser blocks, such as ``["ads", "trackers"]``. Besides ``ads``,
-    ``trackers`` and ``annoyances`` (filter lists) and ``fast`` (those plus images, fonts and
-    media), it takes resource types such as ``images``, ``fonts``, ``media`` and ``xhr``;
-    ``stophium args --help`` lists them all. ``stylesheets`` and ``scripts`` change what pages
+    ``block`` is what the browser blocks besides ads, trackers and annoyances, which it blocks
+    by default, such as ``["images", "fonts"]``; ``none`` drops the defaults. It takes resource
+    types such as ``images``, ``fonts``, ``media`` and ``xhr``; ``stophium args --help`` lists
+    them all. ``stylesheets`` and ``scripts`` change what pages
     show, and a site can detect that. ``rules`` adds filter lines in Adblock Plus syntax, such
     as ``||ads.example^``, and ``rules_file`` is a file of such lines. Blocking happens inside
-    the stophium browser: stock Chromium ignores it.
+    the stophium browser: stock Chromium blocks nothing.
     """
     ran = subprocess.run(  # noqa: S603 the configured stophium CLI, an argument list, no shell
         _command(identity), check=False, capture_output=True, encoding="utf-8"

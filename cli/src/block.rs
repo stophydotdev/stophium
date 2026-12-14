@@ -27,7 +27,8 @@ use crate::{home, lists};
 /// `Cargo.lock`, and it is part of every engine file's name.
 pub(crate) const ADBLOCK_VERSION: &str = "0.13.6";
 
-/// What `--block` takes: presets backed by filter lists, and resource types.
+/// What `--block` takes: presets backed by filter lists, and resource types. [`DEFAULTS`] are
+/// blocked unless `none` is given; the rest add to them.
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Blocked {
     /// Ads, with `EasyList`.
@@ -36,8 +37,8 @@ pub(crate) enum Blocked {
     Trackers,
     /// Cookie banners, popups and social widgets, with Fanboy's Annoyance List.
     Annoyances,
-    /// ads, trackers, annoyances, images, fonts and media.
-    Fast,
+    /// Nothing by default: drops [`DEFAULTS`], keeping only what else is named.
+    None,
     /// Every image.
     Images,
     /// Every web font.
@@ -58,6 +59,10 @@ pub(crate) enum Blocked {
     Pings,
 }
 
+/// What every browser blocks unless `--block none` is given. Pages still look and click the
+/// same without them.
+pub(crate) const DEFAULTS: [Blocked; 3] = [Blocked::Ads, Blocked::Trackers, Blocked::Annoyances];
+
 /// The rule that blocks each resource type, in the order engines compile them.
 const RULES: [(Blocked, &str); 9] = [
     (Blocked::Images, "*$image"),
@@ -74,8 +79,9 @@ const RULES: [(Blocked, &str); 9] = [
 /// What the browser blocks. `open`, `serve` and `args` share these flags.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub(crate) struct Flags {
-    /// Block these, comma separated. `stylesheets` and `scripts` change what pages show and are
-    /// easy for a site to detect.
+    /// Block these too, comma separated: ads, trackers and annoyances are blocked unless `none`
+    /// is given. `stylesheets` and `scripts` change what pages show and are easy for a site to
+    /// detect.
     #[arg(long, value_enum, value_delimiter = ',', value_name = "WHAT")]
     pub(crate) block: Vec<Blocked>,
     /// Also block with this filter line in Adblock Plus syntax, such as `||ads.example^`.
@@ -100,21 +106,40 @@ pub(crate) fn switch(engine: &Path) -> String {
     format!("--stophium-block={}", engine.display())
 }
 
-/// The compiled engine file for `flags` in the cache, or `None` when they block nothing. This is
-/// the file the browser loads, without rule text.
-pub(crate) fn engine(flags: &Flags) -> Result<Option<PathBuf>> {
-    engine_at(&home::cache()?, flags, false)
+impl Flags {
+    /// Whether the user named something to block, rather than relying on [`DEFAULTS`].
+    fn asked(&self) -> bool {
+        let named = self.block.iter().any(|kind| *kind != Blocked::None);
+        named || !self.rules.is_empty() || !self.rules_file.is_empty()
+    }
+}
+
+/// The compiled engine file the browser at `chrome` loads for `flags`, or `None` when it blocks
+/// nothing. Without blocking asked for by name, a browser that cannot block or lists that cannot
+/// be downloaded launch without [`DEFAULTS`]; asked-for blocking fails instead.
+pub(crate) fn for_browser(
+    flags: &Flags,
+    chrome: &Path,
+) -> std::result::Result<Option<PathBuf>, String> {
+    let asked = flags.asked();
+    match crate::launch::can_block(chrome) {
+        Err(refused) if asked => return Err(refused),
+        Err(_) => return Ok(None),
+        Ok(()) => {}
+    }
+    let engine = home::cache().and_then(|root| engine_at(&root, flags, false));
+    match engine {
+        Err(_) if !asked => Ok(None),
+        result => result.map_err(|failure| failure.to_string()),
+    }
 }
 
 /// The engine file under `root`, whose lists are downloaded first when they are not cached yet.
 /// With `rule_text`, it is the larger file `stophium block check` loads to name the rule that
 /// matched, which the browser never loads.
 pub(crate) fn engine_at(root: &Path, flags: &Flags, rule_text: bool) -> Result<Option<PathBuf>> {
-    let wanted = |kind: &Blocked| {
-        use Blocked::{Ads, Annoyances, Fast, Fonts, Images, Media, Trackers};
-        let fast = matches!(kind, Ads | Trackers | Annoyances | Images | Fonts | Media);
-        flags.block.contains(kind) || fast && flags.block.contains(&Fast)
-    };
+    let defaults = !flags.block.contains(&Blocked::None);
+    let wanted = |kind: &Blocked| flags.block.contains(kind) || defaults && DEFAULTS.contains(kind);
     let chosen = lists::ALL.iter().filter(|list| wanted(&list.blocks));
     let lists = chosen.map(|list| Ok((list.name, lists::text(root, list)?)));
     let lists = lists.collect::<Result<Vec<_>>>()?;

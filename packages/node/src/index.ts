@@ -23,11 +23,11 @@ export interface Identity {
   /** Public IP that WebRTC reports. Match it to your proxy's exit. */
   webrtcIp?: string;
   /**
-   * What the browser blocks, such as `["ads", "trackers"]`. Besides `ads`, `trackers` and
-   * `annoyances` (filter lists) and `fast` (those plus images, fonts and media), it takes
-   * resource types such as `images`, `fonts`, `media` and `xhr`; `stophium args --help` lists
-   * them all. `stylesheets` and `scripts` change what pages show, and a site can detect that.
-   * Blocking happens inside the stophium browser: stock Chromium ignores it.
+   * What the browser blocks besides ads, trackers and annoyances, which it blocks by default,
+   * such as `["images", "fonts"]`. `none` drops the defaults. It takes resource types such as
+   * `images`, `fonts`, `media` and `xhr`; `stophium args --help` lists them all. `stylesheets`
+   * and `scripts` change what pages show, and a site can detect that. Blocking happens inside
+   * the stophium browser: stock Chromium blocks nothing.
    */
   block?: string[];
   /** Extra filter lines in Adblock Plus syntax, such as `||ads.example^`, blocked on top of `block`. */

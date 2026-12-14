@@ -46,7 +46,7 @@ from playwright.sync_api import sync_playwright
 import stophium
 
 with sync_playwright() as p:
-    browser = stophium.launch(p, os="windows", block=["ads", "trackers"])
+    browser = stophium.launch(p, os="windows", block=["images"])
     page = browser.new_page()
     page.goto("https://example.com")
 ```
@@ -54,7 +54,7 @@ with sync_playwright() as p:
 ```ts
 import { launch } from "stophium";
 
-const browser = await launch({ os: "windows", block: ["ads", "trackers"] });
+const browser = await launch({ os: "windows", block: ["images"] });
 const page = await browser.newPage();
 await page.goto("https://example.com");
 ```

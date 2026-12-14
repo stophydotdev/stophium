@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::{ADBLOCK_VERSION, Blocked, Flags, compiled, engine_at, switch, verdict};
+use super::{ADBLOCK_VERSION, Blocked, Flags, compiled, engine_at, for_browser, switch, verdict};
 use crate::failure::Code;
 
 fn root() -> PathBuf {
@@ -64,13 +64,19 @@ fn presets_types_and_rules_compile_into_one_cached_engine() {
     );
     assert!(more.is_some_and(|more| more != ads));
 
-    let fast = engine(&root, vec![Blocked::Fast], &[]).unwrap();
-    for kind in ["image", "font", "media"] {
-        assert!(blocks(&fast, "https://site.example/x", kind), "{kind}");
+    let default = engine(&root, Vec::new(), &[]).unwrap();
+    assert!(blocks(&default, "https://ads.example/banner.js", "script"));
+    for kind in ["image", "font", "media", "stylesheet"] {
+        assert!(!blocks(&default, "https://site.example/x", kind), "{kind}");
     }
-    assert!(!blocks(&fast, "https://site.example/x", "stylesheet"));
-    assert!(blocks(&fast, "https://ads.example/banner.js", "script"));
-    assert_eq!(engine(&root, Vec::new(), &[]), None);
+    assert_eq!(engine(&root, vec![Blocked::None], &[]), None);
+    let images_only = engine(&root, vec![Blocked::None, Blocked::Images], &[]).unwrap();
+    assert!(blocks(&images_only, "https://site.example/x", "image"));
+    assert!(!blocks(
+        &images_only,
+        "https://ads.example/banner.js",
+        "script"
+    ));
     let unparsed = Flags {
         rules: vec!["##".to_owned()],
         ..Flags::default()
@@ -121,4 +127,18 @@ fn the_switch_names_the_engine_and_the_version_matches_the_lock() {
     let lock = include_str!("../../../Cargo.lock");
     let entry = format!("name = \"adblock\"\nversion = \"{ADBLOCK_VERSION}\"");
     assert!(lock.contains(&entry));
+}
+
+#[test]
+fn a_browser_that_cannot_block_drops_the_defaults_but_refuses_named_blocking() {
+    let root = root();
+    let chrome = root.join("chrome");
+    assert_eq!(for_browser(&Flags::default(), &chrome), Ok(None));
+    let named = Flags {
+        block: vec![Blocked::Images],
+        ..Flags::default()
+    };
+    let refused = for_browser(&named, &chrome).unwrap_err();
+    assert!(refused.contains("libstophium_block"), "{refused}");
+    std::fs::remove_dir_all(root).unwrap();
 }

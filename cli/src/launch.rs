@@ -46,8 +46,8 @@ pub(crate) struct Options {
     pub(crate) limits: Limits,
     /// The HTTP cache folder every session shares, used when no other browser holds it.
     pub(crate) shared_cache: Option<PathBuf>,
-    /// The compiled `--block` engine file.
-    pub(crate) block: Option<PathBuf>,
+    /// What the browser blocks, compiled into an engine file when it starts.
+    pub(crate) block: block::Flags,
 }
 
 /// A running browser. Dropping it stops Chromium and removes a profile it created.
@@ -193,9 +193,7 @@ pub(crate) fn can_block(chrome: &Path) -> Result<(), String> {
 fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
     let device = options.identity.device()?;
     let chrome = options.identity.chrome()?;
-    if options.block.is_some() {
-        can_block(&chrome)?;
-    }
+    let engine = block::for_browser(&options.block, &chrome)?;
     let login = options.proxy.as_ref().filter(|proxy| proxy.login.is_some());
     let relay = login.map(Relay::bind).transpose()?;
     let shared = options.shared_cache.as_deref();
@@ -214,7 +212,8 @@ fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, S
     options.proxy = relay.as_ref().map(Relay::local).or(options.proxy);
     let cache = shared_cache.as_deref();
     let mut command = Command::new(&chrome);
-    let arguments = arguments(&options, &profile, device.as_deref(), cache);
+    let mut arguments = arguments(&options, &profile, device.as_deref(), cache);
+    arguments.extend(engine.as_deref().map(block::switch));
     command
         .args(arguments)
         .envs(options.identity.env())
@@ -268,7 +267,6 @@ fn arguments(
     }
     let proxy = options.proxy.as_ref().map(Upstream::server);
     args.extend(proxy.map(|server| format!("--proxy-server={server}")));
-    args.extend(options.block.as_deref().map(block::switch));
     args.extend(options.identity.switches(device));
     args.push("about:blank".to_owned());
     args

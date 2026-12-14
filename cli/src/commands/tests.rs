@@ -79,6 +79,7 @@ fn domcontentloaded_returns_before_a_stalled_image_and_load_waits_for_it() {
     })
     .port();
     let session = Session::new();
+    open(&session.context, "about:blank", &options(), Arrival::LOADED).unwrap();
     let early = Arrival {
         until: Load::Domcontentloaded,
         challenge: Duration::ZERO,

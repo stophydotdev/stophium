@@ -60,7 +60,7 @@ impl Launch {
             Lookup::geojs().match_identity(proxy, &mut identity)?;
         }
         Ok(Options {
-            block: block::engine(&self.block)?,
+            block: self.block,
             identity,
             headed: self.headed,
             proxy,
