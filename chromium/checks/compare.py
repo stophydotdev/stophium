@@ -38,6 +38,7 @@ def summarize(runs):
         "observed99.9pct": passed / total >= 0.999 if total >= 1000 else None,
         "launchMs": median(run["launchMs"] for run in runs),
         "loadedMiBPerContext": median(run["pssKiB"] / 1024 / run["contexts"] for run in runs),
+        "afterCloseMiB": median(run["afterCloseKiB"] / 1024 for run in runs),
         "perSecond": median(run["perSecond"] for run in runs),
         "p50Ms": median(run["p50Ms"] for run in runs),
         "p95Ms": median(run["p95Ms"] for run in runs),

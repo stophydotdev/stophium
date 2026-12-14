@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import { browserKiB } from "./memory.ts";
 import { start } from "./drivers.ts";
 
@@ -13,7 +14,7 @@ type Measurement =
   | { kind: "launch"; driver: typeof driver; version: string; launchMs: number }
   | { kind: "sample"; completed: number; pssKiB: number }
   | { kind: "loaded"; contexts: number; pssKiB: number }
-  | { kind: "complete"; cycles: number; passed: number; concurrency: number; perSecond: number; p50Ms: number; p95Ms: number };
+  | { kind: "complete"; afterCloseKiB: number; cycles: number; passed: number; concurrency: number; perSecond: number; p50Ms: number; p95Ms: number };
 
 function report(result: Measurement) {
   process.stdout.write(`${JSON.stringify(result)}\n`);
@@ -89,7 +90,8 @@ try {
     assert(value !== undefined);
     return value;
   }
-  report({ kind: "complete", cycles, passed: durations.length, concurrency, perSecond: durations.length * 1000 / elapsed,
+  await delay(1000);
+  report({ kind: "complete", afterCloseKiB: browserKiB(), cycles, passed: durations.length, concurrency, perSecond: durations.length * 1000 / elapsed,
     p50Ms: percentile(0.5), p95Ms: percentile(0.95) });
 } finally {
   await browser.close();

@@ -5,7 +5,7 @@ import sys
 from math import ceil
 from statistics import median
 
-DRIVERS = ("stophium", "patchright")
+DRIVERS = ("stophium", "patchright", "camoufox")
 
 
 def read(lines):
@@ -22,11 +22,13 @@ def read(lines):
         if name in pair:
             raise ValueError(f"duplicate result for {name} on {row['url']}")
         pair[name] = row
-    if len(versions) != 2 or not results:
+    if len(versions) != 2 or "stophium" not in versions or not results:
         raise ValueError("missing driver metadata or results")
     if any(len(results) != metadata[3] for metadata in versions.values()):
         raise ValueError("incomplete run")
     for pair in results.values():
+        if not pair.keys() <= versions.keys():
+            raise ValueError("result without driver metadata")
         if len(pair) != 2 and not any(row["status"] == 429 for row in pair.values()):
             raise ValueError("unpaired result without rate limit")
     return versions, results
@@ -42,15 +44,17 @@ def summarize(runs):
             first_count = sum(next(iter(results[url])) == "stophium" for _, results in runs)
             if first_count * 2 != len(runs):
                 raise ValueError(f"unbalanced order for {url}: pair each pass with --reverse")
+    reference, = versions.keys() - {"stophium"}
+    drivers = ("stophium", reference)
     pairs = [pair for _, results in runs for pair in results.values()]
-    matched = [pair for pair in pairs if all(name in pair and "error" not in pair[name] for name in DRIVERS)]
+    matched = [pair for pair in pairs if all(name in pair and "error" not in pair[name] for name in drivers)]
     report = {
         "sites": len(first),
         "rounds": len(runs),
         "pairs": len(matched),
-        "identicalText": sum(pair["stophium"]["digest"] == pair["patchright"]["digest"] for pair in matched),
+        "identicalText": sum(pair["stophium"]["digest"] == pair[reference]["digest"] for pair in matched),
     }
-    for name, other in (DRIVERS, DRIVERS[::-1]):
+    for name, other in (drivers, drivers[::-1]):
         attempts = [pair[name] for pair in pairs if name in pair]
         times = sorted(pair[name]["ms"] for pair in matched)
         elapsed = sum(sum({pair[name]["batch"]: pair[name]["batchMs"]
