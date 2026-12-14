@@ -37,7 +37,7 @@ impl Link {
     /// Chromium detached.
     pub(super) fn read(&mut self) -> Result<Option<Incoming>> {
         let incoming = match self.socket.read() {
-            Ok(Message::Text(text)) => Incoming::parse(&text),
+            Ok(Message::Text(text)) => Incoming::parse(&stophium_core::cdp::mend_surrogates(&text)),
             Ok(Message::Binary(_) | Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
                 Incoming::Other
             }

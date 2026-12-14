@@ -61,3 +61,12 @@ fn elements_read_by_selector_and_ref() {
         assert_eq!(answer, expected, "is {what} {target}");
     }
 }
+
+#[test]
+fn text_cut_through_an_emoji_reads_with_a_replacement_character() {
+    let session = Session::open(
+        "<p id=cut></p><script>cut.textContent = 'x' + String.fromCharCode(0xD800) + 'y'</script>",
+    );
+    let read = run(&session.context, &["get", "text", "#cut"]).unwrap();
+    assert_eq!(read.text, "x\u{fffd}y");
+}

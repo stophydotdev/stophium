@@ -1232,6 +1232,7 @@ dependencies = [
  "sha1",
  "sha2",
  "signal-hook",
+ "stophium-core",
  "tar",
  "tungstenite",
  "ureq",
@@ -1243,6 +1244,10 @@ version = "0.1.0"
 dependencies = [
  "adblock",
 ]
+
+[[package]]
+name = "stophium-core"
+version = "0.1.0"
 
 [[package]]
 name = "strsim"

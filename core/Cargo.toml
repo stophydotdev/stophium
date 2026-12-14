@@ -1,0 +1,14 @@
+[package]
+name = "stophium-core"
+description = "Browser-driving pieces with no I/O runtime, shared by the stophium CLI and hosted services."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]

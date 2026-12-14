@@ -89,8 +89,8 @@ fn domcontentloaded_returns_before_a_stalled_image_and_load_waits_for_it() {
     assert!(started.elapsed() < STALL, "took {:?}", started.elapsed());
     assert_eq!(opened.json["title"], "text");
 
-    let started = Instant::now();
-    let url = format!("http://127.0.0.1:{port}/loaded");
-    open(&session.context, &url, &options(), Arrival::LOADED).unwrap();
-    assert!(started.elapsed() >= STALL, "took {:?}", started.elapsed());
+    let waited = Instant::now();
+    let loaded = format!("http://127.0.0.1:{port}/loaded");
+    open(&session.context, &loaded, &options(), Arrival::LOADED).unwrap();
+    assert!(waited.elapsed() >= STALL, "took {:?}", waited.elapsed());
 }
