@@ -53,8 +53,8 @@ build() {
   if ! cmp -s <(printf '%s\n' "$args") "$work/src/out/$kind/args.gn"; then
     printf '%s\n' "$args" > "$work/src/out/$kind/args.gn"
   fi
-  (cd "$work/src" && gn gen "out/$kind" && autoninja -C "out/$kind" -k 0 chrome stophium_unittests) || return 1
-  build_block "$work/src/out/$kind"
+  build_block "$work/src/out/$kind" || return 1
+  (cd "$work/src" && gn gen "out/$kind" && autoninja -C "out/$kind" chrome stophium_unittests)
 }
 
 build_block() {
@@ -62,7 +62,7 @@ build_block() {
   if [ "$(uname -s)" = Darwin ]; then library=libstophium_block.dylib; fi
   PATH="$toolchain:$PATH" RUSTC="$toolchain/rustc" cargo build --quiet --release --locked \
     --manifest-path "$here/../Cargo.toml" --package stophium-block --target-dir "$work/cargo" || return 1
-  cp "$work/cargo/release/$library" "$1/"
+  cmp -s "$work/cargo/release/$library" "$1/$library" || cp "$work/cargo/release/$library" "$1/"
 }
 
 case $step in

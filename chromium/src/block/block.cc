@@ -12,6 +12,7 @@
 #include "base/memory/self_deleting.h"
 #include "base/native_library.h"
 #include "base/path_service.h"
+#include "build/build_config.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -26,7 +27,15 @@
 namespace stophium::block {
 namespace {
 
+#if BUILDFLAG(IS_LINUX)
+extern "C" const void* stophium_block_open(const char* path);
+extern "C" bool stophium_block_matches(const void* engine,
+                                       const char* url,
+                                       const char* source,
+                                       const char* kind);
+#else
 using Open = const void* (*)(const char* path);
+#endif
 using Matches = bool (*)(const void* engine,
                          const char* url,
                          const char* source,
@@ -45,6 +54,11 @@ Engine Load() {
   if (!command_line.HasSwitch(kBlockSwitch)) {
     return {};
   }
+  base::FilePath path = command_line.GetSwitchValuePath(kBlockSwitch);
+#if BUILDFLAG(IS_LINUX)
+  const void* engine = stophium_block_open(path.value().c_str());
+  auto matches = &stophium_block_matches;
+#else
   base::FilePath dir;
   base::PathService::Get(base::DIR_MODULE, &dir);
   base::NativeLibraryLoadError error;
@@ -58,8 +72,8 @@ Engine Load() {
       base::GetFunctionPointerFromNativeLibrary(library, "stophium_block_open"));
   auto matches = reinterpret_cast<Matches>(base::GetFunctionPointerFromNativeLibrary(
       library, "stophium_block_matches"));
-  base::FilePath path = command_line.GetSwitchValuePath(kBlockSwitch);
   const void* engine = open && matches ? open(path.value().c_str()) : nullptr;
+#endif
   if (!engine) {
     LOG(ERROR) << "--stophium-block: " << path
                << " is missing or was compiled by another adblock version";

@@ -3,6 +3,11 @@ source_set("block") {
     "block.cc",
     "block.h",
   ]
+  if (is_linux) {
+    lib_dirs = [ root_out_dir ]
+    libs = [ "stophium_block" ]
+    all_dependent_configs = [ "//build/config/gcc:rpath_for_built_shared_libraries" ]
+  }
   deps = [
     "//base",
     "//mojo/public/cpp/bindings",
