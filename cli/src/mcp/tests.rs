@@ -4,11 +4,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use super::{Server, results, serve};
+use super::{Server, serve};
 use crate::Launch;
 use crate::allow::Allow;
-use crate::batch::Ran;
-use crate::commands::Output;
 use crate::testing::{Session, data_url, options};
 
 /// An MCP server on a test session, which the session closes when dropped.
@@ -102,19 +100,22 @@ fn requests_get_one_line_each_and_notifications_none() {
 
 #[test]
 fn a_batch_gives_each_command_its_own_text() {
-    let texts = |printed: [&str; 2]| {
-        let outputs = printed.map(|text| Output::new(text, Value::Null)).into();
-        let ran = Ran {
-            outputs,
-            failure: None,
-        };
-        let blocks = results(&ran).into_iter();
-        blocks
-            .map(|block| block["text"].clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(texts(["A\nB", "C"]), ["A\nB", "C"]);
-    assert_eq!(texts(["A", "B\nC"]), ["A", "B\nC"]);
+    let client = Client::start(Launch {
+        identity: options().identity,
+        ..Launch::default()
+    });
+    let page = data_url("<pre>A&#10;B</pre><p>C</p>");
+    let opened = client.content("open", &json!({"url": page}));
+    let tab = opened.split_whitespace().next().unwrap();
+    let commands = json!([["get", "text", "pre"], ["get", "text", "p"]]);
+    let params = json!({"name":"batch", "arguments":{"tab":tab,"commands":commands}});
+    let reply = client.server.call(&params).unwrap();
+    assert_eq!(
+        reply,
+        json!({"isError":false,"content":[
+            {"type":"text","text":"A\nB"}, {"type":"text","text":"C"}
+        ]})
+    );
 }
 
 #[test]

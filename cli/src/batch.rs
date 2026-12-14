@@ -9,7 +9,6 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use clap::{Command, CommandFactory, FromArgMatches, Parser};
-use serde_json::Value;
 
 use crate::SessionCommand;
 use crate::allow;
@@ -73,29 +72,10 @@ impl Line {
 
 /// What a batch did: the output of each command that succeeded, in order, then the failure
 /// that stopped it.
-#[derive(Default)]
+#[cfg(test)]
 pub(crate) struct Ran {
     pub(crate) outputs: Vec<Output>,
     pub(crate) failure: Option<Failure>,
-}
-
-impl Ran {
-    /// A batch that stopped before any command ran.
-    pub(crate) fn refused(failure: Failure) -> Self {
-        let failure = Some(failure);
-        Self {
-            failure,
-            ..Self::default()
-        }
-    }
-
-    /// One entry per command that ran: its JSON, or the failure's for the one that failed.
-    pub(crate) fn json(&self) -> Value {
-        let outputs = self.outputs.iter().map(|output| output.json.clone());
-        outputs
-            .chain(self.failure.iter().map(Failure::json))
-            .collect()
-    }
 }
 
 /// Reads every command before running any, so a mistake in one leaves the page untouched.
@@ -109,50 +89,72 @@ pub(crate) fn parse(commands: &[Vec<String>]) -> Result<Vec<Line>> {
     commands.iter().zip(1..).map(parse).collect()
 }
 
+#[cfg(test)]
+pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
+    let mut outputs = Vec::with_capacity(lines.len());
+    let failure = execute(context, lines, |output| outputs.push(output)).err();
+    Ran { outputs, failure }
+}
+
 /// Runs `lines` in order on the context's session, each in its own `--context` and `--tab` or
 /// else the context's, keeping one connection and one dialog guard for all of them: the
 /// context's, or else its own.
-pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
-    let mut ran = Ran::default();
+pub(crate) fn execute(
+    context: &Context,
+    lines: Vec<Line>,
+    mut emit: impl FnMut(Output),
+) -> Result<()> {
     let held = context.held.as_ref().map_or_else(Rc::default, Rc::clone);
     for line in lines {
-        match line.run(context, Some(Rc::clone(&held))) {
-            Ok(output) => ran.outputs.push(output),
-            Err(failure) => {
-                return Ran {
-                    failure: Some(failure),
-                    ..ran
-                };
-            }
-        }
+        emit(line.run(context, Some(Rc::clone(&held)))?);
     }
-    ran
+    Ok(())
 }
 
-/// `stophium batch`: runs the commands in `file`, or on stdin, and prints each result: their
-/// texts, or with `--json` one array.
+/// `stophium batch`: runs the commands in `file`, or on stdin, and prints each result as it
+/// finishes: their texts, or with `--json` one array.
 pub(crate) fn main(file: Option<&Path>, context: Result<Context>, json: bool) -> ExitCode {
-    let lines = context.and_then(|session| Ok((parse(&read(file)?)?, session)));
-    let ran = lines.map_or_else(Ran::refused, |(lines, session)| run(&session, lines));
-    let mut stdout = io::stdout().lock();
-    let printed = if json {
-        writeln!(stdout, "{}", ran.json())
-    } else {
-        let texts = ran.outputs.iter();
-        let failure = ran
-            .failure
-            .iter()
-            .map(|failure| writeln!(io::stderr().lock(), "{failure}"));
-        texts
-            .map(|output| writeln!(stdout, "{}", output.text))
-            .chain(failure)
-            .collect()
+    let prepared = context.and_then(|session| Ok((parse(&read(file)?)?, session)));
+    let mut stdout = io::BufWriter::new(io::stdout().lock());
+    let status = print(prepared, json, &mut stdout);
+    status
+        .and_then(|code| stdout.flush().map(|()| code))
+        .unwrap_or(ExitCode::FAILURE)
+}
+
+fn print(
+    prepared: Result<(Vec<Line>, Context)>,
+    json: bool,
+    out: &mut impl Write,
+) -> io::Result<ExitCode> {
+    let mut separator = "";
+    let mut printed = if json { out.write_all(b"[") } else { Ok(()) };
+    let emit = |output: Output| {
+        if printed.is_err() {
+            return;
+        }
+        printed = if json {
+            let wrote = write!(out, "{separator}{}", output.json);
+            separator = ",";
+            wrote
+        } else {
+            writeln!(out, "{}", output.text)
+        };
     };
-    if printed.is_ok() && ran.failure.is_none() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    let result = prepared.and_then(|(lines, context)| execute(&context, lines, emit));
+    printed?;
+    if let Err(failure) = result {
+        if json {
+            writeln!(out, "{separator}{}]", failure.json())?;
+        } else {
+            writeln!(io::stderr().lock(), "{failure}")?;
+        }
+        return Ok(ExitCode::FAILURE);
     }
+    if json {
+        writeln!(out, "]")?;
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn read(file: Option<&Path>) -> Result<Vec<Vec<String>>> {
@@ -218,7 +220,14 @@ mod tests {
             .collect();
         assert_eq!((texts[0], texts[3], texts.len()), ("waiting", "clicked", 4));
         assert_eq!(ran.failure.as_ref().unwrap().code, Code::NotFound);
-        let json = ran.json();
+        let mut bytes = Vec::new();
+        let status = super::print(
+            Ok((parse(&lines).unwrap(), session.command())),
+            true,
+            &mut bytes,
+        );
+        assert_eq!(status.unwrap(), std::process::ExitCode::FAILURE);
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(json.as_array().unwrap().len(), 5);
         assert_eq!(json[4]["error"]["code"], "stophium.not_found");
         assert_eq!(

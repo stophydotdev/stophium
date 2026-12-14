@@ -16,7 +16,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use crate::allow::{self, Allow};
-use crate::batch::{self, Line, Ran};
+use crate::batch::{self, Line};
 use crate::commands::Context;
 use crate::failure::{Code, Failure, Result};
 use crate::held::Held;
@@ -108,7 +108,11 @@ impl Server {
             Ok(result) => ("result", result),
             Err((code, reason)) => ("error", json!({"code": code, "message": reason})),
         };
-        Some(json!({"jsonrpc": "2.0", "id": id, key: value}))
+        Some(object([
+            ("jsonrpc", "2.0".into()),
+            ("id", id.clone()),
+            (key, value),
+        ]))
     }
 
     /// A tool's result: what the command prints, or with `isError` the failure as the command
@@ -120,16 +124,20 @@ impl Server {
             .unwrap_or_default();
         let tool = tools::find(name).ok_or_else(|| (-32602, format!("no tool `{name}`")))?;
         let args = params.get("arguments").unwrap_or(&Value::Null);
-        let (content, failed) = if name == "batch" {
-            let ran = self.batch(args).unwrap_or_else(Ran::refused);
-            (results(&ran), ran.failure.is_some())
+        let mut content = Vec::new();
+        let result = if name == "batch" {
+            self.batch(args, &mut content)
         } else {
-            match self.run(&tool, args) {
-                Ok(content) => (content, false),
-                Err(failure) => (vec![text(&failure.to_string())], true),
-            }
+            self.run(&tool, args).map(|blocks| content = blocks)
         };
-        Ok(json!({"content": content, "isError": failed}))
+        let failed = result.is_err();
+        if let Err(failure) = result {
+            content.push(text(failure.to_string()));
+        }
+        Ok(object([
+            ("content", Value::Array(content)),
+            ("isError", failed.into()),
+        ]))
     }
 
     fn run(&self, tool: &Tool, args: &Value) -> Result<Vec<Value>> {
@@ -155,12 +163,12 @@ impl Server {
             (line.command, line.capture)
         };
         let output = allow::run(command, &self.context(tab, args, capture)?)?;
-        Ok(vec![text(&output.text)])
+        Ok(vec![text(output.text)])
     }
 
     /// Runs the batch's commands, each on `tab` unless it names its own. Pages open only
     /// through the `open` tool, which keeps the server's launch flags and capabilities.
-    fn batch(&self, args: &Value) -> Result<Ran> {
+    fn batch(&self, args: &Value, blocks: &mut Vec<Value>) -> Result<()> {
         let context = self.context(Some(argv::required(args, "tab")?), args, Vec::new())?;
         let commands = args.get("commands").cloned().unwrap_or_default();
         let usage = |_| Failure::new(Code::Usage, "`commands` must be an array of argv arrays");
@@ -172,7 +180,7 @@ impl Server {
             let opens = "open pages with the open tool, not in a batch";
             return Err(Failure::new(Code::Usage, opens));
         }
-        Ok(batch::run(&context, lines))
+        batch::execute(&context, lines, |output| blocks.push(text(output.text)))
     }
 
     fn context(&self, tab: Option<String>, args: &Value, capture: Vec<String>) -> Result<Context> {
@@ -199,18 +207,22 @@ fn screenshot(tool: &Tool, args: &Value, context: &Context) -> Result<Vec<Value>
     let output = output?;
     let png = png.map_err(|error| Failure::maybe_ran(Code::Io, format!("{path}: {error}")))?;
     let image = json!({"type": "image", "data": STANDARD.encode(png), "mimeType": "image/png"});
-    let marks = output.text.split_once('\n').map(|(_, marks)| text(marks));
+    let marks = output
+        .text
+        .split_once('\n')
+        .map(|(_, marks)| text(marks.to_owned()));
     Ok([image].into_iter().chain(marks).collect())
 }
 
-/// A batch's result: a text for each command that ran, the failure's last, so a text with
-/// lines of its own stays one command's.
-fn results(ran: &Ran) -> Vec<Value> {
-    let outputs = ran.outputs.iter().map(|output| text(&output.text));
-    let failure = ran.failure.iter().map(|failure| text(&failure.to_string()));
-    outputs.chain(failure).collect()
+fn text(text: String) -> Value {
+    object([("type", "text".into()), ("text", text.into())])
 }
 
-fn text(text: &str) -> Value {
-    json!({"type": "text", "text": text})
+fn object<const N: usize>(fields: [(&str, Value); N]) -> Value {
+    Value::Object(
+        fields
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+    )
 }
