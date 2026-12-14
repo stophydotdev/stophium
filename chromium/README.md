@@ -57,6 +57,28 @@ node packages/node/test/device.ts /path/to/stophium/chrome /path/to/record.json
 
 The device check covers supplied navigator and screen fields. It prints only the version and mismatched field names. Keep personal records outside the repository. Twinr network profiles cannot serve as device records.
 
+### Scrape 50 live sites
+
+These commands contact public sites and write page titles, short excerpts, timing and
+text digests to JSON Lines. Set `STOPHIUM_BIN` as above. Use two different executables.
+
+```sh
+node packages/node/test/live.ts /path/to/stophium/chrome /path/to/chrome --batch > first.jsonl
+node packages/node/test/live.ts /path/to/stophium/chrome /path/to/chrome --batch --reverse > second.jsonl
+python3 chromium/checks/live.py first.jsonl second.jsonl
+```
+
+By default each browser loads one URL at a time in a fresh context. `--batch` uses up to
+three different hosts at once. The browsers alternate who goes first. `--text` filters
+images, fonts and media in both drivers. Use `--skip example.org` to omit a host.
+A 429 stops further requests to that host in the pass. Respect any retry delay before another run.
+
+Each page must return a successful HTTP response, at least 200 visible characters and
+the expected phrase. The timer includes context setup, extraction and cleanup. It excludes
+browser launch. The report compares latency on successful pairs and derives throughput
+from successful pages divided by each browser's total active batch time, including failures.
+A passing phrase check doesn't guarantee identical content. Compare the digests as well.
+
 ### Replay 50 archived sites
 
 Use a local checkout of `scrapinghub/article-extraction-benchmark` at
