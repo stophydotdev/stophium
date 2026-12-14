@@ -27,6 +27,38 @@ chromium/build.sh build ~/w release     # the optimised release build
 
 `check` prints `CHECK PASS`, or the patch that failed to apply, or the compile errors.
 
+## Test a browser
+
+On Linux with Node 24, run the same local workload with either driver:
+
+```sh
+npm ci --prefix packages/node
+node packages/node/test/browser.ts /path/to/chrome playwright 50 4
+node packages/node/test/browser.ts /path/to/chrome patchright 50 4
+```
+
+Each run opens 50 fresh contexts, four at a time. It checks input, cookie and local storage isolation, reloads and cleanup. JSON lines report launch time, memory after each batch (PSS of processes reported by CDP), and context latency and throughput. Compare only completed runs on an idle host. A short run does not establish long-term memory stability.
+
+## AWS build
+
+The workflow is off by default. From the repository root, preview the CloudFormation changes using an available AWS GitHub App connection for `stophydotdev/stophium` in the same region:
+
+```sh
+aws cloudformation deploy --region us-east-1 --stack-name stophium-builder \
+  --template-file chromium/codebuild.yml --capabilities CAPABILITY_IAM \
+  --parameter-overrides ConnectionArn="$CONNECTION_ARN" --no-execute-changeset
+```
+
+Review the change set before executing it. The template creates an on-demand Linux x64 CodeBuild runner, its IAM role and a seven-day log group. It does not create persistent storage. Only set `CHROMIUM_AWS_ENABLED=true` in GitHub repository variables after approving compute and logging costs. The workflow allows one build at a time, for up to six hours. This is not a spending cap.
+
+For incremental builds, mount persistent storage on the builder and set the CodeBuild environment variable `CHROMIUM_CACHE` to its mount point. An absent mount fails the job. Without the variable, builds use temporary storage. Keep the volume private to trusted release jobs. Storage can incur charges even when no build runs.
+
+`chromium/build.sh release <cache>` locks one workspace per Chromium version. It keeps the checkout, Ninja outputs and Cargo artifacts, reapplies changed patch series and updates only changed source files. Tests and packaging run every time. Remove an idle version directory to reclaim space or force a clean build. Do not edit the cached checkout by hand.
+
+Run **Actions → chromium → Run workflow** on `main`. CodeBuild compiles and tests the pinned browser. A GitHub-hosted runner unpacks the archive, checks the version, runs the browser workload and creates a draft with `SHA256SUMS`. Review and publish the draft before tagging the CLI. This workflow builds Linux x64 only.
+
+Set the repository variable `CHROMIUM_SCHEDULE=true` to check on the 1st and 15th at 06:17 UTC. Both manual and scheduled runs skip AWS when the pinned version already has a draft or published release. The schedule does not change `VERSION` or limit manual runs.
+
 ## Release
 
 `stophium install` downloads the browser for the CLI's `VERSION` from the GitHub release `chromium-<VERSION>`, so publish that release before you tag a CLI release (`release.yml` stops until it exists). It holds:

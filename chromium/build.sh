@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: build.sh fetch <work> | apply <work> [patch ...] | build <work> dev|release | check <work> [patch ...] | pack <work> dev|release [--dry-run]'
+usage='usage: build.sh release <cache> | fetch <work> | apply <work> [patch ...] | build <work> dev|release | check <work> [patch ...] | pack <work> dev|release [--dry-run]'
 [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 step=$1
@@ -19,11 +19,11 @@ apply_patch() {
 }
 
 apply_series() {
+  rm -f "$work/.applied" || return 1
   git -C "$work/src" checkout -q -f HEAD || return 1
   [ -e "$work/src/v8/.git" ] || { echo "$work/src/v8 is not its own git checkout" >&2; return 1; }
   git -C "$work/src/v8" checkout -q -f HEAD || return 1
-  rm -rf "$work/src/stophium"
-  if [ -d "$here/src" ] && [ -n "$(ls -A "$here/src")" ]; then cp -r "$here/src" "$work/src/stophium"; fi
+  sync_sources || return 1
   local patch
   while read -r patch; do
     [ -z "$patch" ] || apply_patch "$patch" || return 1
@@ -31,26 +31,59 @@ apply_series() {
   for patch in "$@"; do apply_patch "$patch" || return 1; done
 }
 
+sync_sources() {
+  rsync -r --checksum --delete "$here/src/" "$work/src/stophium/"
+}
+
+install_dependencies() {
+  sudo "$work/src/build/install-build-deps.sh" --no-prompt --no-arm --no-chromeos-fonts
+}
+
 build() {
   local kind=$1 args
   args=$(cat "$here/args.gn")
   [ "$kind" = release ] || args=$(printf '%s\n' "$args" | sed 's/^is_official_build = true$/is_official_build = false/')
   mkdir -p "$work/src/out/$kind"
-  printf '%s\n' "$args" > "$work/src/out/$kind/args.gn"
+  if ! cmp -s <(printf '%s\n' "$args") "$work/src/out/$kind/args.gn"; then
+    printf '%s\n' "$args" > "$work/src/out/$kind/args.gn"
+  fi
   (cd "$work/src" && gn gen "out/$kind" && autoninja -C "out/$kind" -k 0 chrome stophium_unittests) || return 1
   build_block "$work/src/out/$kind"
 }
 
 build_block() {
-  local toolchain="$work/src/third_party/rust-toolchain/bin" library
+  local toolchain="$work/src/third_party/rust-toolchain/bin" library=libstophium_block.so
+  if [ "$(uname -s)" = Darwin ]; then library=libstophium_block.dylib; fi
   PATH="$toolchain:$PATH" RUSTC="$toolchain/rustc" cargo build --quiet --release --locked \
     --manifest-path "$here/../Cargo.toml" --package stophium-block --target-dir "$work/cargo" || return 1
-  library=$(ls "$work/cargo/release/"libstophium_block.{so,dylib} 2>/dev/null | head -n 1)
-  cp "$library" "$1/"
+  cp "$work/cargo/release/$library" "$1/"
 }
 
 case $step in
+  release)
+    work="$work/$version"
+    mkdir -p "$work"
+    exec 9> "$work/.lock"
+    flock 9
+    if [ ! -f "$work/.fetched" ] || [ ! -e "$work/src/v8/.git" ]; then
+      "$here/build.sh" fetch "$work"
+      touch "$work/.fetched"
+    elif [ -n "${CODEBUILD_BUILD_ID:-}" ]; then
+      install_dependencies
+    fi
+    patches=$(cd "$here" && sha256sum patches/series patches/*.patch | sha256sum)
+    if [ "$(cat "$work/.applied" 2>/dev/null || true)" != "$patches" ]; then
+      apply_series
+      echo "$patches" > "$work/.applied"
+    else
+      sync_sources
+    fi
+    "$here/build.sh" build "$work" release
+    "$work/src/out/release/stophium_unittests" --gtest_brief=1
+    "$here/build.sh" pack "$work" release
+    ;;
   fetch)
+    rm -f "$work/.applied" "$work/.fetched"
     [ -d "$work/depot_tools" ] || git clone -q --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$work/depot_tools"
     "$work/depot_tools/ensure_bootstrap"
     cat > "$work/.gclient" <<EOF
@@ -63,7 +96,7 @@ solutions = [{
 }]
 EOF
     (cd "$work" && gclient sync --no-history --nohooks --jobs 32)
-    sudo "$work/src/build/install-build-deps.sh" --no-prompt --no-arm --no-chromeos-fonts
+    install_dependencies
     (cd "$work" && gclient runhooks --jobs 32)
     ;;
   apply) apply_series "$@" ;;
@@ -91,11 +124,12 @@ EOF
   pack)
     # stophium install unpacks this archive as is: the browser at its root, libstophium_block beside it for --block.
     cd "$work/src/out/${1:?dev or release}"
-    case $(uname -m) in
-      x86_64) platform=linux-x64 ;;
-      aarch64) platform=linux-arm64 ;;
-      *) echo "no release platform for $(uname -m)" >&2; exit 2 ;;
+    case $(uname -sm) in
+      'Linux x86_64') platform=linux-x64 ;;
+      'Linux aarch64') platform=linux-arm64 ;;
+      *) echo "no release platform for $(uname -sm)" >&2; exit 2 ;;
     esac
+    export LC_ALL=C
     files=(chrome chrome_crashpad_handler icudtl.dat v8_context_snapshot.bin ./*.pak libEGL.so libGLESv2.so
       libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json locales libstophium_block.so)
     for file in "${files[@]}"; do [ -e "$file" ] || { echo "$PWD/$file is missing: run build first" >&2; exit 1; }; done
@@ -104,8 +138,12 @@ EOF
       echo "would pack $archive:"
       find "${files[@]}" | sed 's|^\./||' | sort
     else
-      tar -czf "$archive" --transform 's|^\./||' "${files[@]}"
-      tar -tzf "$archive" | sort
+      temporary=$(mktemp "$archive.XXXXXXXX")
+      trap 'rm -f "$temporary"' EXIT
+      tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+        -czf "$temporary" --transform 's|^\./||' "${files[@]}"
+      tar -tzf "$temporary" | sort
+      mv "$temporary" "$archive"
       echo "packed $archive"
     fi
     ;;

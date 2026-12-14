@@ -21,7 +21,7 @@
   "scripts": {
     "build": "tsc",
     "prepack": "tsc",
-    "check": "tsc --noEmit",
+    "check": "tsc -p tsconfig.check.json",
     "test": "node --test \"test/**/*.test.ts\""
   },
   "peerDependencies": {
@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.11",
+    "patchright-core": "1.65.2",
     "playwright-core": "1.65.2",
     "typescript": "7.0.2"
   }

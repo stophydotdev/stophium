@@ -25,6 +25,7 @@ jobs:
         with:
           persist-credentials: false
       - id: check
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -39,17 +40,15 @@ jobs:
             fi
           done
           browser=chromium-$(cat chromium/VERSION)
-          assets=$(gh release view "$browser" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name') || true
-          if ! grep -qx SHA256SUMS <<< "$assets"; then
-            echo "::error::release $browser with SHA256SUMS must exist first: it is the browser stophium install downloads"
-            exit 1
-          fi
-          for archive in $(grep -x 'stophium-chromium-.*\.tar\.gz' <<< "$assets"); do
-            if ! gh release download "$browser" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --output - | tar -tz |
-              grep -Ex '(\./)?(Chromium\.app/Contents/MacOS/)?libstophium_block\.(so|dylib)' > /dev/null; then
-              echo "::error::$archive has no libstophium_block beside the browser, so --block fails on it: pack it with chromium/build.sh pack"
-              exit 1
-            fi
+          test "$(gh release view "$browser" --json isDraft --jq .isDraft)" = false
+          cd "$(mktemp -d)"
+          gh release download "$browser" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --pattern "stophium-$browser-*.tar.gz"
+          test -f "stophium-$browser-linux-x64.tar.gz"
+          for archive in stophium-*.tar.gz; do
+            awk -v file="$archive" '$2 == file || $2 == "*" file {print $1 "  " file}' SHA256SUMS | sha256sum --check --strict
+            tar -tzf "$archive" | sed 's|^\./||' > contents
+            grep -Exq 'chrome(\.exe)?|Chromium\.app/Contents/MacOS/Chromium' contents
+            grep -Exq 'libstophium_block\.so|stophium_block\.dll|Chromium\.app/Contents/MacOS/libstophium_block\.dylib' contents
           done
           echo "version=$version" >> "$GITHUB_OUTPUT"
 

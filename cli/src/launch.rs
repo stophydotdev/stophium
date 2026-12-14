@@ -14,7 +14,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
+use rustix::process::{
+    Pid, Signal, WaitOptions, kill_process_group, test_kill_process, waitpgid, waitpid,
+};
 
 use crate::allow::Capability;
 use crate::identity::{Identity, random_seed};
@@ -70,22 +72,46 @@ impl Browser {
     }
 }
 
-/// Asks Chromium and its helper processes to shut down, then forces them after a grace
-/// period. Chromium runs in its own process group, so signalling the group reaches the
-/// network service and renderers, which would otherwise outlive a killed browser process and
-/// keep writing to the profile. A group that already exited is the goal, so delivery errors
-/// are ignored.
 impl Drop for Browser {
     fn drop(&mut self) {
-        let group = Pid::from_child(&self.child);
-        kill_process_group(group, Signal::TERM).ok();
-        poll::until(SHUTDOWN_GRACE, POLL, || (!self.running()).then_some(()));
-        kill_process_group(group, Signal::KILL).ok();
-        self.child.wait().ok();
+        terminate(self.pid());
         if self.owns_profile {
             remove_profile(&self.profile);
         }
     }
+}
+
+/// A detached browser has already received Browser.close over CDP.
+pub(crate) fn stop_group(pid: i32) {
+    if let Some(group) = Pid::from_raw(pid).filter(|_| pid > 1) {
+        wait_for_exit(group);
+        terminate(group);
+    }
+}
+
+fn wait_for_exit(group: Pid) {
+    poll::until(SHUTDOWN_GRACE, POLL, || {
+        match waitpid(Some(group), WaitOptions::NOHANG) {
+            Ok(Some(_)) => Some(()),
+            Ok(None) => None,
+            Err(_) => (!alive(group)).then_some(()),
+        }
+    });
+}
+
+fn terminate(group: Pid) {
+    if alive(group) {
+        kill_process_group(group, Signal::TERM).ok();
+        wait_for_exit(group);
+    }
+    kill_process_group(group, Signal::KILL).ok();
+    poll::until(SHUTDOWN_GRACE, POLL, || {
+        let collected = matches!(
+            waitpgid(group, WaitOptions::NOHANG),
+            Err(rustix::io::Errno::CHILD)
+        );
+        (collected && !alive(group)).then_some(())
+    });
 }
 
 /// Starts Chromium and returns once its DevTools endpoint is listening, or with an error once
@@ -117,24 +143,6 @@ pub(crate) fn launch_detached(options: &Options) -> Result<Detached, String> {
         ws_url: browser.ws_url.clone(),
         shared_cache: browser.shared_cache.clone(),
     })
-}
-
-/// Stops a browser that [`launch_detached`] started, possibly in another process. The
-/// caller has already asked it to close, so this first waits for it to exit on its own,
-/// then asks its group with a signal, then forces it, each after the grace period.
-pub(crate) fn stop_group(pid: i32) {
-    let Some(group) = Pid::from_raw(pid) else {
-        return;
-    };
-    for signal in [None, Some(Signal::TERM), Some(Signal::KILL)] {
-        if let Some(signal) = signal {
-            kill_process_group(group, signal).ok();
-        }
-        if poll::until(SHUTDOWN_GRACE, POLL, || (!alive(group)).then_some(())).is_some() {
-            kill_process_group(group, Signal::KILL).ok();
-            return;
-        }
-    }
 }
 
 /// A process that exited but was not yet reaped by its parent counts as gone.

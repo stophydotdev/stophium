@@ -1,0 +1,59 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Stophium Linux x64 GitHub Actions runner
+Parameters:
+  ConnectionArn:
+    Type: String
+    Description: Available GitHub App connection for stophydotdev/stophium in this region
+    AllowedPattern: 'arn:aws:codeconnections:[a-z0-9-]+:[0-9]{12}:connection/[a-f0-9-]+'
+Resources:
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 7
+  Builder:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: codebuild.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/stophium
+      Policies:
+        - PolicyName: Build
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+              - Effect: Allow
+                Action: [codeconnections:GetConnection, codeconnections:GetConnectionToken, codeconnections:UseConnection]
+                Resource: !Ref ConnectionArn
+  Runner:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: stophium
+      ServiceRole: !GetAtt Builder.Arn
+      ConcurrentBuildLimit: 1
+      TimeoutInMinutes: 360
+      Artifacts: {Type: NO_ARTIFACTS}
+      LogsConfig:
+        CloudWatchLogs: {Status: ENABLED, GroupName: !Ref Logs}
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_XLARGE
+        Image: aws/codebuild/standard:7.0
+        PrivilegedMode: false
+      Source:
+        Type: GITHUB
+        Location: https://github.com/stophydotdev/stophium.git
+        Auth: {Type: CODECONNECTIONS, Resource: !Ref ConnectionArn}
+      Triggers:
+        Webhook: true
+        FilterGroups:
+          - - {Type: EVENT, Pattern: WORKFLOW_JOB_QUEUED}
+            - {Type: WORKFLOW_NAME, Pattern: '^chromium$'}
