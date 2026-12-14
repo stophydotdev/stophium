@@ -6,6 +6,7 @@ use super::{Context, Output, current, remember, running};
 use crate::failure::Result;
 use crate::page;
 use crate::tab;
+use crate::wait::Load;
 
 pub(crate) fn tabs(context: &Context) -> Result<Output> {
     let (record, mut connection) = running(context)?;
@@ -31,7 +32,7 @@ pub(crate) fn new_tab(context: &Context, url: Option<&str>, window: bool) -> Res
     let attached = tab::attach(&mut connection, &created)?;
     tab::focus(&mut connection, &attached)?;
     if let Some(url) = url {
-        page::goto(&mut connection, &attached, url)?;
+        page::goto(&mut connection, &attached, url, Load::Loaded)?;
     }
     remember(context, &mut record, &mut connection, &created.id)
 }

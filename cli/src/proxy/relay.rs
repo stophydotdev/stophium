@@ -149,7 +149,7 @@ pub(crate) fn read_target(client: &mut TcpStream) -> io::Result<(String, u16)> {
 mod tests {
     use std::time::Duration;
 
-    use crate::commands::{self, Context};
+    use crate::commands::{self, Arrival, Context};
     use crate::fakes::{Origin, PASSWORD, Proxy, USER, fake_lookup, relay};
     use crate::launch::Options;
     use crate::proxy::Upstream;
@@ -191,7 +191,7 @@ mod tests {
         let seed = crate::identity::random_seed();
         let dir = std::env::temp_dir().join(format!("stophium-relay-{seed:016x}"));
         let context = Context::new(Store::at(dir.join("sessions")), "proxy");
-        let opened = commands::open(&context, "http://shop.test/", &options, Duration::ZERO);
+        let opened = commands::open(&context, "http://shop.test/", &options, Arrival::LOADED);
         commands::close(&context).unwrap();
         std::fs::remove_dir_all(dir).ok();
         assert_eq!(opened.unwrap().json["title"], "Asia/Tokyo ja");

@@ -5,6 +5,7 @@
     "args": {
       "url": {"type": "string"},
       "tab": {"type": "string", "description": "Default: the last used."},
+      "until": {"type": "string", "enum": ["domcontentloaded", "load", "networkidle"], "description": "The load state to wait for. Default: load. domcontentloaded returns before images and fonts finish, which suits reading text."},
       "capture": {}
     },
     "required": ["url"]

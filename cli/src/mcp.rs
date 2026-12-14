@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use clap::ValueEnum as _;
 use serde_json::{Value, json};
 
 use crate::allow::{self, Allow};
@@ -22,6 +23,7 @@ use crate::failure::{Code, Failure, Result};
 use crate::held::Held;
 use crate::identity::random_seed;
 use crate::session::Store;
+use crate::wait::Load;
 use crate::{Launch, SessionCommand, challenge};
 use tools::Tool;
 
@@ -156,6 +158,7 @@ impl Server {
                 allow: self.allow.clone(),
                 challenge: challenge::Wait::default(),
                 state: None,
+                until: until(args)?,
             };
             (open, argv::texts(args, "capture")?)
         } else {
@@ -225,4 +228,11 @@ fn object<const N: usize>(fields: [(&str, Value); N]) -> Value {
             .map(|(key, value)| (key.to_owned(), value))
             .collect(),
     )
+}
+
+/// The `until` argument of the `open` tool: the load state to wait for, `load` when left out.
+fn until(args: &Value) -> Result<Load> {
+    argv::text(args, "until")?.map_or(Ok(Load::Loaded), |until| {
+        Load::from_str(&until, true).map_err(|error| Failure::new(Code::Usage, error))
+    })
 }

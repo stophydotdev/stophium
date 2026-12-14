@@ -2,7 +2,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::allow::Capability;
-use crate::commands::{Context, open};
+use crate::commands::{Arrival, Context, open};
 use crate::failure::{Code, Ran};
 use crate::testing::run;
 use crate::testing::{self, Session, options};
@@ -64,7 +64,7 @@ fn pages(path: &str, port: u16) -> String {
 fn frames_are_read_and_clicked_in_process_and_out() {
     let session = Session::new();
     let url = format!("http://127.0.0.1:{}/", testing::serve(pages));
-    open(&session.context, &url, &options(), Duration::ZERO).unwrap();
+    open(&session.context, &url, &options(), Arrival::LOADED).unwrap();
     let frames = snapshot(&session);
     let iframes = frames.lines().filter(|line| line.ends_with("Iframe"));
     let far = iframes
@@ -155,7 +155,7 @@ fn dialogs_are_answered_so_the_page_never_hangs() {
     );
 
     let next = testing::data_url("<title>next</title>");
-    let left = open(&session.context, &next, &options(), Duration::ZERO).unwrap();
+    let left = open(&session.context, &next, &options(), Arrival::LOADED).unwrap();
     assert_eq!(left.json["title"], "next");
     assert_eq!(left.json["dialogs"][0]["type"], "beforeunload");
 }

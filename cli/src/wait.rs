@@ -67,6 +67,17 @@ pub(crate) enum Load {
     Networkidle,
 }
 
+impl Load {
+    /// The `Page.lifecycleEvent` name Chromium gives this state.
+    pub(crate) fn event(self) -> &'static str {
+        match self {
+            Self::Domcontentloaded => "DOMContentLoaded",
+            Self::Loaded => "load",
+            Self::Networkidle => "networkIdle",
+        }
+    }
+}
+
 /// Prints `ok`, or for an address or a script, the address reached or the value returned.
 pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     let deadline = Instant::now() + Duration::from_millis(wait.timeout);
@@ -212,11 +223,7 @@ fn loaded(context: &Context, load: Load, deadline: Instant) -> Result<String> {
     tab::watch_lifecycle(&mut connection, &attached)?;
     let tree = connection.call("Page.getFrameTree", json!({}), Some(&attached.session))?;
     let loader = crate::cdp::field(&tree, "/frameTree/frame/loaderId", "Page.getFrameTree")?;
-    let name = match load {
-        Load::Domcontentloaded => "DOMContentLoaded",
-        Load::Loaded => "load",
-        Load::Networkidle => "networkIdle",
-    };
+    let name = load.event();
     let left = deadline.saturating_duration_since(Instant::now());
     let what = format!("the page to reach {name}");
     connection

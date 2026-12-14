@@ -3,9 +3,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{Page, check, duration, markers, named};
-use crate::commands::{self, Move};
+use crate::commands::{self, Arrival, Move};
 use crate::failure::{Code, Ran};
 use crate::testing::{self, Session, options};
+use crate::wait::Load;
 
 /// Pages that answer as each kind of challenge would. `/clears` drops its marker after 400 ms,
 /// as a challenge a good fingerprint passes does.
@@ -40,7 +41,17 @@ fn open_fails_on_a_challenge_that_stays_and_says_when_one_clears() {
     let session = Session::new();
     let port = testing::serve(pages);
     let url = |path: &str| format!("http://127.0.0.1:{port}{path}");
-    let open = |path, wait| commands::open(&session.context, &url(path), &options(), wait);
+    let open = |path, wait| {
+        commands::open(
+            &session.context,
+            &url(path),
+            &options(),
+            Arrival {
+                until: Load::Loaded,
+                challenge: wait,
+            },
+        )
+    };
     let checked = || check(&session.context).unwrap().text;
 
     let plain = open("/plain", Duration::from_secs(5)).unwrap();

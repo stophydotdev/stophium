@@ -98,7 +98,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use crate::commands::open;
+    use crate::commands::{Arrival, open};
     use crate::failure::Code;
     use crate::testing::run;
     use crate::testing::{Session, listen, options, serve};
@@ -156,7 +156,7 @@ mod tests {
         ] {
             let session = Session::new();
             let start = format!("http://127.0.0.1:{port}/{kind}/1");
-            open(&session.context, &start, &options(), Duration::ZERO).unwrap();
+            open(&session.context, &start, &options(), Arrival::LOADED).unwrap();
             next_page(&session, "page 2", port == slow);
             next_page(&session, "page 3", port == slow);
             let last = run(&session.context, &["next-page"]).unwrap_err();

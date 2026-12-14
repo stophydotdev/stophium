@@ -17,6 +17,7 @@ use crate::failure::{Code, Failure, Result};
 use crate::launch::Options;
 use crate::sealed::{self, Key};
 use crate::storage::origin_of;
+use crate::wait::Load;
 use crate::{page, tab};
 use form::Page;
 use totp::Totp;
@@ -185,7 +186,7 @@ fn log_in(context: &Context, name: &str, login: &Login, start: Option<&Options>)
     let (mut record, mut connection, chosen, attached) = current_attached(context)?;
     tab::enable(&mut connection, &attached)?;
     if start.is_some() {
-        page::goto(&mut connection, &attached, &login.url)?;
+        page::goto(&mut connection, &attached, &login.url, Load::Loaded)?;
     }
     let (session, frame) = (&attached.session, &attached.id);
     let one_time_code = login::log_in(

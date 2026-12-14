@@ -10,18 +10,20 @@ use serde_json::{Value, json};
 use crate::cdp::{Connection, Event, field, text};
 use crate::failure::{Code, Failure, Result};
 use crate::tab::{self, Attached};
+use crate::wait::Load;
 
 /// How long a navigation may take to reach its load event.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const STARTED: &str = "Page.frameStartedLoading";
 const STOPPED: &str = "Page.frameStoppedLoading";
 
-/// Opens `url` in the tab and waits for that document's load event. Returns the response the
-/// document came in, as `Network.Response`, when one came.
+/// Opens `url` in the tab and waits for that document to reach `until`. Returns the response
+/// the document came in, as `Network.Response`, when one came.
 pub(crate) fn goto(
     connection: &mut Connection,
     tab: &Attached,
     url: &str,
+    until: Load,
 ) -> Result<Option<Value>> {
     tab::watch_lifecycle(connection, tab)?;
     watch_responses(connection, tab)?;
@@ -32,8 +34,13 @@ pub(crate) fn goto(
     let Some(loader) = text(&navigated, "/loaderId") else {
         return Ok(None);
     };
-    let what = format!("load {url}");
-    arrive(connection, tab, lifecycle(tab, "load", loader), &what)
+    let what = format!("{url} to reach {}", until.event());
+    arrive(
+        connection,
+        tab,
+        lifecycle(tab, until.event(), loader),
+        &what,
+    )
 }
 
 /// Whether `event` says the document `loader` in the tab's main frame reached the lifecycle

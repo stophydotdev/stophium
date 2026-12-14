@@ -6,7 +6,6 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -14,7 +13,7 @@ use serde_json::{Map, Value, json};
 
 use crate::allow::Capability;
 use crate::batch::Line;
-use crate::commands::{self, Context, Output};
+use crate::commands::{self, Arrival, Context, Output};
 use crate::failure::Result;
 use crate::frame::Scope;
 use crate::identity::{Identity, random_seed};
@@ -49,7 +48,7 @@ impl Session {
             allowed: allowed.to_vec(),
             ..options()
         };
-        commands::open(&session.context, url, &options, Duration::ZERO).unwrap();
+        commands::open(&session.context, url, &options, Arrival::LOADED).unwrap();
         session
     }
 
@@ -94,7 +93,7 @@ pub(crate) fn run(context: &Context, words: &[&str]) -> Result<Output> {
 
 /// Opens `html`, served as a `data:` URL, as `open` does in `context`.
 pub(crate) fn open(context: &Context, html: &str) -> Output {
-    commands::open(context, &data_url(html), &options(), Duration::ZERO).unwrap()
+    commands::open(context, &data_url(html), &options(), Arrival::LOADED).unwrap()
 }
 
 pub(crate) fn data_url(html: &str) -> String {

@@ -1,8 +1,11 @@
-use std::time::Duration;
+use std::io::{BufRead, BufReader, Write};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use super::{Move, close, close_tab, get, new_tab, open, screenshot, tabs, travel};
+use super::{Arrival, Move, close, close_tab, get, new_tab, open, screenshot, tabs, travel};
 use crate::failure::Code;
-use crate::testing::{Session, options};
+use crate::testing::{Session, listen, options};
+use crate::wait::Load;
 
 #[test]
 fn a_session_outlives_each_command_until_it_is_closed() {
@@ -11,9 +14,9 @@ fn a_session_outlives_each_command_until_it_is_closed() {
     let one = "data:text/html,<title>one</title>";
     let two = "data:text/html,<title>two</title><p style='height:3000px'>tall</p>";
 
-    let first = open(context, one, &options(), Duration::ZERO).unwrap();
+    let first = open(context, one, &options(), Arrival::LOADED).unwrap();
     assert_eq!(first.json["started"], true);
-    let again = open(context, two, &options(), Duration::ZERO).unwrap();
+    let again = open(context, two, &options(), Arrival::LOADED).unwrap();
     assert_eq!(again.json["started"], false);
     assert_eq!(again.json["tab"], first.json["tab"]);
     let back = travel(context, Move::Back, Duration::ZERO).unwrap();
@@ -53,4 +56,41 @@ fn a_session_outlives_each_command_until_it_is_closed() {
     assert_eq!(close(context).unwrap().json["closed"], true);
     assert!(!profile.exists(), "the session's own profile is removed");
     assert_eq!(get(context, false).unwrap_err().code, Code::NoSession);
+}
+
+#[test]
+fn domcontentloaded_returns_before_a_stalled_image_and_load_waits_for_it() {
+    const STALL: Duration = Duration::from_secs(3);
+    let port = listen(|stream| {
+        let mut request = String::new();
+        BufReader::new(&stream).read_line(&mut request).ok();
+        let path = request.split(' ').nth(1).unwrap_or("/");
+        if path.starts_with("/stall") {
+            thread::sleep(STALL);
+        }
+        let body = format!("<title>text</title><p>ready</p><img src='/stall{path}'>");
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close";
+        write!(
+            &stream,
+            "{head}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .ok();
+    })
+    .port();
+    let session = Session::new();
+    let early = Arrival {
+        until: Load::Domcontentloaded,
+        challenge: Duration::ZERO,
+    };
+    let started = Instant::now();
+    let url = format!("http://127.0.0.1:{port}/early");
+    let opened = open(&session.context, &url, &options(), early).unwrap();
+    assert!(started.elapsed() < STALL, "took {:?}", started.elapsed());
+    assert_eq!(opened.json["title"], "text");
+
+    let started = Instant::now();
+    let url = format!("http://127.0.0.1:{port}/loaded");
+    open(&session.context, &url, &options(), Arrival::LOADED).unwrap();
+    assert!(started.elapsed() >= STALL, "took {:?}", started.elapsed());
 }

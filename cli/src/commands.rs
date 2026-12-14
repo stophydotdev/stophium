@@ -18,6 +18,7 @@ use crate::launch::Options;
 use crate::limit::Budget;
 use crate::session::{Record, Store};
 use crate::tab::{self, Attached, Tab};
+use crate::wait::Load;
 use crate::{challenge, contexts, dialog, network, overrides, page};
 pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
@@ -100,15 +101,32 @@ pub(crate) enum Move {
     Reload,
 }
 
+/// When `open` returns: once the page reaches `until`, then after up to `challenge` for a bot
+/// challenge on the page to clear by itself.
+#[derive(Clone, Copy)]
+pub(crate) struct Arrival {
+    pub(crate) until: Load,
+    pub(crate) challenge: Duration,
+}
+
+impl Arrival {
+    /// At the load event, without waiting for a challenge.
+    #[cfg(test)]
+    pub(crate) const LOADED: Self = Self {
+        until: Load::Loaded,
+        challenge: Duration::ZERO,
+    };
+}
+
 /// Opens `url` in the session's tab, starting the session's browser first when it is not
-/// running, and waits up to `wait` for a bot challenge on the page to clear by itself. The
+/// running, and returns on `arrival`. The
 /// dialog guard and the network recorder can only attach once the browser runs, so `open`
 /// places its own, after the start and before the page loads.
 pub(crate) fn open(
     context: &Context,
     url: &str,
     options: &Options,
-    wait: Duration,
+    arrival: Arrival,
 ) -> Result<Output> {
     let fresh = match context.browser()? {
         Some(_) => None,
@@ -116,9 +134,9 @@ pub(crate) fn open(
     };
     let go = |connection: &mut Connection, tab: &Attached| {
         tab::focus(connection, tab)?;
-        page::goto(connection, tab, url)
+        page::goto(connection, tab, url, arrival.until)
     };
-    let load = || land(context, wait, go);
+    let load = || land(context, arrival.challenge, go);
     let load = || overrides::applied(context, || network::recorded(context, load));
     let mut output = dialog::guarded(context, load)?;
     if let Some(fields) = output.json.as_object_mut() {

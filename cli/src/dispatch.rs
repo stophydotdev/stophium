@@ -7,6 +7,7 @@ use clap::Subcommand;
 use crate::commands::{self, Context, Move, Output};
 use crate::failure::Failure;
 use crate::launch::{self, Launch};
+use crate::wait;
 use crate::{
     act, allow, auth, capture, challenge, contexts, cookies, flow, network, read, recording, set,
     state, storage,
@@ -27,6 +28,10 @@ pub(crate) enum SessionCommand {
         /// Load cookies and localStorage from this state file when this starts the browser.
         #[arg(long)]
         state: Option<PathBuf>,
+        /// The load state to wait for. `domcontentloaded` returns before images, fonts and
+        /// other subresources finish, which suits reading text.
+        #[arg(long, value_enum, default_value = "load")]
+        until: wait::Load,
     },
     /// Go back one page.
     Back(challenge::Wait),
@@ -157,13 +162,24 @@ pub(crate) fn session_command(
             allow,
             challenge,
             state,
+            until,
         } => {
             let options = launch::Options {
                 allowed: allow.allow,
                 limits: allow.limit.unwrap_or_default(),
                 ..launch.options()?
             };
-            let open = || commands::open(context, &url, &options, challenge.wait);
+            let open = || {
+                commands::open(
+                    context,
+                    &url,
+                    &options,
+                    commands::Arrival {
+                        until,
+                        challenge: challenge.wait,
+                    },
+                )
+            };
             match state {
                 Some(path) => state::open(context, &options, &path, open),
                 None => open(),
