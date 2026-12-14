@@ -42,7 +42,13 @@ install_dependencies() {
 build() {
   local kind=$1 args
   args=$(cat "$here/args.gn")
-  [ "$kind" = release ] || args=$(printf '%s\n' "$args" | sed 's/^is_official_build = true$/is_official_build = false/')
+  if [ "$kind" != release ]; then
+    args=${args/is_official_build = true/is_official_build = false}
+  elif [ "$(uname -sm)" = "Linux x86_64" ]; then
+    (cd "$work/src" && python3 tools/update_pgo_profiles.py --target=linux update \
+      --gs-url-base=chromium-optimization-profiles/pgo_profiles) || return 1
+    args=${args/chrome_pgo_phase = 0/chrome_pgo_phase = 2}
+  fi
   mkdir -p "$work/src/out/$kind"
   if ! cmp -s <(printf '%s\n' "$args") "$work/src/out/$kind/args.gn"; then
     printf '%s\n' "$args" > "$work/src/out/$kind/args.gn"
@@ -138,10 +144,12 @@ EOF
       echo "would pack $archive:"
       find "${files[@]}" | sed 's|^\./||' | sort
     else
-      temporary=$(mktemp "$archive.XXXXXXXX")
-      trap 'rm -f "$temporary"' EXIT
+      stage=$(mktemp -d "$archive.XXXXXXXX")
+      temporary="$stage/browser.tar.gz"
+      trap 'rm -f "$temporary" "$stage/chrome"; rmdir "$stage"' EXIT
+      strip --strip-unneeded -o "$stage/chrome" chrome
       tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-        -czf "$temporary" --transform 's|^\./||' "${files[@]}"
+        -czf "$temporary" --transform 's|^\./||' -C "$stage" chrome -C "$PWD" "${files[@]:1}"
       tar -tzf "$temporary" | sort
       mv "$temporary" "$archive"
       echo "packed $archive"

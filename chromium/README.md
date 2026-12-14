@@ -27,6 +27,10 @@ chromium/build.sh build ~/w release     # the optimised release build
 
 `check` prints `CHECK PASS`, or the patch that failed to apply, or the compile errors.
 
+Linux x64 release builds use Chromium’s published compiler profile for the pinned version.
+The upstream updater reuses a cached profile. Switching an existing output directory to
+profile-guided optimization requires a recompile. Development builds skip the profile.
+
 ## Test a browser
 
 On Linux with Node 24 and Python 3.10+, compare existing binaries without compiling Chromium.
@@ -97,7 +101,7 @@ Set the repository variable `CHROMIUM_SCHEDULE=true` to check on the 1st and 15t
 - `stophium-chromium-<VERSION>-<platform>.tar.gz` for each platform built (`linux-x64`, `linux-arm64`, `macos-arm64`, `windows-x64`), with the browser at the archive's root: `chrome`, `chrome.exe` on Windows, `Chromium.app/Contents/MacOS/Chromium` on macOS, and `libstophium_block` beside it for `--block`.
 - `SHA256SUMS`, as `sha256sum` prints it. `install` refuses an archive that doesn't match.
 
-`build.sh pack` makes the archive from a Linux build, for the machine's platform (`linux-x64` or `linux-arm64`), in the work folder. It stops if a file is missing; `--dry-run` lists what it would pack.
+`build.sh pack` makes the archive from a Linux build, for the machine's platform (`linux-x64` or `linux-arm64`), in the work folder. It strips unneeded symbols from a temporary copy of `chrome` and leaves the build output intact. It stops if a file is missing. Use `--dry-run` to list the files.
 
 ```sh
 chromium/build.sh build ~/w release
