@@ -9,13 +9,15 @@ from compare import coverage, summarize, targets
 class Comparison(unittest.TestCase):
     def test_outliers_and_short_runs(self):
         runs = [dict(version="159", passed=10, cycles=10, contexts=2, pssKiB=204800,
-                     launchMs=ms, perSecond=4, p95Ms=800) for ms in (120, 100, 3000)]
+                     launchMs=ms, perSecond=4, p50Ms=300, p95Ms=800) for ms in (120, 100, 3000)]
         result = summarize(runs)
         self.assertEqual(result["launchMs"], 120)
         self.assertEqual(result["loadedMiBPerContext"], 100)
         self.assertEqual(result["attempts"], 30)
-        baseline = dict(launchMs=240, loadedMiBPerContext=150, perSecond=2)
+        baseline = dict(launchMs=240, loadedMiBPerContext=150, perSecond=2, p50Ms=301, p95Ms=650)
         self.assertEqual(targets(result, baseline), {
+            "fasterLaunch": True, "lessMemory": True, "higherThroughput": True,
+            "lowerP50": True, "lowerP95": False,
             "startup2x": True, "memory30pctLess": True, "throughput2x": True,
         })
         self.assertIsNone(result["observed99.9pct"])

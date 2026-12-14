@@ -53,6 +53,23 @@ node packages/node/test/device.ts /path/to/stophium/chrome /path/to/record.json
 
 The device check covers supplied navigator and screen fields. It prints only the version and mismatched field names. Keep personal records outside the repository. Twinr network profiles cannot serve as device records.
 
+### Replay 50 archived sites
+
+Use a local checkout of `scrapinghub/article-extraction-benchmark` at
+`4a3bc979f76c0df73cb95fe272e2fc1b96f9f010` with its compressed HTML files.
+
+```sh
+node packages/node/test/sites.ts /path/to/archive playwright /path/to/chrome
+node packages/node/test/sites.ts /path/to/archive stophium /path/to/stophium/chrome
+```
+
+The same command accepts `patchright` or `camoufox` and the corresponding executable.
+It selects the first 50 distinct hosts by sorted record ID with at least 50 reference words.
+Each page runs in a fresh context with scripts disabled and outside requests blocked.
+A page passes if at least 90% of the reference article’s consecutive five-word sequences
+appear in visible text. Compare each host’s digest to check the full normalized text.
+This measures static content compatibility. It cannot measure live site access or bot detection.
+
 ## AWS build
 
 The workflow is off by default. From the repository root, preview the CloudFormation changes using an available AWS GitHub App connection for `stophydotdev/stophium` in the same region:

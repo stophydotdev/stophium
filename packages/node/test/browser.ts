@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { browserKiB } from "./memory.ts";
-import { launch } from "../src/index.ts";
-import { chromium as patchright } from "patchright-core";
-import { firefox } from "camoufox-driver";
-import { chromium as playwright } from "playwright-core";
+import { start } from "./drivers.ts";
 
 const [, , executablePath, driver = "playwright", count = "10", width = "2"] = process.argv;
 assert(executablePath, "usage: node browser.ts CHROME [playwright|patchright|camoufox|stophium] [cycles] [concurrency]");
-assert(driver === "playwright" || driver === "patchright" || driver === "camoufox" || driver === "stophium");
 const cycles = Number(count);
 const concurrency = Number(width);
 assert(Number.isSafeInteger(cycles) && cycles > 0);
@@ -33,8 +29,7 @@ document.querySelector('button').onclick = () => {
 };</script>`;
 
 const started = performance.now();
-const browser = driver === "stophium" ? await launch({ chrome: executablePath })
-  : await ({ playwright, patchright, camoufox: firefox })[driver].launch({ executablePath });
+const browser = await start(driver, executablePath);
 
 async function fixture(context: Awaited<ReturnType<typeof browser.newContext>>) {
   const page = await context.newPage();

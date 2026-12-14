@@ -39,12 +39,18 @@ def summarize(runs):
         "launchMs": median(run["launchMs"] for run in runs),
         "loadedMiBPerContext": median(run["pssKiB"] / 1024 / run["contexts"] for run in runs),
         "perSecond": median(run["perSecond"] for run in runs),
+        "p50Ms": median(run["p50Ms"] for run in runs),
         "p95Ms": median(run["p95Ms"] for run in runs),
     }
 
 
 def targets(candidate, baseline):
     return {
+        "fasterLaunch": candidate["launchMs"] < baseline["launchMs"],
+        "lessMemory": candidate["loadedMiBPerContext"] < baseline["loadedMiBPerContext"],
+        "higherThroughput": candidate["perSecond"] > baseline["perSecond"],
+        "lowerP50": candidate["p50Ms"] < baseline["p50Ms"],
+        "lowerP95": candidate["p95Ms"] < baseline["p95Ms"],
         "startup2x": candidate["launchMs"] * 2 <= baseline["launchMs"],
         "memory30pctLess": candidate["loadedMiBPerContext"] <= baseline["loadedMiBPerContext"] * 0.7,
         "throughput2x": candidate["perSecond"] >= baseline["perSecond"] * 2,
@@ -89,8 +95,11 @@ def main():
     if args.twinr:
         for name, result in summary.items():
             result["twinr"] = coverage(args.twinr, name, result["version"])
-    comparison = targets(summary["stophium"], summary["patchright"]) if not failed else None
-    print(json.dumps({"summary": summary, "vsPatchright": comparison}))
+    report = {"summary": summary}
+    for name in ("patchright", "camoufox"):
+        if name in summary:
+            report["vs" + name.title()] = None if failed else targets(summary["stophium"], summary[name])
+    print(json.dumps(report))
     return int(failed)
 
 
