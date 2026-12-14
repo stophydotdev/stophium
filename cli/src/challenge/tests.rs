@@ -1,8 +1,9 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use stophium_core::challenge::{self, Scope};
 
-use super::{Page, check, duration, markers, named};
+use super::{Page, check, duration, named};
 use crate::commands::{self, Arrival, Move};
 use crate::failure::{Code, Ran};
 use crate::testing::{self, Session, options};
@@ -101,17 +102,12 @@ fn open_fails_on_a_challenge_that_stays_and_says_when_one_clears() {
 /// milliseconds or seconds.
 #[test]
 fn markers_need_every_sign_and_durations_take_ms_or_s() {
-    let table = markers();
-    assert_eq!(table.len(), 20);
+    let selectors = challenge::selectors();
     let shown = |headers: Value, status, cookies: &str, selector: &str| {
-        let at = table
-            .iter()
-            .position(|marker| marker.element.as_deref() == Some(selector));
         let mut page = Page::default();
         (page.headers, page.status, page.cookies) = (headers, status, cookies.to_owned());
-        page.matched = (0..table.len()).map(|index| Some(index) == at).collect();
-        page.marker()
-            .map_or_else(|| "none".to_owned(), |marker| named(&marker))
+        page.matched = selectors.iter().map(|found| *found == selector).collect();
+        page.marker().map_or_else(|| "none".to_owned(), named)
     };
     let turnstile = ".cf-turnstile, input[name='cf-turnstile-response']";
     let incapsula = "iframe[src*='/_Incapsula_Resource']";
@@ -135,7 +131,7 @@ fn markers_need_every_sign_and_durations_take_ms_or_s() {
     let outside = |headers, status, title: &str| {
         let mut page = Page::default();
         (page.headers, page.status, page.title) = (headers, status, title.to_owned());
-        page.marker().is_some()
+        page.ask(|page| challenge::possible(page, Scope::Vendors))
     };
     let server = json!({"server": "cloudflare"});
     assert!(!outside(server.clone(), 200, "Shop") && outside(server, 403, "Shop"));

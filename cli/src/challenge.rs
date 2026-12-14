@@ -2,19 +2,18 @@
 //! waiting a while for one to clear by itself. stophium detects challenges and never solves
 //! them.
 //!
-//! `markers.json` lists the signs that give each vendor's challenge away, as the vendor's docs
-//! or a public writeup describe them; the pull request that adds an entry cites its source. The
-//! first entry a page shows names its challenge, so the most telling ones come first. A `block`
-//! is a vendor's refusal without a challenge page the table knows.
+//! The table of signs that give each vendor's challenge away is `stophium_core::challenge`'s,
+//! which Stophy shares. This module reads the document for the signs a browser sees and asks
+//! the table which challenge they show.
 
 #[cfg(test)]
 mod tests;
 
-use std::iter;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use stophium_core::challenge::{self, Entry, Scope};
 
 use crate::cdp::Connection;
 use crate::commands::{Context, Output, current_attached};
@@ -51,32 +50,6 @@ impl Default for Wait {
     }
 }
 
-/// One vendor's challenge: the signs that must all show when it is there, at most one of them
-/// an element.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Marker {
-    vendor: String,
-    kind: String,
-    /// The statuses the document must have come with for the signs to count; any when empty.
-    #[serde(default)]
-    status: Vec<u64>,
-    /// A header of the response the document came in, by lower-case name, whose lower-case
-    /// value holds this text.
-    header: Option<(String, String)>,
-    /// A cookie the page can read whose name starts with this text.
-    cookie: Option<String>,
-    /// An element in the document that matches this CSS selector.
-    element: Option<String>,
-    /// The document's whole title.
-    title: Option<String>,
-}
-
-/// Every marker, the most telling first.
-fn markers() -> Vec<Marker> {
-    serde_json::from_str(include_str!("challenge/markers.json")).unwrap_or_default()
-}
-
 /// What a page shows that can give a challenge away: read from the document, or from the
 /// response it came in.
 #[derive(Debug, Default, Deserialize)]
@@ -89,7 +62,7 @@ struct Page {
     title: String,
     /// The cookies the page can read, as `document.cookie` lists them.
     cookies: String,
-    /// Whether each marker's selector matches, in table order; empty before the document is
+    /// Whether each of the table's selectors matches, in order; empty before the document is
     /// read.
     matched: Vec<bool>,
     url: String,
@@ -98,46 +71,43 @@ struct Page {
 }
 
 impl Page {
-    /// The first marker the page shows.
-    fn marker(&self) -> Option<Marker> {
-        let read = self.matched.iter().map(|found| Some(*found));
-        let mut found = markers().into_iter().zip(read.chain(iter::repeat(None)));
-        let (marker, _) = found.find(|(marker, matched)| marker.shows(self, *matched))?;
-        Some(marker)
+    /// Hands what the page shows to the table. Cookies and elements count as unread while
+    /// `matched` is empty.
+    fn ask<T>(&self, ask: impl FnOnce(&challenge::Page<'_>) -> T) -> T {
+        let headers = self.headers.as_object().into_iter().flatten();
+        let headers: Vec<_> = headers
+            .filter_map(|(name, value)| Some((name.as_str(), value.as_str()?)))
+            .collect();
+        let cookies: Vec<_> = (self.cookies.split(';'))
+            .filter_map(|cookie| cookie.split('=').next())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .collect();
+        let selectors = challenge::selectors();
+        let matched = selectors.iter().zip(&self.matched);
+        let dom: Vec<_> = matched
+            .filter(|(_, found)| **found)
+            .map(|(selector, _)| *selector)
+            .collect();
+        let read = !self.matched.is_empty();
+        ask(&challenge::Page {
+            status: u16::try_from(self.status).unwrap_or(0),
+            headers: &headers,
+            cookies: read.then_some(cookies.as_slice()),
+            title: &self.title,
+            html: None,
+            dom: read.then_some(dom.as_slice()),
+        })
     }
 
-    fn header(&self, name: &str) -> Option<String> {
-        let mut headers = self.headers.as_object()?.iter();
-        let (_, value) = headers.find(|(key, _)| key.eq_ignore_ascii_case(name))?;
-        Some(value.as_str()?.to_ascii_lowercase())
-    }
-}
-
-impl Marker {
-    /// Whether the page shows every sign. `matched` says whether the marker's selector
-    /// matches; it is `None` before the document is read, when element and cookie signs may
-    /// yet show.
-    fn shows(&self, page: &Page, matched: Option<bool>) -> bool {
-        let status = self.status.is_empty() || self.status.contains(&page.status);
-        let header = |(name, text): &(String, String)| {
-            page.header(name)
-                .is_some_and(|value| value.contains(text.as_str()))
-        };
-        let mut cookies = page.cookies.split(';').map(str::trim_start);
-        let cookie = |prefix: &String| {
-            matched.is_none() || cookies.any(|cookie| cookie.starts_with(prefix.as_str()))
-        };
-        let title = |title: &String| page.title.trim() == title;
-        status
-            && self.header.as_ref().is_none_or(header)
-            && self.title.as_ref().is_none_or(title)
-            && self.cookie.as_ref().is_none_or(cookie)
-            && (self.element.is_none() || matched.unwrap_or(true))
+    /// The first entry the read page shows.
+    fn marker(&self) -> Option<&'static Entry> {
+        self.ask(|page| challenge::detect(page, Scope::Vendors))
     }
 }
 
 /// A challenge that cleared by itself, and how long that took.
-pub(crate) struct Cleared(Marker, Duration);
+pub(crate) struct Cleared(&'static Entry, Duration);
 
 /// Checks the page the tab landed on, given the response its document came in, and waits up
 /// to `wait` for a challenge to clear by itself. `None` for a page with no challenge; a
@@ -167,7 +137,7 @@ pub(crate) fn landed(
     loop {
         let left = wait.saturating_sub(started.elapsed());
         if left.is_zero() {
-            return Err(challenged(&shown, &url, started.elapsed()));
+            return Err(challenged(shown, &url, started.elapsed()));
         }
         let next = |event: &_| page::is_document(event, tab);
         match connection.wait_for(next, POLL.min(left), "a new document") {
@@ -195,7 +165,7 @@ pub(crate) fn mention(mut output: Output, landed: Result<Option<Cleared>>) -> Re
     let ms = waited.as_millis();
     output.text = format!("{}\nchallenge cleared by itself after {ms} ms", output.text);
     if let Some(fields) = output.json.as_object_mut() {
-        fields.insert("challenge".to_owned(), report(&marker, Some((true, ms))));
+        fields.insert("challenge".to_owned(), report(marker, Some((true, ms))));
     }
     Ok(output)
 }
@@ -209,11 +179,11 @@ pub(crate) fn check(context: &Context) -> Result<Output> {
     context.keep(&mut record, &chosen.id)?;
     let shown = page.marker();
     Ok(Output {
-        text: shown.as_ref().map_or_else(|| "none".to_owned(), named),
+        text: shown.map_or_else(|| "none".to_owned(), named),
         json: json!({
             "tab": chosen.short_id(),
             "url": page.url,
-            "challenge": shown.map(|marker| report(&marker, None)),
+            "challenge": shown.map(|marker| report(marker, None)),
         }),
     })
 }
@@ -225,18 +195,18 @@ fn may_show(connection: &mut Connection, tab: &Attached, response: &Value) -> Re
     let title = crate::cdp::text(&info, "/targetInfo/title");
     let mut outside = Page::deserialize(response).unwrap_or_default();
     title.unwrap_or_default().clone_into(&mut outside.title);
-    Ok(outside.marker().is_some())
+    Ok(outside.ask(|page| challenge::possible(page, Scope::Vendors)))
 }
 
 fn read(connection: &mut Connection, tab: &Attached, headers: Option<&Value>) -> Result<Page> {
     let session = Some(tab.session.as_str());
     let world = json!({"frameId": tab.id, "worldName": ""});
     let world = connection.call("Page.createIsolatedWorld", world, session)?;
-    let selectors = markers().into_iter().map(|marker| marker.element);
+    let selectors = challenge::selectors();
     let call = json!({
         "functionDeclaration": READ,
         "executionContextId": world.get("executionContextId"),
-        "arguments": [{"value": selectors.collect::<Vec<_>>()}],
+        "arguments": [{"value": selectors}],
         "returnByValue": true,
     });
     let reply = connection.call("Runtime.callFunctionOn", call, session)?;
@@ -249,7 +219,7 @@ fn read(connection: &mut Connection, tab: &Attached, headers: Option<&Value>) ->
     Ok(page)
 }
 
-fn challenged(marker: &Marker, url: &str, waited: Duration) -> Failure {
+fn challenged(marker: &Entry, url: &str, waited: Duration) -> Failure {
     let (ms, named) = (waited.as_millis(), named(marker));
     let message = format!("challenged by {named} at {url}: not cleared after {ms} ms");
     Failure {
@@ -260,12 +230,12 @@ fn challenged(marker: &Marker, url: &str, waited: Duration) -> Failure {
 }
 
 /// The marker as `vendor (kind)`.
-fn named(marker: &Marker) -> String {
+fn named(marker: &Entry) -> String {
     format!("{} ({})", marker.vendor, marker.kind)
 }
 
 /// The marker's vendor and kind, with whether it cleared and how long the command waited.
-fn report(marker: &Marker, waited: Option<(bool, u128)>) -> Value {
+fn report(marker: &Entry, waited: Option<(bool, u128)>) -> Value {
     let mut report = json!({"vendor": marker.vendor, "kind": marker.kind});
     if let (Some(fields), Some((cleared, ms))) = (report.as_object_mut(), waited) {
         fields.insert("cleared".to_owned(), cleared.into());

@@ -2,3 +2,4 @@
 //! can both use them.
 
 pub mod cdp;
+pub mod challenge;
