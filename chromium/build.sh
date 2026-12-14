@@ -46,7 +46,9 @@ build() {
     args=${args/is_official_build = true/is_official_build = false}
   elif [ "$(uname -sm)" = "Linux x86_64" ]; then
     (cd "$work/src" && python3 tools/update_pgo_profiles.py --target=linux update \
-      --gs-url-base=chromium-optimization-profiles/pgo_profiles) || return 1
+      --gs-url-base=chromium-optimization-profiles/pgo_profiles &&
+      mkdir -p v8/tools/builtins-pgo/profiles &&
+      python3 v8/tools/builtins-pgo/download_profiles.py download --quiet --depot-tools "$work/depot_tools") || return 1
     args=${args/chrome_pgo_phase = 0/chrome_pgo_phase = 2}
   fi
   mkdir -p "$work/src/out/$kind"
