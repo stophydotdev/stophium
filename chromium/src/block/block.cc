@@ -5,6 +5,7 @@
 
 #include "base/base_paths.h"
 #include "base/command_line.h"
+#include "base/compiler_specific.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -12,7 +13,6 @@
 #include "base/memory/self_deleting.h"
 #include "base/native_library.h"
 #include "base/path_service.h"
-#include "build/build_config.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -27,15 +27,7 @@
 namespace stophium::block {
 namespace {
 
-#if BUILDFLAG(IS_LINUX)
-extern "C" const void* stophium_block_open(const char* path);
-extern "C" bool stophium_block_matches(const void* engine,
-                                       const char* url,
-                                       const char* source,
-                                       const char* kind);
-#else
 using Open = const void* (*)(const char* path);
-#endif
 using Matches = bool (*)(const void* engine,
                          const char* url,
                          const char* source,
@@ -48,17 +40,13 @@ struct Engine {
   Matches matches = nullptr;
 };
 
-Engine Load() {
+// Official Linux builds check indirect calls with CFI, which traps calls through dlsym pointers.
+DISABLE_CFI_ICALL Engine Load() {
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
   if (!command_line.HasSwitch(kBlockSwitch)) {
     return {};
   }
-  base::FilePath path = command_line.GetSwitchValuePath(kBlockSwitch);
-#if BUILDFLAG(IS_LINUX)
-  const void* engine = stophium_block_open(path.value().c_str());
-  auto matches = &stophium_block_matches;
-#else
   base::FilePath dir;
   base::PathService::Get(base::DIR_MODULE, &dir);
   base::NativeLibraryLoadError error;
@@ -72,8 +60,8 @@ Engine Load() {
       base::GetFunctionPointerFromNativeLibrary(library, "stophium_block_open"));
   auto matches = reinterpret_cast<Matches>(base::GetFunctionPointerFromNativeLibrary(
       library, "stophium_block_matches"));
+  base::FilePath path = command_line.GetSwitchValuePath(kBlockSwitch);
   const void* engine = open && matches ? open(path.value().c_str()) : nullptr;
-#endif
   if (!engine) {
     LOG(ERROR) << "--stophium-block: " << path
                << " is missing or was compiled by another adblock version";
@@ -129,7 +117,7 @@ const char* KindOf(const ::network::ResourceRequest& request) {
   }
 }
 
-bool Blocks(const ::network::ResourceRequest& request) {
+DISABLE_CFI_ICALL bool Blocks(const ::network::ResourceRequest& request) {
   const char* kind = KindOf(request);
   if (!kind) {
     return false;
