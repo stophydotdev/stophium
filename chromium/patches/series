@@ -1,4 +1,5 @@
 0001-google-chrome-brand.patch
+0002-policy-path.patch
 0101-persona-plumbing.patch
 0102-hardware-concurrency.patch
 0103-device-memory.patch
