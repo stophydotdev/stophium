@@ -1,0 +1,88 @@
+name: chromium
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 1,15 * *'
+permissions:
+  contents: read
+concurrency: chromium-linux-x64
+
+jobs:
+  plan:
+    if: >-
+      github.repository == 'stophydotdev/stophium' && github.ref == 'refs/heads/main' &&
+      vars.CHROMIUM_AWS_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' || vars.CHROMIUM_SCHEDULE == 'true')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=chromium-$(cat chromium/VERSION)
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -Fxq "$tag" <<< "$tags"; then
+            echo "$tag already exists; skipping AWS"
+          else
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: codebuild-stophium-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          if [[ -n "${CHROMIUM_CACHE:-}" ]]; then mountpoint -q "$CHROMIUM_CACHE"; fi
+          cache="${CHROMIUM_CACHE:-$RUNNER_TEMP}/stophium"
+          chromium/build.sh release "$cache"
+          version=$(cat chromium/VERSION)
+          cp "$cache/$version/stophium-chromium-$version-linux-x64.tar.gz" "$RUNNER_TEMP/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-x64
+          path: ${{ runner.temp }}/stophium-chromium-*-linux-x64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-x64
+      - run: |
+          npm ci --prefix packages/node
+          npm run --prefix packages/node check
+          version=$(cat chromium/VERSION)
+          archive="stophium-chromium-$version-linux-x64.tar.gz"
+          sha256sum "$archive" > SHA256SUMS
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/chrome" --version | tr ' ' '\n' | grep -Fx "$version"
+          node packages/node/test/browser.ts "$RUNNER_TEMP/chrome" playwright 50 4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=chromium-$(cat chromium/VERSION)
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$tag" --generate-notes \
+            "stophium-$tag-linux-x64.tar.gz" SHA256SUMS

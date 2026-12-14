@@ -6,6 +6,34 @@ use crate::identity::Identity;
 use crate::proxy::Upstream;
 
 #[test]
+fn stopping_a_detached_group_reaps_its_leader_and_helper() {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    use rustix::io::Errno;
+
+    let mut leader = Command::new("cat")
+        .stdin(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let group = i32::try_from(leader.id()).unwrap();
+    let helper = Command::new("sleep")
+        .arg("30")
+        .process_group(group)
+        .spawn()
+        .unwrap();
+    drop(leader.stdin.take());
+    super::stop_group(group);
+    for mut child in [leader, helper] {
+        assert_eq!(
+            child.wait().unwrap_err().raw_os_error(),
+            Some(Errno::CHILD.raw_os_error())
+        );
+    }
+}
+
+#[test]
 fn endpoint_needs_a_port_and_a_browser_path() {
     let browser = endpoint_from("9222\n/devtools/browser/abc\n");
     assert_eq!(
