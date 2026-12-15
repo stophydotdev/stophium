@@ -139,22 +139,23 @@ case $step in
     rm -f "$work/.applied" "$work/.fetched"
     [ -d "$work/depot_tools" ] || git clone -q --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$work/depot_tools"
     "$work/depot_tools/ensure_bootstrap"
+    jobs=32
+    configuration=default
+    if [ "${STOPHIUM_HOSTED_ARM64:-}" = 1 ]; then
+      configuration=small
+      jobs=6
+    fi
     cat > "$work/.gclient" <<EOF
 solutions = [{
   "name": "src",
   "url": "https://chromium.googlesource.com/chromium/src.git@refs/tags/$version",
   "managed": False,
   "custom_deps": {},
-  "custom_vars": {"checkout_pgo_profiles": False},
+  "custom_vars": {"checkout_pgo_profiles": False, "checkout_configuration": "$configuration"},
 }]
 EOF
     if [ "$host" != "$platform" ]; then
       echo 'target_cpu = ["arm64"]' >> "$work/.gclient"
-    fi
-    jobs=32
-    if [ "${STOPHIUM_HOSTED_ARM64:-}" = 1 ]; then
-      echo 'solutions[0]["custom_vars"]["checkout_configuration"] = "small"' >> "$work/.gclient"
-      jobs=6
     fi
     (cd "$work" && gclient sync --no-history --nohooks --jobs "$jobs")
     install_dependencies
