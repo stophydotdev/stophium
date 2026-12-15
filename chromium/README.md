@@ -7,7 +7,7 @@ Chromium at the tag in `VERSION`, with our C++ in `src/` and our changes in `pat
 - `VERSION`: the Chromium tag every patch applies to.
 - `args.gn`: release build flags. They include Google Chrome's H.264 and AAC codecs, because plain Chromium lacks them and pages can tell.
 - `src/`: our own C++. `build.sh` copies it to `src/stophium/` in the Chromium tree. New behaviour lives here, so the patches stay small and survive each Chromium major.
-  `src/block/` is also a Rust crate in the CLI's workspace: `build.sh build` compiles it with Chromium's own Rust toolchain into `libstophium_block`, beside `chrome`, so the browser reads the engine files the CLI writes with the same adblock version.
+  `src/block/` is also a Rust crate in the CLI's workspace: `build.sh build` compiles it into `libstophium_block`, beside `chrome`, so the browser reads the engine files the CLI writes with the same adblock version.
 - `patches/`: one fingerprint surface per patch, applied in the order `series` lists. `0001` makes Chromium report what Google Chrome reports, `01xx` the captured device (hardware, screen, GPU strings, storage quota), `02xx` headless, `03xx` readback noise, `04xx` fonts, `05xx` OS identity and voices, `06xx` WebRTC and proxy timing, `07xx` CDP input, `08xx` WebGL and WebGPU profile.
 
 - `devices/`: the device record schema and `capture.html`, the page that captures a record on a real device. `stophium --os windows` picks a record captured on Windows from `~/.cache/stophium/devices`; `--device <file>` names one. The browser reads it through `--stophium-persona`, an internal switch name.
@@ -17,7 +17,7 @@ A patch never creates a file: new files go in `src/`. `cargo xtask repo` enforce
 
 ## Build
 
-A build needs a Linux machine with about 100 GB of free disk and as many cores as you can get.
+Use a Debian or Ubuntu x64 build host with at least 100 GB of free disk per target, Git, rsync, sudo and Cargo. The default target is Linux x64.
 
 ```sh
 chromium/build.sh fetch ~/w             # depot_tools, the Chromium source at VERSION, build deps
@@ -26,6 +26,43 @@ chromium/build.sh build ~/w release     # the optimised release build
 ```
 
 `check` prints `CHECK PASS`, or the patch that failed to apply, or the compile errors.
+
+### Linux ARM64
+
+The published Stophium browser for 0.1.0 is Linux x64. The ARM64 CLI is available separately. To prepare an ARM64 browser on the same x64 host, install rustup and run
+
+```sh
+STOPHIUM_PLATFORM=linux-arm64 chromium/build.sh release ~/stophium-cache
+```
+
+This downloads a separate checkout under `~/stophium-cache/linux-arm64/<VERSION>`. Chromium supplies the ARM64 sysroot, Clang and LLD. The build uses the repository's Rust toolchain with the `aarch64-unknown-linux-gnu` target for the shared library. Packaging needs `aarch64-linux-gnu-strip` from `binutils-aarch64-linux-gnu`. The ARM64 build leaves the x64 optimization profile disabled.
+
+Keep `STOPHIUM_PLATFORM` set for individual `fetch`, `build` and `pack` commands on that checkout. The cross-build produces the archive and `src/out/release/stophium_unittests`. Before publishing, copy both to a Linux ARM64 machine, unpack the archive beside the test binary, and run
+
+```sh
+./stophium_unittests --gtest_brief=1
+./chrome --version
+```
+
+Check the version against `chromium/VERSION` and run the Playwright workload below on that machine. The combined `check` command requires a native build.
+
+### Verify an external build on GitHub
+
+To run the native tests without an ARM machine, use a draft release to transfer the browser and tests from the builder. From the repository root, run
+
+```sh
+version=$(cat chromium/VERSION)
+work="$HOME/stophium-cache/linux-arm64/$version"
+tar -cf "$work/candidate.tar" -C "$work" "stophium-chromium-$version-linux-arm64.tar.gz" \
+  -C src/out/release stophium_unittests
+sha256sum "$work/candidate.tar"
+gh release create "candidate-chromium-$version-linux-arm64" --draft --target "$(git rev-parse HEAD)" \
+  --title "Linux ARM64 candidate $version" --notes "For native verification only" "$work/candidate.tar"
+```
+
+Run **Actions → verify linux arm64 → Run workflow** on `main` with the SHA256 printed on the builder. This workflow uses a standard GitHub ARM64 runner and never starts CodeBuild. It checks the digest before extracting, runs the C++ tests, confirms the browser version and runs 50 Playwright contexts. A successful run produces `verified-linux-arm64` for review.
+
+Leave the transfer draft unpublished. Workflow artifacts in a public repository are visible to signed-in users. Add only the verified browser archive to the pinned Chromium release and merge its checksum into the existing `SHA256SUMS`. Preserve the entries for all other platforms.
 
 ## Test a browser
 
@@ -53,7 +90,7 @@ Review the change set before executing it. The template creates an on-demand Lin
 
 For incremental builds, mount persistent storage on the builder and set the CodeBuild environment variable `CHROMIUM_CACHE` to its mount point. An absent mount fails the job. Without the variable, builds use temporary storage. Keep the volume private to trusted release jobs. Storage can incur charges even when no build runs.
 
-`chromium/build.sh release <cache>` locks one workspace per Chromium version. It keeps the checkout, Ninja outputs and Cargo artifacts, reapplies changed patch series and updates only changed source files. Tests and packaging run every time. Remove an idle version directory to reclaim space or force a clean build. Do not edit the cached checkout by hand.
+`chromium/build.sh release <cache>` locks one workspace per target and Chromium version. The x64 cache stays at `<cache>/<VERSION>`. It keeps the checkout, Ninja outputs and Cargo artifacts, reapplies changed patch series and updates only changed source files. Every build runs packaging. Native builds also run the C++ tests on the builder. Remove an idle version directory to reclaim space or force a clean build. Do not edit the cached checkout by hand.
 
 Run **Actions → chromium → Run workflow** on `main`. CodeBuild compiles and tests the pinned browser. A GitHub-hosted runner unpacks the archive, checks the version, runs the browser workload and creates a draft with `SHA256SUMS`. Review and publish the draft before tagging the CLI. This workflow builds Linux x64 only.
 
@@ -66,7 +103,7 @@ Set the repository variable `CHROMIUM_SCHEDULE=true` to check on the 1st and 15t
 - `stophium-chromium-<VERSION>-<platform>.tar.gz` for each platform built (`linux-x64`, `linux-arm64`, `macos-arm64`, `windows-x64`), with the browser at the archive's root: `chrome`, `chrome.exe` on Windows, `Chromium.app/Contents/MacOS/Chromium` on macOS, and `libstophium_block` beside it for `--block`.
 - `SHA256SUMS`, as `sha256sum` prints it. `install` refuses an archive that doesn't match.
 
-`build.sh pack` makes the archive from a Linux build, for the machine's platform (`linux-x64` or `linux-arm64`), in the work folder. It stops if a file is missing; `--dry-run` lists what it would pack.
+`build.sh pack` makes the archive from a Linux build, in the work folder for the selected target. It checks every executable and shared library against the target architecture. Use `--dry-run` to validate and list the files without writing an archive.
 
 ```sh
 chromium/build.sh build ~/w release
