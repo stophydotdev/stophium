@@ -41,8 +41,15 @@ struct Folders {
 impl Folders {
     fn of(context: &Context) -> Result<Self> {
         let session = context.store.folder(&context.session)?;
-        let saving = std::path::absolute(session.join("downloads"))
-            .map_err(|error| Failure::io(&session, error))?;
+        let mut path = session.join("downloads");
+        if let Some(name) = &context.within {
+            let owner = context.store.load(&context.session)?.unwrap_or_default();
+            let record = crate::contexts::find(context, name, &owner)?;
+            let id = record.context_id.as_deref().unwrap_or_default();
+            let validated = crate::session::file_name(id, "context")?;
+            path.push(Path::new(&validated).with_extension(""));
+        }
+        let saving = std::path::absolute(path).map_err(|error| Failure::io(&session, error))?;
         let kept = saving.join(KEPT);
         fs::create_dir_all(&kept).map_err(|error| Failure::io(&kept, error))?;
         Ok(Self { saving, kept })
@@ -76,18 +83,20 @@ pub(crate) fn saving(
     settle: Duration,
     command: impl FnOnce() -> Result<Output>,
 ) -> Result<Output> {
-    let record = context.store.load(&context.session).ok().flatten();
-    let record = record.filter(|record| record.allowed.contains(&Capability::Downloads));
-    let folders = Folders::of(context).ok();
-    let (Some(record), Some(folders)) = (record, folders) else {
+    let Some(record) = context
+        .record()?
+        .filter(|record| record.allowed.contains(&Capability::Downloads))
+    else {
         return command();
     };
+    let folders = Folders::of(context)?;
     let kept = downloads::list(&folders.kept).unwrap_or_default();
     let waiting = folders.scan().map_or_default(|(done, _)| done);
     let held = kept.iter().chain(&waiting);
     let budget = Budget::new(held.clone().map(|file| file.size).sum(), held.count());
     let saver = Saver {
         folder: folders.saving,
+        context_id: context.within.as_ref().and(record.context_id),
         budget,
     };
     let watch = Watch::start(&record.ws_url, Arc::new(()), saver);
@@ -101,10 +110,18 @@ pub(crate) fn saving(
 /// would pass a limit.
 struct Saver {
     folder: PathBuf,
+    context_id: Option<String>,
     budget: Budget,
 }
 
 impl Saver {
+    fn params(&self, mut params: Value) -> Value {
+        if let (Some(id), Some(fields)) = (&self.context_id, params.as_object_mut()) {
+            fields.insert("browserContextId".into(), json!(id));
+        }
+        params
+    }
+
     /// Forgets the name of a download that was not kept.
     fn end(&mut self, guid: &str, completed: bool) {
         if self.budget.finish(guid, completed).is_none() {
@@ -120,7 +137,7 @@ impl Handler for Saver {
         let behavior = json!({"behavior": "allowAndName", "downloadPath": self.folder,
             "eventsEnabled": true});
         connection
-            .call("Browser.setDownloadBehavior", behavior, None)
+            .call("Browser.setDownloadBehavior", self.params(behavior), None)
             .ok();
     }
 
@@ -148,7 +165,7 @@ impl Handler for Saver {
             _ => false,
         };
         if cancel {
-            let call = json!({"guid": guid});
+            let call = self.params(json!({"guid": guid}));
             connection.send("Browser.cancelDownload", call, None).ok();
         }
     }
@@ -166,24 +183,26 @@ pub(crate) fn run(context: &Context, wait: u64) -> Result<Output> {
 fn collect(context: &Context, wait: Duration, into: &Path) -> Result<Output> {
     watch::ready();
     let folders = Folders::of(context)?;
-    let deadline = Instant::now() + wait;
+    let start = Instant::now();
     let (finished, running) = loop {
         let (finished, running) = folders.scan()?;
         let waiting = !downloads::list(&folders.kept)
             .unwrap_or_default()
             .is_empty();
         let settled = running == 0 && (!finished.is_empty() || waiting);
-        if settled || Instant::now() >= deadline {
+        if settled || start.elapsed() >= wait {
             break (finished, running);
         }
-        thread::sleep(POLL);
+        thread::sleep(POLL.min(wait.saturating_sub(start.elapsed())));
     };
+    let mut dropped = 0;
     for file in finished {
         let source = folders.saving.join(&file.name);
         let sidecar = folders.saving.join(format!("{}{NAME}", file.name));
         let suggested = fs::read_to_string(&sidecar).unwrap_or_default();
-        downloads::publish(&folders.kept, &source, &suggested, true)
+        let saved = downloads::publish(&folders.kept, &source, &suggested, true)
             .map_err(|error| Failure::io(&source, error))?;
+        dropped += usize::from(saved.is_none());
         fs::remove_file(sidecar).ok();
     }
     let kept = downloads::list(&folders.kept).map_err(|error| Failure::io(&folders.kept, error))?;
@@ -193,10 +212,10 @@ fn collect(context: &Context, wait: Duration, into: &Path) -> Result<Output> {
         let path = downloads::place(&source, into).map_err(|error| Failure::io(&source, error))?;
         handed.push((file.size, path));
     }
-    Ok(report(&handed, running))
+    Ok(report(&handed, running, dropped))
 }
 
-fn report(handed: &[(u64, PathBuf)], running: usize) -> Output {
+fn report(handed: &[(u64, PathBuf)], running: usize, dropped: usize) -> Output {
     let lines: Vec<String> = handed
         .iter()
         .map(|(size, path)| format!("{} ({size} bytes)", path.display()))
@@ -209,6 +228,9 @@ fn report(handed: &[(u64, PathBuf)], running: usize) -> Output {
     if running > 0 {
         text = format!("{text}\n{running} still downloading");
     }
+    if dropped > 0 {
+        text = format!("{text}\n{dropped} dropped during collection");
+    }
     let files: Vec<Value> = handed
         .iter()
         .map(|(size, path)| {
@@ -216,5 +238,8 @@ fn report(handed: &[(u64, PathBuf)], running: usize) -> Output {
             json!({"name": name, "size": size, "path": path})
         })
         .collect();
-    Output::new(text, json!({"downloads": files, "running": running}))
+    Output::new(
+        text,
+        json!({"downloads": files, "running": running, "dropped": dropped}),
+    )
 }

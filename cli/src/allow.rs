@@ -69,6 +69,21 @@ pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Outp
     let records = network::records(&command);
     let pages = calls_pages(&command);
     let watches_files = pages || matches!(command, SessionCommand::Downloads { .. });
+    let settle = if records
+        || matches!(
+            command,
+            SessionCommand::Eval(_)
+                | SessionCommand::Tab {
+                    action: Some(TabAction::New { .. })
+                }
+                | SessionCommand::Window {
+                    action: WindowAction::New { .. }
+                }
+        ) {
+        downloads::SETTLE
+    } else {
+        Duration::ZERO
+    };
     let run = || crate::session_command(command, context);
     let recorded = || {
         if records {
@@ -76,11 +91,6 @@ pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Outp
         } else {
             run()
         }
-    };
-    let settle = if pages {
-        downloads::SETTLE
-    } else {
-        Duration::ZERO
     };
     let saved = || {
         if watches_files {

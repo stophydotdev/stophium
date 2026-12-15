@@ -43,3 +43,40 @@ fn a_clicked_download_lands_in_the_working_directory_with_a_safe_name() {
     let again = collect(&context, Duration::ZERO, &out).unwrap();
     assert_eq!(again.text, "no downloads");
 }
+
+#[test]
+fn opening_a_page_saves_its_automatic_download_in_the_chosen_context() {
+    let session = Session::allowing(&[Capability::Downloads], "about:blank");
+    run(&session.context, &["context", "new", "reports"]).unwrap();
+    let mut context = session.command();
+    context.within = Some("reports".into());
+    let html = "<a id=get download=report.txt href='data:text/plain,report'>get</a><script>document.getElementById('get').click()</script>";
+    testing::open(&context, html);
+    let out = session.dir.join("out");
+    fs::create_dir_all(&out).unwrap();
+    let other = collect(&session.context, Duration::ZERO, &out).unwrap();
+    assert_eq!(other.text, "no downloads");
+    let result = collect(&context, Duration::from_secs(2), &out).unwrap();
+    assert_eq!(
+        result.json["downloads"][0]["name"], "report.txt",
+        "{}",
+        result.text
+    );
+    assert_eq!(fs::read(out.join("report.txt")).unwrap(), b"report");
+}
+
+#[test]
+fn collection_reports_an_oversized_file_once() {
+    let session = Session::new();
+    let folders = super::Folders::of(&session.context).unwrap();
+    let file = folders.saving.join("0b3f6c1e-8d2a-4f5b-9c7e-1a2b3c4d5e6f");
+    fs::File::create(file)
+        .unwrap()
+        .set_len(stophium_core::downloads::FILE_BYTES + 1)
+        .unwrap();
+    let result = collect(&session.context, Duration::MAX, &session.dir).unwrap();
+    assert_eq!(result.json["dropped"], 1);
+    assert!(result.text.contains("1 dropped"));
+    let again = collect(&session.context, Duration::ZERO, &session.dir).unwrap();
+    assert_eq!(again.json["dropped"], 0);
+}

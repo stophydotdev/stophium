@@ -19,7 +19,7 @@ use crate::limit::Budget;
 use crate::session::{Record, Store};
 use crate::tab::{self, Attached, Tab};
 use crate::wait::Load;
-use crate::{challenge, contexts, dialog, network, overrides, page};
+use crate::{challenge, contexts, dialog, downloads, network, overrides, page};
 pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
 /// What a command prints: text for people and agents, JSON with `--json`.
@@ -137,7 +137,9 @@ pub(crate) fn open(
         page::goto(connection, tab, url, arrival.until)
     };
     let load = || land(context, arrival.challenge, go);
-    let load = || overrides::applied(context, || network::recorded(context, load));
+    let load = || network::recorded(context, load);
+    let load = || downloads::saving(context, downloads::SETTLE, load);
+    let load = || overrides::applied(context, load);
     let mut output = dialog::guarded(context, load)?;
     if let Some(fields) = output.json.as_object_mut() {
         fields.insert("started".to_owned(), fresh.is_some().into());
