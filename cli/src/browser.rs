@@ -1,0 +1,196 @@
+//! Native browser and page handles.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use serde_json::Value;
+
+use crate::cdp::Connection;
+use crate::failure::{Code, Failure, Result};
+use crate::frame::Frame;
+use crate::identity::Identity;
+use crate::{eval, page, tab};
+
+/// Installs the pinned browser into the shared cache and returns its executable.
+///
+/// # Errors
+/// Returns an error if download, verification or extraction fails.
+pub fn install() -> Result<PathBuf> {
+    let source = std::env::var("STOPHIUM_DOWNLOAD_URL");
+    crate::install::ensure(source.as_deref().unwrap_or(crate::install::RELEASES))
+        .map_err(|message| Failure::new(Code::Io, message))
+}
+
+/// Starts a headless browser using `STOPHIUM_CHROME` or the installed executable.
+///
+/// # Errors
+/// Returns an error if the browser is missing or fails to start.
+pub fn launch() -> Result<Browser> {
+    let given = std::env::var_os("STOPHIUM_CHROME").map(PathBuf::from);
+    let path = crate::install::chrome(given.as_deref())
+        .map_err(|message| Failure::new(Code::Launch, message))?;
+    Browser::launch_with_path(path)
+}
+
+/// A local Chromium process. Dropping this handle terminates it and removes its profile.
+pub struct Browser {
+    connection: Connection,
+    process: crate::launch::Browser,
+}
+
+impl Browser {
+    /// Starts a headless browser from an explicit Chromium executable.
+    ///
+    /// # Errors
+    /// Returns an error if Chromium cannot be started or connected to.
+    pub fn launch_with_path(path: impl AsRef<Path>) -> Result<Self> {
+        let options = crate::launch::Options {
+            identity: Identity {
+                chrome: Some(path.as_ref().to_owned()),
+                ..Identity::default()
+            },
+            ..crate::launch::Options::default()
+        };
+        let process = crate::launch::start(&options, true, &AtomicBool::new(false))
+            .map_err(|message| Failure::new(Code::Launch, message))?;
+        let connection = Connection::open(&process.ws_url)?;
+        Ok(Self {
+            connection,
+            process,
+        })
+    }
+
+    /// Opens a blank tab. Several tabs can coexist in this browser.
+    ///
+    /// # Errors
+    /// Returns an error if the browser cannot open or attach to a tab.
+    pub fn new_page(&self) -> Result<Page<'_>> {
+        let mut connection = self.connection.clone();
+        let tab = tab::create(&mut connection, "about:blank", None, false)?;
+        let attached = tab::attach(&mut connection, &tab).inspect_err(|_| {
+            tab::close(&mut connection, &tab).ok();
+        })?;
+        Ok(Page {
+            browser: self,
+            tab,
+            attached,
+        })
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        if self
+            .connection
+            .send("Browser.close", serde_json::json!({}), None)
+            .is_ok()
+        {
+            crate::launch::wait_for_exit(self.process.pid());
+        }
+    }
+}
+
+/// A tab borrowed from its browser. Dropping it closes only this tab.
+pub struct Page<'browser> {
+    browser: &'browser Browser,
+    tab: tab::Tab,
+    attached: tab::Attached,
+}
+
+impl Page<'_> {
+    /// Navigates to a URL and waits for the document to load.
+    ///
+    /// # Errors
+    /// Returns an error if navigation fails or times out.
+    pub fn goto(&mut self, url: &str) -> Result<()> {
+        let mut connection = self.browser.connection.clone();
+        page::goto(&mut connection, &self.attached, url)?;
+        Ok(())
+    }
+
+    /// Returns the current document title.
+    ///
+    /// # Errors
+    /// Returns an error if the document cannot be read.
+    pub fn title(&self) -> Result<String> {
+        self.string("document.title")
+    }
+
+    /// Reads the visible body text.
+    ///
+    /// # Errors
+    /// Returns an error if the document cannot be read.
+    pub fn text(&self) -> Result<String> {
+        self.string("document.body.innerText")
+    }
+
+    fn string(&self, expression: &str) -> Result<String> {
+        let value = self.evaluate(expression)?;
+        value
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| Failure::new(Code::Protocol, "expected document text"))
+    }
+
+    /// Evaluates a JavaScript expression in the page, awaiting a returned promise.
+    ///
+    /// # Errors
+    /// Returns an error if the expression throws or the browser cannot return the result.
+    pub fn evaluate(&self, expression: &str) -> Result<Value> {
+        let mut frame = Frame::main(self.browser.connection.clone(), self.attached.clone());
+        eval::evaluate(&mut frame, expression).map(|result| eval::value(&result))
+    }
+
+    /// Captures the viewport as PNG bytes.
+    ///
+    /// # Errors
+    /// Returns an error if the browser cannot capture the viewport.
+    pub fn screenshot(&self) -> Result<Vec<u8>> {
+        let mut connection = self.browser.connection.clone();
+        page::screenshot(&mut connection, &self.attached, false).map(|(png, _)| png)
+    }
+}
+
+impl Drop for Page<'_> {
+    fn drop(&mut self) {
+        tab::close(&mut self.browser.connection.clone(), &self.tab).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{launch, tab, testing};
+
+    #[test]
+    fn pages_share_one_process_and_close_independently() {
+        let browser = launch().unwrap();
+        let count = || {
+            tab::list(&mut browser.connection.clone(), None)
+                .unwrap()
+                .len()
+        };
+        let initial = count();
+        let mut guide = browser.new_page().unwrap();
+        guide
+            .goto(&testing::data_url("<title>Guide</title><p>Hello</p>"))
+            .unwrap();
+        {
+            let other = browser.new_page().unwrap();
+            assert_eq!(other.title().unwrap(), "");
+            assert_eq!(count(), initial + 2);
+            assert!(other.evaluate("throw Error('test')").is_err());
+        }
+        assert_eq!(count(), initial + 1);
+        assert_eq!(guide.title().unwrap(), "Guide");
+        assert_eq!(guide.text().unwrap(), "Hello");
+        assert_eq!(guide.evaluate("Promise.resolve(2+2)").unwrap(), 4);
+        assert!(
+            guide
+                .screenshot()
+                .unwrap()
+                .starts_with(b"\x89PNG\r\n\x1a\n")
+        );
+        drop(guide);
+        assert_eq!(count(), initial);
+    }
+}

@@ -1,7 +1,7 @@
 {
   "name": "stophium",
   "version": "0.1.0",
-  "description": "The open-source stealth browser for scrapers and AI agents.",
+  "description": "Chromium automation for browser testing and document extraction.",
   "license": "MIT",
   "repository": "github:stophydotdev/stophium",
   "type": "module",

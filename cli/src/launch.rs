@@ -89,7 +89,7 @@ pub(crate) fn stop_group(pid: i32) {
     }
 }
 
-fn wait_for_exit(group: Pid) {
+pub(crate) fn wait_for_exit(group: Pid) {
     poll::until(SHUTDOWN_GRACE, POLL, || {
         match waitpid(Some(group), WaitOptions::NOHANG) {
             Ok(Some(_)) => Some(()),
@@ -190,7 +190,7 @@ pub(crate) fn can_block(chrome: &Path) -> Result<(), String> {
 
 /// Refuses `--block` before the proxy relay or the shared cache is taken, and makes a fresh
 /// profile only once both are.
-fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
+pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
     let device = options.identity.device()?;
     let chrome = options.identity.chrome()?;
     if options.block.is_some() {

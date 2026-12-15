@@ -1,80 +1,106 @@
 <p align="center">
-  <a href="https://stophy.dev">
-    <img src=".github/icon.svg" width="80" height="80" alt="stophium logo">
-  </a>
+  <img src=".github/icon.svg" width="80" height="80" alt="Stophium logo">
 </p>
 
-<h1 align="center">stophium</h1>
+<h1 align="center">Stophium</h1>
 
-<p align="center">The open-source stealth browser for scrapers and AI agents.</p>
+Use Chromium from Rust, Node.js, TypeScript, Python or a terminal. The Rust
+library controls Chromium directly. The Node and Python libraries return
+Playwright browser objects, so you can use locators, interact with pages,
+take screenshots and reuse an open browser.
 
-<p align="center">
-  <a href="https://github.com/stophydotdev/stophium/discussions"><strong>Discussions</strong></a> ·
-  <a href="https://github.com/stophydotdev/stophium/issues/new?template=detection_report.yml">Report a detection</a> ·
-  <a href=".github/CONTRIBUTING.md">Contributing</a> ·
-  <a href="https://stophy.dev">Stophy</a>
-</p>
+## Version 0.1.0
 
-stophium is Chromium with its fingerprints patched in C++. Point Playwright, Puppeteer or your agent at it, and a website sees an ordinary desktop browser instead of automation.
+The [release downloads](https://github.com/stophydotdev/stophium/releases)
+include a Chromium build for **Linux x64**. The CLI and Playwright packages
+also target Linux arm64 and Apple Silicon. On those systems, provide an
+existing Chromium executable with `STOPHIUM_CHROME` and skip `install()`.
 
-It works with anything that speaks the Chrome DevTools Protocol: Playwright, Puppeteer, browser-use, Crawl4AI, Stagehand, and your own code.
+Install the browser once per machine or container image. Each SDK checks
+the archive against the release checksum and reuses the same versioned
+cache. Set `STOPHIUM_HOME` to choose a writable cache directory.
 
-> [!NOTE]
-> stophium is pre-alpha. The patches are moving over from Stophy's Chromium fork now, and v0.1 ships a Linux build with Python and Node packages.
+### Node.js and TypeScript
 
-## What you get
+Use Node.js 20 or newer. Install with `npm install stophium@0.1.0 playwright-core`.
 
-- **Nothing to detect.** Every change lives in Chromium's C++. There are no injected scripts and no telltale flags for a page to find.
-- **Real identities.** Pick an OS and stophium looks like a real device captured on it, so the GPU, fonts, screen and timezone agree with each other. Run on a Linux server and look like a Windows laptop.
-- **Your code, unchanged.** Keep your Playwright or Puppeteer scripts. Swap the browser, not the API.
-- **Any language.** One `stophium` binary fetches, launches and serves the browser. Python and Node get thin packages; everything else connects over CDP.
-- **No keys, no caps.** No account, no license key, no session limit. Run as many browsers as your machine can hold.
-- **Open.** Every patch is public under the MIT License, one fingerprint surface per patch. Read exactly what changes, and why.
+```js
+import { install, launch } from "stophium";
 
-## Try it
-
-Coming with v0.1:
-
-```bash
-pip install stophium     # or: npm i stophium, then run stophium with npx
-stophium install         # downloads the browser this CLI needs, once
-stophium serve           # prints a CDP endpoint
+await install();
+const browser = await launch();
+try {
+  const page = await browser.newPage();
+  await page.setContent("<h1>Hello</h1>");
+  console.log(await page.getByRole("heading").innerText());
+} finally {
+  await browser.close();
+}
 ```
+
+See the [Node guide](packages/node/README.md) for static document extraction.
+
+### Python
+
+Use Python 3.11 or newer. Install with `python -m pip install stophium==0.1.0`.
 
 ```python
 from playwright.sync_api import sync_playwright
-import stophium
+from stophium import install, launch
 
-with sync_playwright() as p:
-    browser = stophium.launch(p, os="windows", block=["ads", "trackers"])
-    page = browser.new_page()
-    page.goto("https://example.com")
+install()
+with sync_playwright() as playwright:
+    browser = launch(playwright)
+    try:
+        page = browser.new_page()
+        page.set_content("<h1>Hello</h1>")
+        print(page.locator("h1").inner_text())
+    finally:
+        browser.close()
 ```
 
-```ts
-import { launch } from "stophium";
+See the [Python guide](packages/python/README.md) for async examples.
 
-const browser = await launch({ os: "windows", block: ["ads", "trackers"] });
-const page = await browser.newPage();
-await page.goto("https://example.com");
+### Rust
+
+Use Rust 1.100 or newer on Linux or macOS. Add `stophium = "0.1.0"` to
+your dependencies. The [native API](cli/README.md) is synchronous. Dropping
+each handle closes its page or browser.
+
+```rust
+fn main() -> Result<(), stophium::Error> {
+    stophium::install()?;
+    let browser = stophium::launch()?;
+    let mut page = browser.new_page()?;
+    page.goto("data:text/html,<h1>Hello</h1>")?;
+    println!("{}", page.text()?);
+    Ok(())
+}
 ```
 
-## "So what's the catch?"
+### Terminal
 
-There isn't one. stophium comes out of [Stophy](https://stophy.dev)'s scraping API, which has to get past real bot walls every day. Stophy earns its money from that hosted service, not by selling you the browser.
+The CLI comes with the Node and Python packages. You can also download the
+standalone executable or use `cargo install stophium --version 0.1.0 --locked`.
 
-Other stealth browsers keep their patches closed and charge for every concurrent session. We think the browser should be open: you can read every patch, run it anywhere, and fork it if we ever head the wrong way.
+```sh
+stophium install
+stophium open 'data:text/html,<title>Guide</title><p>Hello</p>'
+stophium get title
+stophium close
+```
+
+Run `stophium serve` to connect another Chrome DevTools Protocol client.
 
 ## Contributing
 
-There is one maintainer, so small, focused changes are the ones that get merged.
-
-- The most useful thing you can send is a [detection report](https://github.com/stophydotdev/stophium/issues/new?template=detection_report.yml): a page that catches stophium, and whether stock Chrome passes there.
-- Read [CONTRIBUTING.md](.github/CONTRIBUTING.md) before you open a pull request. `cargo xtask ci` runs every check CI runs.
-- Put ideas and questions in [Discussions](https://github.com/stophydotdev/stophium/discussions).
+See the [contribution guide](.github/CONTRIBUTING.md) and [browser build
+instructions](chromium/README.md). Run `cargo xtask ci` before opening a PR.
+Report security issues through the [security policy](.github/SECURITY.md).
 
 ## License
 
-The source code is licensed under the [MIT License](LICENSE). The license doesn't cover the stophium and Stophy names or logo: fork freely, under your own name. See [TRADEMARK.md](.github/TRADEMARK.md).
-
-Use stophium to collect public data, test, research and automate your own accounts, within each site's terms and the law where you run it.
+Stophium source is distributed under the [MIT License](LICENSE).
+Chromium and its dependencies retain their respective licenses. See
+`chrome://credits` in Chromium and the [trademark policy](.github/TRADEMARK.md).
+Use Stophium on pages you have permission to access.

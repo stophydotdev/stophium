@@ -52,22 +52,7 @@ impl Scope {
         let (record, mut connection, tab, attached) = current_attached(context)?;
         connection.know_worlds(&record.carried.worlds);
         tab::enable_sending(&mut connection, &attached)?;
-        let main = Place {
-            session: attached.session,
-            target: attached.id.clone(),
-            id: attached.id,
-            inner: false,
-            hops: Vec::new(),
-        };
-        let mut frame = Frame {
-            connection,
-            place: main.clone(),
-            tab: main,
-            world: None,
-            objects: HashMap::new(),
-            document: None,
-            primed: None,
-        };
+        let mut frame = Frame::main(connection, attached);
         if let Some(chosen) = record.carried.frames.get(&tab.id) {
             frame.enter(chosen)?;
         }
@@ -82,6 +67,25 @@ impl Scope {
 }
 
 impl Frame {
+    pub(crate) fn main(connection: Connection, attached: tab::Attached) -> Self {
+        let main = Place {
+            session: attached.session,
+            target: attached.id.clone(),
+            id: attached.id,
+            inner: false,
+            hops: Vec::new(),
+        };
+        Self {
+            connection,
+            place: main.clone(),
+            tab: main,
+            world: None,
+            objects: HashMap::new(),
+            document: None,
+            primed: None,
+        }
+    }
+
     /// Moves to `place`, a frame this connection reached before.
     pub(crate) fn go(&mut self, place: Place) {
         if place != self.place {

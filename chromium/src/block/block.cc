@@ -5,6 +5,7 @@
 
 #include "base/base_paths.h"
 #include "base/command_line.h"
+#include "base/compiler_specific.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -39,7 +40,8 @@ struct Engine {
   Matches matches = nullptr;
 };
 
-Engine Load() {
+// Official Linux builds check indirect calls with CFI, which traps calls through dlsym pointers.
+DISABLE_CFI_ICALL Engine Load() {
   const base::CommandLine& command_line =
       *base::CommandLine::ForCurrentProcess();
   if (!command_line.HasSwitch(kBlockSwitch)) {
@@ -115,7 +117,7 @@ const char* KindOf(const ::network::ResourceRequest& request) {
   }
 }
 
-bool Blocks(const ::network::ResourceRequest& request) {
+DISABLE_CFI_ICALL bool Blocks(const ::network::ResourceRequest& request) {
   const char* kind = KindOf(request);
   if (!kind) {
     return false;

@@ -1,4 +1,8 @@
-//! The `stophium` command line.
+#![doc = include_str!("../README.md")]
+
+mod browser;
+pub use browser::{Browser, Page, install, launch};
+pub use failure::Failure as Error;
 
 mod act;
 mod allow;
@@ -158,7 +162,8 @@ enum Commands {
     Session(SessionCommand),
 }
 
-fn main() -> ExitCode {
+#[doc(hidden)]
+pub fn run_cli() -> ExitCode {
     let Cli {
         command,
         globals:
