@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: build.sh release <cache> | fetch <work> | apply <work> [patch ...] | build <work> dev|release | check <work> [patch ...] | pack <work> dev|release [--dry-run]'
+usage='usage: build.sh release <cache> | fetch <work> | apply <work> [patch ...] | configure <work> dev|release | build <work> dev|release | check <work> [patch ...] | pack <work> dev|release [--dry-run]'
 [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 step=$1
@@ -57,11 +57,14 @@ install_dependencies() {
   fi
 }
 
-build() {
+configure() {
   local kind=$1 args
   args=$(cat "$here/args.gn")
   if [ "$platform" = linux-arm64 ]; then
     args+=$'\ntarget_cpu = "arm64"'
+  fi
+  if [ "${STOPHIUM_HOSTED_ARM64:-}" = 1 ] && [ "$platform" = linux-arm64 ]; then
+    args+=$'\nuse_thin_lto = false\nuse_siso = false'
   fi
   if [ "$kind" != release ]; then
     args=${args/is_official_build = true/is_official_build = false}
@@ -77,7 +80,12 @@ build() {
     printf '%s\n' "$args" > "$work/src/out/$kind/args.gn"
   fi
   build_block "$work/src/out/$kind" || return 1
-  (cd "$work/src" && gn gen "out/$kind" && autoninja -C "out/$kind" chrome stophium_unittests)
+  (cd "$work/src" && gn gen "out/$kind")
+}
+
+build() {
+  configure "$1" || return 1
+  (cd "$work/src" && autoninja -C "out/$1" chrome stophium_unittests)
 }
 
 build_block() {
@@ -143,11 +151,17 @@ EOF
     if [ "$host" != "$platform" ]; then
       echo 'target_cpu = ["arm64"]' >> "$work/.gclient"
     fi
-    (cd "$work" && gclient sync --no-history --nohooks --jobs 32)
+    jobs=32
+    if [ "${STOPHIUM_HOSTED_ARM64:-}" = 1 ]; then
+      echo 'solutions[0]["custom_vars"]["checkout_configuration"] = "small"' >> "$work/.gclient"
+      jobs=6
+    fi
+    (cd "$work" && gclient sync --no-history --nohooks --jobs "$jobs")
     install_dependencies
-    (cd "$work" && gclient runhooks --jobs 32)
+    (cd "$work" && gclient runhooks --jobs "$jobs")
     ;;
   apply) apply_series "$@" ;;
+  configure) configure "${1:?dev or release}" ;;
   build)
     build "${1:?dev or release}"
     if [ "$host" = "$platform" ]; then "$work/src/out/$1/chrome" --version; fi
