@@ -50,10 +50,14 @@ pub(super) fn metrics(connection: &mut Connection, tab: &Attached) -> Result<Met
     read().ok_or_else(|| Failure::new(Code::Protocol, "Page.getLayoutMetrics returned no size"))
 }
 
-/// Scrolls the page through, a viewport at a time, so content that loads when it comes into
-/// view does, then back to where it was. Returns the page's metrics after.
+/// Scrolls the page through from the top, a viewport at a time, so content that loads when it
+/// comes into view does, then back to where it was. Returns the page's metrics after.
 pub(super) fn load_everything(connection: &mut Connection, tab: &Attached) -> Result<Metrics> {
     let start = metrics(connection, tab)?;
+    if start.scrolled >= 1.0 {
+        scroll_to(connection, tab, 0.0)?;
+        sleep(SETTLE);
+    }
     let mut seen = start.height;
     for _ in 0..PASSES {
         let now = metrics(connection, tab)?;
@@ -207,5 +211,20 @@ mod tests {
             "and not where the page was scrolled to"
         );
         assert_eq!(session.eval("scrollY"), 0);
+    }
+
+    #[test]
+    fn a_page_that_starts_scrolled_down_loads_its_top_and_returns_there() {
+        let down = "<script>addEventListener('DOMContentLoaded', () =>\
+            scrollTo({top: 2400, behavior: 'instant'}), {capture: true});</script>";
+        let session = Session::open(&format!("{down}{LAZY}{}", "<div></div>".repeat(8)));
+        assert_eq!(session.eval("scrollY"), 2400);
+        let path = session.dir.join("full.png");
+        screenshot(&session.context, &path, true).unwrap();
+        let (height, at) = decoded(&path);
+        assert_eq!(height, 4800);
+        assert_eq!(at(10, 100), [255, 0, 0], "the first block loaded");
+        assert_eq!(at(10, 4700), [255, 0, 0], "the last block loaded");
+        assert_eq!(session.eval("scrollY"), 2400);
     }
 }
