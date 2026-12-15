@@ -6,6 +6,14 @@ import type { Browser, LaunchOptions as PlaywrightLaunchOptions } from "playwrig
 
 import { cliPath } from "./cli.ts";
 
+/** Downloads and verifies the pinned browser if missing, then returns its executable path. */
+export async function install(): Promise<string> {
+  const { stdout } = await promisify(execFile)(cliPath(), ["install"]);
+  const chrome = stdout.trimEnd();
+  if (!chrome) throw new Error("stophium install returned no browser path");
+  return chrome;
+}
+
 /** Who the browser claims to be. Every field is optional. */
 export interface Identity {
   /** The stophium Chromium binary. Defaults to `STOPHIUM_CHROME`, else the build `stophium install` downloaded. */

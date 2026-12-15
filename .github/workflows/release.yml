@@ -49,6 +49,7 @@ jobs:
             tar -tzf "$archive" | sed 's|^\./||' > contents
             grep -Exq 'chrome(\.exe)?|Chromium\.app/Contents/MacOS/Chromium' contents
             grep -Exq 'libstophium_block\.so|stophium_block\.dll|Chromium\.app/Contents/MacOS/libstophium_block\.dylib' contents
+            grep -Fxq LICENSE contents
           done
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -131,10 +132,22 @@ jobs:
           npm pack "./$package" --pack-destination dist
       - name: Python wheel
         run: |
+          cp LICENSE packages/python/
           cp "target/$TARGET/release/stophium" packages/python/stophium-cli
           printf '\n[tool.hatch.build.targets.wheel.shared-scripts]\n"stophium-cli" = "stophium"\n' >> packages/python/pyproject.toml
           uv build --wheel --out-dir dist packages/python
           uvx --from wheel==0.48.0 wheel tags --remove --platform-tag "$WHEEL_PLATFORM" "dist/stophium-$VERSION-py3-none-any.whl"
+      - name: Package the Rust and Node libraries
+        if: matrix.platform == 'linux-x64'
+        run: |
+          cargo package -p stophium --locked --no-verify
+          cp "target/package/stophium-$VERSION.crate" dist/
+          cp LICENSE packages/node/
+          npm ci --prefix packages/node
+          for target in linux-x64 linux-arm64 macos-arm64; do
+            npm pkg set --prefix packages/node "optionalDependencies.@stophium/cli-$target=$VERSION"
+          done
+          npm pack ./packages/node --pack-destination dist
       - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.platform }}
@@ -157,10 +170,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         working-directory: dist
         run: |
-          sha256sum stophium-*.tar.gz > SHA256SUMS
+          sha256sum stophium-* > SHA256SUMS
           cat SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            stophium-*.tar.gz SHA256SUMS
+            stophium-* SHA256SUMS
 
   npm:
     needs: [version, github]
@@ -173,9 +186,6 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -187,13 +197,10 @@ jobs:
           path: dist
       - name: Publish the platform packages, then stophium
         run: |
-          npm ci --prefix packages/node
           for tarball in dist/stophium-cli-*.tgz; do
             npm publish "$tarball" --provenance --access public
-            package=$(basename "$tarball" "-$VERSION.tgz")
-            npm pkg set --prefix packages/node "optionalDependencies.@stophium/${package#stophium-}=$VERSION"
           done
-          npm publish ./packages/node --provenance --access public
+          npm publish "dist/stophium-$VERSION.tgz" --provenance --access public
 
   pypi:
     needs: github

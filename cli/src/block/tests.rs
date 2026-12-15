@@ -118,7 +118,14 @@ fn a_changed_list_replaces_its_engine_and_only_checks_keep_rule_text() {
 fn the_switch_names_the_engine_and_the_version_matches_the_lock() {
     let engine = PathBuf::from("/c/engines/ab.dat");
     assert_eq!(switch(&engine), "--stophium-block=/c/engines/ab.dat");
-    let lock = include_str!("../../../Cargo.lock");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let packaged = root.join("Cargo.lock");
+    let path = if packaged.exists() {
+        packaged
+    } else {
+        root.join("../Cargo.lock")
+    };
+    let lock = std::fs::read_to_string(path).unwrap();
     let entry = format!("name = \"adblock\"\nversion = \"{ADBLOCK_VERSION}\"");
     assert!(lock.contains(&entry));
 }

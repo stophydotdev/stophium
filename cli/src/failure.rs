@@ -79,9 +79,9 @@ pub(crate) enum Ran {
     Yes,
 }
 
-/// A failed command.
+/// A browser or command failure.
 #[derive(Debug)]
-pub(crate) struct Failure {
+pub struct Failure {
     pub(crate) code: Code,
     pub(crate) ran: Ran,
     pub(crate) message: String,
@@ -132,6 +132,16 @@ impl Failure {
             fields.extend(extra.clone());
         }
         json!({ "error": error })
+    }
+}
+
+impl std::error::Error for Failure {}
+
+impl Failure {
+    /// A stable identifier such as `stophium.navigation`.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        self.code.name()
     }
 }
 

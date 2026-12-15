@@ -1,4 +1,34 @@
-# Reading a static document
+# Stophium for Node.js
+
+Use Node.js 20 or later. The 0.1.0 browser download supports Linux x64.
+
+```sh
+npm install stophium@0.1.0 playwright-core
+```
+
+Save this example as `example.mjs` and run `node example.mjs`. The first
+`install()` downloads the pinned browser and verifies its checksum. Later
+calls return the cached executable path, even offline.
+
+```js
+import { install, launch } from "stophium";
+
+const chrome = await install();
+const browser = await launch({ chrome });
+try {
+  const page = await browser.newPage();
+  await page.setContent("<h1>Hello from Stophium</h1>");
+  console.log(await page.getByRole("heading").innerText());
+} finally {
+  await browser.close();
+}
+```
+
+If you install during deployment, `launch()` can use the same cache at
+runtime. To use an existing browser, pass its path to `launch({ chrome })`
+and skip `install()`.
+
+## Reading a static document
 
 Use `readDocument` for permitted public pages whose HTML already contains the text.
 It starts the HTTP request while opening a tab, renders the response in an offline

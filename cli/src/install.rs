@@ -13,7 +13,7 @@ use flate2::read::GzDecoder;
 
 use download::Release;
 
-const RELEASES: &str = "https://github.com/stophydotdev/stophium/releases/download";
+pub(crate) const RELEASES: &str = "https://github.com/stophydotdev/stophium/releases/download";
 
 /// Where `stophium install` downloads from.
 #[derive(clap::Args)]
@@ -26,16 +26,20 @@ pub(crate) struct Install {
 impl Install {
     /// Installs the browser unless it is already there, then prints its path.
     pub(crate) fn run(&self) -> Result<(), String> {
-        let chrome = install(&self.from, platform()?, &install_dir()?)?;
+        let chrome = ensure(&self.from)?;
         writeln!(io::stdout().lock(), "{}", chrome.display())
             .map_err(|error| format!("stdout: {error}"))
     }
 }
 
+pub(crate) fn ensure(from: &str) -> Result<PathBuf, String> {
+    install(from, platform()?, &install_dir()?)
+}
+
 /// The stophium Chromium build this CLI needs: the Chromium tag in `chromium/VERSION`, so a
 /// CLI always runs the browser built from its own commit. `stophium install` downloads it
 /// from the release `chromium-<VERSION>`.
-pub(crate) const VERSION: &str = include_str!("../../chromium/VERSION").trim_ascii();
+pub(crate) const VERSION: &str = include_str!("../CHROMIUM_VERSION").trim_ascii();
 
 /// The browser executable inside an unpacked build.
 pub(crate) const EXECUTABLE: &str = if cfg!(target_os = "macos") {

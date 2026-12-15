@@ -1,25 +1,31 @@
-"""The open-source stealth browser for scrapers and AI agents.
+"""Chromium automation for browser testing and document extraction.
 
 ``launch`` starts stophium through Playwright and returns a normal Playwright ``Browser``.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
-import subprocess
 from dataclasses import dataclass
 from os import environ
 from typing import TYPE_CHECKING, Literal, TypedDict, TypeGuard, Unpack, cast
 
-from stophium._cli import cli_path
+from stophium import _cli
 
 if TYPE_CHECKING:
     from playwright.async_api import Browser as AsyncBrowser
     from playwright.async_api import Playwright as AsyncPlaywright
     from playwright.sync_api import Browser, Playwright, ProxySettings
 
-__all__ = ["LaunchArgs", "LaunchOptions", "launch", "launch_args", "launch_async"]
+__all__ = [
+    "LaunchArgs",
+    "LaunchOptions",
+    "install",
+    "install_async",
+    "launch",
+    "launch_args",
+    "launch_async",
+]
 
 Os = Literal["windows", "macos", "linux"]
 """An OS to look like, taken from a real device captured on it."""
@@ -73,6 +79,24 @@ class LaunchArgs:
     ignore_default_args: list[str]
 
 
+def install() -> str:
+    """Download and verify the browser if missing and return its executable path."""
+    return _installed_path(_cli.run("install"))
+
+
+async def install_async() -> str:
+    """Install the browser and return its path without blocking the event loop."""
+    return _installed_path(await _cli.run_async("install"))
+
+
+def _installed_path(stdout: str) -> str:
+    path = stdout.removesuffix("\n")
+    if not path:
+        message = "stophium install returned no browser path"
+        raise ValueError(message)
+    return path
+
+
 def launch_args(**identity: Unpack[Identity]) -> LaunchArgs:
     """Ask the ``stophium`` CLI for the binary, switches and environment of an identity.
 
@@ -89,10 +113,7 @@ def launch_args(**identity: Unpack[Identity]) -> LaunchArgs:
     as ``||ads.example^``, and ``rules_file`` is a file of such lines. Blocking happens inside
     the stophium browser: stock Chromium ignores it.
     """
-    ran = subprocess.run(  # noqa: S603 the configured stophium CLI, an argument list, no shell
-        _command(identity), check=False, capture_output=True, encoding="utf-8"
-    )
-    return _parse(ran.returncode, ran.stdout, ran.stderr)
+    return _parse(_cli.run("args", *_flags(identity)))
 
 
 def launch(playwright: Playwright, **options: Unpack[Options]) -> Browser:
@@ -108,11 +129,7 @@ def launch(playwright: Playwright, **options: Unpack[Options]) -> Browser:
 
 async def launch_async(playwright: AsyncPlaywright, **options: Unpack[Options]) -> AsyncBrowser:
     """``launch`` for ``playwright.async_api``."""
-    command = _command(_identity(options))
-    pipe = asyncio.subprocess.PIPE
-    process = await asyncio.create_subprocess_exec(*command, stdout=pipe, stderr=pipe)
-    stdout, stderr = await process.communicate()
-    stophium = _parse(process.returncode, stdout.decode(), stderr.decode())
+    stophium = _parse(await _cli.run_async("args", *_flags(_identity(options))))
     return await playwright.chromium.launch(**_merge(stophium, options))
 
 
@@ -132,21 +149,18 @@ def _identity(options: Options) -> Identity:
     }
 
 
-def _command(identity: Identity) -> list[str]:
-    """``stophium args`` with one ``--flag=value`` per value, so no value passes for a flag."""
-    command = [cli_path(environ), "args"]
+def _flags(identity: Identity) -> list[str]:
+    """One ``--flag=value`` per value, so no value passes for a flag."""
+    flags: list[str] = []
     for name, value in identity.items():
         values = cast("list[object]", value) if isinstance(value, list) else [value]
         flag = name.replace("_", "-")
-        command += [f"--{flag}={item}" for item in values if item is not None]
-    return command
+        flags += [f"--{flag}={item}" for item in values if item is not None]
+    return flags
 
 
-def _parse(code: int | None, stdout: str, stderr: str) -> LaunchArgs:
-    """Read the JSON ``stophium args`` prints, or raise with what it said on failure."""
-    if code != 0:
-        message = f"stophium args exited with {code}: {stderr.strip()}"
-        raise RuntimeError(message)
+def _parse(stdout: str) -> LaunchArgs:
+    """Read the JSON ``stophium args`` prints."""
     data = cast("object", json.loads(stdout))
     fields = cast("dict[str, object]", data) if isinstance(data, dict) else {}
     path, args, env = fields.get("executablePath"), fields.get("args"), fields.get("env")

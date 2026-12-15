@@ -1,8 +1,9 @@
 [project]
 name = "stophium"
 version = "0.1.0"
-description = "The open-source stealth browser for scrapers and AI agents."
+description = "Chromium automation for browser testing and document extraction."
 license = "MIT"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["playwright>=1.50"]
 
