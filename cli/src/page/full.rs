@@ -5,7 +5,9 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use serde_json::json;
-use stophium_core::screenshot::{MAX_STEPS, capture_height, scroll_offsets, shrink_height};
+use stophium_core::screenshot::{
+    MAX_BYTES, MAX_STEPS, capture_height, scroll_offsets, shrink_height,
+};
 
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
@@ -58,18 +60,21 @@ pub(super) fn load_everything(connection: &mut Connection, tab: &Attached) -> Re
         scroll_to(connection, tab, 0.0)?;
         sleep(SETTLE);
     }
-    let mut seen = start.height;
+    let mut page = metrics(connection, tab)?;
     for _ in 0..PASSES {
-        let now = metrics(connection, tab)?;
-        for offset in scroll_offsets(whole(now.height), whole(now.viewport_height)) {
+        let offsets = scroll_offsets(whole(page.height), whole(page.viewport_height));
+        for offset in offsets
+            .into_iter()
+            .filter(|&y| f64::from(y) > page.scrolled)
+        {
             scroll_to(connection, tab, f64::from(offset))?;
             sleep(SETTLE);
         }
         let after = metrics(connection, tab)?;
-        if after.height <= seen {
+        if after.height <= page.height {
             break;
         }
-        seen = after.height;
+        page = after;
     }
     scroll_to(connection, tab, start.scrolled)?;
     sleep(FINISH);
@@ -137,7 +142,13 @@ pub(super) fn capture(
         let bytes = u64::try_from(png.len()).unwrap_or(u64::MAX);
         match shrink_height(height, bytes) {
             Some(shorter) => height = shorter,
-            None => return Ok(png),
+            None if bytes <= MAX_BYTES => return Ok(png),
+            None => {
+                return Err(Failure::new(
+                    Code::Protocol,
+                    "screenshot exceeds the PNG size limit",
+                ));
+            }
         }
     }
 }
@@ -191,6 +202,36 @@ mod tests {
         assert_eq!(at(10, 4500), [255, 0, 0], "the last block loaded");
         assert_eq!(at(10, 100), [255, 0, 0], "the first block loaded");
         assert_eq!(session.eval("scrollY"), 0);
+    }
+
+    #[test]
+    fn a_growing_page_loads_each_section_without_backtracking() {
+        let grow = "<script>let last = 0, additions = 0;
+            addEventListener('scroll', () => {
+                if (scrollY < last && additions < 2) document.body.dataset.backtracked = '1';
+                last = scrollY;
+                if (scrollY + innerHeight >= document.body.offsetHeight - 1 && additions < 2) {
+                    additions++;
+                    for (let i=0; i<3; i++) {
+                        const block = document.createElement('div');
+                        document.body.appendChild(block);
+                        seen.observe(block);
+                    }
+                }
+            });</script>";
+        let session = Session::open(&format!("{LAZY}{grow}{}", "<div></div>".repeat(6)));
+        let path = session.dir.join("growing.png");
+        screenshot(&session.context, &path, true).unwrap();
+        let (height, at) = decoded(&path);
+        assert_eq!(height, 7200);
+        for y in (300..7200).step_by(600) {
+            assert_eq!(at(10, y), [255, 0, 0], "block at {y}");
+        }
+        assert_eq!(session.eval("scrollY"), 0);
+        assert_eq!(
+            session.eval("document.body.hasAttribute('data-backtracked')"),
+            false
+        );
     }
 
     #[test]

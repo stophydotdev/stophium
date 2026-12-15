@@ -9,7 +9,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use crate::cdp::{Connection, Event, field, text};
+use crate::cdp::{Connection, Event, text};
 use crate::failure::{Code, Failure, Result};
 use crate::tab::{self, Attached};
 use crate::wait::Load;
@@ -207,6 +207,9 @@ pub(crate) fn screenshot(
 
 /// The bytes of the base64 `data` in the reply to `method`, a capture of `what`.
 pub(crate) fn decode(reply: &Value, method: &str, what: &str) -> Result<Vec<u8>> {
-    let data = STANDARD.decode(field(reply, "/data", method)?);
-    data.map_err(|error| Failure::new(Code::Protocol, format!("{what}: {error}")))
+    let data = text(reply, "/data")
+        .ok_or_else(|| Failure::new(Code::Protocol, format!("{method} returned no /data")))?;
+    STANDARD
+        .decode(data)
+        .map_err(|error| Failure::new(Code::Protocol, format!("{what}: {error}")))
 }
