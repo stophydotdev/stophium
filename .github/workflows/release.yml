@@ -7,6 +7,11 @@ on:
         description: Existing version tag to build with the current workflow
         required: true
         type: string
+      registry:
+        description: Build everything or retry one registry using the GitHub release
+        type: choice
+        default: all
+        options: [all, npm, pypi]
   push:
     tags: ["v*"]
 
@@ -65,6 +70,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
+    if: github.event_name == 'push' || inputs.registry == 'all'
     needs: version
     strategy:
       fail-fast: false
@@ -192,43 +198,54 @@ jobs:
 
   npm:
     needs: [version, github]
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.github.result == 'success' || inputs.registry == 'npm')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
+      - name: Verify the published packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --pattern "*.tgz" --dir dist
+          cd dist
+          sha256sum --strict --check --ignore-missing SHA256SUMS
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: release-*
-          merge-multiple: true
-          path: dist
       - name: Publish the platform packages, then stophium
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          for tarball in dist/stophium-cli-*.tgz; do
+          for tarball in ./dist/stophium-cli-*.tgz; do
             npm publish "$tarball" --provenance --access public
           done
-          npm publish "dist/stophium-$VERSION.tgz" --provenance --access public
+          npm publish "./dist/stophium-$VERSION.tgz" --provenance --access public
 
   pypi:
-    needs: github
+    needs: [version, github]
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.github.result == 'success' || inputs.registry == 'pypi')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: pypi
     permissions:
+      contents: read
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: release-*
-          merge-multiple: true
-          path: dist
-      - run: find dist -type f ! -name '*.whl' -delete
+      - name: Verify the published wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --pattern "*.whl" --dir dist
+          cd dist
+          sha256sum --strict --check --ignore-missing SHA256SUMS
+          rm SHA256SUMS
       - uses: pypa/gh-action-pypi-publish@release/v1
