@@ -22,7 +22,14 @@ cache. Set `STOPHIUM_HOME` to choose a writable cache directory.
 
 ### Node.js and TypeScript
 
-Use Node.js 20 or newer. Install with `npm install stophium@0.1.0 playwright-core`.
+Use Node.js 20 or newer. On Linux x64, install both packages from GitHub.
+For Linux arm64 or Apple Silicon, replace `linux-x64` with `linux-arm64` or
+`macos-arm64`.
+
+```sh
+base=https://github.com/stophydotdev/stophium/releases/download/v0.1.0
+npm install "$base/stophium-0.1.0.tgz" "$base/stophium-cli-linux-x64-0.1.0.tgz" playwright-core
+```
 
 ```js
 import { install, launch } from "stophium";
@@ -42,7 +49,13 @@ See the [Node guide](packages/node/README.md) for static document extraction.
 
 ### Python
 
-Use Python 3.11 or newer. Install with `python -m pip install stophium==0.1.0`.
+Use Python 3.11 or newer in a virtual environment. Install the wheel for
+your platform from the release. On Linux x64, run
+
+```sh
+base=https://github.com/stophydotdev/stophium/releases/download/v0.1.0
+python -m pip install "$base/stophium-0.1.0-py3-none-manylinux_2_17_x86_64.musllinux_1_2_x86_64.whl"
+```
 
 ```python
 from playwright.sync_api import sync_playwright
