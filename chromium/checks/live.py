@@ -16,7 +16,7 @@ def read(lines):
         if name not in DRIVERS:
             raise ValueError(f"unknown driver {name}")
         if "version" in row:
-            versions[name] = (row["version"], row["text"], row["width"], row["sites"])
+            versions[name] = (row["version"], row["text"], row["width"], row["sites"], row.get("native-text", False))
             continue
         pair = results.setdefault(row["url"], {})
         if name in pair:
@@ -24,6 +24,8 @@ def read(lines):
         pair[name] = row
     if len(versions) != 2 or "stophium" not in versions or not results:
         raise ValueError("missing driver metadata or results")
+    if len({meta[1:] for meta in versions.values()}) != 1:
+        raise ValueError("drivers must use the same workload")
     if any(len(results) != metadata[3] for metadata in versions.values()):
         raise ValueError("incomplete run")
     for pair in results.values():
@@ -47,13 +49,25 @@ def summarize(runs):
     reference, = versions.keys() - {"stophium"}
     drivers = ("stophium", reference)
     pairs = [pair for _, results in runs for pair in results.values()]
-    matched = [pair for pair in pairs if all(name in pair and "error" not in pair[name] for name in drivers)]
+    def passed_pair(pair):
+        return all(name in pair and "error" not in pair[name] for name in drivers)
+
+    matched = [pair for pair in pairs if passed_pair(pair)]
     report = {
         "sites": len(first),
         "rounds": len(runs),
         "pairs": len(matched),
         "identicalText": sum(pair["stophium"]["digest"] == pair[reference]["digest"] for pair in matched),
     }
+    if versions["stophium"][4]:
+        report["nativeText"] = True
+    savings = []
+    for url in first:
+        visits = [results[url] for _, results in runs]
+        if all(map(passed_pair, visits)):
+            savings.append(sum(pair[reference]["ms"] - pair["stophium"]["ms"] for pair in visits) / len(visits))
+    report["completeSites"] = len(savings)
+    report["medianSiteSavingMs"] = median(savings) if savings else None
     for name, other in (drivers, drivers[::-1]):
         attempts = [pair[name] for pair in pairs if name in pair]
         times = sorted(pair[name]["ms"] for pair in matched)
@@ -67,6 +81,7 @@ def summarize(runs):
             "passed": passed,
             "concurrency": versions[name][2],
             "wins": sum(pair[name]["ms"] < pair[other]["ms"] for pair in matched),
+            "siteWins": sum((delta > 0 if name == "stophium" else delta < 0) for delta in savings),
             "medianMs": median(times) if times else None,
             "p95Ms": times[ceil(0.95 * len(times)) - 1] if times else None,
             "elapsedSeconds": elapsed / 1000,

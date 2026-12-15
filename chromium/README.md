@@ -70,14 +70,20 @@ python3 chromium/checks/live.py first.jsonl second.jsonl
 
 By default each browser loads one URL at a time in a fresh context. `--batch` uses up to
 three different hosts at once. The browsers alternate who goes first. `--text` filters
-images, fonts and media in both drivers. Use `--skip example.org` to omit a host.
+images, fonts and media through request routing in both drivers. With `--native-text`,
+Stophium filters those types in Chromium with `block: ["none", "images", "fonts", "media"]`.
+The reference uses request routing for the same three types. This tests each implementation's
+cost, including routing overhead. It requires a Stophium build with native filtering.
+Use the same mode for both passes. Use `--skip example.org` to omit a host.
 A 429 stops further requests to that host in the pass. Respect any retry delay before another run.
 
 Each page must return a successful HTTP response, at least 200 visible characters and
 the expected phrase. The timer includes context setup, extraction and cleanup. It excludes
 browser launch. The report compares latency on successful pairs and derives throughput
 from successful pages divided by each browser's total active batch time, including failures.
-A passing phrase check doesn't guarantee identical content. Compare the digests as well.
+`siteWins` compares each site's average time across passes, counting only sites where both
+drivers passed every time. `medianSiteSavingMs` is the median of those per-site differences.
+Positive means Stophium saved time. A passing phrase check doesn't guarantee identical content. Compare the digests as well.
 
 ### Replay 50 archived sites
 
