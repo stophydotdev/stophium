@@ -1,0 +1,53 @@
+name: compile linux arm64
+on:
+  workflow_call:
+    inputs:
+      stage:
+        type: number
+        required: true
+      previous:
+        type: string
+    outputs:
+      complete:
+        value: ${{ jobs.build.outputs.complete }}
+      sha256:
+        value: ${{ jobs.build.outputs.sha256 }}
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'stophydotdev/stophium' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    outputs:
+      complete: ${{ steps.compile.outputs.complete }}
+      sha256: ${{ steps.compile.outputs.sha256 }}
+    steps:
+      - run: echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jlumbroso/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871
+        with:
+          preinstalled-runtimes: true
+          swap-storage: false
+      - run: chromium/hosted.sh disk
+      - if: inputs.stage == 1
+        run: chromium/hosted.sh start
+      - if: inputs.stage > 1
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.previous }}
+          path: ${{ runner.temp }}/volume
+      - if: inputs.stage > 1
+        run: chromium/hosted.sh resume
+      - id: compile
+        run: chromium/hosted.sh compile "${{ inputs.stage }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.compile.outputs.complete == 'true' && 'candidate' || format('stage-{0}', inputs.stage) }}
+          path: ${{ runner.temp }}/volume/${{ steps.compile.outputs.complete == 'true' && 'candidate.tar' || 'checkpoint.tar.zst' }}
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1

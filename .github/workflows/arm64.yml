@@ -1,17 +1,49 @@
-name: verify linux arm64
+name: linux arm64
 on:
   workflow_dispatch:
     inputs:
       sha256:
-        description: SHA256 of the candidate tar from the Linux builder
-        required: true
+        description: Optional SHA256 to verify an existing draft instead of compiling
+        required: false
         type: string
 permissions:
-  contents: write
+  contents: read
+concurrency: chromium-linux-arm64
 
 jobs:
+  first:
+    if: github.repository == 'stophydotdev/stophium' && !github.event.repository.private && !inputs.sha256
+    uses: ./.github/workflows/arm64-build.yml
+    with:
+      stage: 1
+  second:
+    needs: first
+    if: needs.first.outputs.complete == 'false'
+    uses: ./.github/workflows/arm64-build.yml
+    with:
+      stage: 2
+      previous: stage-1
+  third:
+    needs: second
+    if: needs.second.outputs.complete == 'false'
+    uses: ./.github/workflows/arm64-build.yml
+    with:
+      stage: 3
+      previous: stage-2
+  fourth:
+    needs: third
+    if: needs.third.outputs.complete == 'false'
+    uses: ./.github/workflows/arm64-build.yml
+    with:
+      stage: 4
+      previous: stage-3
   verify:
-    if: github.repository == 'stophydotdev/stophium' && github.ref == 'refs/heads/main'
+    needs: [first, second, third, fourth]
+    if: >-
+      !cancelled() && !failure() && github.repository == 'stophydotdev/stophium' &&
+      !github.event.repository.private && (!inputs.sha256 || github.ref == 'refs/heads/main')
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
@@ -21,16 +53,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Fetch the candidate and verify the checksum from the builder
-        shell: bash
+      - if: inputs.sha256
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA256: ${{ inputs.sha256 }}
+        run: |
+          tag="candidate-chromium-$(cat chromium/VERSION)-linux-arm64"
+          gh release download "$tag" --pattern candidate.tar --dir "$RUNNER_TEMP"
+      - if: ${{ !inputs.sha256 }}
+        uses: actions/download-artifact@v8
+        with:
+          name: candidate
+          path: ${{ runner.temp }}
+      - name: Verify the checksum from the builder
+        shell: bash
+        env:
+          SHA256: ${{ inputs.sha256 || needs.first.outputs.sha256 || needs.second.outputs.sha256 || needs.third.outputs.sha256 || needs.fourth.outputs.sha256 }}
         run: |
           [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
           version=$(cat chromium/VERSION)
-          tag="candidate-chromium-$version-linux-arm64"
-          gh release download "$tag" --pattern candidate.tar --dir "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
           echo "$SHA256  candidate.tar" | sha256sum --check --strict
           tar -xf candidate.tar "stophium-chromium-$version-linux-arm64.tar.gz" stophium_unittests
