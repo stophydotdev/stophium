@@ -1,6 +1,12 @@
 name: release
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to build with the current workflow
+        required: true
+        type: string
   push:
     tags: ["v*"]
 
@@ -8,11 +14,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   version:
@@ -20,22 +27,26 @@ jobs:
     timeout-minutes: 15
     outputs:
       version: ${{ steps.check.outputs.version }}
+      revision: ${{ steps.check.outputs.revision }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - id: check
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=${GITHUB_REF_NAME#v}
+          [[ "$RELEASE_TAG" == v* ]]
+          version=${RELEASE_TAG#v}
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           for found in \
             "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)" \
             "$(node -p 'require("./packages/node/package.json").version')" \
             "$(sed -n 's/^version = "\(.*\)"$/\1/p' packages/python/pyproject.toml)"; do
             if [ "$found" != "$version" ]; then
-              echo "::error::$GITHUB_REF_NAME does not match version $found in Cargo.toml, packages/node or packages/python"
+              echo "::error::$RELEASE_TAG does not match version $found in Cargo.toml, packages/node or packages/python"
               exit 1
             fi
           done
@@ -56,6 +67,7 @@ jobs:
   build:
     needs: version
     strategy:
+      fail-fast: false
       matrix:
         include:
           - platform: linux-x64
@@ -89,9 +101,12 @@ jobs:
       NPM_OS: ${{ matrix.npm-os }}
       NPM_CPU: ${{ matrix.npm-cpu }}
       MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # Vendored D-Bus otherwise needs GCC's __aarch64_ldadd4_sync when Rust links musl.
+      CFLAGS_aarch64_unknown_linux_musl: -mno-outline-atomics
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.version.outputs.revision }}
           persist-credentials: false
       - if: matrix.npm-os == 'linux'
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
@@ -172,7 +187,7 @@ jobs:
         run: |
           sha256sum stophium-* > SHA256SUMS
           cat SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
             stophium-* SHA256SUMS
 
   npm:
