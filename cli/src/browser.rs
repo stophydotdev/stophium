@@ -35,7 +35,7 @@ pub fn launch() -> Result<Browser> {
 /// A local Chromium process. Dropping this handle terminates it and removes its profile.
 pub struct Browser {
     connection: Connection,
-    _process: crate::launch::Browser,
+    process: crate::launch::Browser,
 }
 
 impl Browser {
@@ -51,12 +51,12 @@ impl Browser {
             },
             ..crate::launch::Options::default()
         };
-        let process = crate::launch::launch(&options, &AtomicBool::new(false))
+        let process = crate::launch::start(&options, true, &AtomicBool::new(false))
             .map_err(|message| Failure::new(Code::Launch, message))?;
         let connection = Connection::open(&process.ws_url)?;
         Ok(Self {
             connection,
-            _process: process,
+            process,
         })
     }
 
@@ -75,6 +75,18 @@ impl Browser {
             tab,
             attached,
         })
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        if self
+            .connection
+            .send("Browser.close", serde_json::json!({}), None)
+            .is_ok()
+        {
+            crate::launch::wait_for_exit(self.process.pid());
+        }
     }
 }
 
