@@ -1,5 +1,7 @@
 //! Moving a tab and capturing it. Nothing here runs script in the page.
 
+mod full;
+
 use std::iter;
 use std::time::{Duration, Instant};
 
@@ -184,32 +186,22 @@ fn loading(event: &Event, method: &str, (session, frame): (&str, &str)) -> bool 
 }
 
 /// A PNG of the viewport, or of the whole page when `full` is set, with the whole page's width
-/// in CSS pixels then.
+/// in CSS pixels then. A whole page is scrolled through first, so content that loads when it
+/// comes into view is in the capture, and is capped in height and bytes; see [`full`].
 pub(crate) fn screenshot(
     connection: &mut Connection,
     tab: &Attached,
     full: bool,
 ) -> Result<(Vec<u8>, Option<f64>)> {
-    let mut params = json!({"format": "png", "optimizeForSpeed": true});
-    let mut width = None;
     if full {
-        let metrics = connection.call("Page.getLayoutMetrics", json!({}), Some(&tab.session))?;
-        let size = |name| {
-            metrics
-                .pointer(&format!("/cssContentSize/{name}"))?
-                .as_f64()
-        };
-        let size = size("width").zip(size("height"));
-        let no_size = || Failure::new(Code::Protocol, "Page.getLayoutMetrics returned no size");
-        let (wide, high) = size.ok_or_else(no_size)?;
-        let clip = json!({"x": 0, "y": 0, "width": wide, "height": high, "scale": 1});
-        params = json!({"format": "png", "optimizeForSpeed": true, "captureBeyondViewport": true, "clip": clip});
-        width = Some(wide);
+        let page = full::load_everything(connection, tab)?;
+        return Ok((full::capture(connection, tab, page)?, Some(page.width)));
     }
+    let params = json!({"format": "png", "optimizeForSpeed": true});
     let captured = connection.call("Page.captureScreenshot", params, Some(&tab.session))?;
     Ok((
         decode(&captured, "Page.captureScreenshot", "screenshot")?,
-        width,
+        None,
     ))
 }
 

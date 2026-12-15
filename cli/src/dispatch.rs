@@ -60,8 +60,12 @@ pub(crate) enum SessionCommand {
     Screenshot {
         #[arg(default_value = "screenshot.png")]
         path: PathBuf,
-        /// The whole page, not just the visible part. Chromium resizes the page to capture it,
-        /// which fires `resize` events the page can see.
+        /// The whole page, not just the visible part, up to 15,000 px tall. Chromium resizes
+        /// the page to capture it, which fires `resize` events the page can see. First it
+        /// scrolls the page through with the mouse wheel, so lazy-loaded content appears: the
+        /// page sees wheel and scroll events over its middle and
+        /// `IntersectionObserver` callbacks, and it ends where it began. Scrollers inside the
+        /// page are not expanded.
         #[arg(long)]
         full: bool,
         /// Draw a numbered box on each element with a ref, and print which number is which.
