@@ -34,14 +34,14 @@ test("launchArgs turns block and rules into one blocklist switch", async (t) => 
     return args.filter((arg) => arg.startsWith("--stophium-block="));
   };
 
-  assert.deepEqual(await blocklist({ block: [], rules: [] }), []);
-  const [media] = await blocklist({ block: ["images", "fonts"] });
+  assert.deepEqual(await blocklist({ block: ["none"], rules: [] }), []);
+  const [media] = await blocklist({ block: ["none", "images", "fonts"] });
   assert.ok(media?.startsWith(`--stophium-block=${home}/engines/`));
-  assert.deepEqual(await blocklist({ block: ["fonts", "images"] }), [media]);
-  const [byRule] = await blocklist({ rules: ["||ads.example^"] });
+  assert.deepEqual(await blocklist({ block: ["none", "fonts", "images"] }), [media]);
+  const [byRule] = await blocklist({ block: ["none"], rules: ["||ads.example^"] });
   assert.notEqual(byRule, media);
-  assert.deepEqual(await blocklist({ rulesFile }), [byRule]);
-  assert.equal((await blocklist({ rules: ["-banner-ad."] })).length, 1);
+  assert.deepEqual(await blocklist({ block: ["none"], rulesFile }), [byRule]);
+  assert.equal((await blocklist({ block: ["none"], rules: ["-banner-ad."] })).length, 1);
 });
 
 test(

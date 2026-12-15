@@ -45,14 +45,14 @@ def test_launch_args_turns_block_and_rules_into_one_blocklist_switch(
         args = launch_args(**identity).args
         return [arg for arg in args if arg.startswith("--stophium-block=")]
 
-    assert blocklist(block=[], rules=[]) == []
-    [media] = blocklist(block=["images", "fonts"])
+    assert blocklist(block=["none"], rules=[]) == []
+    [media] = blocklist(block=["none", "images", "fonts"])
     assert media.startswith(f"--stophium-block={tmp_path}/engines/")
-    assert blocklist(block=["fonts", "images"]) == [media]
-    [by_rule] = blocklist(rules=["||ads.example^"])
+    assert blocklist(block=["none", "fonts", "images"]) == [media]
+    [by_rule] = blocklist(block=["none"], rules=["||ads.example^"])
     assert by_rule != media
-    assert blocklist(rules_file=str(rules_file)) == [by_rule]
-    [leading_dash] = blocklist(rules=["-banner-ad."])
+    assert blocklist(block=["none"], rules_file=str(rules_file)) == [by_rule]
+    [leading_dash] = blocklist(block=["none"], rules=["-banner-ad."])
     assert leading_dash.startswith("--stophium-block=")
 
 
