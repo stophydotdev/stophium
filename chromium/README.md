@@ -46,6 +46,14 @@ Keep `STOPHIUM_PLATFORM` set for individual `fetch`, `build` and `pack` commands
 
 Check the version against `chromium/VERSION` and run the Playwright workload below on that machine. The combined `check` command requires a native build.
 
+### Build and verify on GitHub
+
+On the public repository, run **Actions → linux arm64 → Run workflow** on `main` with the SHA256 input empty. The workflow uses standard GitHub-hosted Ubuntu runners. It has no paid runner fallback.
+
+Each x64 job uses a compressed filesystem on the disposable runner. The hosted build uses Chromium's small checkout configuration, four Ninja jobs and no ThinLTO to reduce the memory required for linking. The stage budget is five hours including setup. If compilation reaches that limit, the workflow saves the source, tools and Ninja outputs as a one-day artifact. The next job resumes at the same path. A compiler error stops the build immediately. Four stages are available.
+
+When compilation finishes, the ARM64 job checks the candidate checksum, runs the native tests and tests the packaged browser. Only a passing run produces `verified-linux-arm64` for release review. The workflow leaves published downloads unchanged.
+
 ### Verify an external build on GitHub
 
 To run the native tests without an ARM machine, use a draft release to transfer the browser and tests from the builder. From the repository root, run
@@ -60,7 +68,7 @@ gh release create "candidate-chromium-$version-linux-arm64" --draft --target "$(
   --title "Linux ARM64 candidate $version" --notes "For native verification only" "$work/candidate.tar"
 ```
 
-Run **Actions → verify linux arm64 → Run workflow** on `main` with the SHA256 printed on the builder. This workflow uses a standard GitHub ARM64 runner and never starts CodeBuild. It checks the digest before extracting, runs the C++ tests, confirms the browser version and runs 50 Playwright contexts. A successful run produces `verified-linux-arm64` for review.
+Run **Actions → linux arm64 → Run workflow** on `main` with the SHA256 printed on the builder. This workflow uses a standard GitHub ARM64 runner and never starts CodeBuild. It checks the digest before extracting, runs the C++ tests, confirms the browser version and runs 50 Playwright contexts. A successful run produces `verified-linux-arm64` for review.
 
 Leave the transfer draft unpublished. Workflow artifacts in a public repository are visible to signed-in users. Add only the verified browser archive to the pinned Chromium release and merge its checksum into the existing `SHA256SUMS`. Preserve the entries for all other platforms.
 

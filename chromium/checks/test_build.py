@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -90,3 +91,58 @@ class BrowserBuild(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"stophium-chromium-{VERSION}-linux-arm64.tar.gz", result.stdout)
         self.assertFalse(list(self.work.glob("*.tar.gz")))
+
+    @unittest.skipUnless(shutil.which("zstd"), "checkpoint compression needs zstd")
+    def test_only_a_timeout_can_pass_an_unfinished_build_to_the_next_runner(self):
+        disk = self.work / "volume"
+        checkout = disk / "work"
+        tools = checkout / "depot_tools"
+        tools.mkdir(parents=True)
+        (checkout / ".gclient").touch()
+        output = checkout / "src/out/release"
+        output.mkdir(parents=True)
+        state = output / ".ninja_log"
+        state.write_text("completed work")
+        timestamp = state.stat().st_mtime_ns
+        (output / "linked").symlink_to(state.name)
+        command = tools / "autoninja"
+        command.write_text('#!/bin/sh\nexit "$RESULT"\n')
+        command.chmod(0o755)
+        env = dict(
+            os.environ,
+            RUNNER_TEMP=str(self.work),
+            RUNNER_ENVIRONMENT="github-hosted",
+            RUNNER_OS="Linux",
+            RUNNER_ARCH="X64",
+            GITHUB_WORKSPACE=str(CHROMIUM.parent),
+            GITHUB_OUTPUT=str(self.work / "result"),
+            STARTED=str(int(time.time())),
+        )
+        script = CHROMIUM / "hosted.sh"
+        checkpoint = disk / "checkpoint.tar.zst"
+        for code, stage in (("2", "1"), ("124", "4")):
+            result = subprocess.run(
+                [script, "compile", stage],
+                check=False,
+                capture_output=True,
+                env=dict(env, RESULT=code),
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(checkpoint.exists())
+        subprocess.run(
+            [script, "compile", "1"], env=dict(env, RESULT="124"), check=True
+        )
+        self.assertEqual((self.work / "result").read_text(), "complete=false\n")
+        checkout.rename(disk / "first")
+        fake_bin = self.work / "bin"
+        fake_bin.mkdir()
+        (fake_bin / "sudo").symlink_to("/bin/true")
+        subprocess.run(
+            [script, "resume"],
+            env=dict(env, PATH=f"{fake_bin}:{env['PATH']}"),
+            check=True,
+        )
+        self.assertEqual(state.stat().st_mtime_ns, timestamp)
+        self.assertEqual((output / "linked").read_text(), "completed work")
+        self.assertTrue(os.access(command, os.X_OK))
+        self.assertFalse(checkpoint.exists())
