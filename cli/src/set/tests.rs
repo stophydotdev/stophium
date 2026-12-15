@@ -30,12 +30,15 @@ fn overrides_hold_while_commands_run_and_the_user_agent_keeps_to_the_engine() {
     set(&["viewport", "500", "400", "2"]).unwrap();
     let viewport = eval(context, "[innerWidth, innerHeight, devicePixelRatio]");
     assert_eq!(viewport, json!([500, 400, 2]));
-    let resized = || (session.eval("innerWidth") == window).then_some(());
-    let resized = poll::until(Duration::from_secs(2), Duration::from_millis(20), resized);
-    assert!(
-        resized.is_some(),
-        "gone between commands, once the page resizes"
-    );
+    let wait_for_window = || {
+        let resized = || (session.eval("innerWidth") == window).then_some(());
+        let resized = poll::until(Duration::from_secs(2), Duration::from_millis(20), resized);
+        assert!(
+            resized.is_some(),
+            "the page did not return to its original width"
+        );
+    };
+    wait_for_window();
 
     let refused = set(&["device", "iPhone 15"]).unwrap_err();
     assert_eq!(refused.code, Code::Usage);
@@ -81,6 +84,7 @@ fn overrides_hold_while_commands_run_and_the_user_agent_keeps_to_the_engine() {
     assert_eq!(eval(context, located), json!([37.5, -122.25]));
 
     set(&["clear"]).unwrap();
+    wait_for_window();
     let cleared = format!("[innerWidth === {window}, navigator.onLine, {media}]");
     assert_eq!(eval(context, &cleared), json!([true, true, plain]));
 }

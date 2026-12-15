@@ -86,3 +86,5 @@ const isStrings = (value: unknown): value is string[] =>
 
 const isEnv = (value: unknown): value is Record<string, string> =>
   typeof value === "object" && value !== null && !Array.isArray(value) && isStrings(Object.values(value));
+
+export { readDocument, type DocumentResult } from "./document.ts";
