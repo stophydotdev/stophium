@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ use crate::failure::{Code, Failure, Result};
 use crate::flow::FlowCommand;
 use crate::limit::Limits;
 use crate::network::{NetworkCommand, ReportCommand, route};
-use crate::{SessionCommand, TabAction, cookies, dialog, network, overrides};
+use crate::{SessionCommand, TabAction, cookies, dialog, downloads, network, overrides};
 
 /// Something a session may do only when `--allow` named it as the session started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
@@ -67,6 +68,7 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
 pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Output> {
     let records = network::records(&command);
     let pages = calls_pages(&command);
+    let watches_files = pages || matches!(command, SessionCommand::Downloads { .. });
     let run = || crate::session_command(command, context);
     let recorded = || {
         if records {
@@ -75,10 +77,22 @@ pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Outp
             run()
         }
     };
-    let outcome = if pages {
-        dialog::guarded(context, || overrides::applied(context, recorded))
+    let settle = if pages {
+        downloads::SETTLE
     } else {
-        recorded()
+        Duration::ZERO
+    };
+    let saved = || {
+        if watches_files {
+            downloads::saving(context, settle, recorded)
+        } else {
+            recorded()
+        }
+    };
+    let outcome = if pages {
+        dialog::guarded(context, || overrides::applied(context, saved))
+    } else {
+        saved()
     };
     crate::watch::ended();
     context.budget.finish(outcome)
@@ -94,6 +108,7 @@ fn calls_pages(command: &SessionCommand) -> bool {
         } | SessionCommand::Tab {
             action: None | Some(TabAction::List),
         } | SessionCommand::Sessions
+            | SessionCommand::Downloads { .. }
             | SessionCommand::Cookies {
                 action: None | Some(cookies::Action::Get),
             }
@@ -151,6 +166,8 @@ fn needed(command: &SessionCommand) -> Vec<Capability> {
             .into_iter()
             .flatten()
             .collect();
+    } else if matches!(command, SessionCommand::Downloads { .. }) {
+        return vec![Capability::Downloads];
     } else if let SessionCommand::Flow(FlowCommand::Wait(wait)) = command {
         return wait
             .script()

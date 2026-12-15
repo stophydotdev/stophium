@@ -9,8 +9,8 @@ use crate::failure::Failure;
 use crate::launch::{self, Launch};
 use crate::wait;
 use crate::{
-    act, allow, auth, capture, challenge, contexts, cookies, flow, network, read, recording, set,
-    state, storage,
+    act, allow, auth, capture, challenge, contexts, cookies, downloads, flow, network, read,
+    recording, set, state, storage,
 };
 
 /// Commands that drive a named session's browser.
@@ -118,6 +118,14 @@ pub(crate) enum SessionCommand {
     /// Outline an element with DevTools' overlay, for screenshots and headed debugging, from
     /// the next command on, while commands run. With no element, remove the outline.
     Highlight { target: Option<String> },
+    /// Move the files the page finished downloading into the working directory, and print
+    /// them. Needs a session started with `--allow downloads`; files over 100 MB, past
+    /// 500 MB in all or past 200 files are dropped.
+    Downloads {
+        /// Wait up to this many milliseconds for a download to finish.
+        #[arg(long, value_name = "MS", default_value_t = 0)]
+        wait: u64,
+    },
     #[command(flatten)]
     Report(network::ReportCommand),
     #[command(flatten)]
@@ -223,6 +231,7 @@ pub(crate) fn session_command(
         SessionCommand::Eval(eval) => crate::eval::run(context, eval),
         SessionCommand::Set { what } => set::run(context, what),
         SessionCommand::Highlight { target } => set::highlight(context, target.as_deref()),
+        SessionCommand::Downloads { wait } => downloads::run(context, wait),
         SessionCommand::Report(command) => network::run(context, command),
         SessionCommand::Recording(command) => recording::run(context, command),
     }

@@ -3,3 +3,4 @@
 
 pub mod cdp;
 pub mod challenge;
+pub mod downloads;

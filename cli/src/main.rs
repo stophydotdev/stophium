@@ -14,6 +14,7 @@ mod contexts;
 mod cookies;
 mod dialog;
 mod dispatch;
+mod downloads;
 mod element;
 mod eval;
 mod failure;

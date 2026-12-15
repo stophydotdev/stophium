@@ -158,6 +158,14 @@
     "description": "Failed requests and errors the page reported while tools ran. Not uncaught exceptions yet."
   },
   {
+    "name": "downloads",
+    "argv": ["downloads"],
+    "description": "Move the files the page finished downloading into the working directory, and list them with size and path. Needs a session started with allow downloads.",
+    "args": {
+      "wait": {"type": "integer", "description": "Milliseconds to wait for a download to finish. Default 0.", "argv": "--wait"}
+    }
+  },
+  {
     "name": "record_start",
     "argv": ["record", "start"],
     "description": "Record the tab as video in the background until record_stop.",
