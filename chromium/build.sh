@@ -42,13 +42,21 @@ install_dependencies() {
 build() {
   local kind=$1 args
   args=$(cat "$here/args.gn")
-  [ "$kind" = release ] || args=$(printf '%s\n' "$args" | sed 's/^is_official_build = true$/is_official_build = false/')
+  if [ "$kind" != release ]; then
+    args=${args/is_official_build = true/is_official_build = false}
+  elif [ "$(uname -sm)" = "Linux x86_64" ]; then
+    (cd "$work/src" && python3 tools/update_pgo_profiles.py --target=linux update \
+      --gs-url-base=chromium-optimization-profiles/pgo_profiles &&
+      mkdir -p v8/tools/builtins-pgo/profiles &&
+      python3 v8/tools/builtins-pgo/download_profiles.py download --quiet --depot-tools "$work/depot_tools") || return 1
+    args=${args/chrome_pgo_phase = 0/chrome_pgo_phase = 2}
+  fi
   mkdir -p "$work/src/out/$kind"
   if ! cmp -s <(printf '%s\n' "$args") "$work/src/out/$kind/args.gn"; then
     printf '%s\n' "$args" > "$work/src/out/$kind/args.gn"
   fi
-  (cd "$work/src" && gn gen "out/$kind" && autoninja -C "out/$kind" -k 0 chrome stophium_unittests) || return 1
-  build_block "$work/src/out/$kind"
+  build_block "$work/src/out/$kind" || return 1
+  (cd "$work/src" && gn gen "out/$kind" && autoninja -C "out/$kind" chrome stophium_unittests)
 }
 
 build_block() {
@@ -56,7 +64,7 @@ build_block() {
   if [ "$(uname -s)" = Darwin ]; then library=libstophium_block.dylib; fi
   PATH="$toolchain:$PATH" RUSTC="$toolchain/rustc" cargo build --quiet --release --locked \
     --manifest-path "$here/../Cargo.toml" --package stophium-block --target-dir "$work/cargo" || return 1
-  cp "$work/cargo/release/$library" "$1/"
+  cmp -s "$work/cargo/release/$library" "$1/$library" || cp "$work/cargo/release/$library" "$1/"
 }
 
 case $step in
@@ -138,10 +146,12 @@ EOF
       echo "would pack $archive:"
       find "${files[@]}" | sed 's|^\./||' | sort
     else
-      temporary=$(mktemp "$archive.XXXXXXXX")
-      trap 'rm -f "$temporary"' EXIT
+      stage=$(mktemp -d "$archive.XXXXXXXX")
+      temporary="$stage/browser.tar.gz"
+      trap 'rm -f "$temporary" "$stage/chrome"; rmdir "$stage"' EXIT
+      strip --strip-unneeded -o "$stage/chrome" chrome
       tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-        -czf "$temporary" --transform 's|^\./||' "${files[@]}"
+        -czf "$temporary" --transform 's|^\./||' -C "$stage" chrome -C "$PWD" "${files[@]:1}" -C "$here/.." LICENSE
       tar -tzf "$temporary" | sort
       mv "$temporary" "$archive"
       echo "packed $archive"
