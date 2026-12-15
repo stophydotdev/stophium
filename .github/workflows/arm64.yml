@@ -1,0 +1,58 @@
+name: verify linux arm64
+on:
+  workflow_dispatch:
+    inputs:
+      sha256:
+        description: SHA256 of the candidate tar from the Linux builder
+        required: true
+        type: string
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    if: github.repository == 'stophydotdev/stophium' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Fetch the candidate and verify the checksum from the builder
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          version=$(cat chromium/VERSION)
+          tag="candidate-chromium-$version-linux-arm64"
+          gh release download "$tag" --pattern candidate.tar --dir "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          echo "$SHA256  candidate.tar" | sha256sum --check --strict
+          tar -xf candidate.tar "stophium-chromium-$version-linux-arm64.tar.gz" stophium_unittests
+      - name: Test the packaged browser on ARM64
+        shell: bash
+        run: |
+          test "$(uname -m)" = aarch64
+          npm ci --prefix packages/node
+          npm run --prefix packages/node check
+          node packages/node/node_modules/playwright-core/cli.js install-deps chromium
+          version=$(cat chromium/VERSION)
+          archive="stophium-chromium-$version-linux-arm64.tar.gz"
+          mkdir verified
+          mv "$RUNNER_TEMP/$archive" verified/
+          (cd verified && sha256sum "$archive" > SHA256SUMS)
+          tar -xzf "verified/$archive" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/stophium_unittests" --gtest_brief=1
+          "$RUNNER_TEMP/chrome" --version | tr ' ' '\n' | grep -Fx "$version"
+          node packages/node/test/browser.ts "$RUNNER_TEMP/chrome" playwright 50 4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-linux-arm64
+          path: verified/
+          if-no-files-found: error
+          compression-level: 0

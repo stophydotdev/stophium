@@ -22,6 +22,7 @@ const GENERATED: &[&str] = &[
 /// Every gate after `repo` and `pr`, one command each, split on spaces.
 const CI_STEPS: &[&str] = &[
     "cargo fmt --all --check",
+    "python3 -m unittest discover -s chromium/checks -p test_build.py",
     "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings",
     "cargo nextest run --workspace --locked --no-tests=pass",
     "cargo deny check",
