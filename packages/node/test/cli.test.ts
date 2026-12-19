@@ -7,8 +7,6 @@ import { pathToFileURL } from "node:url";
 
 import { cliPath } from "../src/cli.ts";
 
-const platforms: Partial<Record<NodeJS.Platform, string>> = { darwin: "macos", linux: "linux", win32: "windows" };
-const releasePlatform = platforms[process.platform];
 const binary = process.platform === "win32" ? "stophium.exe" : "stophium";
 
 test("cliPath prefers STOPHIUM_BIN, then the platform package, then PATH", (t) => {
@@ -17,7 +15,7 @@ test("cliPath prefers STOPHIUM_BIN, then the platform package, then PATH", (t) =
   const from = pathToFileURL(join(project, "app.js")).href;
   assert.equal(cliPath({ env: {}, from }), "stophium");
 
-  const bin = join(project, "node_modules", "@stophium", `cli-${releasePlatform}-${process.arch}`, "bin");
+  const bin = join(project, "node_modules", `stophium-cli-${process.platform}-${process.arch}`, "bin");
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, binary), "");
   assert.equal(cliPath({ env: {}, from }), join(bin, binary));

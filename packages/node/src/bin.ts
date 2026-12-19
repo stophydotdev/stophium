@@ -6,7 +6,7 @@ import { bundledCli } from "./cli.ts";
 const cli = process.env["STOPHIUM_BIN"] || bundledCli();
 if (cli === undefined) {
   process.stderr.write(
-    `stophium: no CLI for ${process.platform}-${process.arch}. Install stophium where npm can add @stophium/cli-*, or set STOPHIUM_BIN.\n`,
+    `stophium: no CLI for ${process.platform}-${process.arch}. Install stophium where npm can add stophium-cli-${process.platform}-${process.arch}, or set STOPHIUM_BIN.\n`,
   );
   process.exitCode = 1;
 } else {

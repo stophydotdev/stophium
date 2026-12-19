@@ -11,7 +11,7 @@ on:
         description: Build everything or retry one registry using the GitHub release
         type: choice
         default: all
-        options: [all, npm, pypi]
+        options: [all, crates, npm, pypi]
   push:
     tags: ["v*"]
 
@@ -133,13 +133,13 @@ jobs:
           rm -r "dist/$name"
       - name: npm platform package
         run: |
-          package=npm/cli-$PLATFORM
+          package=npm/stophium-cli-$NPM_OS-$NPM_CPU
           mkdir -p "$package/bin"
           cp "target/$TARGET/release/stophium" "$package/bin/"
           cp LICENSE "$package/"
           cat > "$package/package.json" <<EOF
           {
-            "name": "@stophium/cli-$PLATFORM",
+            "name": "stophium-cli-$NPM_OS-$NPM_CPU",
             "version": "$VERSION",
             "description": "The stophium CLI for $PLATFORM. Install stophium, which depends on it.",
             "license": "MIT",
@@ -165,8 +165,8 @@ jobs:
           cp "target/package/stophium-$VERSION.crate" dist/
           cp LICENSE packages/node/
           npm ci --prefix packages/node
-          for target in linux-x64 linux-arm64 macos-arm64; do
-            npm pkg set --prefix packages/node "optionalDependencies.@stophium/cli-$target=$VERSION"
+          for target in linux-x64 linux-arm64 darwin-arm64; do
+            npm pkg set --prefix packages/node "optionalDependencies.stophium-cli-$target=$VERSION"
           done
           npm pack ./packages/node --pack-destination dist
       - uses: actions/upload-artifact@v7
@@ -195,6 +195,28 @@ jobs:
           cat SHA256SUMS
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
             stophium-* SHA256SUMS
+
+  crates:
+    needs: [version, github]
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.github.result == 'success' || inputs.registry == 'crates')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: Publish stophium
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --package stophium --locked
 
   npm:
     needs: [version, github]
