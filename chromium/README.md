@@ -109,7 +109,12 @@ Set the repository variable `CHROMIUM_SCHEDULE=true` to check on the 1st and 15t
 `stophium install` downloads the browser for the CLI's `VERSION` from the GitHub release `chromium-<VERSION>`, so publish that release before you tag a CLI release (`release.yml` stops until it exists). It holds:
 
 - `stophium-chromium-<VERSION>-<platform>.tar.gz` for each platform built (`linux-x64`, `linux-arm64`, `macos-arm64`, `windows-x64`), with the browser at the archive's root: `chrome`, `chrome.exe` on Windows, `Chromium.app/Contents/MacOS/Chromium` on macOS, and `libstophium_block` beside it for `--block`.
-- `SHA256SUMS`, as `sha256sum` prints it. `install` refuses an archive that doesn't match.
+- `stophium-browser_<VERSION>_<amd64|arm64>.deb` and `stophium-browser-<VERSION>-1.<x86_64|aarch64>.rpm` for each Linux archive. They unpack it into `/opt/stophium/<VERSION>/`, link `/usr/bin/stophium-chrome` to its `chrome`, and depend on the shared libraries it links. `install` uses that browser instead of downloading.
+- `SHA256SUMS`, as `sha256sum` prints it. `install` and `install.sh` refuse a file that doesn't match.
+
+Publishing the release runs **browser packages** (`packages.yml`). It takes `package.sh` and `nfpm.yaml` from the workflow's own ref and the Linux archives from the release, checks each archive against its own `SHA256SUMS` line and stops if one has none, builds both packages from each archive, installs the x64 ones in clean `debian:bookworm`, `ubuntu:24.04` and `fedora:latest` containers and runs `stophium-chrome --version`, then attaches them and adds them to `SHA256SUMS`. If you attach an archive later, such as arm64, run it again from **Actions → browser packages** with the tag. When the browser links a new library, add it to both dependency lists in `nfpm.yaml`.
+
+`install.sh` is the `curl … | sh` installer the README links from `main`. It installs the `.deb` or `.rpm` with apt, dnf, yum or zypper, falls back to unpacking the archive on other glibc systems, and refuses musl and other operating systems and architectures. Only the x64 packages on those three containers are tested; arm64 packages exist only once an arm64 archive is attached.
 
 `build.sh pack` makes the archive from a Linux build, in the work folder for the selected target. It checks every executable and shared library against the target architecture. Use `--dry-run` to validate and list the files without writing an archive.
 
