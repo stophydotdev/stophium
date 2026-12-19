@@ -17,7 +17,7 @@ use crate::browser::tab::{self, Attached, Tab};
 use crate::cdp::Connection;
 use crate::cli::allow::Capability;
 use crate::cli::held::Held;
-use crate::cli::session::{Record, Store};
+use crate::cli::session::{Closed, Record, Store};
 use crate::failure::{Code, Failure, Result};
 use crate::{
     browser::page, cli::challenge, cli::contexts, cli::dialog, cli::network, cli::overrides,
@@ -188,12 +188,15 @@ pub(crate) fn screenshot(context: &Context, path: &Path, full: bool) -> Result<O
 pub(crate) fn close(context: &Context) -> Result<Output> {
     let session = &context.session;
     let closed = context.store.close(session)?;
-    let text = if closed {
-        format!("closed session `{session}`")
-    } else {
-        format!("session `{session}` was not running")
+    let text = match closed {
+        Some(Closed::Stopped) => format!("closed session `{session}`"),
+        Some(Closed::Stale) => {
+            format!("closed session `{session}`: its browser no longer answered, so it was stale")
+        }
+        None => format!("session `{session}` was not running"),
     };
-    let json = json!({"session": session, "closed": closed});
+    let stale = closed == Some(Closed::Stale);
+    let json = json!({"session": session, "closed": closed.is_some(), "stale": stale});
     Ok(Output::new(text, json))
 }
 

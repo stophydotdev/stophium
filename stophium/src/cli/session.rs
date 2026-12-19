@@ -3,14 +3,18 @@
 //! There is no daemon. The browser itself keeps running; each command reads the session's
 //! file, connects to the browser's DevTools address, does its job and exits.
 
+mod private;
+#[cfg(test)]
+mod tests;
+
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::browser::launch::{self, Options};
+use crate::browser::launch::{self, Detached, Options, Started};
 use crate::browser::limit::Limits;
 use crate::cdp::Connection;
 use crate::cli::allow::Capability;
@@ -21,6 +25,9 @@ use crate::failure::{Code, Failure, Result};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Record {
     pub(crate) pid: i32,
+    /// When the browser started, so a pid another process took since is never signaled.
+    #[serde(default)]
+    pub(crate) start_time: Option<u64>,
     pub(crate) ws_url: String,
     pub(crate) profile: PathBuf,
     pub(crate) owns_profile: bool,
@@ -42,6 +49,13 @@ pub(crate) struct Record {
     /// own for a `stophium context`. `None`, where Chromium did not name it, uses every tab.
     #[serde(default)]
     pub(crate) context_id: Option<String>,
+}
+
+/// How a session that was running ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Closed {
+    Stopped,
+    Stale,
 }
 
 /// The folder that holds one file per session.
@@ -87,7 +101,7 @@ impl Store {
         if let Ok(connection) = Connection::open(&record.ws_url) {
             return Ok(Some((record, connection)));
         }
-        self.forget(name, &record)?;
+        self.end(name, &record, false)?;
         Ok(None)
     }
 
@@ -103,6 +117,27 @@ impl Store {
             .map_err(|error| Failure::new(Code::Usage, error))?;
         let browser = launch::launch_detached(options);
         let browser = browser.map_err(|error| Failure::new(Code::Launch, error))?;
+        let (started, profile, owns_profile) = (
+            browser.started,
+            browser.profile.clone(),
+            browser.owns_profile,
+        );
+        let kept = self.keep(name, options, browser);
+        if kept.is_err() {
+            started.stop();
+            owns_profile.then(|| launch::remove_profile(&profile));
+        }
+        kept
+    }
+
+    /// Saves the record of a browser this command started. Until it is saved, no later command
+    /// can find the browser, so on failure the caller still owns it and ends it.
+    fn keep(
+        &self,
+        name: &str,
+        options: &Options,
+        browser: Detached,
+    ) -> Result<(Record, Connection, bool)> {
         let mut connection = Connection::open(&browser.ws_url)?;
         let contexts = connection.call("Target.getBrowserContexts", json!({}), None);
         let default = contexts
@@ -110,6 +145,7 @@ impl Store {
             .and_then(|reply| Some(reply.get("defaultBrowserContextId")?.as_str()?.to_owned()));
         let record = Record {
             pid: browser.pid,
+            start_time: browser.started.start_time,
             ws_url: browser.ws_url,
             profile: browser.profile,
             owns_profile: browser.owns_profile,
@@ -124,31 +160,52 @@ impl Store {
     }
 
     /// Stops the session's browser and removes its record and any profile it made. Returns
-    /// whether there was a session to close.
+    /// `None` when there was no session, and [`Closed::Stale`] when its browser no longer
+    /// answered: then it is signaled only if its recorded start time still matches.
     ///
     /// `Browser.close` comes first because it lets Chromium write cookies and storage to
     /// the profile. Signals alone stop the network service before it flushes them. A browser
     /// that held the shared cache counts as closed once the cache is free for the next one.
-    pub(crate) fn close(&self, name: &str) -> Result<bool> {
+    pub(crate) fn close(&self, name: &str) -> Result<Option<Closed>> {
         crate::cli::recording::end_all(self, name);
         let Some(record) = self.load(name)? else {
-            return Ok(false);
+            return Ok(None);
         };
-        if let Ok(mut connection) = Connection::open(&record.ws_url) {
-            connection.call("Browser.close", json!({}), None).ok();
+        let answered = Connection::open(&record.ws_url)
+            .map(|mut connection| connection.call("Browser.close", json!({}), None).ok())
+            .is_ok();
+        self.end(name, &record, answered)?;
+        Ok(Some(if answered {
+            Closed::Stopped
+        } else {
+            Closed::Stale
+        }))
+    }
+
+    /// Stops the browser, signaling it only when its recorded start time still matches or,
+    /// for a record without one, when it answered; then removes the record and the profile.
+    fn end(&self, name: &str, record: &Record, answered: bool) -> Result<()> {
+        match record.start_time {
+            Some(start_time) => Started {
+                pid: record.pid,
+                start_time: Some(start_time),
+            }
+            .stop(),
+            None if answered => launch::stop_group(record.pid),
+            None => {}
         }
-        launch::stop_group(record.pid);
         if let Some(cache) = &record.shared_cache {
             launch::wait_free(cache);
         }
-        self.forget(name, &record)?;
-        Ok(true)
+        self.forget(name, record)
     }
 
     /// The folder that holds what the session's commands recorded, such as captured requests.
-    /// It goes with the session.
+    /// It goes with the session, and only its owner can read it.
     pub(crate) fn folder(&self, name: &str) -> Result<PathBuf> {
-        self.beside(name, "")
+        let folder = self.beside(name, "")?;
+        private::dir(&folder)?;
+        Ok(folder)
     }
 
     fn forget(&self, name: &str, record: &Record) -> Result<()> {
@@ -191,19 +248,29 @@ pub(crate) fn read(path: &Path) -> Result<Option<Record>> {
     }
 }
 
-/// Writes the record through a temporary file, so a reader never sees half of it. A record the
-/// file holds already is left as it is, as most commands change nothing in it.
+/// Writes the record through a temporary file, so a reader never sees half of it. Its folder is
+/// checked and kept private on every save. A record the file holds already, in a file only this
+/// user can read, is left as it is, as most commands change nothing in it.
 pub(crate) fn write(path: &Path, record: &Record) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
     let text = serde_json::to_string(record).map_err(|error| Failure::io(path, error))?;
-    if fs::read(path).is_ok_and(|held| held == text.as_bytes()) {
+    if let Some(dir) = path.parent() {
+        private::dir(dir)?;
+    }
+    let private = fs::symlink_metadata(path)
+        .is_ok_and(|held| held.is_file() && held.permissions().mode() & 0o777 == 0o600);
+    if private && fs::read(path).is_ok_and(|held| held == text.as_bytes()) {
         return Ok(());
     }
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|error| Failure::io(dir, error))?;
+    let (partial, mut file) = private::partial(path)?;
+    let written = file.write_all(text.as_bytes());
+    drop(file);
+    if let Err(error) = written.and_then(|()| fs::rename(&partial, path)) {
+        fs::remove_file(&partial).ok();
+        return Err(Failure::io(path, error));
     }
-    let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
-    fs::write(&partial, text).map_err(|error| Failure::io(&partial, error))?;
-    fs::rename(&partial, path).map_err(|error| Failure::io(path, error))
+    Ok(())
 }
 
 pub(crate) fn remove(path: &Path) -> Result<()> {
@@ -227,87 +294,4 @@ pub(crate) fn names(dir: &Path) -> Result<Vec<String>> {
     let mut names: Vec<String> = names.collect();
     names.sort();
     Ok(names)
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::{Record, Store};
-    use crate::failure::Code;
-
-    fn store() -> (Store, std::path::PathBuf) {
-        let seed = crate::browser::identity::random_seed();
-        let dir = std::env::temp_dir().join(format!("stophium-store-{seed:016x}"));
-        (Store::at(dir.clone()), dir)
-    }
-
-    #[test]
-    fn records_round_trip_list_by_name_and_are_cleared_once_their_browser_is_gone() {
-        let (store, dir) = store();
-        let ws_url = "ws://127.0.0.1:1/devtools/browser/x".to_owned();
-        let tab = Some("ABC".to_owned());
-        let record = Record {
-            pid: 42,
-            ws_url,
-            tab,
-            ..Record::default()
-        };
-        assert_eq!(store.load("shop").unwrap(), None);
-        store.save("shop", &record).unwrap();
-        store.save("a-1", &record).unwrap();
-        assert_eq!(store.load("shop").unwrap(), Some(record));
-        assert_eq!(store.names().unwrap(), ["a-1", "shop"]);
-        let closed = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr();
-        let stale = format!("ws://{}/devtools/browser/x", closed.unwrap());
-        let old = Record {
-            pid: i32::MAX,
-            ws_url: stale,
-            ..Record::default()
-        };
-        store.save("old", &old).unwrap();
-        assert!(store.running("old").unwrap().is_none());
-        assert_eq!(store.load("old").unwrap(), None);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn names_that_could_escape_the_folder_are_refused() {
-        let (store, _) = store();
-        for name in ["", "../x", "a/b", "a.json", &"x".repeat(65)] {
-            assert_eq!(store.load(name).unwrap_err().code, Code::Usage, "{name}");
-        }
-    }
-
-    #[test]
-    fn closing_keeps_cookies_set_just_before_it() {
-        let (store, dir) = store();
-        let user_data_dir = Some(dir.join("profile"));
-        let options = crate::browser::launch::Options {
-            user_data_dir,
-            ..crate::cli::testing::options()
-        };
-        let cookie = json!({"cookies": [{
-            "name": "kept", "value": "1", "domain": "example.com", "path": "/",
-            "expires": 4_102_444_800_i64,
-        }]});
-        let (_, mut connection, _) = store.open("cookies", &options).unwrap();
-        connection.call("Storage.setCookies", cookie, None).unwrap();
-        assert!(store.close("cookies").unwrap());
-        let (_, mut reopened, started) = store.open("cookies", &options).unwrap();
-        assert!(started);
-        let cookies = reopened
-            .call("Storage.getCookies", json!({}), None)
-            .unwrap();
-        let names = cookies["cookies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| &c["name"]);
-        assert!(names.into_iter().any(|name| name == "kept"), "{cookies}");
-        store.close("cookies").unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 }

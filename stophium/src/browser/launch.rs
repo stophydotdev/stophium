@@ -1,21 +1,22 @@
 //! Starting Chromium with a stophium identity and finding its DevTools address.
 
 mod cache;
+mod owned;
 #[cfg(test)]
 mod tests;
 mod window;
 
-use std::fs;
+use std::fs::{self, DirBuilder};
+use std::io;
 use std::mem::ManuallyDrop;
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rustix::process::{
-    Pid, Signal, WaitOptions, kill_process_group, test_kill_process, waitpgid, waitpid,
-};
+use rustix::process::{Pid, WaitOptions, test_kill_process, waitpid};
 
 use crate::browser::identity::{Identity, random_seed};
 use crate::browser::limit::Limits;
@@ -24,6 +25,7 @@ use crate::cli::allow::Capability;
 use crate::net::proxy::{Relay, Upstream};
 use crate::{net::block, poll};
 pub(crate) use cache::{CACHE_BUSY, wait_free};
+pub(crate) use owned::{Started, stop_group};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often a wait for Chromium to start, to exit or to let go of its profile checks again.
@@ -53,6 +55,7 @@ pub(crate) struct Options {
 /// A running browser. Dropping it stops Chromium and removes a profile it created.
 pub(crate) struct Browser {
     child: Child,
+    started: Started,
     profile: PathBuf,
     owns_profile: bool,
     pub(crate) ws_url: String,
@@ -74,18 +77,10 @@ impl Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        terminate(self.pid());
+        owned::terminate(self.started);
         if self.owns_profile {
             remove_profile(&self.profile);
         }
-    }
-}
-
-/// A detached browser has already received Browser.close over CDP.
-pub(crate) fn stop_group(pid: i32) {
-    if let Some(group) = Pid::from_raw(pid).filter(|_| pid > 1) {
-        wait_for_exit(group);
-        terminate(group);
     }
 }
 
@@ -99,21 +94,6 @@ pub(crate) fn wait_for_exit(group: Pid) {
     });
 }
 
-fn terminate(group: Pid) {
-    if alive(group) {
-        kill_process_group(group, Signal::TERM).ok();
-        wait_for_exit(group);
-    }
-    kill_process_group(group, Signal::KILL).ok();
-    poll::until(SHUTDOWN_GRACE, POLL, || {
-        let collected = matches!(
-            waitpgid(group, WaitOptions::NOHANG),
-            Err(rustix::io::Errno::CHILD)
-        );
-        (collected && !alive(group)).then_some(())
-    });
-}
-
 /// Starts Chromium and returns once its DevTools endpoint is listening, or with an error once
 /// `stop` is set.
 pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, String> {
@@ -124,6 +104,8 @@ pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, St
 #[derive(Debug)]
 pub(crate) struct Detached {
     pub(crate) pid: i32,
+    /// What [`Started::stop`] ends, so a reused pid is never signaled.
+    pub(crate) started: Started,
     pub(crate) profile: PathBuf,
     pub(crate) owns_profile: bool,
     pub(crate) ws_url: String,
@@ -131,13 +113,14 @@ pub(crate) struct Detached {
 }
 
 /// Starts Chromium in its own process group with no terminal output, so it outlives the
-/// command that started it. [`stop_group`] ends it.
+/// command that started it. [`Started::stop`] ends it.
 pub(crate) fn launch_detached(options: &Options) -> Result<Detached, String> {
     let browser = start(options, true, &AtomicBool::new(false))?;
     let pid = i32::try_from(browser.child.id()).map_err(|error| format!("pid: {error}"))?;
     let browser = ManuallyDrop::new(browser);
     Ok(Detached {
         pid,
+        started: browser.started,
         profile: browser.profile.clone(),
         owns_profile: browser.owns_profile,
         ws_url: browser.ws_url.clone(),
@@ -201,10 +184,7 @@ pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result
     let shared = options.shared_cache.as_deref();
     let lock = shared.map(cache::take).transpose()?.flatten();
     let shared_cache = options.shared_cache.clone().filter(|_| lock.is_some());
-    let fresh = || {
-        let dir = std::env::temp_dir().join(format!("stophium-{:016x}", random_seed()));
-        fs::create_dir(&dir).map(|()| (dir, true))
-    };
+    let fresh = || fresh_profile().map(|dir| (dir, true));
     let given = options.user_data_dir.clone().map(|dir| (dir, false));
     let made = given.map_or_else(fresh, Ok);
     let (profile, owns_profile) = made.map_err(|error| format!("profile: {error}"))?;
@@ -235,8 +215,10 @@ pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result
         format!("{}: {error}", chrome.display())
     })?;
     let ws_url = String::new();
+    let started = Started::of(i32::try_from(child.id()).unwrap_or_default());
     let mut browser = Browser {
         child,
+        started,
         profile,
         owns_profile,
         ws_url,
@@ -247,6 +229,13 @@ pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result
     }
     browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file, stop)?;
     Ok(browser)
+}
+
+/// A new profile folder only this user can read, as it will hold cookies and saved logins.
+fn fresh_profile() -> io::Result<PathBuf> {
+    let dir = std::env::temp_dir().join(format!("stophium-{:016x}", random_seed()));
+    DirBuilder::new().mode(0o700).create(&dir)?;
+    Ok(dir)
 }
 
 fn arguments(

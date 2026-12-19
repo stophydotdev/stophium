@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use super::{Options, arguments, can_block, endpoint_from};
+use super::{Options, arguments, can_block, endpoint_from, fresh_profile};
 use crate::browser::identity::Identity;
 use crate::net::proxy::Upstream;
 
@@ -24,7 +24,7 @@ fn stopping_a_detached_group_reaps_its_leader_and_helper() {
         .spawn()
         .unwrap();
     drop(leader.stdin.take());
-    super::stop_group(group);
+    super::Started::of(group).stop();
     for mut child in [leader, helper] {
         assert_eq!(
             child.wait().unwrap_err().raw_os_error(),
@@ -89,4 +89,14 @@ fn only_a_browser_with_the_block_library_can_block() {
     fs::write(dir.join("libstophium_block.so"), "").unwrap();
     assert_eq!(can_block(&chrome), Ok(()));
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_fresh_profile_is_private_to_its_user() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let profile = fresh_profile().unwrap();
+    let mode = fs::metadata(&profile).unwrap().permissions().mode();
+    fs::remove_dir(&profile).unwrap();
+    assert_eq!(mode & 0o777, 0o700);
 }
