@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import subprocess
 import sysconfig
@@ -13,6 +14,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 BINARY = "stophium.exe" if os.name == "nt" else "stophium"
+
+CANCEL_GRACE_SECONDS = 2.0
 
 
 def cli_path(environ: Mapping[str, str]) -> str:
@@ -41,8 +44,24 @@ async def run_async(command: str, *args: str) -> str:
     process = await asyncio.create_subprocess_exec(
         cli_path(os.environ), command, *args, stdout=pipe, stderr=pipe
     )
-    stdout, stderr = await process.communicate()
+    try:
+        stdout, stderr = await process.communicate()
+    except BaseException:
+        await _end(process)
+        raise
     return _output(command, process.returncode, stdout, stderr)
+
+
+async def _end(process: asyncio.subprocess.Process) -> None:
+    """Terminate the CLI, kill it if it outlives ``CANCEL_GRACE_SECONDS``, and reap it."""
+    with contextlib.suppress(ProcessLookupError):
+        process.terminate()
+    try:
+        await asyncio.wait_for(process.wait(), CANCEL_GRACE_SECONDS)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        await process.wait()
 
 
 def _output(command: str, code: int | None, stdout: bytes, stderr: bytes) -> str:
