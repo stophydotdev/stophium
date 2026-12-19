@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Page, check, duration, markers, named};
+use super::{Challenge, Page, markers};
+use crate::cli::challenge::{check, duration, named};
 use crate::cli::commands::{self, Move};
 use crate::cli::testing::{self, Session, options};
 use crate::failure::{Code, Ran};
@@ -99,8 +100,10 @@ fn markers_need_every_sign_and_durations_take_ms_or_s() {
         let mut page = Page::default();
         (page.headers, page.status, page.cookies) = (headers, status, cookies.to_owned());
         page.matched = (0..table.len()).map(|index| Some(index) == at).collect();
-        page.marker()
-            .map_or_else(|| "none".to_owned(), |marker| named(&marker))
+        page.marker().map_or_else(
+            || "none".to_owned(),
+            |marker| named(&Challenge::new(marker, false, Duration::ZERO)),
+        )
     };
     let turnstile = ".cf-turnstile, input[name='cf-turnstile-response']";
     let incapsula = "iframe[src*='/_Incapsula_Resource']";

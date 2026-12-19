@@ -8,6 +8,7 @@ pub(crate) mod batch;
 pub(crate) mod budget;
 pub(crate) mod capture;
 pub(crate) mod carried;
+pub(crate) mod challenge;
 pub(crate) mod commands;
 pub(crate) mod contexts;
 pub(crate) mod cookies;

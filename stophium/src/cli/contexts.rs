@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use clap::Subcommand;
 use serde_json::{Value, json};
 
+use crate::browser::context::dispose;
 use crate::browser::tab;
 use crate::cdp::Connection;
 use crate::cli::carried::Carried;
@@ -51,18 +52,10 @@ fn new(context: &Context, name: &str, proxy: Option<&str>) -> Result<Output> {
         let taken = format!("context `{name}` exists: close it or pick another name");
         return Err(Failure::new(Code::Usage, taken));
     }
-    let params = match proxy {
-        Some(proxy) => json!({"disposeOnDetach": false, "proxyServer": proxy}),
-        None => json!({"disposeOnDetach": false}),
-    };
-    let created = connection.call("Target.createBrowserContext", params, None)?;
-    let id = crate::cdp::field(&created, "/browserContextId", "Target.createBrowserContext")?;
+    let id = crate::browser::context::create(&mut connection, proxy)?;
     let blank =
         tab::create(&mut connection, "about:blank", Some(&id), false).inspect_err(|_| {
-            let dispose = json!({"browserContextId": id});
-            connection
-                .call("Target.disposeBrowserContext", dispose, None)
-                .ok();
+            dispose(&mut connection.clone(), &id).ok();
         })?;
     let output = Output {
         text: format!("{name}  {}  {}", tab::short(&id), blank.short_id()),
@@ -83,8 +76,10 @@ fn new(context: &Context, name: &str, proxy: Option<&str>) -> Result<Output> {
 pub(crate) fn close(context: &Context, name: &str) -> Result<Output> {
     let (session, mut connection) = session(context)?;
     let record = find(context, name, &session)?;
-    let dispose = json!({"browserContextId": record.context_id});
-    connection.call("Target.disposeBrowserContext", dispose, None)?;
+    dispose(
+        &mut connection,
+        record.context_id.as_deref().unwrap_or_default(),
+    )?;
     session::remove(&path(context, name)?)?;
     let text = format!("closed context `{name}`");
     Ok(Output {

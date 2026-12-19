@@ -9,8 +9,8 @@ use crate::cli::commands::{self, Context, Move, Output};
 use crate::cli::flags::Launch;
 use crate::failure::Failure;
 use crate::{
-    cli::act, cli::allow, cli::auth, cli::capture, cli::contexts, cli::cookies, cli::flow,
-    cli::network, cli::read, cli::recording, cli::set, cli::state, cli::storage, net::challenge,
+    cli::act, cli::allow, cli::auth, cli::capture, cli::challenge, cli::contexts, cli::cookies,
+    cli::flow, cli::network, cli::read, cli::recording, cli::set, cli::state, cli::storage,
 };
 
 /// Commands that drive a named session's browser.

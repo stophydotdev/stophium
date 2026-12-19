@@ -16,13 +16,10 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::browser::limit;
 use crate::browser::page;
-use crate::browser::tab::{self, Attached};
+use crate::browser::tab::Attached;
 use crate::cdp::Connection;
-#[cfg(feature = "cli")]
-use crate::cli::commands::{Context, Output, current_attached};
-use crate::failure::{Code, Failure, Ran, Result};
+use crate::failure::{Code, Failure, Result};
 
 /// How often a challenge is checked again while it may clear.
 const POLL: Duration = Duration::from_millis(250);
@@ -30,28 +27,6 @@ const POLL: Duration = Duration::from_millis(250);
 /// Reads the markers in an isolated world, which the page's scripts cannot see.
 /// `document.cookie` throws in a `data:` page.
 const READ: &str = include_str!("challenge/read.js");
-
-/// How long a command that loads a page waits for a challenge on it to clear by itself.
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(feature = "cli", derive(clap::Args))]
-pub(crate) struct Wait {
-    /// How long to wait for a bot challenge to clear by itself, such as `15s` or `500ms`.
-    #[cfg_attr(feature = "cli", arg(
-        long = "challenge-wait",
-        value_name = "DURATION",
-        default_value = "15s",
-        value_parser = duration
-    ))]
-    pub(crate) wait: Duration,
-}
-
-impl Default for Wait {
-    fn default() -> Self {
-        Self {
-            wait: Duration::from_secs(15),
-        }
-    }
-}
 
 /// One vendor's challenge: the signs that must all show when it is there, at most one of them
 /// an element.
@@ -138,19 +113,42 @@ impl Marker {
     }
 }
 
-/// A challenge that cleared by itself, and how long that took.
-pub(crate) struct Cleared(Marker, Duration);
+/// A bot challenge a page showed: the vendor and the kind of page, whether it cleared by itself,
+/// and how long the wait for that took.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Challenge {
+    /// Who serves it, such as `cloudflare` or `datadome`.
+    pub vendor: String,
+    /// What it is, such as `interstitial` or `block`.
+    pub kind: String,
+    /// Whether it went away by itself while the read waited.
+    pub cleared: bool,
+    /// How long the read waited for it.
+    pub waited: Duration,
+}
+
+impl Challenge {
+    fn new(marker: Marker, cleared: bool, waited: Duration) -> Self {
+        let Marker { vendor, kind, .. } = marker;
+        Self {
+            vendor,
+            kind,
+            cleared,
+            waited,
+        }
+    }
+}
 
 /// Checks the page the tab landed on, given the response its document came in, and waits up
-/// to `wait` for a challenge to clear by itself. `None` for a page with no challenge; a
-/// `challenged` failure for one that did not clear. The document is read only when the
-/// response and the title leave a marker possible: a renderer just done loading answers late.
+/// to `wait` for a challenge to clear by itself. `None` for a page with no challenge, else the
+/// challenge and the address it showed at. The document is read only when the response and the
+/// title leave a marker possible: a renderer just done loading answers late.
 pub(crate) fn landed(
     connection: &mut Connection,
     tab: &Attached,
     response: Option<Value>,
     wait: Duration,
-) -> Result<Option<Cleared>> {
+) -> Result<Option<(Challenge, String)>> {
     let started = Instant::now();
     if let Some(response) = &response
         && !may_show(connection, tab, response)?
@@ -169,7 +167,7 @@ pub(crate) fn landed(
     loop {
         let left = wait.saturating_sub(started.elapsed());
         if left.is_zero() {
-            return Err(challenged(&shown, &url, started.elapsed()));
+            return Ok(Some((Challenge::new(shown, false, started.elapsed()), url)));
         }
         let next = |event: &_| page::is_document(event, tab);
         match connection.wait_for(next, POLL.min(left), "a new document") {
@@ -182,44 +180,27 @@ pub(crate) fn landed(
             Err(failure) => return Err(failure),
             Ok(now) => match now.marker() {
                 Some(marker) => (shown, url) = (marker, now.url),
-                None if now.ready => return Ok(Some(Cleared(shown, started.elapsed()))),
+                None if now.ready => {
+                    let cleared = Challenge::new(shown, true, started.elapsed());
+                    return Ok(Some((cleared, url)));
+                }
                 None => {}
             },
         }
     }
 }
 
-/// Adds a challenge that cleared by itself to the output of the command that loaded the page.
-#[cfg(feature = "cli")]
-pub(crate) fn mention(mut output: Output, landed: Result<Option<Cleared>>) -> Result<Output> {
-    let Some(Cleared(marker, waited)) = landed? else {
-        return Ok(output);
-    };
-    let ms = waited.as_millis();
-    output.text = format!("{}\nchallenge cleared by itself after {ms} ms", output.text);
-    if let Some(fields) = output.json.as_object_mut() {
-        fields.insert("challenge".to_owned(), report(&marker, Some((true, ms))));
-    }
-    Ok(output)
-}
-
-/// `stophium challenge`: the challenge the tab shows now. It reads the document alone, as the
-/// headers of a response that came before the command are gone.
-#[cfg(feature = "cli")]
-pub(crate) fn check(context: &Context) -> Result<Output> {
-    let (mut record, mut connection, chosen, attached) = current_attached(context)?;
-    tab::enable(&mut connection, &attached)?;
-    let page = read(&mut connection, &attached, None)?;
-    context.keep(&mut record, &chosen.id)?;
+/// The challenge the tab shows now, read from the document alone, and the tab's address.
+pub(crate) fn shown(
+    connection: &mut Connection,
+    tab: &Attached,
+) -> Result<(Option<Challenge>, String)> {
+    let page = read(connection, tab, None)?;
     let shown = page.marker();
-    Ok(Output {
-        text: shown.as_ref().map_or_else(|| "none".to_owned(), named),
-        json: json!({
-            "tab": chosen.short_id(),
-            "url": page.url,
-            "challenge": shown.map(|marker| report(&marker, None)),
-        }),
-    })
+    Ok((
+        shown.map(|marker| Challenge::new(marker, false, Duration::ZERO)),
+        page.url,
+    ))
 }
 
 /// Whether some marker may show once the document is read, judged from the response it came
@@ -251,36 +232,4 @@ fn read(connection: &mut Connection, tab: &Attached, headers: Option<&Value>) ->
     let mut page = page.ok_or_else(|| Failure::new(Code::Protocol, unread))?;
     page.headers = headers.cloned().unwrap_or_default();
     Ok(page)
-}
-
-fn challenged(marker: &Marker, url: &str, waited: Duration) -> Failure {
-    let (ms, named) = (waited.as_millis(), named(marker));
-    let message = format!("challenged by {named} at {url}: not cleared after {ms} ms");
-    Failure {
-        ran: Ran::Yes,
-        extra: Some(json!({"challenge": report(marker, Some((false, ms)))})),
-        ..Failure::new(Code::Challenged, message)
-    }
-}
-
-/// The marker as `vendor (kind)`.
-fn named(marker: &Marker) -> String {
-    format!("{} ({})", marker.vendor, marker.kind)
-}
-
-/// The marker's vendor and kind, with whether it cleared and how long the command waited.
-fn report(marker: &Marker, waited: Option<(bool, u128)>) -> Value {
-    let mut report = json!({"vendor": marker.vendor, "kind": marker.kind});
-    if let (Some(fields), Some((cleared, ms))) = (report.as_object_mut(), waited) {
-        fields.insert("cleared".to_owned(), cleared.into());
-        fields.insert("waited_ms".to_owned(), json!(ms));
-    }
-    report
-}
-
-/// Reads a duration in whole milliseconds or seconds, such as `500ms` or `15s`.
-fn duration(text: &str) -> std::result::Result<Duration, String> {
-    let ms = limit::amount(text, &[("s", 1_000), ("ms", 1)]);
-    ms.map(Duration::from_millis)
-        .ok_or_else(|| format!("`{text}` is not a duration such as 15s or 500ms"))
 }

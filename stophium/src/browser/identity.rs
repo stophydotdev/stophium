@@ -49,9 +49,12 @@ pub(crate) struct Identity {
 /// An OS a device was captured on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
-pub(crate) enum Os {
+pub enum Os {
+    /// Windows.
     Windows,
+    /// macOS.
     Macos,
+    /// Linux.
     Linux,
 }
 
