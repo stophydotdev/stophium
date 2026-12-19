@@ -32,8 +32,8 @@ fn listed(list: &str, role: &str) -> bool {
 }
 
 /// The lines of `document`, `depth` deep, with the documents of its iframes nested under
-/// their `Iframe` lines.
-pub(super) fn lines(document: &Document, depth: usize) -> Vec<Line> {
+/// their `Iframe` lines: of the element whose backend node id is `root`, or of all of it.
+pub(super) fn lines(document: &Document, depth: usize, root: Option<u64>) -> Vec<Line> {
     let nodes = document
         .tree
         .nodes
@@ -46,10 +46,16 @@ pub(super) fn lines(document: &Document, depth: usize) -> Vec<Line> {
         lines: Vec::new(),
         text: String::new(),
         text_depth: 0,
+        text_node: None,
     };
-    if let Some(root) = document.tree.nodes.first() {
+    let mut all = document.tree.nodes.iter();
+    let start = match root {
+        Some(id) => all.find(|node| node.backend_dom_node_id == Some(id)),
+        None => all.next(),
+    };
+    if let Some(start) = start {
         reader.visit(
-            root,
+            start,
             Scope {
                 depth,
                 ..Scope::default()
@@ -67,6 +73,8 @@ struct Reader<'t> {
     lines: Vec<Line>,
     text: String,
     text_depth: usize,
+    /// The first text node of the text being read.
+    text_node: Option<u64>,
 }
 
 /// Where a node sits.
@@ -107,6 +115,7 @@ impl<'t> Reader<'t> {
         let words = node.raw_text();
         if !said(&words, scope.inside) {
             self.text_depth = scope.depth;
+            self.text_node = self.text_node.or(node.backend_dom_node_id);
             self.text.push_str(&words);
         }
     }
@@ -208,7 +217,11 @@ impl<'t> Reader<'t> {
             .backend_dom_node_id
             .and_then(|owner| document.frames.get(&owner))
         {
-            self.lines.extend(lines(frame, depth));
+            self.lines.extend(
+                lines(frame, depth, None)
+                    .into_iter()
+                    .map(|line| Line { node: None, ..line }),
+            );
         } else if field {
             self.select_options(node, depth);
         } else {
@@ -270,9 +283,10 @@ impl<'t> Reader<'t> {
     fn flush(&mut self) {
         let words = squash(&self.text);
         self.text.clear();
+        let node = self.text_node.take();
         if words.chars().any(char::is_alphanumeric) {
-            self.lines
-                .push(text_line(clip(&words, TEXT_CHARS), self.text_depth));
+            let line = text_line(clip(&words, TEXT_CHARS), self.text_depth);
+            self.lines.push(Line { node, ..line });
         }
     }
 }

@@ -10,17 +10,10 @@ use serde::{Deserialize, Serialize};
 
 use super::Page;
 use super::ax::clip;
+pub(crate) use super::region::{Mode, Region};
 
 /// How many characters of the line around a change name it.
 const PARENT_CHARS: usize = 80;
-
-/// How the agent last asked for a snapshot of a tab, which the snapshots after its actions
-/// keep to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Mode {
-    pub(crate) interactive: bool,
-    pub(crate) max_chars: usize,
-}
 
 /// The last snapshot of a tab, every line of it, kept between commands to diff the next one
 /// against.
@@ -142,7 +135,8 @@ pub(crate) fn diff(old: &Kept, new: &Kept) -> Vec<Change> {
         }
     }
     changes.extend(later);
-    let read = |change: &Change| !new.mode.interactive || change.reference.is_some();
+    let interactive = new.mode.has(Region::Interactive);
+    let read = |change: &Change| !interactive || change.reference.is_some();
     changes.retain(read);
     changes
 }
@@ -179,10 +173,7 @@ mod tests {
         };
         Kept {
             document: "kqv".to_owned(),
-            mode: Mode {
-                interactive,
-                max_chars: 20_000,
-            },
+            mode: Mode::whole(interactive, 20_000),
             lines: lines.iter().map(line).collect(),
         }
     }

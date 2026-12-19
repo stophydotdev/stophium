@@ -5,6 +5,7 @@
 
 mod ax;
 pub(crate) mod diff;
+mod region;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tree;
@@ -16,9 +17,11 @@ use serde_json::{Value, json};
 
 use crate::cdp::frame::Frame;
 use crate::cdp::reference::{Ref, Tag};
+use crate::cdp::target::{self, Target};
 use crate::failure::{Code, Failure, Result};
 pub(crate) use ax::AxNode;
 use ax::{FullTree, NAME_CHARS, URL_CHARS, clip};
+pub(crate) use region::{Mode, Region};
 
 /// How many times a snapshot is read again when the page navigates while it is read.
 const ATTEMPTS: usize = 3;
@@ -68,6 +71,9 @@ struct Line {
     depth: usize,
     /// Only elements an agent can act on have one.
     reference: Option<Ref>,
+    /// The backend node id of the element, or of the first text in a `text` line, when it is
+    /// in the document the snapshot started in.
+    node: Option<u64>,
     /// Chromium's role, such as `button` or `heading`; `text` for a block of text.
     role: String,
     /// The accessible name, or the words of a `text` line.
@@ -132,7 +138,8 @@ pub(crate) fn unmistakable(text: &str) -> String {
 /// With `interactive`, only elements with a ref, one per line without nesting. Lines past
 /// `max_chars` characters are cut and counted. The frame is where it was after.
 pub(crate) fn take(frame: &mut Frame, interactive: bool, max_chars: usize) -> Result<Rendered> {
-    Ok(page(frame)?.render(interactive, max_chars))
+    let mode = Mode::whole(interactive, max_chars);
+    Ok(page(frame, &mode)?.render(&mode))
 }
 
 /// A snapshot read but not yet printed: its `page` line, every line of the page, and the tag
@@ -143,20 +150,35 @@ pub(crate) struct Page {
     pub(crate) document: Tag,
 }
 
-/// Reads the frame's accessibility tree, and those of the iframes in it. The frame is where
-/// it was after.
-pub(crate) fn page(frame: &mut Frame) -> Result<Page> {
+/// Reads the frame's accessibility tree, and those of the iframes in it, as far as `mode`
+/// reaches: inside the element it names, in the main content, in the viewport. The frame is
+/// where it was after.
+pub(crate) fn page(frame: &mut Frame, mode: &Mode) -> Result<Page> {
     let start = frame.place.clone();
-    let document = read(frame, FRAME_LEVELS);
+    let page = scoped(frame, mode);
     frame.go(start);
-    let document = document?;
-    let root = document.tree.nodes.first();
-    let title = root.map_or_default(|root| clip(&root.name(), NAME_CHARS));
-    let url = root.and_then(|root| root.property("url")?.as_str());
+    page
+}
+
+fn scoped(frame: &mut Frame, mode: &Mode) -> Result<Page> {
+    let within = mode.within.as_deref().map(Target::parse).transpose()?;
+    let within = within
+        .map(|within| target::find(frame, &within))
+        .transpose()?;
+    let document = read(frame, FRAME_LEVELS)?;
+    let main = || region::main(&document.tree).filter(|_| mode.has(Region::Main));
+    let root = within.map(|element| element.node).or_else(main);
+    let mut lines = tree::lines(&document, 0, root);
+    if mode.has(Region::Viewport) {
+        lines = region::in_view(lines, &region::visible(frame)?);
+    }
+    let top = document.tree.nodes.first();
+    let title = top.map_or_default(|top| clip(&top.name(), NAME_CHARS));
+    let url = top.and_then(|top| top.property("url")?.as_str());
     let url = clip(url.unwrap_or_default(), URL_CHARS);
     Ok(Page {
         head: format!("page {title:?} {url}"),
-        lines: tree::lines(&document, 0),
+        lines,
         document: document.tag,
     })
 }
@@ -220,7 +242,8 @@ fn read(frame: &mut Frame, levels: usize) -> Result<Document> {
 
 impl Page {
     /// The one step from Chromium's trees to text. Replace this to change how pages read.
-    pub(crate) fn render(&self, interactive: bool, max_chars: usize) -> Rendered {
+    pub(crate) fn render(&self, mode: &Mode) -> Rendered {
+        let (interactive, max_chars) = (mode.has(Region::Interactive), mode.max_chars);
         let mut text = vec![self.head.clone()];
         let flat = |line: &Line| Line {
             depth: 0,

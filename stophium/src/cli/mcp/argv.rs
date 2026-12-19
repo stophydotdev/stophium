@@ -133,6 +133,8 @@ mod tests {
             ["snapshot", {}, "snapshot --interactive"],
             ["snapshot", {"interactive": false}, "snapshot"],
             ["snapshot", {"diff": true}, "snapshot --diff --interactive"],
+            ["snapshot", {"scope": ["main", "viewport"], "within": "#a"},
+                "snapshot --interactive --scope=main --scope=viewport --within=#a"],
             ["tabs", {"action": "window", "url": "https://a"}, "window new -- https://a"],
             ["get", {"what": "styles", "ref": "#a", "properties": ["color"], "name": "x"},
                 "get styles -- #a color"],

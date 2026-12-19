@@ -25,8 +25,9 @@ mod tests;
 
 /// The mode of a tab the agent has not snapshot yet: the whole page, as `snapshot` prints it.
 const FIRST_MODE: Mode = Mode {
-    interactive: false,
     max_chars: MAX_CHARS,
+    scope: Vec::new(),
+    within: None,
 };
 
 /// A diff longer than this percentage of the page's own snapshot prints the snapshot instead.
@@ -43,8 +44,9 @@ const LIMIT: Duration = Duration::from_secs(5);
 const LOAD: Duration = Duration::from_secs(30);
 
 /// Reads the page in `frame`, the tab `tab`'s, and says what changed since the last snapshot
-/// kept for that tab: in `mode`, or else the mode of that snapshot. A new document, a tab with
-/// no snapshot kept, or a diff past [`FRESH_PERCENT`] prints the whole snapshot. Keeps this one.
+/// kept for that tab: in `mode`, or else the mode of that snapshot, without its `within` once
+/// that element is gone from the page. A new document, a tab with no snapshot kept, or a diff past
+/// [`FRESH_PERCENT`] prints the whole snapshot. Keeps this one.
 pub(crate) fn look(
     context: &Context,
     frame: &mut Frame,
@@ -53,12 +55,22 @@ pub(crate) fn look(
 ) -> Result<Output> {
     let path = kept_path(context, tab)?;
     let last = load(&path);
-    let page = snapshot::page(frame)?;
-    let mode = mode.or(last.as_ref().map(|last| last.mode));
+    let given = mode.is_some();
+    let mode = mode.or_else(|| last.as_ref().map(|last| last.mode.clone()));
     let mode = mode.unwrap_or(FIRST_MODE);
+    let page = match snapshot::page(frame, &mode) {
+        Err(_) if !given && mode.within.is_some() => {
+            let whole = Mode {
+                within: None,
+                ..mode
+            };
+            return look(context, frame, tab, Some(whole));
+        }
+        page => page?,
+    };
+    let fresh = page.render(&mode);
     let now = Kept::of(&page, mode);
     save(&path, &now)?;
-    let fresh = page.render(mode.interactive, mode.max_chars);
     let same_document = last.filter(|last| last.document == now.document);
     let changes = same_document.map(|before| diff::diff(&before, &now));
     match changes {
@@ -111,9 +123,10 @@ pub(crate) fn fresh(
     tab: &str,
     mode: Mode,
 ) -> Result<snapshot::Rendered> {
-    let page = snapshot::page(frame)?;
+    let page = snapshot::page(frame, &mode)?;
+    let rendered = page.render(&mode);
     save(&kept_path(context, tab)?, &Kept::of(&page, mode))?;
-    Ok(page.render(mode.interactive, mode.max_chars))
+    Ok(rendered)
 }
 
 fn whole_page(fresh: snapshot::Rendered) -> Output {
