@@ -2,6 +2,7 @@
 //! Chromium, the identity it presents, its tabs and pages, and the limits on what they spend.
 
 pub(crate) mod context;
+mod devices;
 pub(crate) mod identity;
 pub(crate) mod install;
 pub(crate) mod launch;

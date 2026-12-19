@@ -34,7 +34,10 @@ impl Install {
     }
 }
 
+/// Installs the browser, and unpacks the device records this build ships for `--os`.
 pub(crate) fn ensure(from: &str) -> Result<PathBuf, String> {
+    let home = crate::home::cache().map_err(|failure| failure.message)?;
+    crate::browser::devices::unpack(&home.join("devices"))?;
     install(from, platform()?, &install_dir()?)
 }
 
