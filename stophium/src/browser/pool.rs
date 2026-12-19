@@ -23,10 +23,9 @@ use crate::state::State;
 /// How a pool starts and keeps its browsers.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    /// How each browser starts. A read's `device` and `country` replace its `device` and
-    /// `locale`.
+    /// How each browser starts. A read's `device` replaces its `device`.
     pub launch: Launch,
-    /// The most browsers for one device and country. Each serves one read at a time.
+    /// The most browsers for one device. Each serves one read at a time.
     pub browsers: u32,
     /// How many reads a browser serves before the pool replaces it.
     pub retire_after: u64,
@@ -55,7 +54,7 @@ pub struct Read {
     pub url: String,
     /// The proxy, login optional, as [`Context::proxy`] takes it.
     pub proxy: Option<String>,
-    /// The ISO country of the proxy's exit, such as `DE`, which picks the browser's language.
+    /// The ISO country of the proxy's exit, such as `DE`, which picks the context's language.
     pub country: Option<String>,
     /// A device record to look like.
     pub device: Option<PathBuf>,
@@ -101,9 +100,10 @@ pub struct Status {
     pub reading: u64,
 }
 
-type Key = (Option<PathBuf>, Option<String>);
+type Key = Option<PathBuf>;
 
-/// Browsers for many reads at once, kept per device and language.
+/// Browsers for many reads at once, kept per device. Each read's context has its own
+/// language, time zone and proxy, so one browser serves reads from any country.
 pub struct Pool {
     settings: Settings,
     room: Room,
@@ -168,6 +168,10 @@ impl Pool {
         let context = browser.context(Context {
             proxy: read.proxy.clone(),
             timezone: read.timezone.clone(),
+            locale: read
+                .country
+                .as_deref()
+                .map(|country| locale(&country.to_ascii_uppercase())),
             ..Context::default()
         })?;
         let page = context.read(&read.url, left)?;
@@ -176,26 +180,15 @@ impl Pool {
         Ok(Outcome { page, state, bytes })
     }
 
-    /// The browsers for the read's device and country, made the first time they are needed.
+    /// The browsers for the read's device, made the first time they are needed.
     fn browsers(&self, read: &Read) -> Result<r2d2::Pool<Manager>> {
-        let language = read
-            .country
-            .as_deref()
-            .map(|country| locale(&country.to_ascii_uppercase()));
-        let key = (read.device.clone(), language);
+        let key = read.device.clone();
         let mut browsers = self.browsers.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(pool) = browsers.get(&key) {
             return Ok(pool.clone());
         }
         let launch = Launch {
-            device: key
-                .0
-                .clone()
-                .or_else(|| self.settings.launch.device.clone()),
-            locale: key
-                .1
-                .clone()
-                .or_else(|| self.settings.launch.locale.clone()),
+            device: key.clone().or_else(|| self.settings.launch.device.clone()),
             ..self.settings.launch.clone()
         };
         let manager = Manager {

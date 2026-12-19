@@ -31,12 +31,17 @@ fn a_context_reads_through_its_own_logged_in_proxy_in_its_own_time_zone() {
     let through = |password: &str| Context {
         proxy: Some(upstream.url(USER, password)),
         timezone: Some("Asia/Tokyo".to_owned()),
+        locale: Some("ja-JP".to_owned()),
         ..Context::default()
     };
     let proxied = browser.context(through(PASSWORD)).unwrap();
     let page = proxied.read("http://shop.test/", SECONDS).unwrap();
     assert_eq!((page.status, page.url.as_str()), (200, "http://shop.test/"));
-    assert!(page.html.contains("<title>Asia/Tokyo "), "{}", page.html);
+    assert!(
+        page.html.contains("<title>Asia/Tokyo ja-JP</title>"),
+        "{}",
+        page.html
+    );
     assert!(
         upstream
             .targets()
