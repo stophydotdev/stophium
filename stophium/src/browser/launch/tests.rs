@@ -151,8 +151,14 @@ fn a_noisy_detached_browser_neither_blocks_nor_fills_a_file() {
     let wrote = crate::poll::until(std::time::Duration::from_secs(20), super::POLL, || {
         written.exists().then_some(())
     });
-    let stderr = fs::metadata(format!("/proc/{}/fd/2", browser.pid)).unwrap();
-    super::stop_group(browser.pid);
+    let pid = browser.pid;
+    let stderr = fs::metadata(format!("/proc/{pid}/fd/2")).unwrap();
+    browser.started.stop();
+    let state = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let running = state
+        .rsplit_once(')')
+        .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'));
+    assert!(!running, "the scripted browser was left running");
     assert!(wrote.is_some(), "the browser blocked writing to stderr");
     assert!(
         stderr.len() < 1_000_000,
