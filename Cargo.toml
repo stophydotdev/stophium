@@ -10,7 +10,7 @@ license = "MIT"
 repository = "https://github.com/stophydotdev/stophium"
 
 [workspace.dependencies]
-adblock = "=0.13.6"
+adblock = "=0.13.7"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
