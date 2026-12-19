@@ -9,6 +9,14 @@ use super::{Pool, Read, Settings};
 use crate::Launch;
 use crate::cli::testing;
 
+/// Pool settings that block nothing: CI runs stock Chromium, which cannot block.
+fn unblocked() -> Settings {
+    Settings {
+        launch: Launch::default(),
+        ..Settings::default()
+    }
+}
+
 fn pages(path: &str, _: u16) -> String {
     if path == "/slow" {
         thread::sleep(Duration::from_secs(4));
@@ -35,12 +43,12 @@ fn a_browser_retires_after_its_reads_and_one_killed_mid_read_is_replaced() {
     let pool = Pool::new(Settings {
         launch: Launch {
             args: vec![MARK.to_owned()],
-            ..Settings::default().launch
+            ..Launch::default()
         },
         browsers: 1,
         retire_after: 2,
         reserve: 0,
-        ..Settings::default()
+        ..unblocked()
     });
     let read = |path: &str| Read {
         url: format!("{site}{path}"),
@@ -78,7 +86,7 @@ fn one_browser_runs_many_reads_at_once_and_retires_once_it_grows_too_big() {
         browsers: 1,
         contexts: 3,
         reserve: 0,
-        ..Settings::default()
+        ..unblocked()
     });
     thread::scope(|scope| {
         let slow: Vec<_> = (0..3)
@@ -96,7 +104,7 @@ fn one_browser_runs_many_reads_at_once_and_retires_once_it_grows_too_big() {
     let small = Pool::new(Settings {
         retire_above: Some(1),
         reserve: 0,
-        ..Settings::default()
+        ..unblocked()
     });
     for _ in 0..2 {
         assert!(small.read(&read("/")).is_ok());
