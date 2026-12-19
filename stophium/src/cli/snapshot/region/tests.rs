@@ -24,7 +24,7 @@ fn scopes_keep_to_main_content_the_viewport_refs_or_one_element() {
     assert_eq!(snapshot(&["--within", "main"]), main);
     let buy = snapshot(&["--scope", "main,interactive"]);
     assert!(
-        buy.ends_with("button Buy") && buy.lines().count() == 1,
+        buy.starts_with("text: Story · Body text\n@") && buy.ends_with("button Buy"),
         "{buy}"
     );
 

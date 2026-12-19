@@ -1,6 +1,7 @@
 //! Commands that read the page: `snapshot`, `read`, `get text|html|value|attr` and `is`.
 
 mod markdown;
+mod plain;
 mod snapshot;
 #[cfg(test)]
 mod tests;

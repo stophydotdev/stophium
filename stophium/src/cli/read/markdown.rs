@@ -1,34 +1,43 @@
-//! `read`: the page's main content, or one element's, as Markdown with its links, converted by
-//! stophy-parser, the parser Stophy's API uses.
+//! `read`: the page's main content, or one element's, as Markdown converted by stophy-parser,
+//! the parser Stophy's API uses: links as their text, unless `--links` lists them.
 
 use clap::Args;
 use serde_json::{Value, json};
 use stophy_parser::{Images, ParseOptions};
 
+use super::plain::{matching, unlinked};
 use crate::cdp::frame::Frame;
 use crate::cdp::target::{self, Target};
 use crate::cli::commands::Output;
-use crate::cli::snapshot::MAX_CHARS;
 use crate::failure::{Code, Failure, Result};
+
+/// The most characters `read` prints unless told otherwise: a page's opening, or with
+/// `--match` what mentions a term, without filling the agent's context with a whole article.
+const READ_CHARS: usize = 4_000;
 
 #[derive(Args)]
 pub(crate) struct Read {
     /// Markdown, the one format `read` prints; it is the default.
     #[arg(long)]
     markdown: bool,
-    /// Only the links in what it reads, each once, as Markdown list items.
+    /// Only the links in what it reads, each once, as Markdown list items with their addresses.
     #[arg(long)]
     links: bool,
+    /// Only the blocks that mention this text, case ignored; of a long block such as a table,
+    /// only its first line and the lines that mention it.
+    #[arg(long = "match", value_name = "TEXT")]
+    term: Option<String>,
     /// Read only this ref or CSS selector, instead of the main content.
     #[arg(long)]
     within: Option<String>,
     /// The most characters of Markdown; the rest are cut and counted.
-    #[arg(long, default_value_t = MAX_CHARS)]
+    #[arg(long, default_value_t = READ_CHARS)]
     max_chars: usize,
 }
 
 /// Reads the frame's main content, without menus, headers, footers and ads, or the element
-/// `--within` names, as Markdown whose links are resolved against the page's address.
+/// `--within` names, as Markdown with links as their text; `--links` lists the links with
+/// their addresses, resolved against the page's.
 pub(super) fn run(frame: &mut Frame, flags: &Read) -> Result<Output> {
     let info = frame.info()?;
     let url = info.get("url").and_then(Value::as_str).unwrap_or_default();
@@ -58,7 +67,11 @@ pub(super) fn run(frame: &mut Frame, flags: &Read) -> Result<Output> {
         let listed = listed.map(|link| format!("- [{}]({})", link.text.trim(), link.url));
         listed.collect::<Vec<_>>().join("\n")
     } else {
-        markdown.clone()
+        let plain = unlinked(&markdown);
+        match &flags.term {
+            Some(term) => matching(&plain, term),
+            None => plain,
+        }
     };
     let text = format!("page {title:?} {url}\n{}", cut(&body, flags.max_chars));
     let json = json!({"url": url, "title": title, "markdown": markdown, "links": links});
@@ -90,7 +103,9 @@ fn cut(text: &str, max_chars: usize) -> String {
         .rsplit_once('\n')
         .map_or(kept.as_str(), |(whole, _)| whole);
     let more = total - kept.chars().count();
-    format!("{kept}\n… {more} more characters cut: read --within a part, or raise --max-chars")
+    format!(
+        "{kept}\n… {more} more characters cut: read --match a term, --within a part, or raise --max-chars"
+    )
 }
 
 #[cfg(test)]
@@ -112,10 +127,7 @@ mod tests {
         let (head, page) = page.split_once('\n').unwrap();
         assert!(head.starts_with("page \"News\" data:"), "{head}");
         assert!(page.contains("# Big story"), "{page}");
-        assert!(
-            page.contains("[the source](https://site.test/source)"),
-            "{page}"
-        );
+        assert!(page.contains("as the source says."), "{page}");
         assert!(
             !page.contains("Home") && !page.contains("Fine print"),
             "{page}"
@@ -130,6 +142,11 @@ mod tests {
         );
         assert_eq!(links.json["links"][0]["url"], "https://site.test/source");
         assert!(read(&["--within", "#fine"]).text.ends_with("\nFine print"));
+        let matched = read(&["--match", "MORE WORDS"]).text;
+        assert!(
+            matched.ends_with("\nMore words about the story follow here."),
+            "{matched}"
+        );
     }
 
     #[test]

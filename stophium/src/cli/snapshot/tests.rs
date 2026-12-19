@@ -154,11 +154,14 @@ fn interactive_only_lists_refs_flat_and_the_cap_reports_the_cut() {
 
     let interactive = take(&mut frame, true, MAX_CHARS).unwrap();
     assert_eq!(interactive.refs.len(), 300);
-    let flat = interactive
-        .text
-        .lines()
-        .skip(1)
-        .all(|line| line.starts_with('@'));
+    let mut shown = interactive.text.lines().skip(1);
+    assert!(
+        shown
+            .next()
+            .unwrap()
+            .starts_with("text: List · item 1 · item 2")
+    );
+    let flat = shown.all(|line| line.starts_with('@'));
     assert!(flat, "{}", interactive.text);
 
     let capped = take(&mut frame, true, 500).unwrap();
