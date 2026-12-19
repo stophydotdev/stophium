@@ -1,10 +1,13 @@
 //! Commands that read the page: `snapshot`, `get text|html|value|attr` and `is`.
 
+mod snapshot;
 #[cfg(test)]
 mod tests;
 
 use clap::Subcommand;
 use serde_json::{Value, json};
+
+pub(crate) use snapshot::Snapshot;
 
 use crate::cdp::element;
 use crate::cdp::frame::Frame;
@@ -12,10 +15,7 @@ use crate::cdp::input::Point;
 use crate::cdp::target::{self, Element, Target, lost};
 use crate::cdp::unknown;
 use crate::cli::commands::{Context, Output};
-use crate::cli::observe;
 use crate::cli::scope::Scope;
-use crate::cli::snapshot::diff::Mode;
-use crate::cli::snapshot::{Labelled, MAX_CHARS};
 use crate::failure::Result;
 
 /// Commands that read what is on the page.
@@ -23,18 +23,7 @@ use crate::failure::Result;
 pub(crate) enum ReadCommand {
     /// Print the page as text, iframes included, with a ref such as @12kqv on every element
     /// you can act on.
-    Snapshot {
-        /// Only elements with a ref, one per line.
-        #[arg(short, long)]
-        interactive: bool,
-        /// The most characters of element lines; the rest are cut and counted.
-        #[arg(long, default_value_t = MAX_CHARS)]
-        max_chars: usize,
-        /// Only what changed since the last snapshot of the tab, or the whole page when it is
-        /// a new one or most of it changed.
-        #[arg(long)]
-        diff: bool,
-    },
+    Snapshot(Snapshot),
     /// Print whether an element is visible, enabled or checked, as true or false.
     Is {
         #[command(subcommand)]
@@ -76,27 +65,9 @@ pub(crate) fn run(context: &Context, command: ReadCommand) -> Result<Output> {
     let mut scope = Scope::open(context)?;
     let frame = &mut scope.frame;
     let output = match command {
-        ReadCommand::Snapshot {
-            interactive,
-            max_chars,
-            diff,
-        } => {
-            let mode = Mode {
-                interactive,
-                max_chars,
-            };
-            let short = scope.tab.short_id();
-            if diff {
-                let seen = observe::look(context, frame, &scope.tab.id, Some(mode))?;
-                on_tab(seen, short)
-            } else {
-                let rendered = observe::fresh(context, frame, &scope.tab.id, mode)?;
-                let refs: Vec<Value> = rendered.refs.iter().map(Labelled::json).collect();
-                Output {
-                    json: json!({"tab": short, "snapshot": rendered.text, "refs": refs}),
-                    text: rendered.text,
-                }
-            }
+        ReadCommand::Snapshot(flags) => {
+            let (short, id) = (scope.tab.short_id(), &scope.tab.id);
+            snapshot::run(context, frame, (short, id), flags)?
         }
         ReadCommand::Is { what } => {
             let (Is::Visible { target } | Is::Enabled { target } | Is::Checked { target }) = &what;
@@ -122,14 +93,6 @@ pub(crate) fn run(context: &Context, command: ReadCommand) -> Result<Output> {
     };
     scope.save(context)?;
     Ok(output)
-}
-
-/// The output with the tab it read in its JSON.
-fn on_tab(mut output: Output, tab: &str) -> Output {
-    if let Some(fields) = output.json.as_object_mut() {
-        fields.insert("tab".to_owned(), tab.into());
-    }
-    output
 }
 
 const TEXT: &str = "function () { return this.innerText ?? this.textContent; }";

@@ -16,7 +16,9 @@
     "args": {
       "interactive": {"type": "boolean", "default": true, "argv": "--interactive"},
       "max_chars": {"type": "integer", "description": "Default 20000.", "argv": "--max-chars"},
-      "diff": {"type": "boolean", "description": "Only what changed since the last snapshot of the tab.", "argv": "--diff"}
+      "diff": {"type": "boolean", "description": "Only what changed since the last snapshot of the tab.", "argv": "--diff"},
+      "scope": {"type": "array", "items": {"type": "string", "enum": ["main", "viewport"]}, "description": "Only the main content, or what shows in the viewport.", "argv": "--scope"},
+      "within": {"type": "string", "description": "Only inside this ref or CSS selector.", "argv": "--within"}
     }
   },
   {

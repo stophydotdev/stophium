@@ -79,6 +79,7 @@ fn a_form_reads_as_compact_text() {
 fn a_name_that_could_pass_for_a_value_is_quoted() {
     let line = |name: &str, value: Option<&str>| {
         let line = Line {
+            node: None,
             depth: 0,
             reference: "@3nwi".parse().ok(),
             role: "textbox".to_owned(),

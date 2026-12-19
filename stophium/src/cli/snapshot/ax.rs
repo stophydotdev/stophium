@@ -134,6 +134,7 @@ impl AxNode {
         Line {
             depth,
             reference,
+            node: self.backend_dom_node_id,
             role: role.to_owned(),
             name: clip(&self.name(), NAME_CHARS),
             value: value.filter(|value| !value.is_empty()),
@@ -147,6 +148,7 @@ pub(super) fn text_line(words: String, depth: usize) -> Line {
     Line {
         depth,
         reference: None,
+        node: None,
         role: "text".to_owned(),
         name: words,
         value: None,
