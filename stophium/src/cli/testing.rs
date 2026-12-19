@@ -46,6 +46,7 @@ impl Session {
     pub(crate) fn allowing(allowed: &[Capability], url: &str) -> Self {
         let session = Self::new();
         let options = Options {
+            deny_downloads: !allowed.contains(&Capability::Downloads),
             allowed: allowed.to_vec(),
             ..options()
         };

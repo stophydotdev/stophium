@@ -2,6 +2,7 @@
 
 mod cache;
 mod owned;
+mod prefs;
 mod stderr;
 #[cfg(test)]
 mod tests;
@@ -51,6 +52,8 @@ pub(crate) struct Options {
     pub(crate) shared_cache: Option<PathBuf>,
     /// The compiled `--block` engine file.
     pub(crate) block: Option<PathBuf>,
+    /// Blocks every download for the browser's whole life, through its profile's preferences.
+    pub(crate) deny_downloads: bool,
 }
 
 /// A running browser. Dropping it stops Chromium and removes a profile it created.
@@ -191,6 +194,8 @@ pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result
     let given = options.user_data_dir.clone().map(|dir| (dir, false));
     let made = given.map_or_else(fresh, Ok);
     let (profile, owns_profile) = made.map_err(|error| format!("profile: {error}"))?;
+    prefs::restrict_downloads(&profile, options.deny_downloads)
+        .map_err(|error| format!("profile preferences: {error}"))?;
     let ready_file = profile.join("DevToolsActivePort");
     fs::remove_file(&ready_file).ok();
     let mut options = options.clone();

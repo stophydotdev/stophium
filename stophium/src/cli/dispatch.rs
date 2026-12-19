@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use clap::Subcommand;
 
 use crate::browser::launch;
+use crate::cli::allow::Capability;
 use crate::cli::commands::{self, Context, Move, Output};
 use crate::cli::flags::Launch;
 use crate::failure::Failure;
@@ -160,6 +161,7 @@ pub(crate) fn session_command(
             state,
         } => {
             let options = launch::Options {
+                deny_downloads: !allow.allow.contains(&Capability::Downloads),
                 allowed: allow.allow,
                 limits: allow.limit.unwrap_or_default(),
                 ..launch.options()?

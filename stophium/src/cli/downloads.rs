@@ -47,6 +47,7 @@ mod tests {
 
     use super::denials;
     use crate::cli::allow::Capability;
+    use crate::cli::testing::{Session, data_url};
 
     #[test]
     fn downloads_are_denied_in_every_context_unless_the_session_allows_them() {
@@ -60,5 +61,27 @@ mod tests {
         ];
         assert_eq!(denials(&[Capability::Eval], &contexts), denied);
         assert_eq!(denials(&[], &[]), [json!({"behavior": "deny"})]);
+    }
+
+    #[test]
+    fn a_download_the_page_starts_between_commands_lands_only_when_allowed() {
+        let downloads =
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Downloads");
+        for (allowed, lands) in [(vec![], false), (vec![Capability::Downloads], true)] {
+            let name = format!(
+                "stophium-{:016x}.bin",
+                crate::browser::identity::random_seed()
+            );
+            let html = format!(
+                "<a id=a download={name} href='data:application/octet-stream,hi'>x</a>\
+                 <script>setTimeout(() => a.click(), 2000)</script>"
+            );
+            let session = Session::allowing(&allowed, &data_url(&html));
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let landed = downloads.join(&name).exists();
+            std::fs::remove_file(downloads.join(&name)).ok();
+            drop(session);
+            assert_eq!(landed, lands, "allowed: {allowed:?}");
+        }
     }
 }
