@@ -1,5 +1,3 @@
-//! Numbered boxes drawn into a screenshot after capture, so nothing is added to the page.
-
 use std::fmt::Display;
 use std::io::Cursor;
 
@@ -20,16 +18,10 @@ const PALETTE: [[u8; 4]; 8] = [
     [30, 41, 59, 255],
 ];
 
-/// The digits 0 to 9 in a font three cells wide and five high: one octal digit per row, top
-/// first, whose bits are the row's lit cells from the left.
 const DIGITS: [u32; 10] = [
     0o75557, 0o26227, 0o71747, 0o71717, 0o55711, 0o74717, 0o74757, 0o71222, 0o75757, 0o75717,
 ];
 
-/// Decodes `png`, outlines each numbered box, given in CSS pixels from the image's top left,
-/// puts its number in a filled tag at the box's top-left corner, and encodes the result as
-/// PNG, with an alpha channel only when the screenshot had one. `scale` is image pixels per
-/// CSS pixel.
 pub(crate) fn draw(png: &[u8], marks: &[(usize, Rect)], scale: f64) -> Result<Vec<u8>> {
     let mut canvas = Canvas::decode(png)?;
     for (number, rect) in marks {
@@ -45,9 +37,6 @@ pub(crate) fn draw(png: &[u8], marks: &[(usize, Rect)], scale: f64) -> Result<Ve
     encode(width, height, colour, &canvas.samples)
 }
 
-/// Encodes with zlib's fastest level and the Paeth filter: about six times faster than the
-/// default level on a full-window screenshot, in a file about the size Chromium's own
-/// screenshot of the page takes.
 fn encode(width: u32, height: u32, colour: ColorType, samples: &[u8]) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
@@ -80,8 +69,6 @@ fn pixel(value: f64) -> i64 {
     value.round().clamp(-limit, limit) as i64
 }
 
-/// The lit cells of each digit of `number` in the font of [`DIGITS`], as columns from the
-/// left of the first digit, a cell apart between digits, and rows from the top.
 fn cells(number: usize) -> impl Iterator<Item = (i64, i64)> {
     let digits = number.to_string().into_bytes();
     let glyphs = digits.into_iter().map(|digit| {
@@ -94,7 +81,6 @@ fn cells(number: usize) -> impl Iterator<Item = (i64, i64)> {
     })
 }
 
-/// An image as RGB or RGBA rows, as the screenshot came, and its size in pixels.
 struct Canvas {
     width: i64,
     height: i64,
@@ -130,7 +116,6 @@ impl Canvas {
         })
     }
 
-    /// Paints `[left, top, width, height]`, clipped to the image, in `colour`.
     fn fill(&mut self, [left, top, width, height]: [i64; 4], colour: [u8; 4]) {
         let (start, end) = (
             left.clamp(0, self.width),
@@ -148,8 +133,6 @@ impl Canvas {
         }
     }
 
-    /// Outlines the box just inside, and puts its number in white in a tag of the same colour
-    /// above the box, or inside it when the box is too near the top.
     fn mark(&mut self, number: usize, rect: Rect, scale: f64) {
         let (left, top) = (pixel(rect.x * scale), pixel(rect.y * scale));
         let width = (pixel((rect.x + rect.width) * scale) - left).max(1);

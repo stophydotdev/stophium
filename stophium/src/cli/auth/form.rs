@@ -1,7 +1,3 @@
-//! Driving a form through DevTools, without running script in the page: fields are found by
-//! selector, only visible and enabled ones count, text goes in with `Input.insertText`, and
-//! Enter or a click submits.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -12,13 +8,10 @@ use crate::failure::{Code, Failure, Result};
 use crate::state::storage::origin_of;
 use crate::{browser::page, poll};
 
-/// How long a page may take to show the next form, or drop the last one, after a submit.
 const STEP_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long a submit may take to start a navigation. A page that logs in by script starts none.
 const NAVIGATION_START: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(250);
 
-/// One tab's DevTools session, with page events on, holding the form being filled.
 pub(crate) struct Page<'a> {
     pub(crate) connection: &'a mut Connection,
     pub(crate) session: &'a str,
@@ -30,8 +23,7 @@ impl Page<'_> {
         self.connection.call(method, params, Some(self.session))
     }
 
-    /// Polls until `ready` yields a value. A protocol error means the page is between
-    /// documents, so polling goes on.
+    /// A protocol error means the page is between documents, so polling goes on.
     pub(crate) fn wait<T>(
         &mut self,
         what: &str,
@@ -48,7 +40,6 @@ impl Page<'_> {
         })
     }
 
-    /// Refuses to go on when the page has left `origin`.
     pub(crate) fn on_origin(&mut self, origin: &str) -> Result<()> {
         let tree = self.call("Page.getFrameTree", json!({}))?;
         let url = field(&tree, "/frameTree/frame/url", "Page.getFrameTree")?;
@@ -59,9 +50,7 @@ impl Page<'_> {
         Err(Failure::maybe_ran(Code::Login, message))
     }
 
-    /// For each group of selectors, the first node matching one, in order, that is visible
-    /// and enabled. One look at the document serves every group, since each look renumbers
-    /// the nodes.
+    /// Each look at the document renumbers the nodes, so one look serves every group.
     pub(crate) fn find<const N: usize>(
         &mut self,
         groups: [&[&str]; N],
@@ -93,8 +82,6 @@ impl Page<'_> {
         usable.find_map(|first| first).transpose()
     }
 
-    /// Enabled, editable, laid out with a size, not wholly off the top or left of the page,
-    /// and neither hidden nor transparent.
     fn usable(&mut self, node: i64) -> Result<bool> {
         let attributes = self.call("DOM.getAttributes", json!({"nodeId": node}))?;
         let attributes: Vec<&str> = attributes
@@ -125,14 +112,12 @@ impl Page<'_> {
         Ok(!hidden)
     }
 
-    /// The node's border box, or `None` when it has none.
     fn border(&mut self, node: i64) -> Option<element::Rect> {
         let model = self.call("DOM.getBoxModel", json!({"nodeId": node})).ok()?;
         let quad = model.pointer("/model/border")?.as_array()?;
         element::bounds(&quad.iter().filter_map(Value::as_f64).collect::<Vec<_>>())
     }
 
-    /// Replaces the field's text with `text`.
     pub(crate) fn type_into(&mut self, node: i64, text: &str) -> Result<()> {
         self.call("DOM.scrollIntoViewIfNeeded", json!({"nodeId": node}))?;
         self.call("DOM.focus", json!({"nodeId": node}))?;
@@ -143,8 +128,6 @@ impl Page<'_> {
         Ok(())
     }
 
-    /// Clicks the element `selector` names, else presses Enter in `field`, then waits for any
-    /// navigation that starts to finish loading, so no poll sees a page between documents.
     pub(crate) fn submit(&mut self, field: i64, selector: Option<&str>) -> Result<()> {
         let frame = (self.session, self.frame);
         page::forget_loads(self.connection, frame);

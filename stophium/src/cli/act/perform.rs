@@ -1,6 +1,3 @@
-//! What each action does to its element, once the element is ready for it, and what the mouse
-//! does on its own: dragging, and moving, pressing and turning the wheel by hand.
-
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -19,14 +16,11 @@ use crate::cdp::{Event, unknown};
 use crate::cli::commands::Output;
 use crate::failure::{Code, Failure, Result};
 
-/// What a click that asked for a file picker prints.
 pub(super) const CHOOSER_KEPT_CLOSED: &str =
     "the page asked for a file picker, which stays closed: use `stophium upload <ref> <paths>`";
 
-/// What [`settled`] calls in an isolated world in a browser without stophium's patches.
 const SETTLED: &str = "function () {}";
 
-/// Something to do to one element.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Action {
     Click,
@@ -43,13 +37,10 @@ pub(super) enum Action {
 }
 
 impl Action {
-    /// Whether it reads the element's state and box first, as every action with the pointer
-    /// or the keyboard does.
     pub(super) fn places(&self) -> bool {
         !matches!(self, Self::Focus | Self::Upload(_) | Self::ScrollIntoView)
     }
 
-    /// What the command prints it did, such as `clicked`.
     pub(super) fn done(&self) -> &'static str {
         match self {
             Self::Click => "clicked",
@@ -67,11 +58,8 @@ impl Action {
     }
 }
 
-/// A fact worth printing about what an action did, such as `changed`, as its JSON field.
 pub(super) type Detail = (&'static str, Value);
 
-/// Does `action` to `element` with real input where a person would use the mouse or
-/// keyboard.
 pub(super) fn perform(
     frame: &mut Frame,
     hand: &mut Hand,
@@ -118,10 +106,8 @@ pub(super) fn perform(
     Ok(None)
 }
 
-/// Waits for the element's frame to run what a click started at once, such as an
-/// `input.click()` in its handler: Chromium reports a file picker such a handler asked for
-/// before it answers a call to the frame. The call reads the element without a script where
-/// the browser can.
+/// Chromium reports a file picker a click handler asked for before it answers a call to the
+/// frame.
 fn settled(frame: &mut Frame, element: &Element) {
     let node = json!({"backendNodeId": element.node});
     if frame
@@ -132,7 +118,6 @@ fn settled(frame: &mut Frame, element: &Element) {
     }
 }
 
-/// Where the pointer goes to use the element, once it is ready.
 pub(super) fn point(
     frame: &mut Frame,
     hand: &mut Hand,
@@ -143,9 +128,7 @@ pub(super) fn point(
         .ok_or_else(|| Failure::new(Code::Protocol, "no point to act at"))
 }
 
-/// Moves the mouse onto the element, checks nothing came over it on the way, and clicks
-/// `count` times. The check needs the page to have had the move, which Chromium gives it only
-/// at the next frame, so the move is waited for here.
+/// Chromium gives the page a mouse move only at the next frame, so the move is waited for.
 fn press(frame: &mut Frame, hand: &mut Hand, element: &Element, count: u8) -> Result<()> {
     let aim = point(frame, hand, element, Use::Press)?;
     let to = frame.in_tab(aim.at)?;
@@ -154,7 +137,6 @@ fn press(frame: &mut Frame, hand: &mut Hand, element: &Element, count: u8) -> Re
     hand.clicks(frame, count)
 }
 
-/// Clicks a checkbox, radio or switch when it is not already as wanted, then checks it took.
 fn check(
     frame: &mut Frame,
     hand: &mut Hand,
@@ -178,14 +160,11 @@ fn check(
     Ok(Some(("changed", (before != wanted).into())))
 }
 
-/// `true`, `false` or `mixed` for a checkbox, radio or switch; `None` for other elements.
 fn ticked(frame: &mut Frame, element: &Element) -> Result<Option<String>> {
     let state = element::state(frame, element)?;
     Ok(state.checkable().map(str::to_owned))
 }
 
-/// Presses the mouse on `source`, carries it to `target` and lets go there. Both have to be
-/// in view, and may be in different frames; the button is released even when the move fails.
 pub(super) fn drag(
     frame: &mut Frame,
     hand: &mut Hand,
@@ -221,8 +200,6 @@ pub(super) fn drag(
     Ok(Output::new("ok", json))
 }
 
-/// Moves, presses, releases or turns the mouse with no element involved. A button pressed
-/// here stays held for the next command until `mouse up`.
 pub(super) fn mouse(frame: &mut Frame, hand: &mut Hand, action: MouseAction) -> Result<String> {
     Ok(match action {
         MouseAction::Move { x, y } => {

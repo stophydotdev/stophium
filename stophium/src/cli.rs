@@ -1,6 +1,3 @@
-//! The `stophium` command line: named sessions that agents drive one command at a time, batch
-//! runs, MCP tools and recordings, on top of the library.
-
 pub(crate) mod act;
 pub(crate) mod allow;
 pub(crate) mod auth;
@@ -192,8 +189,6 @@ pub fn run_cli() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Prints a command's result, or its failure: to stdout as JSON with `--json`, else to stderr
-/// as text.
 fn print(outcome: &Result<Output, Failure>, json: bool) -> ExitCode {
     let mut stdout = io::stdout().lock();
     let printed = match outcome {
@@ -209,7 +204,6 @@ fn print(outcome: &Result<Output, Failure>, json: bool) -> ExitCode {
     }
 }
 
-/// A flag that is set once the process is told to stop.
 fn stop_on_signals() -> Result<Arc<AtomicBool>, String> {
     let stop = Arc::new(AtomicBool::new(false));
     for signal in STOP_SIGNALS {
@@ -219,7 +213,6 @@ fn stop_on_signals() -> Result<Arc<AtomicBool>, String> {
     Ok(stop)
 }
 
-/// The signals that stop a command that waits: SIGTERM, SIGINT, SIGQUIT and SIGHUP.
 const STOP_SIGNALS: [i32; 4] = [
     signal_hook::consts::SIGTERM,
     signal_hook::consts::SIGINT,
@@ -227,7 +220,6 @@ const STOP_SIGNALS: [i32; 4] = [
     signal_hook::consts::SIGHUP,
 ];
 
-/// A socket that has something to read once the process is told to stop, to wake a wait.
 fn woken_by_signals() -> Result<UnixStream, String> {
     let failed = |error: io::Error| format!("signal handler: {error}");
     let (wake, woken) = UnixStream::pair().map_err(failed)?;
@@ -238,8 +230,6 @@ fn woken_by_signals() -> Result<UnixStream, String> {
     Ok(wake)
 }
 
-/// Starts the browser and prints its DevTools address, then waits for it to exit or for a
-/// signal to stop it.
 fn serve_browser(launch: Launch) -> Result<(), String> {
     let options = launch.options().map_err(|failure| failure.to_string())?;
     let stop = stop_on_signals()?;
@@ -276,8 +266,6 @@ const PLAYWRIGHT_TELLS: &[&str] = &[
     "--hide-scrollbars",
 ];
 
-/// What Playwright's `chromium.launch()` takes: `executablePath`, `args`, `env` and
-/// `ignoreDefaultArgs`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LaunchArgs {
@@ -287,7 +275,6 @@ struct LaunchArgs {
     ignore_default_args: &'static [&'static str],
 }
 
-/// Prints what Playwright's `chromium.launch()` needs for this identity, as JSON.
 fn print_args(identity: &Identity, block: &block::Flags) -> Result<(), String> {
     let device = identity.device()?;
     let chrome = identity.chrome()?;

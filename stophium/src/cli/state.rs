@@ -49,8 +49,6 @@ pub(crate) fn run(context: &Context, action: Action) -> Result<Output> {
     save(&path, &state, sealed::key()?.as_ref())
 }
 
-/// `open --state`: loads the file into the browser this command starts, then runs `open`,
-/// the `open` command itself.
 pub(crate) fn open(
     context: &Context,
     options: &Options,
@@ -80,7 +78,6 @@ pub(crate) fn open(
     Ok(output)
 }
 
-/// Describes what [`apply`] loaded.
 fn loaded(loaded: Loaded) -> Output {
     let Loaded {
         cookies,
@@ -101,7 +98,6 @@ fn loaded(loaded: Loaded) -> Output {
 /// Authenticated with every sealed state file, so no other sealed file opens as one.
 const PURPOSE: &str = "stophium state";
 
-/// Reads a state file, sealed or plain. `key` is asked for only when the file is sealed.
 fn read(path: &Path, key: impl FnOnce() -> Result<Option<Key>>) -> Result<State> {
     let bytes = std::fs::read(path).map_err(|error| Failure::io(path, error))?;
     let key = sealed::is_sealed(&bytes).then(key).transpose()?.flatten();
@@ -115,7 +111,6 @@ fn read(path: &Path, key: impl FnOnce() -> Result<Option<Key>>) -> Result<State>
     state.map_err(|failure| Failure::new(failure.code, at_path(failure)))
 }
 
-/// Writes the state, sealed with `key` when there is one, and describes what it wrote.
 fn save(path: &Path, state: &State, key: Option<&Key>) -> Result<Output> {
     let plain = serde_json::to_vec(state).map_err(|error| Failure::io(path, error))?;
     let bytes = match key {

@@ -1,6 +1,3 @@
-//! Commands that act on the page with real mouse and keyboard input. Elements are named by a
-//! ref from `stophium snapshot`, or by a CSS selector.
-
 mod fields;
 mod find;
 mod focus;
@@ -237,8 +234,6 @@ pub(crate) fn run(context: &Context, command: ActCommand) -> Result<Output> {
     }
 }
 
-/// Runs `act` in the session's frame with its hand, then saves the tab and where the mouse
-/// ended up, even when the action failed partway. File pickers stay closed while it runs.
 fn with_hand(
     context: &Context,
     act: impl FnOnce(&mut Frame, &mut Hand) -> Result<Output>,
@@ -272,8 +267,6 @@ fn with_hand(
     }
 }
 
-/// Input that needs no element: the JSON says what `act` did and where the mouse is; the text,
-/// only that it worked, as the agent knows what it asked for.
 fn freehand(
     context: &Context,
     act: impl FnOnce(&mut Frame, &mut Hand) -> Result<String>,
@@ -285,7 +278,6 @@ fn freehand(
     })
 }
 
-/// Does `action` to the element `target` names.
 fn on(context: &Context, target: &str, action: &Action) -> Result<Output> {
     let target = Target::parse(target)?;
     with_hand(context, |frame, hand| {
@@ -299,8 +291,6 @@ fn on(context: &Context, target: &str, action: &Action) -> Result<Output> {
     })
 }
 
-/// What an action on the element `name` prints, with the fields `details` add to its JSON. The
-/// text says `ok`, and `shown` after it: what the agent did not name itself.
 fn done(
     action: &Action,
     name: &str,

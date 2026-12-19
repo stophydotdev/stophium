@@ -1,6 +1,3 @@
-//! `state import --from-chrome`: logins from the user's own Chrome, read by a short-lived
-//! headless Chrome on a copy of the profile, so the running Chrome is never driven or changed.
-//!
 //! Chrome encrypts cookies with a key from the OS keychain, which only the browser that wrote
 //! them knows how to fetch, so the copy is read by that same browser rather than decrypted here.
 
@@ -26,7 +23,6 @@ const PROFILE_FILES: &[&str] = &[
     "Local Storage",
 ];
 
-/// Keeps the reading browser from reaching the network on its own.
 const QUIET: &[&str] = &[
     "--disable-sync",
     "--disable-background-networking",
@@ -64,7 +60,6 @@ pub(crate) struct Args {
     switches: Vec<String>,
 }
 
-/// Copies the profile, reads it with a headless browser, then removes the copy.
 pub(crate) fn from_chrome(args: &Args) -> Result<State> {
     let home = std::env::var_os("HOME").map(|home| Path::new(&home).join(DEFAULT_PROFILE));
     let profile = args.profile_dir.clone().or(home);
@@ -99,7 +94,6 @@ pub(crate) fn from_chrome(args: &Args) -> Result<State> {
     state
 }
 
-/// The cookies for `domains`, or all of them, and the localStorage of each cookie's https origin.
 fn read(connection: &mut Connection, domains: &[String]) -> Result<State> {
     let wanted = |domain: &str| {
         let host = domain.trim_start_matches('.');
@@ -131,7 +125,6 @@ fn read(connection: &mut Connection, domains: &[String]) -> Result<State> {
     Ok(State { cookies, origins })
 }
 
-/// A private temporary user data folder holding the profile's login files as `Default`.
 fn copy_profile(profile: &Path) -> Result<PathBuf> {
     if !["Cookies", "Network/Cookies"]
         .iter()
@@ -160,7 +153,6 @@ fn copy_profile(profile: &Path) -> Result<PathBuf> {
     Ok(copy)
 }
 
-/// Copies a file or a folder of files. A missing source is skipped.
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     if from.is_dir() {
         fs::create_dir_all(to)?;

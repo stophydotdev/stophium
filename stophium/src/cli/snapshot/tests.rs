@@ -7,7 +7,6 @@ use crate::cli::commands::Context;
 use crate::cli::testing::Session;
 use crate::failure::Code;
 
-/// The snapshot's lines below the page line, with every ref written `@ref`.
 pub(crate) fn body(snapshot: &Rendered) -> String {
     let hide = |word: &str| {
         if word.parse::<Ref>().is_ok() {
@@ -35,7 +34,6 @@ pub(crate) fn snapshot(session: &Session) -> Rendered {
     take(&mut session.scope().frame, false, MAX_CHARS).unwrap()
 }
 
-/// Runs command lines on `context` one after another, as `batch` does.
 pub(crate) fn run(context: &Context, lines: &[&[&str]]) -> Ran {
     let lines: Vec<Vec<String>> = lines
         .iter()

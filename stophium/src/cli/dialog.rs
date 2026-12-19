@@ -1,12 +1,5 @@
-//! Dialogs. A JavaScript dialog stops its page, every page sharing that page's renderer, and
-//! any DevTools call waiting on them, until something answers it. With no daemon, every
-//! command runs beside a guard: a second connection attached to every tab and popup that
-//! accepts `alert` and `beforeunload`, and answers `confirm` and `prompt` the way
-//! `stophium dialog` planned, in order, in the tab the command acts on and the tabs it opened,
-//! or dismisses them. A dialog that opened while no command ran is dismissed unread by the
-//! next command's guard. A long-lived `batch` or `mcp` keeps one guard for all its commands
-//! instead: it answers dialogs between commands too, without the plan, and the next command
-//! that calls a page lists them.
+//! A JavaScript dialog stops its page, every page sharing that page's renderer, and any
+//! DevTools call waiting on them, until something answers it.
 
 mod guard;
 #[cfg(test)]
@@ -21,10 +14,8 @@ use crate::cli::session::Record;
 use crate::failure::Result;
 pub(crate) use guard::{Kept, Rider, pump, ride, running};
 
-/// What the guard found in a tab, by the tab's id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Found {
-    /// A dialog it answered, and whether it took an answer `stophium dialog` planned.
     Dialog {
         tab: String,
         kind: String,
@@ -32,15 +23,10 @@ enum Found {
         accepted: bool,
         planned: bool,
     },
-    /// A dialog that opened while no command ran holds the tab. No session can read it, so the
-    /// guard dismissed it unread.
     Held(String),
-    /// The tab's renderer is gone, as when `--limit memory` kills it.
     Crashed(String),
 }
 
-/// Runs `command` with a guard answering dialogs in the session's browser, and lists in its
-/// output the dialogs the guard answered.
 pub(crate) fn guarded(
     context: &Context,
     command: impl FnOnce() -> Result<Output>,
@@ -75,8 +61,6 @@ pub(crate) fn guarded(
     outcome.map(|output| mention(output, &found))
 }
 
-/// Lets the plan answer the confirms and prompts of `tab`, the tab the command acts on, and of
-/// the tabs it opens. Those of other tabs are dismissed as if nothing were planned.
 pub(crate) fn act_on(context: &Context, tab: &str) {
     if let Some(held) = &context.held {
         held.guard.with(|guard| guard.shared().act_on(tab));
@@ -85,8 +69,6 @@ pub(crate) fn act_on(context: &Context, tab: &str) {
     }
 }
 
-/// What the kept guard found since the last command, once it watches the record's browser and
-/// takes the record's plan for this command.
 fn begin(kept: &Kept, record: Record) -> Vec<Found> {
     let (url, plan) = (record.ws_url, record.carried.dialogs);
     let first = plan.clone();
@@ -98,8 +80,6 @@ fn begin(kept: &Kept, record: Record) -> Vec<Found> {
     found.unwrap_or_default()
 }
 
-/// Adds what the guard found while the command ran to its output: a line each, the dialogs it
-/// answered in `dialogs`, and the tabs that crashed in `crashed`.
 fn mention(mut output: Output, found: &[Found]) -> Output {
     let (mut dialogs, mut crashed) = (Vec::new(), Vec::new());
     for each in found {
@@ -122,8 +102,6 @@ fn mention(mut output: Output, found: &[Found]) -> Output {
 }
 
 impl Found {
-    /// The line that says what the guard found, and its entry in the output's `dialogs`:
-    /// none for a crashed tab, which `crashed` lists.
     fn said(&self) -> (String, Option<Value>) {
         let (tab, kind, message, accepted, planned) = match self {
             Self::Dialog {
@@ -159,8 +137,6 @@ const ACCEPT: &str = ": plan one `stophium dialog accept [text]` per dialog, in 
 const CRASHED: &str =
     "crashed, as when `--limit memory` kills its renderer: `stophium reload` loads it again";
 
-/// Plans `answer` for the confirm or prompt after those already planned, or with `None` drops
-/// every planned answer, and lists those left.
 pub(crate) fn plan(context: &Context, answer: Option<Answer>) -> Result<Output> {
     let (mut record, _) = crate::cli::commands::running(context)?;
     let Some(answer) = answer else {

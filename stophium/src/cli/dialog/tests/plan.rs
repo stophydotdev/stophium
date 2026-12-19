@@ -13,8 +13,6 @@ use crate::cli::testing::{Session, data_url, run, serve};
 use crate::failure::Code;
 use crate::poll;
 
-/// A popup's page, on another site than the `data:` pages that open it, so it runs in a
-/// renderer of its own; `/ask` asks at once.
 fn pages(path: &str, _: u16) -> String {
     match path {
         "/ask" => "<script>document.title = prompt('popup')</script>",
@@ -27,8 +25,6 @@ fn record(session: &Session) -> Record {
     session.context.store.load("test").unwrap().unwrap()
 }
 
-/// A second DevTools connection to the session's browser, through which the test runs the
-/// pages' own script while a command runs.
 struct Look(Connection);
 
 impl Look {
@@ -36,8 +32,6 @@ impl Look {
         Self(Connection::open(&record(session).ws_url).unwrap())
     }
 
-    /// Starts `script` in the tab `id` as a click on it would. It is not waited for: a popup it
-    /// opens holds it until the guard lets the popup run.
     fn run(&mut self, id: &str, script: &str) {
         let session = self.0.attach(id).unwrap();
         let script = json!({"expression": script, "userGesture": true});
@@ -46,7 +40,6 @@ impl Look {
             .unwrap();
     }
 
-    /// Opens a prompt in the tab `id` and returns once it shows, with the session that sees it.
     fn prompt(&mut self, id: &str, message: &str) -> String {
         let session = self.0.attach(id).unwrap();
         self.0
@@ -70,7 +63,6 @@ impl Look {
         session
     }
 
-    /// The id and title of the first tab whose address ends with `path`.
     fn tab(&mut self, path: &str) -> Option<(String, String)> {
         let tabs = tab::list(&mut self.0, None).unwrap();
         let found = tabs.into_iter().find(|tab| tab.url.ends_with(path))?;
@@ -83,7 +75,6 @@ impl Look {
     }
 }
 
-/// Reads the guard's connection, when the command has one, until `done` gives something.
 fn settled<T>(mut done: impl FnMut() -> Option<T>) -> T {
     let read = || {
         pump(Duration::from_millis(20), || false);
@@ -92,9 +83,6 @@ fn settled<T>(mut done: impl FnMut() -> Option<T>) -> T {
     poll::until(Duration::from_secs(10), Duration::from_millis(20), read).unwrap()
 }
 
-/// A prompt in another tab, as from its timer, while the command acts keeps its default
-/// answer, and a popup the command's tab opens takes the plan, as does a prompt in that tab
-/// during a timed wait. Plain commands and a kept guard alike.
 #[test]
 fn planned_answers_go_to_the_acting_tab_and_its_popups_only() {
     let port = serve(pages);
@@ -158,8 +146,6 @@ fn planned_answers_go_to_the_acting_tab_and_its_popups_only() {
     }
 }
 
-/// The guard's answer to the command's tab is refused, as another client answered first,
-/// while a prompt in its popup waits: the popup takes that answer, and the next stays planned.
 #[test]
 fn a_refused_planned_answer_goes_to_the_next_dialog_before_the_answer_after_it() {
     let port = serve(pages);
@@ -193,8 +179,6 @@ fn a_refused_planned_answer_goes_to_the_next_dialog_before_the_answer_after_it()
     assert_eq!(record(&session).carried.dialogs, [second]);
 }
 
-/// A timed wait gives the plan to the tab other commands pick: the one of its `--context`,
-/// none for a `--tab` no tab matches, and the first once the last tab used closed.
 #[test]
 fn a_timed_wait_answers_in_the_tab_other_commands_pick() {
     let session = Session::open("<title>default</title>");

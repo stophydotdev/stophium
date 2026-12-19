@@ -1,7 +1,3 @@
-//! Turning the wheel: to bring an element into view as a person scrolls to it, and round
-//! after round to load an infinite feed until the page stops getting taller. The page's size
-//! comes from `Page.getLayoutMetrics`, so no script runs.
-
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -14,23 +10,13 @@ use crate::cli::commands::Output;
 use crate::failure::{Code, Failure, Result};
 use crate::poll;
 
-/// The most turns of the wheel spent reaching one element.
 const TURNS: usize = 4;
 const RESTING_POLL: Duration = Duration::from_millis(50);
-/// A turn that has not moved the element by then did nothing.
 const NOTICE: Duration = Duration::from_millis(300);
-/// The longest a turn's scrolling may take to come to rest.
 const SETTLE: Duration = Duration::from_millis(1_500);
 
 const GROWING_POLL: Duration = Duration::from_millis(100);
 
-/// Brings the element into view. The wheel turns first, until its box is in view from top to
-/// bottom, so the page sees a person's scrolling instead of a jump with no input before it.
-/// `DOM.scrollIntoViewIfNeeded` then does what the wheel cannot, such as scrolling sideways,
-/// or reaching a box in another process's frame or in a scrolling element the mouse is not over.
-/// `first` is the box and viewport read just before, if there were. Returns them as they are
-/// after, and the box the element was last seen resting at: the one in `first`, or where a
-/// turn of the wheel left it.
 pub(super) fn into_view(
     frame: &mut Frame,
     hand: &mut Hand,
@@ -86,7 +72,6 @@ fn shown(viewport: Rect, rect: Rect) -> bool {
         && rect.y + rect.height <= viewport.height
 }
 
-/// The element's box and its viewport, asked together, after `first` when there is one.
 pub(super) fn placed(
     frame: &mut Frame,
     element: &Element,
@@ -105,9 +90,6 @@ pub(super) fn placed(
     Ok((element::border_of(element, model)?, viewport_of(metrics?)?))
 }
 
-/// How far to scroll down, or up when negative, so the box's middle lands near the middle of
-/// the viewport; `aim`, from -1 to 1, moves the landing up to 15% of the viewport either way.
-/// `None` when the box is in view from top to bottom or fills the viewport.
 fn distance(viewport: Rect, rect: Rect, aim: f64) -> Option<f64> {
     let (top, bottom) = (rect.y, rect.y + rect.height);
     let in_view = top >= 0.0 && bottom <= viewport.height;
@@ -116,8 +98,6 @@ fn distance(viewport: Rect, rect: Rect, aim: f64) -> Option<f64> {
     (!in_view && !fills && !rect.is_empty()).then(|| f64::midpoint(top, bottom) - middle)
 }
 
-/// Waits for the element to come to rest after a turn of the wheel; says whether it moved, and
-/// where it rests.
 fn moved(frame: &mut Frame, element: &Element, before: Rect) -> Result<(bool, Option<Rect>)> {
     let started = Instant::now();
     let mut last = Ok(Some(before));
@@ -161,7 +141,6 @@ fn duration(text: &str) -> std::result::Result<Duration, String> {
         .ok_or_else(|| format!("`{text}` is not a duration such as 1.5s or 500ms"))
 }
 
-/// How tall the page is, and how much of it is left below the viewport, in CSS pixels.
 #[derive(Clone, Copy)]
 struct Extent {
     height: f64,
@@ -185,9 +164,6 @@ fn extent(frame: &mut Frame) -> Result<Extent> {
     })
 }
 
-/// Turns the wheel down to the bottom of the page, then waits `rounds.idle` for it to grow;
-/// again while it does. Stops at the first round where it does not, with the bottom in view, or
-/// after `rounds.max` rounds.
 pub(super) fn until_end(frame: &mut Frame, hand: &mut Hand, rounds: &Rounds) -> Result<Output> {
     let first = extent(frame)?;
     let (mut now, mut turned, mut reached) = (first, 0, false);
@@ -224,8 +200,6 @@ pub(super) fn until_end(frame: &mut Frame, hand: &mut Hand, rounds: &Rounds) -> 
     })
 }
 
-/// Waits up to `idle` for the page to grow past `height`. Gives the page as it is then, and
-/// whether it grew.
 fn settle(frame: &mut Frame, height: f64, idle: Duration) -> Result<(Extent, bool)> {
     let mut now = None;
     let grown = poll::until(idle, GROWING_POLL, || {
@@ -249,8 +223,6 @@ mod tests {
     use crate::cdp::element::Rect;
     use crate::cli::testing::{Session, run};
 
-    /// 20 more 100px items each time the page is scrolled near its bottom, up to 200, after a
-    /// delay like a network's.
     const FEED: &str = "<body style=margin:0><div id=feed></div><script>
       let count = 0;
       function more() {

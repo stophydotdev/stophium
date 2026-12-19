@@ -1,5 +1,3 @@
-//! `wait`: for a time, an element, text, an address or a load state, one per call.
-
 use std::time::{Duration, Instant};
 
 use clap::{ArgGroup, ValueEnum};
@@ -52,7 +50,6 @@ pub(crate) struct Wait {
 }
 
 impl Wait {
-    /// Whether it runs a script in the page.
     pub(crate) fn script(&self) -> bool {
         self.function.is_some()
     }
@@ -68,7 +65,6 @@ pub(crate) enum Load {
     Networkidle,
 }
 
-/// Prints `ok`, or for an address or a script, the address reached or the value returned.
 pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     let deadline = Instant::now() + Duration::from_millis(wait.timeout);
     let found = wait.url.is_some() || wait.script();
@@ -88,11 +84,6 @@ pub(crate) fn wait(context: &Context, wait: Wait) -> Result<Output> {
     Ok(Output::new(text, json!({"waited": what, "detail": detail})))
 }
 
-/// Waits for `time`, the guard's start included. While the session's browser runs, the plan
-/// answers the dialogs of the tab other commands would pick, and a plain command reads its
-/// guard's connection so the guard answers them as they open. A wait that names a `--context`
-/// or `--tab` needs the browser, as every command that acts in one does; a bare one is a plain
-/// timer without it.
 fn pause(context: &Context, time: Duration) -> Result<()> {
     let begun = Instant::now();
     let browser = if context.within.is_some() || context.tab.is_some() {
@@ -111,8 +102,6 @@ fn pause(context: &Context, time: Duration) -> Result<()> {
     connection.read_until(left, "wait", || false)
 }
 
-/// Waits until the element `--ref` names is visible, `--fn` is truthy, or else until the page
-/// shows `--text`.
 fn on_page(context: &Context, wait: Wait, deadline: Instant) -> Result<String> {
     let mut scope = Scope::open(context)?;
     let frame = &mut scope.frame;
@@ -141,7 +130,6 @@ fn on_page(context: &Context, wait: Wait, deadline: Instant) -> Result<String> {
     Ok(found)
 }
 
-/// What to print once `target` is visible; `None` while it is hidden or not on the page yet.
 fn visible(frame: &mut Frame, target: &Target) -> Result<Option<String>> {
     let (element, state) = if let Target::Css(selector) = target {
         match element::state_of_first(frame, selector) {
@@ -164,8 +152,6 @@ fn visible(frame: &mut Frame, target: &Target) -> Result<Option<String>> {
     Ok(shows.then(|| format!("{} is visible", element.name)))
 }
 
-/// Tries `check` until it gives a value or `deadline` passes. Waiting acts on nothing, so a
-/// wait that runs out says no action ran.
 fn until<T>(
     deadline: Instant,
     what: &str,
@@ -176,7 +162,6 @@ fn until<T>(
         .unwrap_or_else(|| Err(Failure::new(Code::Timeout, format!("waited for {what}"))))
 }
 
-/// Whether a `Runtime.RemoteObject` holds a value JavaScript takes as true.
 fn truthy(result: &Value) -> bool {
     let falsy = [json!(false), json!(0), json!(""), Value::Null];
     if let Some(value) = result.get("value") {
@@ -190,8 +175,6 @@ fn squash(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Waits until the tab's address matches `pattern`. The tab is the one the command started
-/// on, even if another becomes current meanwhile.
 fn at_url(context: &Context, pattern: &str, deadline: Instant) -> Result<String> {
     let (mut record, mut connection, chosen) = current(context)?;
     let url = until(deadline, &format!("an address like {pattern}"), || {
@@ -235,8 +218,6 @@ mod tests {
     use crate::cli::testing::{Session, run};
     use crate::failure::Code;
 
-    /// With no browser running, a timed wait in a context or tab the command names fails as
-    /// `get title` does there, and a bare one is a plain timer.
     #[test]
     fn a_timed_wait_in_a_named_context_or_tab_needs_the_browser() {
         let session = Session::new();

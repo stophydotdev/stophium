@@ -1,6 +1,3 @@
-//! A real session for browser tests, closed and removed when it is dropped, and a local web
-//! server for pages that need real addresses.
-
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -21,28 +18,24 @@ use crate::cli::scope::Scope;
 use crate::cli::session::Store;
 use crate::failure::Result;
 
-/// A session named `test` whose browser runs the page a test gives it, kept in `dir`.
 pub(crate) struct Session {
     pub(crate) context: Context,
     pub(crate) dir: PathBuf,
 }
 
 impl Session {
-    /// A session whose browser the first `open` starts.
     pub(crate) fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("stophium-test-{:016x}", random_seed()));
         let context = Context::new(Store::at(dir.join("sessions")), "test");
         Self { context, dir }
     }
 
-    /// Starts a browser on `html`, served as a `data:` URL.
     pub(crate) fn open(html: &str) -> Self {
         let session = Self::new();
         session.goto(html);
         session
     }
 
-    /// Starts a browser on `url` that allows `allowed`, as `open --allow` does.
     pub(crate) fn allowing(allowed: &[Capability], url: &str) -> Self {
         let session = Self::new();
         let options = Options {
@@ -57,7 +50,6 @@ impl Session {
         open(&self.context, html);
     }
 
-    /// A context for one more command on this session, as the command line makes for each.
     pub(crate) fn command(&self) -> Context {
         Context::new(self.context.store.clone(), &self.context.session)
     }
@@ -66,7 +58,6 @@ impl Session {
         Scope::open(&self.context).unwrap()
     }
 
-    /// The value of `expression`, run in an isolated world of the tab's main frame.
     pub(crate) fn eval(&self, expression: &str) -> Value {
         let mut frame = self.scope().frame;
         let world = json!({"frameId": frame.place.id, "worldName": "test"});
@@ -86,13 +77,11 @@ impl Drop for Session {
     }
 }
 
-/// Runs the command line `words` on `context` as `stophium` does, `--allow` checks included.
 pub(crate) fn run(context: &Context, words: &[&str]) -> Result<Output> {
     let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     Line::parse(&argv)?.run(context, context.held.clone())
 }
 
-/// Opens `html`, served as a `data:` URL, as `open` does in `context`.
 pub(crate) fn open(context: &Context, html: &str) -> Output {
     commands::open(context, &data_url(html), &options(), Duration::ZERO).unwrap()
 }
@@ -114,8 +103,6 @@ pub(crate) fn options() -> Options {
     }
 }
 
-/// What [`serve`] answers: the HTML for a request path, given the server's port. An empty page
-/// is answered `404 Not Found`. A page that starts with `HTTP/` is sent as it is, head and all.
 pub(crate) type Pages = fn(&str, u16) -> String;
 
 /// Serves `pages` on a free port of 127.0.0.1 for the rest of the test run. Pages reach it
@@ -139,9 +126,6 @@ pub(crate) fn listen(answer: impl Fn(TcpStream) + Send + Sync + 'static) -> Sock
     address
 }
 
-/// Serves a small site on a free port of 127.0.0.1 for the rest of the test run: `/headers`
-/// answers the request's headers as a JSON object, `/auth` answers `in` to the login `u:p`
-/// and asks for a login otherwise, `/api/...` answers JSON, and every other path a page.
 pub(crate) fn site() -> u16 {
     let address = listen(|stream| {
         let lines = BufReader::new(&stream).lines().map_while(io::Result::ok);

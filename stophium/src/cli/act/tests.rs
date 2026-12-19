@@ -9,8 +9,6 @@ use crate::cli::allow::Capability;
 use crate::cli::testing::{Session, data_url, run};
 use crate::failure::Code;
 
-/// Logs the events detection scripts read to `<html data-log>` as JSON, which the tests read
-/// from their isolated world. `previous` is the type of the event logged just before.
 const LOG: &str = "<script>const root = document.documentElement, log = []; let previous = '';
   for (const type of ['mousemove', 'wheel', 'scroll', 'pointerdown', 'mousedown', 'click', 'focus',
     'keydown', 'keyup', 'input', 'change'])
@@ -21,7 +19,6 @@ const LOG: &str = "<script>const root = document.documentElement, log = []; let 
       root.dataset.log = JSON.stringify(log);
     }, true);</script>";
 
-/// The events of type `kind` the page logged, oldest first.
 fn events(session: &Session, kind: &str) -> Vec<Value> {
     let log = session.eval("document.documentElement.dataset.log ?? '[]'");
     let log: Vec<Value> = serde_json::from_str(log.as_str().unwrap()).unwrap();

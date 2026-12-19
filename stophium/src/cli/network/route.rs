@@ -1,8 +1,3 @@
-//! `network route` and `network unroute`: rules that answer or fail the page's requests without
-//! the network. The session's record keeps them, and the watch in [`crate::cli::overrides`] pauses
-//! the requests they match with `Fetch` while commands run; between commands requests are not
-//! intercepted.
-
 use std::fs;
 use std::path::Path;
 
@@ -64,8 +59,6 @@ pub(crate) enum Kind {
     Other,
 }
 
-/// A rule: requests whose address matches `glob`, and of one of `types` when it names any,
-/// get `reply` without reaching the network, or fail without one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Route {
     pub(crate) glob: String,
@@ -98,8 +91,6 @@ impl Route {
     }
 }
 
-/// The call that answers the paused request in `params`: the newest route that matches it
-/// fulfills or fails it, and one that no route matches goes on to the network.
 pub(crate) fn answer(routes: &[Route], params: &Value) -> (&'static str, Value) {
     let id = params.get("requestId").cloned().unwrap_or_default();
     let url = text(params, "/request/url").unwrap_or_default();
@@ -170,8 +161,6 @@ pub(crate) fn run(context: &Context, command: RouteCommand) -> Result<Output> {
     Ok(output)
 }
 
-/// The answer a route gives: `status`, the `headers`, and `body`, read from a file when it
-/// starts with `@`. A JSON body without a type is sent as `application/json`.
 fn reply(status: Option<u16>, body: Option<&str>, headers: &[String]) -> Result<Reply> {
     let body = match body.map(|body| body.strip_prefix('@').ok_or(body)) {
         Some(Ok(path)) => fs::read(path).map_err(|error| Failure::io(Path::new(path), error))?,
@@ -198,7 +187,6 @@ fn reply(status: Option<u16>, body: Option<&str>, headers: &[String]) -> Result<
     })
 }
 
-/// The file a route's `--body @path` reads, which reaches past the page like any other path.
 pub(crate) fn body_file(command: &RouteCommand) -> Option<&Path> {
     let RouteCommand::Route {
         body: Some(body), ..

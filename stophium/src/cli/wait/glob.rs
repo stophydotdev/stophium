@@ -1,11 +1,5 @@
-//! Address patterns: Playwright's globs, or `*` across slashes as `--capture` reads them.
-
 use std::iter;
 
-/// Whether `text` matches `pattern`, where `**` stands for any run of characters and `*` for
-/// any run without `/`, or for any run at all when `across`. A pattern without either must
-/// match exactly. Takes time in proportion to the pattern's length times the text's, whatever
-/// the pattern.
 pub(crate) fn glob(pattern: &str, text: &str, across: bool) -> bool {
     let text: Vec<char> = text.chars().collect();
     let mut ends: Vec<bool> = iter::once(true).chain(text.iter().map(|_| false)).collect();
@@ -22,7 +16,6 @@ pub(crate) fn glob(pattern: &str, text: &str, across: bool) -> bool {
     ends.last() == Some(&true)
 }
 
-/// Where in `text` a `*`, or a `**` when `any`, can end, given where it can start.
 fn star(starts: &[bool], text: &[char], any: bool) -> Vec<bool> {
     let before = iter::once(&'/').chain(text);
     let reach = starts

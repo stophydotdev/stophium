@@ -1,5 +1,3 @@
-//! `eval`: JavaScript the user allowed, run in the page's own main world.
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -22,10 +20,6 @@ pub(crate) struct Eval {
     pub(crate) file: Option<PathBuf>,
 }
 
-/// Runs the script in the main world of the frame commands work in. [`crate::cli::allow`] checks
-/// first that the session allows `eval`, and `files` too for a script file outside the
-/// working directory. A script that throws, or a promise that rejects, fails with what it
-/// threw; it ran.
 pub(crate) fn run(context: &Context, eval: Eval) -> Result<Output> {
     let mut scope = Scope::open(context)?;
     let script = match eval.file {

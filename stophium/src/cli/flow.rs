@@ -1,5 +1,3 @@
-//! Commands that steer what later commands see: `wait`, `frame` and `dialog`.
-
 use clap::Subcommand;
 use serde_json::{Value, json};
 
@@ -60,7 +58,6 @@ pub(crate) fn run(context: &Context, command: FlowCommand) -> Result<Output> {
     }
 }
 
-/// Goes back to the tab's main frame for every later command on this tab.
 fn main_frame(context: &Context) -> Result<Output> {
     let (mut record, _, tab) = current(context)?;
     record.carried.frames.remove(&tab.id);
@@ -72,8 +69,6 @@ fn main_frame(context: &Context) -> Result<Output> {
     })
 }
 
-/// Chooses the iframe `target` names inside the current frame for every later command on
-/// this tab.
 fn choose_frame(context: &Context, target: &str) -> Result<Output> {
     let mut scope = Scope::open(context)?;
     let element = target::find(&mut scope.frame, &Target::parse(target)?)?;

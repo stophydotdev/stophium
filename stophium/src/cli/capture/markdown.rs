@@ -1,5 +1,3 @@
-//! The page's HTML as Markdown: a simple converter behind one function, so a better one can replace it.
-
 mod html;
 #[cfg(test)]
 mod tests;
@@ -16,11 +14,8 @@ const BLOCKS: [&str; 15] = [
     "figure", "dl", "dt", "dd",
 ];
 
-/// Nesting past this writes no more indentation or quote marks, and no more inline marks open.
 const MAX_DEPTH: usize = 16;
 
-/// `html` as Markdown text: headings, paragraphs, links, lists, emphasis, code and images,
-/// without scripts, styles or other markup.
 pub(crate) fn markdown(html: &str) -> String {
     let mut converter = Converter::default();
     for token in html::tokenize(html) {
@@ -33,39 +28,29 @@ pub(crate) fn markdown(html: &str) -> String {
     converter.done
 }
 
-/// Inline markup around text, up to the tag that closes it. A link that held no text is
-/// written as its address.
 struct Span {
     tag: String,
     open: &'static str,
     close: String,
     href: Option<String>,
-    /// Its opening mark is on the current line.
     opened: bool,
-    /// Text was written inside it.
     used: bool,
 }
 
-/// Lines in progress. Spaces, blank lines, list markers, heading hashes and inline marks are
-/// written only once text follows them, so an empty element leaves nothing behind.
 #[derive(Default)]
 struct Converter {
     done: String,
     line: String,
     head: String,
-    /// A blank line goes before the next one, quoted this deep.
     blank: Option<usize>,
     marker: Option<String>,
     heading: usize,
     quote: usize,
-    /// Each open list, with the last number of an ordered one.
     lists: Vec<Option<usize>>,
     spans: Vec<Span>,
     space: bool,
     cell: bool,
-    /// The element being skipped, and how many of its kind are open.
     skip: Option<(String, usize)>,
-    /// The text of the `<pre>` being read.
     code: Option<String>,
 }
 
@@ -140,7 +125,6 @@ impl Converter {
         }
     }
 
-    /// Starts a list item: numbered in an ordered list, else bulleted.
     fn item(&mut self) {
         self.end_line(false);
         let marker = match self.lists.last_mut() {
@@ -184,7 +168,6 @@ impl Converter {
         }
     }
 
-    /// Opens or closes a heading, or ends the line at a block's edge.
     fn heading(&mut self, name: &str, open: bool) {
         let level = name
             .strip_prefix('h')
@@ -200,8 +183,6 @@ impl Converter {
         };
     }
 
-    /// Opens inline markup around the text that follows, up to the tag that closes it: `mark`
-    /// on both sides, or a link to `href`.
     fn open_span(&mut self, tag: &str, mark: &'static str, href: Option<&str>) {
         let close = href.map_or_else(|| mark.to_owned(), |href| format!("]({href})"));
         if self.spans.len() < MAX_DEPTH {
@@ -226,7 +207,6 @@ impl Converter {
         }
     }
 
-    /// Text with its whitespace collapsed to single spaces.
     fn text(&mut self, text: &str) {
         self.space |= text.starts_with(char::is_whitespace);
         for (index, word) in text.split_whitespace().enumerate() {
@@ -236,7 +216,6 @@ impl Converter {
         self.space |= text.ends_with(char::is_whitespace);
     }
 
-    /// One unbroken piece of text, after the space or cell gap that precedes it.
     fn word(&mut self, word: &str) {
         if self.line.is_empty() {
             self.begin_line();
@@ -253,7 +232,6 @@ impl Converter {
         self.line.push_str(word);
     }
 
-    /// Ends the line. With `blank`, the next line follows a blank one.
     fn end_line(&mut self, blank: bool) {
         (self.space, self.cell) = (false, false);
         if blank && self.marker.is_none() {
@@ -269,7 +247,6 @@ impl Converter {
         self.emit();
     }
 
-    /// A fenced block. Its lines keep their whitespace; a leading newline is dropped like a browser does.
     fn code_block(&mut self, code: &str) {
         let code = code.strip_prefix('\n').unwrap_or(code).trim_end();
         if code.is_empty() {

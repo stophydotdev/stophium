@@ -17,8 +17,6 @@ fn white(width: u32, height: u32) -> Vec<u8> {
     encode(width, height, ColorType::Rgba, &samples).unwrap()
 }
 
-/// The colour of each of `points` once `marks` are drawn into `png`, opaque when the image
-/// has no alpha channel.
 fn drawn(png: &[u8], marks: &[(usize, Rect)], scale: f64, points: &[(i64, i64)]) -> Vec<[u8; 4]> {
     let canvas = Canvas::decode(&draw(png, marks, scale).unwrap()).unwrap();
     let channels = canvas.channels;

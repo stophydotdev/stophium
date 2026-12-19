@@ -3,7 +3,6 @@
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha1::Sha1;
 
-/// A TOTP secret and how its codes are made.
 pub(crate) struct Totp {
     mac: Hmac<Sha1>,
     digits: u32,
@@ -11,8 +10,7 @@ pub(crate) struct Totp {
 }
 
 impl Totp {
-    /// Reads a base32 secret, or an `otpauth://totp/...?secret=...` URI. Errors never echo
-    /// the secret.
+    /// Errors never echo the secret.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
         let (secret, digits, period) = match text.strip_prefix("otpauth://totp/") {
@@ -31,7 +29,6 @@ impl Totp {
         })
     }
 
-    /// The code for `unix` seconds since 1970.
     pub(crate) fn code(&self, unix: u64) -> String {
         let mut mac = self.mac.clone();
         mac.update(&(unix / self.period).to_be_bytes());
@@ -46,13 +43,11 @@ impl Totp {
         format!("{:0width$}", number % 10_u32.pow(self.digits))
     }
 
-    /// Seconds until the code for `unix` stops being valid.
     pub(crate) fn seconds_left(&self, unix: u64) -> u64 {
         self.period - unix % self.period
     }
 }
 
-/// The secret, digits and period from an `otpauth://` URI's query.
 fn from_uri(query: &str) -> Result<(&str, u32, u64), String> {
     let (mut secret, mut digits, mut period) = ("", 6, 30);
     for (name, value) in query.split('&').filter_map(|pair| pair.split_once('=')) {

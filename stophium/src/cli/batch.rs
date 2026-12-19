@@ -1,6 +1,3 @@
-//! `batch`: a JSON array of commands, each an argv array such as `["click", "@3kqv"]`, run in
-//! order on one session until one fails.
-
 use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Write};
@@ -35,13 +32,10 @@ pub(crate) struct Line {
 }
 
 thread_local! {
-    /// The tree of commands lines are read with, built once: building it takes longer than
-    /// reading a line with it.
     static TREE: RefCell<Option<Command>> = RefCell::default();
 }
 
 impl Line {
-    /// Reads `argv` as the command line would, failing with clap's message as `usage`.
     pub(crate) fn parse(argv: &[String]) -> Result<Self> {
         let parsed = TREE.with_borrow_mut(|tree| {
             let tree = tree.get_or_insert_with(Self::command);
@@ -57,8 +51,6 @@ impl Line {
         })
     }
 
-    /// Runs the command in its own `--context` and `--tab`, or else the context's, adding its
-    /// `--capture` patterns to the context's and keeping what `held` keeps.
     pub(crate) fn run(self, context: &Context, held: Option<Rc<Held>>) -> Result<Output> {
         let context = Context {
             within: self.context.or_else(|| context.within.clone()),
@@ -71,8 +63,6 @@ impl Line {
     }
 }
 
-/// What a batch did: the output of each command that succeeded, in order, then the failure
-/// that stopped it.
 #[derive(Default)]
 pub(crate) struct Ran {
     pub(crate) outputs: Vec<Output>,
@@ -80,7 +70,6 @@ pub(crate) struct Ran {
 }
 
 impl Ran {
-    /// A batch that stopped before any command ran.
     pub(crate) fn refused(failure: Failure) -> Self {
         let failure = Some(failure);
         Self {
@@ -89,7 +78,6 @@ impl Ran {
         }
     }
 
-    /// One entry per command that ran: its JSON, or the failure's for the one that failed.
     pub(crate) fn json(&self) -> Value {
         let outputs = self.outputs.iter().map(|output| output.json.clone());
         outputs
@@ -98,7 +86,6 @@ impl Ran {
     }
 }
 
-/// Reads every command before running any, so a mistake in one leaves the page untouched.
 pub(crate) fn parse(commands: &[Vec<String>]) -> Result<Vec<Line>> {
     let parse = |(argv, number): (&Vec<String>, usize)| {
         Line::parse(argv).map_err(|failure| Failure {
@@ -109,9 +96,6 @@ pub(crate) fn parse(commands: &[Vec<String>]) -> Result<Vec<Line>> {
     commands.iter().zip(1..).map(parse).collect()
 }
 
-/// Runs `lines` in order on the context's session, each in its own `--context` and `--tab` or
-/// else the context's, keeping one connection and one dialog guard for all of them: the
-/// context's, or else its own.
 pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
     let mut ran = Ran::default();
     let held = context.held.as_ref().map_or_else(Rc::default, Rc::clone);
@@ -129,8 +113,6 @@ pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
     ran
 }
 
-/// `stophium batch`: runs the commands in `file`, or on stdin, and prints each result: their
-/// texts, or with `--json` one array.
 pub(crate) fn main(file: Option<&Path>, context: Result<Context>, json: bool) -> ExitCode {
     let lines = context.and_then(|session| Ok((parse(&read(file)?)?, session)));
     let ran = lines.map_or_else(Ran::refused, |(lines, session)| run(&session, lines));

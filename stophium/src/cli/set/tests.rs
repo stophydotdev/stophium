@@ -10,13 +10,11 @@ use crate::cli::testing::{self, Session, run};
 use crate::failure::Code;
 use crate::poll;
 
-/// A session on the test site that allows `eval`, and `files` for screenshots.
 fn session() -> Session {
     let url = format!("http://127.0.0.1:{}/", testing::site());
     Session::allowing(&[Capability::Eval, Capability::Files], &url)
 }
 
-/// The value of `script`, run by `eval` as one command, with the session's overrides applied.
 fn eval(context: &Context, script: &str) -> Value {
     run(context, &["eval", script]).unwrap().json["value"].clone()
 }

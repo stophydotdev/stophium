@@ -1,5 +1,3 @@
-//! The `Accessibility.getFullAXTree` reply, and one of its nodes as a snapshot line.
-
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -11,7 +9,6 @@ pub(super) const NAME_CHARS: usize = 150;
 const VALUE_CHARS: usize = 100;
 pub(super) const URL_CHARS: usize = 200;
 
-/// Properties shown as a state of their own name when they are `true`.
 const FLAGS: [&str; 9] = [
     "checked", "pressed", "expanded", "selected", "disabled", "focused", "required", "readonly",
     "invalid",
@@ -45,7 +42,6 @@ pub(crate) struct AxNode {
 struct AxValue {
     #[serde(default)]
     value: Value,
-    /// Where each part of a name comes from.
     #[serde(default)]
     sources: Vec<AxSource>,
 }
@@ -73,7 +69,6 @@ impl AxNode {
         role.unwrap_or_default()
     }
 
-    /// The text of a `StaticText` node as the page wrote it, with its spaces.
     pub(crate) fn raw_text(&self) -> String {
         self.name.as_ref().map_or_default(|name| text(&name.value))
     }
@@ -82,7 +77,6 @@ impl AxNode {
         squash(&self.raw_text())
     }
 
-    /// The `title` or `aria-describedby` text of the node itself.
     pub(super) fn description(&self) -> String {
         let description = self.description.as_ref();
         description.map_or_default(|description| squash(&text(&description.value)))
@@ -100,7 +94,6 @@ impl AxNode {
         found.map(|property| &property.value.value)
     }
 
-    /// Each part of the node's accessible name: its source's type and attribute, and its text.
     pub(crate) fn name_sources(&self) -> impl Iterator<Item = (&str, &str, &str)> {
         let sources = self.name.iter().flat_map(|name| &name.sources);
         sources.filter_map(|source| {
@@ -123,7 +116,6 @@ impl AxNode {
             .is_some_and(|value| text(value) == "true")
     }
 
-    /// The node's line, with a ref when an agent can act on it.
     pub(super) fn line(&self, reference: Option<Ref>, depth: usize) -> Line {
         let role = match self.role() {
             "generic" if self.property("editable").is_some() => "textbox",
@@ -142,7 +134,6 @@ impl AxNode {
     }
 }
 
-/// A `text` line of `words`.
 pub(super) fn text_line(words: String, depth: usize) -> Line {
     Line {
         depth,
@@ -167,13 +158,11 @@ fn state(property: &AxProperty) -> Option<String> {
     })
 }
 
-/// Whether `words` adds nothing to `inside`, the lowercased name of the line around it.
 pub(super) fn said(words: &str, inside: &str) -> bool {
     let words = squash(words).to_lowercase();
     !words.is_empty() && inside.contains(&words)
 }
 
-/// A string, number or boolean as text; anything else as nothing.
 fn text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -182,8 +171,6 @@ fn text(value: &Value) -> String {
     }
 }
 
-/// Collapses whitespace runs to one space, as HTML shows text, and drops invisible
-/// formatting characters such as bidi marks.
 pub(super) fn squash(text: &str) -> String {
     let invisible = |letter: char| {
         letter.is_control()

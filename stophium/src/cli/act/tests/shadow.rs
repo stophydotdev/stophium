@@ -1,9 +1,6 @@
 use crate::cli::testing::{Session, run};
 use crate::failure::Code;
 
-/// Fields in a closed shadow root, as on the `closedshadow` eval page, that show the values of
-/// the first and last on `<html>`, where the test's isolated world reads them. The middle one
-/// hands the focus on to the last as it takes it.
 const CLOSED: &str = "<promo-box></promo-box><script>
 customElements.define('promo-box', class extends HTMLElement {
   constructor() {
@@ -18,9 +15,6 @@ customElements.define('promo-box', class extends HTMLElement {
 });
 </script>";
 
-/// Editable regions: two that hand the focus on, as they take it, to a field in the open or
-/// closed shadow root of a host inside them, which shows its value on `<html>`; one whose
-/// middle is an editable region nested in it; and a plain one.
 const EDITORS: &str = "<style>div { height: 60px } p, span { display: block; margin: 0; \
     height: 100% }</style>
 <div id=open contenteditable>Draft <x-box mode=open></x-box></div>
@@ -77,9 +71,6 @@ fn fields_in_a_closed_shadow_root_take_text_unless_the_focus_moves_on() {
     );
 }
 
-/// Editable regions that are themselves hosts of a closed shadow root: one hands the focus, as
-/// it takes it, to a field in its root, which shows its value on `<html>`; the other only
-/// shows its own text through a slot.
 const HOSTS: &str =
     "<div id=handing contenteditable>Draft</div><div id=slotted contenteditable>Draft</div>
 <script>
@@ -109,8 +100,6 @@ fn an_editable_region_takes_no_text_once_the_focus_moves_into_its_own_closed_sha
     assert_eq!(shown, "sample");
 }
 
-/// An editable region that, when clicked, hands the focus to a separate editable region nested
-/// in it and clears the selection.
 const HANDING: &str = "<div id=outer contenteditable onclick=\"document.querySelector('#other')\
     .focus(); getSelection().removeAllRanges()\">Draft <p contenteditable=false>\
     <span id=other contenteditable>x</span></p></div>";

@@ -1,14 +1,9 @@
-//! The devices `set device` emulates: agent-browser's list, with each one's viewport and scale
-//! as its browser reports them, and the model of the ones that run Chrome on Android.
-
 use serde_json::{Value, json};
 
 use super::{AGENT, Changes, METRICS, TOUCH};
 use crate::cdp::{Connection, text};
 use crate::failure::{Code, Failure, Result};
 
-/// Each device: its name, viewport in CSS pixels, device pixels per CSS pixel, and the model
-/// Chrome on Android reports for it; `None` for a device that runs Safari.
 const DEVICES: &[(&str, u32, u32, f64, Option<&str>)] = &[
     ("iPhone 15", 393, 852, 3.0, None),
     ("iPhone 16", 393, 852, 3.0, None),

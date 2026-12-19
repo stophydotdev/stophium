@@ -1,5 +1,3 @@
-//! The command-line flags that start a browser.
-
 use std::path::PathBuf;
 
 use crate::browser::identity::Identity;
@@ -47,8 +45,6 @@ pub(crate) enum Cache {
 }
 
 impl Launch {
-    /// The launch options these flags ask for, after one lookup of the proxy's exit unless
-    /// `--no-geo`.
     pub(crate) fn options(self) -> Result<Options, Failure> {
         let shared_cache = match self.cache {
             Cache::Own => None,
@@ -72,7 +68,6 @@ impl Launch {
     }
 }
 
-/// Says which cache a browser started with `--cache shared` got.
 pub(crate) fn mention_cache(output: &mut Output, shared: bool) {
     if !shared {
         output.text.push('\n');

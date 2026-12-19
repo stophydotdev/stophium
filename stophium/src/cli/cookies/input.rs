@@ -8,7 +8,6 @@ use serde::Deserialize;
 
 use super::Cookie;
 
-/// Cookies read from a file, and the address a cURL command sent them to.
 pub(crate) type Parsed = (Vec<Cookie>, Option<String>);
 
 #[derive(Deserialize)]
@@ -20,7 +19,6 @@ enum List {
 
 const UNCLOSED: &str = "the cURL command has an unclosed quote";
 
-/// Reads JSON (a list, or an object with a `cookies` list), a cURL command or a header.
 pub(crate) fn parse(text: &str) -> Result<Parsed, String> {
     let text = text.trim();
     if text.starts_with("curl ") {
@@ -35,7 +33,6 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, String> {
     }
 }
 
-/// What follows `Cookie:` in a header line, or `None` for any other header.
 fn after_cookie_name(line: &str) -> Option<&str> {
     let name = line
         .get(..7)
@@ -43,7 +40,6 @@ fn after_cookie_name(line: &str) -> Option<&str> {
     name.and_then(|_| line.get(7..))
 }
 
-/// `name=value; other=value`, with or without a leading `Cookie:`.
 fn header(text: &str) -> Result<Vec<Cookie>, String> {
     let text = text.trim();
     let pairs = after_cookie_name(text).unwrap_or(text).split([';', '\n']);
@@ -116,7 +112,6 @@ fn words(text: &str) -> Result<Vec<String>, String> {
     Ok(words)
 }
 
-/// Reads a word's quoted part up to its closing quote: `'`, `"`, or `$` for `$'...'`.
 fn quoted(chars: &mut Peekable<Chars<'_>>, word: &mut String, quote: char) -> Result<(), String> {
     while let Some(c) = chars.next() {
         match (quote, c) {

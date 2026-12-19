@@ -1,6 +1,3 @@
-//! The `cookies` command: print, set and clear the cookies of the command's browser context
-//! through DevTools.
-
 mod input;
 
 use std::io::{self, Read as _};
@@ -87,8 +84,6 @@ pub(crate) fn within<'a>(context: &Context, record: &'a Record) -> Option<&'a st
     context.within.as_ref().and(record.context_id.as_deref())
 }
 
-/// The cookies `set` describes. Cookies from a header or cURL take the attribute flags; a JSON
-/// cookie keeps its own and only takes the address when it has neither address nor domain.
 fn to_set(set: Set, tab_url: &str) -> Result<Vec<Cookie>> {
     let usage = |message: String| Failure::new(Code::Usage, message);
     let (mut cookies, json, curl_url) = match (&set.curl, set.name, set.value) {
@@ -127,7 +122,6 @@ fn to_set(set: Set, tab_url: &str) -> Result<Vec<Cookie>> {
     Ok(cookies)
 }
 
-/// The text of `file`, or of stdin for `-`.
 fn read(file: &Path) -> Result<String> {
     let mut text = String::new();
     let read = if file == Path::new("-") {

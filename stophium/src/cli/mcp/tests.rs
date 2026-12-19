@@ -11,14 +11,12 @@ use crate::cli::commands::Output;
 use crate::cli::flags::Launch;
 use crate::cli::testing::{Session, data_url, options};
 
-/// An MCP server on a test session, which the session closes when dropped.
 struct Client {
     server: Server,
     _session: Session,
 }
 
 impl Client {
-    /// A server that starts its browser with `launch`.
     fn start(launch: Launch) -> Self {
         let session = Session::new();
         let server = Server {
@@ -34,7 +32,6 @@ impl Client {
         }
     }
 
-    /// The result of the tool `name`, as `(failed, its last text content)`.
     fn call(&self, name: &str, arguments: &Value) -> (bool, String) {
         let params = json!({"name": name, "arguments": arguments});
         let result = self.server.call(&params).unwrap();

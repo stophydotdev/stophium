@@ -1,7 +1,3 @@
-//! Finding an element the way a person describes it, by role, text, label or placeholder, or
-//! as the control that shows more of a list, in the accessibility tree. The only script is one
-//! read of the page's own `rel=next` address, in the isolated world.
-
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -16,17 +12,13 @@ use crate::cli::commands::Output;
 use crate::cli::snapshot::{AxNode, full_tree, unmistakable};
 use crate::failure::{Code, Failure, Result};
 
-/// Roles whose accessible name is the text they show, so a phrase split across inline
-/// elements, as in `<button>Save <b>changes</b></button>`, still finds them.
 const NAMED_BY_TEXT: &str = "button checkbox heading link menuitem menuitemcheckbox menuitemradio \
     option radio switch tab treeitem";
 
-/// The address the page itself gives for its next page, from an `<a>` or a `<link>`.
 const REL_NEXT: &str = "function () {
   return this.ownerDocument.querySelector('a[rel~=next][href], link[rel~=next][href]')?.href ?? null;
 }";
 
-/// What a control that shows more calls itself, apart from an arrow before or after it.
 const NAMES: &[&str] = &["next", "next page", "load more", "show more"];
 const FORWARD: &[char] = &['›', '»', '→', '>'];
 
@@ -43,15 +35,12 @@ pub(crate) enum By {
     Placeholder,
 }
 
-/// What to look for. Matches ignore case and match part of the text.
 pub(crate) struct Wanted<'w> {
     pub(crate) by: By,
     pub(crate) value: &'w str,
-    /// The accessible name must also contain this.
     pub(crate) name: Option<&'w str>,
 }
 
-/// The first element in page order that matches, and how many matched.
 fn find(frame: &mut Frame, wanted: &Wanted<'_>) -> Result<(AxNode, usize)> {
     let nodes = full_tree(frame)?.nodes;
     let by_id: HashMap<&str, &AxNode> = nodes.iter().map(|node| (&*node.node_id, node)).collect();
@@ -72,9 +61,6 @@ fn find(frame: &mut Frame, wanted: &Wanted<'_>) -> Result<(AxNode, usize)> {
     Ok(((*first).clone(), found.len()))
 }
 
-/// The element an accessibility node stands for, named by a new ref, its role and its quoted
-/// accessible name, such as `@42kqv button "Send"`, so a name with a line break in it keeps a
-/// failure about the element on one line.
 pub(super) fn element(frame: &mut Frame, node: &AxNode) -> Result<(Element, Ref)> {
     let backend = node.backend_dom_node_id;
     let reference = Ref {
@@ -90,8 +76,6 @@ pub(super) fn element(frame: &mut Frame, node: &AxNode) -> Result<(Element, Ref)
     Ok((element, reference))
 }
 
-/// The element `node` stands for when it matches: itself, or for a run of text, the element
-/// that holds it.
 fn matching<'t>(
     node: &'t AxNode,
     wanted: &Wanted<'_>,
@@ -121,7 +105,6 @@ fn matching<'t>(
     (named && element.backend_dom_node_id.is_some()).then_some(element)
 }
 
-/// The nearest element above a run of text.
 fn holder<'t>(node: &'t AxNode, by_id: &HashMap<&str, &'t AxNode>) -> Option<&'t AxNode> {
     let parent = by_id.get(node.parent_id.as_deref()?).copied()?;
     let inline = matches!(
@@ -134,8 +117,6 @@ fn holder<'t>(node: &'t AxNode, by_id: &HashMap<&str, &'t AxNode>) -> Option<&'t
     Some(parent)
 }
 
-/// What a name source with this type and attribute is: a label, from a `<label>`,
-/// `aria-label` or `aria-labelledby`, or a placeholder.
 fn labels(kind: &str, attribute: &str) -> Option<By> {
     match (kind, attribute) {
         ("relatedElement", _) | ("attribute", "aria-label" | "aria-labelledby") => Some(By::Label),
@@ -146,9 +127,6 @@ fn labels(kind: &str, attribute: &str) -> Option<By> {
     }
 }
 
-/// The control `next-page` clicks, the first in this order: the link to the page's `rel=next` address; a link or
-/// button named like a next control; one with an `aria-label` that says next. Disabled and
-/// hidden ones do not count.
 pub(super) fn control(frame: &mut Frame) -> Result<AxNode> {
     let nodes = full_tree(frame)?.nodes;
     let controls: Vec<&AxNode> = nodes
@@ -179,8 +157,6 @@ fn labelled_next(node: &AxNode) -> bool {
     })
 }
 
-/// Whether a name is `Next`, `Next page`, `Load more` or `Show more`, with or without an arrow
-/// beside it, or is only an arrow.
 fn is_next(name: &str) -> bool {
     let words = name
         .trim_matches(|character: char| character.is_whitespace() || FORWARD.contains(&character))
@@ -188,7 +164,6 @@ fn is_next(name: &str) -> bool {
     NAMES.contains(&words.as_str()) || (words.is_empty() && !name.trim().is_empty())
 }
 
-/// The action `find` does, with the text it takes for fill, type and select.
 pub(super) fn chosen(action: FindAction, text: Option<String>) -> Result<Action> {
     let text = || {
         text.ok_or_else(|| {
@@ -209,8 +184,6 @@ pub(super) fn chosen(action: FindAction, text: Option<String>) -> Result<Action>
     })
 }
 
-/// Acts on what `find` matched, and names it by a ref the agent can use next, as a snapshot
-/// line does: `ok @42kqv button Send`, or `ok (first of 2 matches) @42kqv button Send`.
 pub(super) fn act(
     frame: &mut Frame,
     hand: &mut Hand,

@@ -1,13 +1,3 @@
-//! `record` and `trace`: a video of the tab and a performance trace of the browser, to see what
-//! happened when a run failed.
-//!
-//! Nothing holds a connection between commands, so `start` runs a hidden copy of this binary, a
-//! recorder, with a DevTools connection of its own. A recorder writes until SIGTERM, which `stop`
-//! and `session close` send, or until the browser goes away or [`helper::MAX_RUN`] passes. It
-//! finishes its file before it exits, so none outlives its browser. `start` keeps its pid and
-//! the file it writes beside the session's record; a trace's file is the session's own, which
-//! `trace stop` copies to the path it is given.
-
 mod helper;
 
 use std::ffi::OsStr;
@@ -30,7 +20,6 @@ use crate::failure::{Code, Failure, Result};
 use crate::poll;
 pub(crate) use helper::{Recorder, recorder};
 
-/// How long `stop` waits for a recorder to write its file, which includes encoding a video.
 const FINISH_WAIT: Duration = Duration::from_secs(120);
 
 /// Commands that record the session.
@@ -71,10 +60,8 @@ pub(crate) enum TraceAction {
     },
 }
 
-/// The two recorders, by the command that runs each.
 const KINDS: [&str; 2] = ["record", "trace"];
 
-/// A recorder `start` ran: its pid, and the file it writes.
 #[derive(Serialize, Deserialize)]
 struct Running {
     pid: i32,
@@ -172,8 +159,6 @@ fn stop_trace(context: &Context, path: &Path) -> Result<Output> {
     Ok(Output { text, json })
 }
 
-/// Ends the session's recorders before its browser goes, so a trace can still be read. What
-/// they wrote stays for `record stop` and `trace stop` to report.
 pub(crate) fn end_all(store: &Store, session: &str) {
     for kind in KINDS {
         if let Ok(Some(running)) = load(store, session, kind) {
@@ -187,14 +172,12 @@ fn load(store: &Store, session: &str, kind: &str) -> Result<Option<Running>> {
     Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
 }
 
-/// Whether the process is still the recorder of `kind`: a pid alone may have passed to another
-/// process since.
+/// A pid alone may have passed to another process since.
 fn alive(running: &Running, kind: &str) -> bool {
     launch::runs_with(running.pid, &format!("{kind}-helper"))
         && Pid::from_raw(running.pid).is_some_and(launch::alive)
 }
 
-/// Tells the recorder to finish and waits until it has exited.
 fn end(running: &Running, kind: &str) -> Result<()> {
     if let Some(pid) = Pid::from_raw(running.pid).filter(|_| alive(running, kind)) {
         kill_process(pid, Signal::TERM).ok();
@@ -204,7 +187,6 @@ fn end(running: &Running, kind: &str) -> Result<()> {
     poll::wait(FINISH_WAIT, Duration::from_millis(20), &what, gone)
 }
 
-/// Ends the session's recorder of `kind`, forgets it and returns the file it wrote.
 fn finish(context: &Context, kind: &str) -> Result<PathBuf> {
     let Some(running) = load(&context.store, &context.session, kind)? else {
         let message = format!("this session is not running a {kind}");
@@ -215,9 +197,6 @@ fn finish(context: &Context, kind: &str) -> Result<PathBuf> {
     Ok(running.path)
 }
 
-/// Runs this binary as the recorder of `kind`, with `words` and the `path` it writes, waits
-/// until it says it is recording, and keeps its pid. A recorder that fails to start prints why
-/// on stderr and exits.
 fn start(context: &Context, kind: &str, words: &[&str], path: &Path) -> Result<i32> {
     let running = load(&context.store, &context.session, kind)?;
     if running.is_some_and(|running| alive(&running, kind)) {
