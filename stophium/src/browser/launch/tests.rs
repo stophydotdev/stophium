@@ -101,14 +101,13 @@ fn a_fresh_profile_is_private_to_its_user() {
     assert_eq!(mode & 0o777, 0o700);
 }
 
-#[test]
-fn a_detached_browser_that_exits_early_reports_its_last_stderr_lines() {
+/// Options that start `script` as the browser, in a folder of its own named for `name`.
+fn scripted(name: &str, script: &str) -> (std::path::PathBuf, Options) {
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = std::env::temp_dir().join(format!("stophium-stderr-test-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = std::env::temp_dir().join(format!("stophium-{name}-{}", std::process::id()));
+    fs::create_dir_all(dir.join("profile")).unwrap();
     let chrome = dir.join("chrome");
-    let script = "#!/bin/sh\necho starting >&2\necho 'No usable sandbox!' >&2\nexit 1\n";
     fs::write(&chrome, script).unwrap();
     fs::set_permissions(&chrome, fs::Permissions::from_mode(0o755)).unwrap();
     let options = Options {
@@ -119,15 +118,46 @@ fn a_detached_browser_that_exits_early_reports_its_last_stderr_lines() {
         user_data_dir: Some(dir.join("profile")),
         ..Options::default()
     };
-    fs::create_dir_all(dir.join("profile")).unwrap();
+    (dir, options)
+}
+
+#[test]
+fn a_detached_browser_that_exits_early_reports_its_last_stderr_lines() {
+    let script = "#!/bin/sh\nseq 1 50 >&2\necho 'No usable sandbox!' >&2\nexit 1\n";
+    let (dir, options) = scripted("stderr-early", script);
     let error = launch_detached(&options).unwrap_err();
     assert!(
-        error.starts_with("chromium exited before it was ready"),
+        error.starts_with(
+            "chromium exited before it was ready: exit status: 1\nchromium stderr:\n32\n"
+        ),
         "{error}"
     );
+    assert!(error.ends_with("\n50\nNo usable sandbox!"), "{error}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_noisy_detached_browser_neither_blocks_nor_fills_a_file() {
+    let script = "#!/bin/sh\n\
+        for arg; do case $arg in --user-data-dir=*) dir=${arg#*=};; esac; done\n\
+        seq 1 1000 >&2\n\
+        printf '9222\\n/devtools/browser/x\\n' > \"$dir/DevToolsActivePort\"\n\
+        yes noise | head -c 4000000 >&2\n\
+        touch \"$dir/written\"\n\
+        exec sleep 60\n";
+    let (dir, options) = scripted("stderr-noisy", script);
+    let browser = launch_detached(&options).unwrap();
+    let written = dir.join("profile/written");
+    let wrote = crate::poll::until(std::time::Duration::from_secs(20), super::POLL, || {
+        written.exists().then_some(())
+    });
+    let stderr = fs::metadata(format!("/proc/{}/fd/2", browser.pid)).unwrap();
+    super::stop_group(browser.pid);
+    assert!(wrote.is_some(), "the browser blocked writing to stderr");
     assert!(
-        error.ends_with("chromium stderr:\nstarting\nNo usable sandbox!"),
-        "{error}"
+        stderr.len() < 1_000_000,
+        "stderr grew to {} bytes",
+        stderr.len()
     );
     fs::remove_dir_all(dir).unwrap();
 }

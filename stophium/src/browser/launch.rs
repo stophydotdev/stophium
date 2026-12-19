@@ -186,7 +186,7 @@ pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result
     let shared = options.shared_cache.as_deref();
     let lock = shared.map(cache::take).transpose()?.flatten();
     let shared_cache = options.shared_cache.clone().filter(|_| lock.is_some());
-    let log = quiet.then(stderr::Log::create).transpose()?;
+    let tail = quiet.then(stderr::Tail::pipe).transpose()?;
     let fresh = || fresh_profile().map(|dir| (dir, true));
     let given = options.user_data_dir.clone().map(|dir| (dir, false));
     let made = given.map_or_else(fresh, Ok);
@@ -202,17 +202,19 @@ pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result
         .args(arguments)
         .envs(options.identity.env())
         .process_group(0);
-    let log = log.map(|(log, file)| {
+    let tail = tail.map(|(tail, writer)| {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(file);
-        log
+            .stderr(writer);
+        tail
     });
     if let Some(lock) = lock {
         command.stdin(lock);
     }
-    let child = command.spawn().map_err(|error| {
+    let spawned = command.spawn();
+    drop(command);
+    let child = spawned.map_err(|error| {
         if owns_profile {
             remove_profile(&profile);
         }
@@ -231,11 +233,17 @@ pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result
     if let Some(relay) = relay {
         relay.start(browser.child.id())?;
     }
-    let ready = wait_for_endpoint(&mut browser.child, &ready_file, stop);
-    browser.ws_url = ready.map_err(|error| match &log {
-        Some(log) => log.explain(error),
-        None => error,
-    })?;
+    match (
+        wait_for_endpoint(&mut browser.child, &ready_file, stop),
+        tail,
+    ) {
+        (Ok(url), _) => browser.ws_url = url,
+        (Err(error), None) => return Err(error),
+        (Err(error), Some(tail)) => {
+            drop(browser);
+            return Err(tail.explain(error));
+        }
+    }
     Ok(browser)
 }
 
