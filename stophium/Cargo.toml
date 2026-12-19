@@ -17,7 +17,7 @@ cli = ["dep:clap", "dep:hmac", "dep:png", "dep:signal-hook", "dep:url"]
 
 [dependencies]
 clap = { version = "4", features = ["derive", "env"], optional = true }
-signal-hook = { version = "0.3", optional = true }
+signal-hook = { version = "0.4", optional = true }
 r2d2 = "0.8"
 rustix = { version = "1", features = ["event", "fs", "net", "pipe", "process"] }
 serde = { version = "1", features = ["derive"] }
