@@ -39,6 +39,21 @@ fn main() -> Result<(), stophium::Error> {
 }
 ```
 
+A `Pool` runs many reads at once. Each read gets a fresh context on a pooled browser and returns
+the page and the state. A browser is replaced after `retire_after` reads or once it dies, and a
+read waits while the machine lacks the memory for it:
+
+```no_run
+let pool = stophium::Pool::new(stophium::Settings::default());
+let read = stophium::Read {
+    url: "https://example.com/".to_owned(),
+    country: Some("DE".to_owned()),
+    ..stophium::Read::default()
+};
+let outcome = pool.read(&read)?;
+# Ok::<(), stophium::Error>(())
+```
+
 The bundled browser download supports Linux x64. To use a local Chromium
 executable, skip installation and use `Browser::launch_with_path(path)`
 or set `STOPHIUM_CHROME` before calling `launch()`. Installation reuses
