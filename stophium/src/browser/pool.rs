@@ -56,7 +56,8 @@ pub struct Settings {
     /// The memory left free for the rest of the machine: reads wait while less is free.
     pub reserve: u64,
     /// Whether the pool keeps one browser launched for its default device, from when it is
-    /// made, and one slot on it ready, so a first read waits for no launch.
+    /// made, and one slot on it ready, so a first read waits for no launch. It survives a
+    /// suspend: a slot's browser must answer before a read takes it, or is replaced.
     pub warm: bool,
 }
 

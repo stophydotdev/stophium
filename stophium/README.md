@@ -74,8 +74,12 @@ let stored = parked.to_bytes();
 
 A wake on a full machine fails at once with `stophium.busy`; answer it with HTTP 503, so the load
 balancer sends the request to another machine. `Pool::capacity()`, cores times `per_core`, is
-how many reads one machine runs at once. On Fly.io, cap each machine at it and let Fly start and
-suspend machines (with one core and the default `per_core`, capacity is 3):
+how many reads one machine runs at once.
+
+On Fly.io, suspend idle machines rather than keep one running: a suspended machine resumes in
+hundreds of milliseconds with its browser still launched. Fly's proxy starts a machine when
+requests come, sends a new request elsewhere once a machine has `soft_limit` in flight, and never
+gives it more than `hard_limit`. With one core and the default `per_core`, capacity is 3:
 
 ```toml
 [http_service]
@@ -85,12 +89,15 @@ suspend machines (with one core and the default `per_core`, capacity is 3):
 
   [http_service.concurrency]
     type = "requests"
-    soft_limit = 3 # Pool::capacity()
+    soft_limit = 2 # Pool::capacity() - 1
     hard_limit = 3 # Pool::capacity()
 ```
 
-Suspend keeps Chromium warm and needs a machine of at most 2 GB. `Sizing::for_this_machine`
-says how many browsers and sessions such a machine holds; the pool's defaults use it.
+Suspend needs a machine of at most 2 GB; `Sizing::for_this_machine` says how many browsers and
+sessions it holds, and the pool's defaults use it. A pool keeps one browser launched and one
+slot on it ready (`Settings::warm`), so the first read after a start or a resume waits for no
+launch. Before a read takes the slot, the pool checks the browser still answers; one whose
+connection did not survive the suspend is replaced at once.
 
 The bundled browser download supports Linux x64. To use a local Chromium
 executable, skip installation and use `Browser::launch_with_path(path)`

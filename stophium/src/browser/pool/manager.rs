@@ -17,6 +17,11 @@ use crate::failure::{Code, Failure};
 /// counts as hung.
 const PROBE: Duration = Duration::from_secs(2);
 
+/// How long a browser may take to answer before a read takes a slot on it. A machine that
+/// was suspended and resumed, as Fly suspends idle machines, may hold a browser whose
+/// connection did not come back: it is replaced at once rather than failing the read.
+const CHECKOUT_PROBE: Duration = Duration::from_millis(500);
+
 /// How long a browser's measured memory is trusted before it is read again.
 const MEMORY_FOR: Duration = Duration::from_secs(2);
 
@@ -180,7 +185,11 @@ impl Manager {
 /// Whether the browser at `ws_url` answers a DevTools call within [`PROBE`]. A read that
 /// timed out on a slow page leaves its browser healthy; one on a hung browser does not.
 pub(crate) fn answers(ws_url: &str) -> bool {
-    let until = Instant::now() + PROBE;
+    answers_within(ws_url, PROBE)
+}
+
+fn answers_within(ws_url: &str, limit: Duration) -> bool {
+    let until = Instant::now() + limit;
     let Ok(mut connection) = Connection::open_until(ws_url, until) else {
         return false;
     };
@@ -210,8 +219,12 @@ impl r2d2::ManageConnection for Manager {
         place().map_or_else(|| self.start(), Ok)
     }
 
+    /// Whether a read may take this slot: its browser is not spent, and answers a DevTools
+    /// call within [`CHECKOUT_PROBE`], about a millisecond when it is well.
     fn is_valid(&self, pooled: &mut Pooled) -> Result<(), Failure> {
-        if self.spent(pooled) {
+        let answers = || answers_within(&pooled.browser.ws_url, CHECKOUT_PROBE);
+        if self.spent(pooled) || !answers() {
+            pooled.browser.retiring.store(true, Ordering::SeqCst);
             return Err(Failure::new(
                 Code::Connection,
                 "the pooled browser is spent",
