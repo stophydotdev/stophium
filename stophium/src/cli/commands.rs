@@ -20,7 +20,8 @@ use crate::cli::held::Held;
 use crate::cli::session::{Closed, Record, Store};
 use crate::failure::{Code, Failure, Result};
 use crate::{
-    browser::page, cli::challenge, cli::contexts, cli::dialog, cli::network, cli::overrides,
+    browser::page, cli::challenge, cli::contexts, cli::dialog, cli::downloads, cli::network,
+    cli::overrides,
 };
 pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
@@ -88,14 +89,20 @@ impl Context {
     }
 
     /// The session's running browser and record, through the connection [`Held`] kept when
-    /// there is one, once the watches the command runs beside are ready.
+    /// there is one, once the watches the command runs beside are ready, with downloads denied
+    /// as `mcp --allow`, or else the session's `--allow`, says.
     pub(crate) fn session_browser(&self) -> Result<Option<(Record, Connection)>> {
         let running = match &self.held {
             Some(held) => held.running(&self.store, &self.session),
             None => dialog::running(&self.store, &self.session),
         };
         crate::cli::watch::ready();
-        running
+        let Some((record, mut connection)) = running? else {
+            return Ok(None);
+        };
+        let allowed = downloads::effective(self.granted.as_deref(), &record.allowed)?;
+        downloads::settle(&mut connection, allowed)?;
+        Ok(Some((record, connection)))
     }
 }
 
