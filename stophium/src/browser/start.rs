@@ -28,6 +28,8 @@ pub struct Launch {
     /// How much memory one renderer may hold while a read runs. A renderer past it is killed
     /// and the read fails.
     pub memory: Option<u64>,
+    /// More Chromium switches, such as `--renderer-process-limit=4`, after stophium's own.
+    pub args: Vec<String>,
 }
 
 impl Launch {
@@ -42,6 +44,7 @@ impl Launch {
             os: self.os,
             seed: self.seed,
             locale: self.locale.clone(),
+            extra: self.args.clone(),
             ..Identity::default()
         };
         let flags = Flags {
