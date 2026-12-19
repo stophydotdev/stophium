@@ -34,8 +34,12 @@ struct Reads {
     warming: Vec<Instant>,
 }
 
-/// A read's place, given back when it drops.
-pub struct Admitted<'admission>(&'admission Admission);
+/// A read's place, given back when it drops, with the memory it was counted to need.
+pub struct Admitted<'admission> {
+    admission: &'admission Admission,
+    /// When it was admitted, which names its reservation among the warming reads.
+    started: Instant,
+}
 
 impl Admission {
     /// Admission for `per_core` reads on each core this process may use, each counted to need
@@ -61,31 +65,47 @@ impl Admission {
     /// always goes, so a pool on a full machine still makes progress.
     pub(crate) fn enter(&self, until: Instant) -> Result<Admitted<'_>> {
         let mut reads = self.reads.lock().unwrap_or_else(PoisonError::into_inner);
-        while !self.admit(&mut reads) {
+        let mut admitted = self.admit(&mut reads);
+        while admitted.is_none() {
             let left = Some(until.saturating_duration_since(Instant::now()));
             let full = reads.reading >= self.slots;
             let late = || late(full);
             let left = left.filter(|left| !left.is_zero()).ok_or_else(late)?;
             let waited = self.finished.wait_timeout(reads, left.min(RECHECK));
             reads = waited.unwrap_or_else(PoisonError::into_inner).0;
+            admitted = self.admit(&mut reads);
         }
-        Ok(Admitted(self))
+        let started = admitted.unwrap_or_else(Instant::now);
+        Ok(Admitted {
+            admission: self,
+            started,
+        })
     }
 
-    fn admit(&self, reads: &mut Reads) -> bool {
+    /// Admits a read if there is room, and returns when.
+    fn admit(&self, reads: &mut Reads) -> Option<Instant> {
         if reads.reading >= self.slots {
-            return false;
+            return None;
         }
         reads.warming.retain(|started| started.elapsed() < WARM_UP);
         let warming = u64::try_from(reads.warming.len()).unwrap_or(u64::MAX);
         let needed = self.per_read.saturating_mul(warming + 1);
         let free = available().unwrap_or(u64::MAX);
         let room = reads.reading == 0 || free >= self.reserve.saturating_add(needed);
-        if room {
+        room.then(|| {
+            let started = Instant::now();
             reads.reading += 1;
-            reads.warming.push(Instant::now());
-        }
-        room
+            reads.warming.push(started);
+            started
+        })
+    }
+
+    /// Reads still counted at `per_read`.
+    #[cfg(test)]
+    pub(crate) fn warming(&self) -> usize {
+        let mut reads = self.reads.lock().unwrap_or_else(PoisonError::into_inner);
+        reads.warming.retain(|started| started.elapsed() < WARM_UP);
+        reads.warming.len()
     }
 
     /// The most reads at once: cores times `per_core`. An edge that caps a machine's
@@ -105,10 +125,23 @@ impl Admission {
 }
 
 impl Drop for Admitted<'_> {
+    /// Gives the slot back, and the read's memory reservation if it still warms up: a read
+    /// that finished holds no memory to count.
     fn drop(&mut self) {
-        let mut reads = self.0.reads.lock().unwrap_or_else(PoisonError::into_inner);
+        let admission = self.admission;
+        let mut reads = admission
+            .reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         reads.reading = reads.reading.saturating_sub(1);
-        self.0.finished.notify_one();
+        let mine = reads
+            .warming
+            .iter()
+            .position(|started| *started == self.started);
+        if let Some(index) = mine {
+            reads.warming.swap_remove(index);
+        }
+        admission.finished.notify_one();
     }
 }
 

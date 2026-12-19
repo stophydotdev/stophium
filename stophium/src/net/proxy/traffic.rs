@@ -29,15 +29,6 @@ pub(crate) struct Traffic {
     open: AtomicU64,
 }
 
-/// One connection through the upstream, counted open until it drops.
-pub(crate) struct Open<'a>(&'a Traffic);
-
-impl Drop for Open<'_> {
-    fn drop(&mut self) {
-        self.0.open.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 impl Traffic {
     pub(crate) fn sent(&self, bytes: usize) {
         self.sent.fetch_add(as_u64(bytes), Ordering::Relaxed);
@@ -47,10 +38,17 @@ impl Traffic {
         self.received.fetch_add(as_u64(bytes), Ordering::Relaxed);
     }
 
-    /// Counts a connection open until the guard drops.
-    pub(crate) fn opened(&self) -> Open<'_> {
-        self.open.fetch_add(1, Ordering::SeqCst);
-        Open(self)
+    /// Counts one more connection open, unless `cap` are already; says whether it did.
+    pub(crate) fn claim(&self, cap: u64) -> bool {
+        let more = |open: u64| (open < cap).then_some(open + 1);
+        self.open
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, more)
+            .is_ok()
+    }
+
+    /// Counts a connection [`Traffic::claim`] counted as ended.
+    pub(crate) fn release(&self) {
+        self.open.fetch_sub(1, Ordering::SeqCst);
     }
 
     /// Connections open now.

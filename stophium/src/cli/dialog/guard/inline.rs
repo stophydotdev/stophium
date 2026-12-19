@@ -290,11 +290,11 @@ mod tests {
         dialogs.shared.act_on("A");
         let mut posted = Posted::default();
         for session in ["acting", "acting", "other"] {
-            let confirm = Event {
-                method: "Page.javascriptDialogOpening".to_owned(),
-                session: Some(session.to_owned()),
-                params: json!({"type": "confirm"}),
-            };
+            let confirm = Event::made(
+                "Page.javascriptDialogOpening",
+                session,
+                json!({"type": "confirm"}),
+            );
             dialogs.post(&mut posted, &confirm);
         }
         let answered = [("acting", true), ("other", false)]

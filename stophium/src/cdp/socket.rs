@@ -34,6 +34,9 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Events nobody waited for are kept for a later wait, up to this many.
 const KEPT_EVENTS: usize = 1_000;
+/// The most bytes of events kept for later waits: a page's network events can carry large
+/// headers, and a flood of them must not grow the process without bound.
+const KEPT_BYTES: usize = 32 << 20;
 
 /// Whether a call failed because the browser does not know its method, as Chromium without
 /// stophium's patches does not know stophium's own.
@@ -77,6 +80,8 @@ pub(crate) struct Event {
     pub(crate) method: String,
     pub(crate) session: Option<String>,
     pub(crate) params: Value,
+    /// The bytes of the message it came in, 0 for one made here.
+    pub(crate) size: usize,
 }
 
 impl Connection {
@@ -200,14 +205,21 @@ impl Link {
         }
     }
 
-    /// Keeps an event nobody waited for, for a later wait, up to [`KEPT_EVENTS`]. Gives nothing
-    /// back to the wait that read it.
+    /// Keeps an event nobody waited for, for a later wait. Gives nothing back to the wait that
+    /// read it.
     fn keep<T>(&mut self, event: Event) -> Option<T> {
-        if self.events.len() == KEPT_EVENTS {
-            self.events.pop_front();
-        }
-        self.events.push_back(event);
+        keep_within(&mut self.events, event);
         None
+    }
+}
+
+/// Adds `event` to `kept`, dropping the oldest until at most [`KEPT_EVENTS`] events of at
+/// most [`KEPT_BYTES`] remain.
+fn keep_within(kept: &mut VecDeque<Event>, event: Event) {
+    kept.push_back(event);
+    let mut bytes: usize = kept.iter().map(|queued| queued.size).sum();
+    while kept.len() > KEPT_EVENTS || (bytes > KEPT_BYTES && kept.len() > 1) {
+        bytes -= kept.pop_front().map_or(0, |dropped| dropped.size);
     }
 }
 
@@ -252,7 +264,9 @@ mod tests {
 
     use serde_json::json;
 
-    use super::Connection;
+    use std::collections::VecDeque;
+
+    use super::{Connection, Event, KEPT_BYTES, KEPT_EVENTS, keep_within};
     use crate::failure::Code;
 
     #[test]
@@ -271,6 +285,25 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn kept_events_stay_within_their_count_and_bytes() {
+        let event = |size| Event {
+            method: "Network.responseReceived".to_owned(),
+            session: None,
+            params: json!({}),
+            size,
+        };
+        let mut kept = VecDeque::new();
+        for _ in 0..3 {
+            keep_within(&mut kept, event(KEPT_BYTES / 2));
+        }
+        assert_eq!(kept.len(), 2);
+        for _ in 0..KEPT_EVENTS + 5 {
+            keep_within(&mut kept, event(1));
+        }
+        assert_eq!(kept.len(), KEPT_EVENTS);
     }
 
     #[test]

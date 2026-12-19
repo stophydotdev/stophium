@@ -15,7 +15,7 @@ pub(crate) fn evaluate(frame: &mut Frame, script: &str) -> Result<Value> {
         fields.insert("contextId".to_owned(), main_world(frame)?);
     }
     let reply = frame.call("Runtime.evaluate", params);
-    let reply = reply.map_err(|failure| Failure {
+    let mut reply = reply.map_err(|failure| Failure {
         ran: Ran::Maybe,
         ..failure
     })?;
@@ -26,7 +26,7 @@ pub(crate) fn evaluate(frame: &mut Frame, script: &str) -> Result<Value> {
             ..threw
         });
     }
-    Ok(reply.get("result").cloned().unwrap_or_default())
+    Ok(reply.get_mut("result").map_or_default(Value::take))
 }
 
 /// The value of a `Runtime.RemoteObject`: as JSON, or as JavaScript writes one that JSON

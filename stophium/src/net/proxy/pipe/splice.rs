@@ -5,10 +5,11 @@ use std::io;
 use std::net::{Shutdown, TcpStream};
 use std::os::fd::OwnedFd;
 
-use rustix::event::{PollFd, PollFlags, poll};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use rustix::pipe::{PipeFlags, SpliceFlags, pipe_with, splice};
 
+use super::super::relay::IDLE_TIMEOUT;
 use super::super::traffic::Traffic;
 
 /// The most one splice moves: a pipe's default capacity.
@@ -88,6 +89,12 @@ impl<'a> Way<'a> {
         Ok(None)
     }
 
+    /// Ends both sides of the way: the tunnel idled past [`IDLE_TIMEOUT`].
+    fn cut(&mut self) {
+        self.from.shutdown(Shutdown::Both).ok();
+        self.to.shutdown(Shutdown::Both).ok();
+    }
+
     /// Ends `to`'s side: `from` ended, or the way failed.
     fn end(&mut self) -> Wait<'a> {
         self.to.shutdown(Shutdown::Write).ok();
@@ -110,6 +117,10 @@ pub(super) fn both(client: &TcpStream, site: &TcpStream, traffic: &Traffic) -> i
         Way::new(client, site, &sent)?,
         Way::new(site, client, &received)?,
     ];
+    let idle = Timespec {
+        tv_sec: i64::try_from(IDLE_TIMEOUT.as_secs()).unwrap_or(i64::MAX),
+        tv_nsec: 0,
+    };
     let Some(mut waits) = advance(&mut ways, true) else {
         return blocking(true).map(|()| false);
     };
@@ -118,7 +129,11 @@ pub(super) fn both(client: &TcpStream, site: &TcpStream, traffic: &Traffic) -> i
             .iter()
             .map(|&(socket, how)| PollFd::new(socket, how))
             .collect();
-        match poll(&mut ready, None) {
+        match poll(&mut ready, Some(&idle)) {
+            Ok(0) => {
+                ways.iter_mut().for_each(Way::cut);
+                return Ok(true);
+            }
             Ok(_) | Err(Errno::INTR) => (),
             Err(error) => return Err(error.into()),
         }

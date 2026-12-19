@@ -26,11 +26,11 @@ fn a_prompt_never_takes_the_answer_planned_for_the_next_commands_tab() {
             shared.act_on(tab);
         }
     });
-    let prompt = Event {
-        method: "Page.javascriptDialogOpening".to_owned(),
-        session: Some("a".to_owned()),
-        params: json!({"type": "prompt"}),
-    };
+    let prompt = Event::made(
+        "Page.javascriptDialogOpening",
+        "a",
+        json!({"type": "prompt"}),
+    );
     let (begun, mut wrong) = (Instant::now(), false);
     while !wrong && begun.elapsed() < Duration::from_secs(1) {
         let (_, reply, answered) = dialogs.prepare(&prompt).unwrap();

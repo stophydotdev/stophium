@@ -133,6 +133,18 @@ fn reads_past_the_cpu_slots_wait_and_time_out_saying_why() {
 }
 
 #[test]
+fn a_finished_read_gives_its_memory_reservation_back_at_once() {
+    let room = Admission::with_slots(4, 1 << 20, 0);
+    let soon = || Instant::now() + Duration::from_millis(300);
+    let kept = room.enter(soon()).unwrap();
+    drop(room.enter(soon()).unwrap());
+    drop(room.enter(soon()).unwrap());
+    assert_eq!(room.warming(), 1);
+    drop(kept);
+    assert_eq!(room.warming(), 0);
+}
+
+#[test]
 fn a_hung_browser_fails_its_read_by_the_deadline_and_retires() {
     let site = format!("http://127.0.0.1:{}", testing::serve(pages));
     let pool = Pool::new(Settings {

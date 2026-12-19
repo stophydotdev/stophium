@@ -11,6 +11,11 @@ use tungstenite::protocol::WebSocketConfig;
 use super::{COMMAND_TIMEOUT, Connection, Link};
 use crate::failure::{Code, Failure, Result};
 
+/// The largest message Chromium may send: a large page's `outerHTML` or a full-page
+/// screenshot is tens of megabytes. Past it the connection fails instead of the process
+/// running out of memory. Chromium sends each message in one frame, so a frame may be as large.
+pub(crate) const MAX_MESSAGE: usize = 256 << 20;
+
 impl Connection {
     /// Connects to a `ws://` DevTools address, as printed by `stophium serve`, within
     /// [`COMMAND_TIMEOUT`].
@@ -50,8 +55,8 @@ impl Connection {
         let wait = left().ok_or_else(late)?;
         timeouts(&stream, Some(wait), Some(wait)).map_err(|error| failed(host, &error))?;
         let config = WebSocketConfig::default()
-            .max_message_size(None)
-            .max_frame_size(None);
+            .max_message_size(Some(MAX_MESSAGE))
+            .max_frame_size(Some(MAX_MESSAGE));
         let (socket, _) = tungstenite::client::client_with_config(ws_url, stream, Some(config))
             .map_err(|error| failed(ws_url, &error))?;
         let write = Some(COMMAND_TIMEOUT);
