@@ -122,8 +122,11 @@ pub(crate) enum Commands {
     },
     /// Run a JSON array of commands, each an argv array, in order; stop at the first failure.
     Batch {
+        /// The commands as a JSON array of argv arrays, such as
+        /// `[["fill","@3abc","ada"],["click","@5abc"]]`, instead of stdin.
+        commands: Option<String>,
         /// Read the commands from this file instead of stdin.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "commands")]
         file: Option<PathBuf>,
     },
     /// Print instructions for agents, written for this version.
@@ -176,7 +179,13 @@ pub fn run_cli() -> ExitCode {
             stop_on_signals().and_then(|stop| recording::recorder(&job, &stop))
         }
         Commands::Mcp { launch, allow } => mcp::main(launch, allow, session),
-        Commands::Batch { file } => return batch::main(file.as_deref(), context(), json),
+        Commands::Batch { commands, file } => {
+            let given = match commands {
+                Some(text) => batch::Given::Text(text),
+                None => batch::Given::File(file),
+            };
+            return batch::main(given, context(), json);
+        }
         Commands::Skills { action } => return print(&skills::run(&action), json),
         Commands::Session(command) => {
             let ran = context().and_then(|context| allow::run(command, &context));

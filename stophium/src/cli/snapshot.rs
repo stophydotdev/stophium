@@ -19,12 +19,15 @@ use crate::cdp::frame::Frame;
 use crate::cdp::reference::{Ref, Tag};
 use crate::cdp::target::{self, Target};
 use crate::failure::{Code, Failure, Result};
-pub(crate) use ax::AxNode;
-use ax::{FullTree, NAME_CHARS, URL_CHARS, clip};
+pub(crate) use ax::{AxNode, FullTree};
+use ax::{NAME_CHARS, URL_CHARS, clip};
 pub(crate) use region::{Mode, Region};
 
 /// How many times a snapshot is read again when the page navigates while it is read.
 const ATTEMPTS: usize = 3;
+
+/// How many characters of the page's text a snapshot of only its elements starts with.
+const PREVIEW_CHARS: usize = 300;
 
 /// How many iframes deep a snapshot reads. A deeper iframe shows as its `Iframe` line, and
 /// `stophium frame` on its ref reads inside it.
@@ -139,7 +142,7 @@ pub(crate) fn unmistakable(text: &str) -> String {
 /// `max_chars` characters are cut and counted. The frame is where it was after.
 pub(crate) fn take(frame: &mut Frame, interactive: bool, max_chars: usize) -> Result<Rendered> {
     let mode = Mode::whole(interactive, max_chars);
-    Ok(page(frame, &mode)?.render(&mode))
+    Ok(page(frame, &mode, None)?.render(&mode))
 }
 
 /// A snapshot read but not yet printed: its `page` line, every line of the page, and the tag
@@ -151,21 +154,27 @@ pub(crate) struct Page {
 }
 
 /// Reads the frame's accessibility tree, and those of the iframes in it, as far as `mode`
-/// reaches: inside the element it names, in the main content, in the viewport. The frame is
-/// where it was after.
-pub(crate) fn page(frame: &mut Frame, mode: &Mode) -> Result<Page> {
+/// reaches: inside the element it names, in the main content, in the viewport. `first` is a
+/// tree of the frame's document already read, with the document it came from, used when the
+/// frame still shows that document. The frame is where it was after.
+pub(crate) fn page(
+    frame: &mut Frame,
+    mode: &Mode,
+    first: Option<(String, FullTree)>,
+) -> Result<Page> {
     let start = frame.place.clone();
-    let page = scoped(frame, mode);
+    let page = scoped(frame, mode, first);
     frame.go(start);
     page
 }
 
-fn scoped(frame: &mut Frame, mode: &Mode) -> Result<Page> {
+fn scoped(frame: &mut Frame, mode: &Mode, first: Option<(String, FullTree)>) -> Result<Page> {
     let within = mode.within.as_deref().map(Target::parse).transpose()?;
     let within = within
         .map(|within| target::find(frame, &within))
         .transpose()?;
-    let document = read(frame, FRAME_LEVELS)?;
+    let first = first.filter(|_| within.is_none());
+    let document = read(frame, FRAME_LEVELS, first)?;
     let main = || region::main(&document.tree).filter(|_| mode.has(Region::Main));
     let root = within.map(|element| element.node).or_else(main);
     let mut lines = tree::lines(&document, 0, root);
@@ -211,9 +220,14 @@ struct Document {
 /// that cannot be read, as when it goes away meanwhile, shows without its content. Reads
 /// again when the frame navigates meanwhile, so every ref carries the tag of the document it
 /// came from.
-fn read(frame: &mut Frame, levels: usize) -> Result<Document> {
+fn read(frame: &mut Frame, levels: usize, first: Option<(String, FullTree)>) -> Result<Document> {
     let mut settled = None;
-    for _ in 0..ATTEMPTS {
+    if let Some((loader, tree)) = first
+        && frame.loader()? == loader
+    {
+        settled = Some((tree, Tag::of(&loader, frame.in_main())));
+    }
+    for _ in 0..ATTEMPTS * usize::from(settled.is_none()) {
         let before = frame.loader()?;
         let tree = full_tree(frame)?;
         if frame.loader()? == before {
@@ -233,7 +247,7 @@ fn read(frame: &mut Frame, levels: usize) -> Result<Document> {
     let owners = owners.filter(|node| levels > 0 && !node.ignored && node.role() == "Iframe");
     for owner in owners.filter_map(|node| node.backend_dom_node_id) {
         let entered = frame.enter_owned(owner).ok().filter(|entered| *entered);
-        let inner = entered.and_then(|_| read(frame, levels - 1).ok());
+        let inner = entered.and_then(|_| read(frame, levels - 1, None).ok());
         frame.go(here.clone());
         frames.extend(inner.map(|document| (owner, document)));
     }
@@ -241,6 +255,19 @@ fn read(frame: &mut Frame, levels: usize) -> Result<Document> {
 }
 
 impl Page {
+    /// The start of what the page says, its headings and text, for a snapshot of only its
+    /// elements: enough to know what the page is without `read`.
+    fn preview(&self) -> Option<String> {
+        let said = self.lines.iter().filter(|line| {
+            line.reference.is_none() && matches!(line.role.as_str(), "text" | "heading")
+        });
+        let said = said
+            .map(|line| line.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        (!said.is_empty()).then(|| format!("text: {}", clip(&said, PREVIEW_CHARS)))
+    }
+
     /// The one step from Chromium's trees to text. Replace this to change how pages read.
     pub(crate) fn render(&self, mode: &Mode) -> Rendered {
         let (interactive, max_chars) = (mode.has(Region::Interactive), mode.max_chars);
@@ -265,6 +292,9 @@ impl Page {
         if !cut.is_empty() {
             let refs = cut.iter().filter(|line| line.reference.is_some()).count();
             text.push(format!("… {} more lines cut ({refs} with refs)", cut.len()));
+        }
+        if interactive && let Some(preview) = self.preview() {
+            text.insert(1, preview);
         }
         let refs = lines.into_iter().filter_map(|line| {
             let (role, name) = (line.role, line.name);

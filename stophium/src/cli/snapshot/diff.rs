@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Page;
 use super::ax::clip;
-pub(crate) use super::region::{Mode, Region};
+pub(crate) use super::region::Mode;
 
 /// How many characters of the line around a change name it.
 const PARENT_CHARS: usize = 80;
@@ -108,8 +108,9 @@ impl Shown {
     }
 }
 
-/// What changed from `old` to `new`, read in `new`'s mode: removed lines in `old`'s order,
-/// then added and changed ones in `new`'s.
+/// What changed from `old` to `new`: removed lines in `old`'s order, then added and changed
+/// ones in `new`'s. Text is kept in `interactive` mode too, as what an action changed is often
+/// only text, such as an error message.
 pub(crate) fn diff(old: &Kept, new: &Kept) -> Vec<Change> {
     let by_ref = |kept: &Kept| -> HashMap<String, String> {
         let refs = kept.lines.iter();
@@ -154,9 +155,6 @@ pub(crate) fn diff(old: &Kept, new: &Kept) -> Vec<Change> {
         }
     }
     changes.extend(later);
-    let interactive = new.mode.has(Region::Interactive);
-    let read = |change: &Change| !interactive || change.reference.is_some();
-    changes.retain(read);
     changes
 }
 
@@ -234,15 +232,11 @@ mod tests {
         );
         assert_eq!(diff(&after, &after), []);
         let interactive = kept(true, &[]);
-        let only_refs = diff(
-            &before,
-            &Kept {
-                mode: interactive.mode,
-                ..after
-            },
-        );
-        assert!(only_refs.iter().all(|change| change.reference.is_some()));
-        assert_eq!(only_refs.len(), 3);
+        let with_text = Kept {
+            mode: interactive.mode,
+            ..after
+        };
+        assert_eq!(diff(&before, &with_text), changes);
     }
 
     #[test]

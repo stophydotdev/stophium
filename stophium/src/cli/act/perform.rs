@@ -49,6 +49,14 @@ impl Action {
         !matches!(self, Self::Focus | Self::Upload(_) | Self::ScrollIntoView)
     }
 
+    /// Whether it only sets a field: its text, options or tick.
+    pub(super) fn sets_field(&self) -> bool {
+        matches!(
+            self,
+            Self::Fill(_) | Self::Type(_) | Self::Select(_) | Self::Check | Self::Uncheck
+        )
+    }
+
     /// What the command prints it did, such as `clicked`.
     pub(super) fn done(&self) -> &'static str {
         match self {
