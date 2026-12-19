@@ -10,13 +10,17 @@
 //!
 //! Each run writes one Markdown table row; `--header` writes the table's header first. Flags:
 //! `--label`, `--browsers` (per device), `--contexts` (reads or sessions to a browser),
-//! `--retire-above` (MB of PSS past which a browser takes no new reads), `--per-read` and
-//! `--reserve` (MB),
-//! `--block fast,images` (a comma list of [`stophium::Blocked`] names), `--args` (Chromium
+//! `--per-core` (reads at once per core), `--retire-above` (MB of PSS past which a browser
+//! takes no new reads; half the machine's memory if left out), `--per-read` and `--reserve`
+//! (MB), `--block images,fonts,media` (a comma list of [`stophium::Blocked`] names, the
+//! default; `none` loads everything), `--args` (Chromium
 //! switches, space separated), `--countries DE,US` (one per read, in turn), `--mix
 //! light,heavy,challenge,cleared` (pages, in turn), `--real example.com,...` (read these real
-//! sites over https instead), `--kill browser|renderer` (once half the reads are done) and
-//! `--idle` (seconds the sessions sit).
+//! sites over https instead), `--kill browser|renderer` (once half the reads are done),
+//! `--idle` (seconds the sessions sit) and `--park` (seconds a session sits before it parks;
+//! never if left out).
+//!
+//! A reads row ends with its failures counted by cause; stderr gets each failure in full.
 //!
 //! Run it as a user that is not root, so Chromium keeps its sandbox.
 
@@ -47,7 +51,9 @@ pub(crate) struct Bench {
     browsers: u32,
     per_read: u64,
     reserve: u64,
-    retire_above: u64,
+    retire_above: Option<u64>,
+    per_core: u32,
+    park: Option<u64>,
     block: Vec<Blocked>,
     args: Vec<String>,
     countries: Vec<String>,
@@ -75,15 +81,17 @@ impl Bench {
             browsers: 4,
             per_read: 128,
             reserve: 256,
-            retire_above: 1024,
-            block: Vec::new(),
+            retire_above: None,
+            per_core: 3,
+            park: None,
+            block: blocks("images,fonts,media").unwrap_or_default(),
             args: Vec::new(),
             countries: list("DE,US,FR,JP"),
             mix: list("light,heavy,light,heavy,light,heavy,light,heavy,challenge,cleared"),
             real: Vec::new(),
             kill: None,
             sessions: 100,
-            contexts: 10,
+            contexts: 3,
             idle: 10,
         };
         while let Some(flag) = words.next() {
@@ -106,7 +114,9 @@ impl Bench {
             "--browsers" => self.browsers = value.parse()?,
             "--per-read" => self.per_read = value.parse()?,
             "--reserve" => self.reserve = value.parse()?,
-            "--retire-above" => self.retire_above = value.parse()?,
+            "--retire-above" => self.retire_above = Some(value.parse()?),
+            "--per-core" => self.per_core = value.parse()?,
+            "--park" => self.park = Some(value.parse()?),
             "--block" => self.block = blocks(&value)?,
             "--args" => self.args = value.split_whitespace().map(str::to_owned).collect(),
             "--countries" => self.countries = list(&value),
@@ -175,6 +185,9 @@ fn zone(country: &str) -> &'static str {
 }
 
 fn blocks(names: &str) -> Result<Vec<Blocked>, Error> {
+    if names == "none" {
+        return Ok(Vec::new());
+    }
     list(names).iter().map(|name| blocked(name)).collect()
 }
 
@@ -193,10 +206,11 @@ fn blocked(name: &str) -> Result<Blocked, Error> {
 
 const READS: &str = "| config | reads | at once | ok | failed | challenged | pages/s | p50 s | \
     p95 s | launches | peak in flight | peak PSS MB | processes | PSS MB per read | relay PSS MB | \
-    proxy KB per read |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|";
+    proxy KB per read | failed by cause |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|";
 
-const SESSIONS: &str = "| config | sessions | per browser | browsers | open | load s | PSS MB | \
-    processes | PSS MB per session | relay PSS MB |\n|---|---|---|---|---|---|---|---|---|---|";
+const SESSIONS: &str = "| config | sessions | per browser | browsers | open | parked | load s | \
+    PSS MB | processes | PSS MB per session | wake p50 s | relay PSS MB |\n\
+    |---|---|---|---|---|---|---|---|---|---|---|---|";
 
 /// Serves the site and its proxy, and writes the proxy's address once they listen.
 fn serve_site(bench: &Bench, out: &mut impl Write) -> Result<(), Error> {

@@ -16,6 +16,22 @@ pub(crate) fn available() -> Option<u64> {
     }
 }
 
+/// The memory this process may use at most, in bytes: its cgroup's limit, else the machine's.
+pub(crate) fn total() -> u64 {
+    let limit = cgroup().and_then(|dir| fs::read_to_string(dir.join("memory.max")).ok());
+    let limit = limit.and_then(|limit| limit.trim().parse::<u64>().ok());
+    let machine = fs::read_to_string("/proc/meminfo").ok().and_then(|info| {
+        kilobytes(
+            info.lines()
+                .find_map(|line| line.strip_prefix("MemTotal:"))?,
+        )
+    });
+    match (limit, machine) {
+        (Some(limit), Some(machine)) => limit.min(machine),
+        (limit, machine) => limit.or(machine).unwrap_or(u64::MAX),
+    }
+}
+
 fn meminfo_available() -> Option<u64> {
     let info = fs::read_to_string("/proc/meminfo").ok()?;
     kilobytes(

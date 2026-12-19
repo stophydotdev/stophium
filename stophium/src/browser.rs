@@ -11,6 +11,7 @@ pub(crate) mod limit;
 mod loaded;
 pub(crate) mod page;
 mod pool;
+mod session;
 mod start;
 pub(crate) mod tab;
 
@@ -27,6 +28,7 @@ use crate::failure::{Code, Failure, Result};
 pub use context::{BrowserContext, Context};
 pub use loaded::Loaded;
 pub use pool::{Outcome, Pool, Read, Settings, Status};
+pub use session::Session;
 pub use start::Launch;
 
 /// Installs the pinned browser into the shared cache and returns its executable.

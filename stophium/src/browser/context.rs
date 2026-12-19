@@ -113,6 +113,12 @@ impl BrowserContext<'_> {
         let mut connection = self.browser.connection.clone();
         state::capture(&mut connection, Some(&self.id), Some(&self.id))
     }
+
+    /// Sets `state`'s cookies in the context, and writes each origin's localStorage.
+    pub(crate) fn load_state(&self, state: &State) -> Result<()> {
+        let mut connection = self.browser.connection.clone();
+        state::apply(&mut connection, Some(&self.id), state).map(drop)
+    }
 }
 
 impl Drop for BrowserContext<'_> {
