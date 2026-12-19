@@ -1,6 +1,3 @@
-//! Native browser and page handles, and what they are built on: installing and starting
-//! Chromium, the identity it presents, its tabs and pages, and the limits on what they spend.
-
 pub(crate) mod context;
 mod devices;
 pub(crate) mod identity;
@@ -92,8 +89,6 @@ impl Browser {
         Ok(browser)
     }
 
-    /// A handle on a browser this process started and still owns elsewhere. Dropping it only
-    /// closes its connection.
     pub(crate) fn connect(process: &launch::Browser, memory: Option<u64>) -> Result<Self> {
         Ok(Self {
             connection: Connection::open(&process.ws_url)?,

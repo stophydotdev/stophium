@@ -1,5 +1,3 @@
-//! Local stand-ins for upstream proxies and the site behind them, for tests.
-
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -13,7 +11,6 @@ use rustix::process::geteuid;
 
 use crate::net::proxy::{Lookup, Traffic, Upstream, pipe, read_array, read_target, serve};
 
-/// The login every fake proxy wants.
 pub(crate) const USER: &str = "user";
 pub(crate) const PASSWORD: &str = "p@ss";
 
@@ -21,14 +18,11 @@ pub(crate) const PASSWORD: &str = "p@ss";
 pub(crate) const EXIT: &str =
     r#"{"ip":"203.0.113.9","timezone":"Asia/Tokyo","country_code":"JP","city":"Tokyo"}"#;
 
-/// Every other address serves this page. Its title becomes the time zone and language the
-/// page sees.
 const PAGE: &str = "<!doctype html><title>page</title><script>document.title = \
     Intl.DateTimeFormat().resolvedOptions().timeZone + ' ' + navigator.language</script>";
 
 type Log = Arc<Mutex<Vec<String>>>;
 
-/// The site behind every fake proxy, whatever name a client asked for.
 pub(crate) struct Origin {
     pub(crate) address: SocketAddr,
     requests: Log,
@@ -41,14 +35,11 @@ impl Origin {
         Self { address, requests }
     }
 
-    /// The head of every request the site answered, oldest first.
     pub(crate) fn requests(&self) -> Vec<String> {
         self.requests.lock().unwrap().clone()
     }
 }
 
-/// An upstream proxy that wants [`USER`] and [`PASSWORD`] and sends every tunnel to the
-/// origin, noting the target the client asked for.
 pub(crate) struct Proxy {
     scheme: &'static str,
     address: SocketAddr,
@@ -56,12 +47,10 @@ pub(crate) struct Proxy {
 }
 
 impl Proxy {
-    /// HTTP CONNECT with `Proxy-Authorization: Basic`.
     pub(crate) fn http(origin: SocketAddr) -> Self {
         Self::start("http", origin, http_handshake)
     }
 
-    /// SOCKS5 with RFC 1929 user name and password.
     pub(crate) fn socks5(origin: SocketAddr) -> Self {
         Self::start("socks5", origin, |client| {
             let [_, count] = read_array(client).ok()?;
@@ -95,26 +84,21 @@ impl Proxy {
         }
     }
 
-    /// The `--proxy` address with this login, percent-encoded.
     pub(crate) fn url(&self, user: &str, password: &str) -> String {
         let encode = |part| utf8_percent_encode(part, NON_ALPHANUMERIC).to_string();
         let (user, password) = (encode(user), encode(password));
         format!("{}://{user}:{password}@{}", self.scheme, self.address)
     }
 
-    /// Each tunnel target a client with the right login asked for, oldest first.
     pub(crate) fn targets(&self) -> Vec<String> {
         self.targets.lock().unwrap().clone()
     }
 }
 
-/// A relay on its own thread, as `stophium relay` runs it, in front of `upstream`. Returns
-/// its `--proxy` address.
 pub(crate) fn relay(upstream: &str) -> String {
     relay_for(upstream, geteuid().as_raw())
 }
 
-/// Like [`relay`], but serving only connections that the user `user` opened.
 pub(crate) fn relay_for(upstream: &str, user: u32) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -123,7 +107,6 @@ pub(crate) fn relay_for(upstream: &str, user: u32) -> String {
     format!("socks5://{address}")
 }
 
-/// Exit lookups at the fake origin's `/geo.json`, reached through the proxy as `geo.test`.
 pub(crate) fn fake_lookup(cache: Option<PathBuf>) -> Lookup {
     let endpoint = "http://geo.test/geo.json".to_owned();
     Lookup { endpoint, cache }

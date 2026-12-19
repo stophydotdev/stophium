@@ -1,7 +1,3 @@
-//! Who the browser claims to be: the switches and environment every launch shares, and the
-//! real device it looks like, from records captured with `chromium/devices/capture.html` and
-//! kept in `STOPHIUM_HOME/devices`.
-
 use std::collections::hash_map::RandomState;
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
@@ -74,14 +70,10 @@ pub(crate) enum Browser {
 }
 
 impl Identity {
-    /// The browser to start: `--chrome`, `STOPHIUM_CHROME`, or the installed build.
     pub(crate) fn chrome(&self) -> Result<PathBuf, String> {
         crate::browser::install::chrome(self.chrome.as_deref())
     }
 
-    /// The device record this identity presents: `--device`, else one captured on `--os`,
-    /// else none. Fails for an OS with no capture, and for a browser whose brand and features
-    /// this build cannot present yet, rather than claim it while looking like Chrome.
     pub(crate) fn device(&self) -> Result<Option<PathBuf>, String> {
         if self.browser != Browser::Chrome {
             return Err(format!(
@@ -103,8 +95,6 @@ impl Identity {
         }
     }
 
-    /// The stophium switches for this identity presenting `device`, with a random seed when
-    /// none was given.
     pub(crate) fn switches(&self, device: Option<&Path>) -> Vec<String> {
         let seed = self.seed.unwrap_or_else(random_seed);
         let switches = [
@@ -136,7 +126,6 @@ pub(crate) fn random_seed() -> u64 {
     hasher.finish()
 }
 
-/// One device captured on `os`, chosen by `seed` from the records in `dir`.
 fn pick(dir: &Path, os: Os, seed: u64) -> Result<PathBuf, String> {
     let os = os_name(os);
     let captured_on = |path: &PathBuf| {
@@ -168,7 +157,6 @@ fn pick(dir: &Path, os: Os, seed: u64) -> Result<PathBuf, String> {
     })
 }
 
-/// The OS as `--os` and device records name it.
 fn os_name(os: Os) -> &'static str {
     match os {
         Os::Windows => "windows",
@@ -177,7 +165,6 @@ fn os_name(os: Os) -> &'static str {
     }
 }
 
-/// The browser as `--browser` names it.
 fn browser_name(browser: Browser) -> &'static str {
     match browser {
         Browser::Chrome => "chrome",

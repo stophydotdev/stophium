@@ -12,14 +12,12 @@ use std::process::{Command, ExitCode};
 
 type Problems = Vec<String>;
 
-/// Generated files: neither the size check nor the pull request size counts them.
 const GENERATED: &[&str] = &[
     "Cargo.lock",
     "packages/node/package-lock.json",
     "packages/python/uv.lock",
 ];
 
-/// Every gate after `repo` and `pr`, one command each, split on spaces.
 const CI_STEPS: &[&str] = &[
     "cargo fmt --all --check",
     "python3 -m unittest discover -s chromium/checks -p test_build.py",
@@ -85,7 +83,6 @@ fn run(step: &str) -> Result<(), String> {
     }
 }
 
-/// Runs `program` with `words` split on spaces, then `extra`, and returns its stdout.
 fn output(program: &str, words: &str, extra: &[&str]) -> Result<String, String> {
     let output = Command::new(program)
         .args(words.split(' '))

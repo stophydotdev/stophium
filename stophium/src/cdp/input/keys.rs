@@ -1,6 +1,3 @@
-//! Keys as `Input.dispatchKeyEvent` describes them on a US keyboard, and combos of them such
-//! as `Control+a`.
-
 use serde_json::{Value, json};
 
 use crate::failure::{Code, Failure, Result};
@@ -28,8 +25,6 @@ const NAMED: &[(&str, &str, u16)] = &[
     ("Meta", "MetaLeft", 91),
 ];
 
-/// The US layout outside the letters: each key's plain and shifted character, `code` and
-/// Windows key code.
 const US_KEYS: &[(char, char, &str, u16)] = &[
     (' ', ' ', "Space", 32),
     ('0', ')', "Digit0", 48),
@@ -58,7 +53,6 @@ const US_KEYS: &[(char, char, &str, u16)] = &[
 /// The modifier mask bit `Input.dispatchKeyEvent` takes for Shift.
 const SHIFT: u8 = 8;
 
-/// One key as `Input.dispatchKeyEvent` describes it.
 #[derive(Debug)]
 pub(super) struct Key {
     pub(super) name: String,
@@ -95,7 +89,6 @@ impl Key {
         }
     }
 
-    /// The key that types `character` on a US keyboard, and whether it needs Shift.
     pub(super) fn typing(character: char) -> Option<(Self, bool)> {
         let (code, virtual_code, shifted) = if character.is_ascii_alphabetic() {
             let upper = character.to_ascii_uppercase();
@@ -126,8 +119,6 @@ impl Key {
     }
 }
 
-/// Reads a combo such as `Enter`, `a`, `Shift+Tab` or `Control+a` into its held modifiers and
-/// the key pressed with them. A letter pressed with Shift held is the capital, as on a keyboard.
 pub(super) fn combo(text: &str) -> Result<(Vec<Key>, Key)> {
     let (held, name) = match text.rsplit_once('+') {
         Some((held, name)) if !name.is_empty() => (held, name),
@@ -174,7 +165,6 @@ pub(super) fn down(key: &Key, modifiers: u8) -> &'static str {
     }
 }
 
-/// One `Input.dispatchKeyEvent` for `key` with the `modifiers` mask held.
 pub(super) fn event(kind: &str, key: &Key, modifiers: u8) -> Value {
     let text = if kind == "keyDown" {
         key.text.as_str()

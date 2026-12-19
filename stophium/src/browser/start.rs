@@ -1,5 +1,3 @@
-//! What a library caller asks a browser to start with.
-
 use std::path::PathBuf;
 
 use crate::browser::identity::{Identity, Os};
@@ -31,7 +29,6 @@ pub struct Launch {
 }
 
 impl Launch {
-    /// The launch options for this browser, with its `--block` engine compiled.
     pub(crate) fn options(&self) -> Result<Options> {
         let identity = Identity {
             chrome: self

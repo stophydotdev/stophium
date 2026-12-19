@@ -1,6 +1,3 @@
-//! The frame that page commands read and act in, reached through DevTools sessions: the tab's
-//! main frame, the frame `stophium frame` chose, or the frame a ref belongs to.
-
 mod place;
 #[cfg(test)]
 mod tests;
@@ -17,23 +14,15 @@ use crate::cdp::{Call, Connection, field, text};
 use crate::failure::{Code, Failure, Result};
 use place::Place;
 
-/// A DevTools connection standing in one frame of a tab. A frame in another process, such as
-/// a cross-site iframe, has a session of its own; one in its parent's process shares the
-/// parent's.
+/// A frame in another process, such as a cross-site iframe, has a session of its own; one in its
+/// parent's process shares the parent's.
 pub(crate) struct Frame {
     pub(crate) connection: Connection,
-    /// The frame commands work in now.
     pub(crate) place: Place,
-    /// The tab's main frame.
     tab: Place,
-    /// The isolated world made, or found still alive, in this frame by this command.
     world: Option<i64>,
-    /// The elements resolved in that world, by backend node id, as remote object ids.
     objects: HashMap<u64, String>,
-    /// The loader id of the frame's document as the frame's last call read it, until another
-    /// call goes: the isolated world the next element is resolved in is looked up by it.
     document: Option<String>,
-    /// Answers read early for an element, by backend node id, that its next read takes.
     pub(crate) primed: Option<(u64, [Result<Value>; 3])>,
 }
 
@@ -57,7 +46,6 @@ impl Frame {
         }
     }
 
-    /// Moves to `place`, a frame this connection reached before.
     pub(crate) fn go(&mut self, place: Place) {
         if place != self.place {
             self.place = place;
@@ -67,7 +55,6 @@ impl Frame {
         }
     }
 
-    /// The frame's entry in `Page.getFrameTree`: its id, URL and `loaderId`.
     pub(crate) fn info(&mut self) -> Result<Value> {
         let tree = self.call("Page.getFrameTree", json!({}))?;
         let frames = tree.get("frameTree").map_or_default(place::flatten);
@@ -106,7 +93,6 @@ impl Frame {
         self.connection.send(method, params, session).map(drop)
     }
 
-    /// Makes every call in the tab's own session for about the time of one, in order.
     pub(crate) fn top_calls(&mut self, calls: Vec<Call>) -> Result<()> {
         self.document = None;
         self.connection.pipeline(calls, Some(&self.tab.session))
@@ -119,17 +105,14 @@ impl Frame {
         Ok(loader)
     }
 
-    /// The tag refs to the frame's current document carry.
     pub(crate) fn tag(&mut self) -> Result<Tag> {
         Ok(Tag::of(&self.loader()?, self.in_main()))
     }
 
-    /// Whether the frame runs in the tab's own process, reached through the tab's session.
     pub(crate) fn in_tab_session(&self) -> bool {
         self.place.session == self.tab.session
     }
 
-    /// Whether the frame is the tab's main frame.
     pub(crate) fn in_main(&self) -> bool {
         self.place.id == self.tab.id
     }
@@ -141,7 +124,6 @@ impl Frame {
         self.viewport_in(&session)
     }
 
-    /// The viewport of the root frame of the process `session` reaches.
     pub(crate) fn viewport_in(&mut self, session: &str) -> Result<Rect> {
         let metrics = self
             .connection
@@ -149,7 +131,6 @@ impl Frame {
         crate::cdp::element::viewport_of(metrics)
     }
 
-    /// Makes the calls in the frame's session together, and returns each one's result.
     pub(crate) fn together<const N: usize>(
         &mut self,
         calls: [(&str, Value); N],
@@ -177,13 +158,10 @@ impl Frame {
         Ok(found.map(|found| (found, reply.get("value").cloned())))
     }
 
-    /// Names, for [`Frame::read_node`], the first element `selector` matches in the frame's
-    /// document.
     pub(crate) fn first(&self, selector: &str) -> Value {
         json!({"selector": selector, "frameId": self.place.id})
     }
 
-    /// The DOM node id of the frame's document, for `DOM.querySelector` and the like.
     pub(crate) fn document(&mut self) -> Result<i64> {
         let document = self.call("DOM.getDocument", json!({"depth": 0}))?;
         let mut root = document.pointer("/root/nodeId").cloned();
@@ -201,7 +179,6 @@ impl Frame {
     }
 }
 
-/// The first line of what a script threw, from a `Runtime` reply; `None` when it threw nothing.
 pub(crate) fn thrown(reply: &Value) -> Option<String> {
     let exception = reply.get("exceptionDetails")?;
     let said = ["/exception/description", "/exception/value", "/text"]

@@ -1,6 +1,3 @@
-//! Reads for a connection that waits on events rather than answers, as a watch's does: it
-//! sleeps until Chromium sends something or another thread wakes it, with no timer.
-
 use std::os::fd::{AsFd, BorrowedFd};
 use std::time::{Duration, Instant};
 
@@ -11,8 +8,6 @@ use super::{Connection, Event, Link};
 use crate::failure::{Code, Failure, Result};
 
 impl Connection {
-    /// The next event, queued or new, or `None` once `wake` can be read. Waits for one of the
-    /// two; fails once the browser has gone.
     pub(crate) fn next_event(&mut self, wake: BorrowedFd<'_>) -> Result<Option<Event>> {
         next_event(&mut self.link.borrow_mut(), wake)
     }
@@ -36,7 +31,6 @@ impl Connection {
 }
 
 impl Link {
-    /// Makes reads wait for data, or return at once when none is there.
     pub(super) fn blocking(&mut self, on: bool) -> Result<()> {
         let socket = self.socket.get_mut();
         socket
@@ -56,7 +50,6 @@ fn next_event(link: &mut Link, wake: BorrowedFd<'_>) -> Result<Option<Event>> {
     }
 }
 
-/// A queued event, else the next one already read or on the socket, without waiting.
 fn take_event(link: &mut Link) -> Result<Option<Event>> {
     if let Some(event) = link.events.pop_front() {
         return Ok(Some(event));
@@ -73,7 +66,6 @@ fn take_event(link: &mut Link) -> Result<Option<Event>> {
     }
 }
 
-/// Waits until Chromium sends something or `wake` can be read: true for the second.
 fn woken(link: &Link, wake: BorrowedFd<'_>) -> Result<bool> {
     let socket = link.socket.get_ref().as_fd();
     let mut ready = [

@@ -1,5 +1,3 @@
-//! `cargo xtask chromium-watch`: keeps one open issue while stable Chrome is ahead of `chromium/VERSION`.
-
 use std::fs;
 use std::io::{self, Write};
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -5,7 +5,6 @@
 const SERVICE: &str = "stophium";
 const ACCOUNT: &str = "encryption-key";
 
-/// The stored key's hex, `Ok(None)` when there is none yet, or why no keychain answered.
 pub(crate) fn get() -> Result<Option<String>, String> {
     native::get()
 }

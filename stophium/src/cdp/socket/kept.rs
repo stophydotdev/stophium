@@ -1,13 +1,6 @@
-//! A connection kept from one command to the next, as `batch` and `mcp` keep theirs. Before
-//! each command it drops what Chromium sent since the last one; after each, it detaches the
-//! sessions the command attached, so the page runs between commands as it does between plain
-//! commands. A session holds what its commands turned on: the accessibility tree, which the
+//! A session holds what its commands turned on: the accessibility tree, which the
 //! page keeps up to date while any session holds it and `Accessibility.disable` leaves alone
 //! unless `Accessibility.enable` turned it on; the DOM agent; and every remote object.
-//!
-//! A connection also spends its command's [`Budget`]: its waits stop when the command runs out
-//! of time or memory, and with a byte cap it counts what the network delivers to the tabs it
-//! attaches, then refuses their requests once the count passes the cap.
 
 use std::rc::Rc;
 
@@ -18,7 +11,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::failure::Result;
 
-/// How many isolated worlds a connection and a session's record keep at most: the newest.
 const WORLDS: usize = 16;
 use crate::browser::limit::Budget;
 
@@ -37,7 +29,6 @@ impl Connection {
         found.map(|world| world.id)
     }
 
-    /// Keeps `world` in place of any earlier one in its frame, and the newest [`WORLDS`] of all.
     pub(crate) fn keep_world(&mut self, world: World) {
         let worlds = &mut self.link.borrow_mut().worlds;
         worlds.retain(|kept| (&kept.target, &kept.frame) != (&world.target, &world.frame));
@@ -46,7 +37,6 @@ impl Connection {
         worlds.drain(..over);
     }
 
-    /// Learns the worlds a session's record kept, in frames it knows no world of.
     pub(crate) fn know_worlds(&mut self, worlds: &[World]) {
         let known = &mut self.link.borrow_mut().worlds;
         let new: Vec<World> = worlds
@@ -61,13 +51,10 @@ impl Connection {
         known.splice(0..0, new);
     }
 
-    /// The worlds it knows, oldest first, for a session's record to keep.
     pub(crate) fn worlds(&self) -> Vec<World> {
         self.link.borrow().worlds.clone()
     }
 
-    /// Reads and drops what Chromium sent before now, so a command on a kept connection sees
-    /// only what happens once it starts, as on a new one. Fails once the browser has gone.
     pub(crate) fn drain(&mut self) -> Result<()> {
         let link = &mut *self.link.borrow_mut();
         link.blocking(false)?;
@@ -88,12 +75,10 @@ impl Connection {
         }
     }
 
-    /// Spends `budget` from now on, in place of any budget it spent before.
     pub(crate) fn spend(&mut self, budget: Rc<Budget>) {
         self.link.borrow_mut().budget = Some(budget);
     }
 
-    /// Whether a byte cap counts this connection's network events, which then must stay on.
     pub(crate) fn metering(&self) -> bool {
         self.link.borrow().capped().is_some()
     }
@@ -106,11 +91,6 @@ impl Link {
             .filter(|budget| budget.bytes().is_some())
     }
 
-    /// Under a byte cap, counts a network event against the budget and drops it, except
-    /// `Network.responseReceived`, which a navigation reads for the challenge check. The event
-    /// that takes the count past the cap blocks every later request of each tab the connection
-    /// attached, and stops their loads, which ends downloads already running. Without a byte
-    /// cap the event is left for whoever enabled `Network`, such as the network recorder.
     pub(super) fn metered(&mut self, event: &Event) -> bool {
         let network = event.method.starts_with("Network.");
         let Some(over) = self
@@ -132,10 +112,9 @@ impl Link {
     }
 }
 
-/// An isolated world in one document: the target whose session reaches its frame, the frame,
-/// the document's loader id and the world's execution context id. Context ids count up in
-/// each renderer process, so once the frame moves to another process the same id can name
-/// another world, even the page's own; a document never moves, so its loader id rules that out.
+/// Context ids count up in each renderer process, so once the frame moves to another process the
+/// same id can name another world, even the page's own; a document never moves, so its loader id
+/// rules that out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct World {
     pub(crate) target: String,

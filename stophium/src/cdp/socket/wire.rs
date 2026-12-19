@@ -1,5 +1,3 @@
-//! The WebSocket under a [`Link`]: one message at a time, read before a deadline.
-
 use std::io::ErrorKind;
 use std::time::{Duration, Instant};
 
@@ -16,7 +14,6 @@ use crate::failure::{Code, Failure, Result};
 const ARMED_WITHIN: Duration = Duration::from_millis(1);
 
 impl Link {
-    /// The next message, read before `deadline` and while the budget lasts.
     pub(super) fn next(&mut self, deadline: Instant, what: &str) -> Result<Incoming> {
         until(|| {
             let tick = match &self.budget {
@@ -32,9 +29,6 @@ impl Link {
         })
     }
 
-    /// One message, or `None` when none came before the read timed out, would have blocked, or
-    /// a signal cut the wait short. Takes what the byte meter counts and forgets the session
-    /// Chromium detached.
     pub(super) fn read(&mut self) -> Result<Option<Incoming>> {
         let incoming = match self.socket.read() {
             Ok(Message::Text(text)) => Incoming::parse(&text),
@@ -73,8 +67,6 @@ impl Link {
         Ok(Some(incoming))
     }
 
-    /// Gives the socket's reads `wait` as their timeout, unless the timeout they have is within
-    /// [`ARMED_WITHIN`] of it.
     fn arm(&mut self, wait: Duration) -> Result<()> {
         if self
             .armed

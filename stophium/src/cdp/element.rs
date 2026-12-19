@@ -1,5 +1,3 @@
-//! What the accessibility tree and layout say about one element, read without page script.
-
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -22,7 +20,6 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
-    /// The middle of the box.
     pub(crate) fn center(self) -> (f64, f64) {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
@@ -32,7 +29,6 @@ impl Rect {
     }
 }
 
-/// The viewport in an answer to `Page.getLayoutMetrics`.
 pub(crate) fn viewport_of(metrics: Value) -> Result<Rect> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -44,10 +40,8 @@ pub(crate) fn viewport_of(metrics: Value) -> Result<Rect> {
     Ok(metrics.css_layout_viewport)
 }
 
-/// An element's accessibility node and border box as they are now.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct State {
-    /// The border box; `None` when it has none, as with `display: none`.
     pub(crate) rect: Option<Rect>,
     pub(crate) role: String,
     unrendered: bool,
@@ -61,22 +55,18 @@ impl State {
         !self.unrendered && self.rect.is_some_and(|rect| !rect.is_empty())
     }
 
-    /// Disabled by its own attribute, a disabled `<fieldset>` or `aria-disabled`.
     pub(crate) fn disabled(&self) -> bool {
         self.is("disabled")
     }
 
-    /// A checkbox, radio, switch or `aria-checked` element that is ticked.
     pub(crate) fn checked(&self) -> bool {
         self.is("checked")
     }
 
-    /// `true`, `false` or `mixed` for elements that can be checked; `None` for the rest.
     pub(crate) fn checkable(&self) -> Option<&str> {
         self.properties.get("checked")?.as_str()
     }
 
-    /// Holds text a user can type into: a text field, a textarea or `contenteditable`.
     pub(crate) fn editable(&self) -> bool {
         self.properties.contains_key("editable")
     }
@@ -100,8 +90,7 @@ const NATIVE: &str = "function () {
   return { checked, disabled: this.matches(':disabled') };
 }";
 
-/// The element's state, from `Accessibility.getPartialAXTree` and `DOM.getBoxModel`, asked
-/// together. For an element the tree leaves out, which then reports no states, `checked` and
+/// For an element the tree leaves out, which then reports no states, `checked` and
 /// `disabled` come from the element itself, read in an isolated world.
 pub(crate) fn state(frame: &mut Frame, element: &Element) -> Result<State> {
     let [tree, model] = match primed(frame, element) {
@@ -111,8 +100,6 @@ pub(crate) fn state(frame: &mut Frame, element: &Element) -> Result<State> {
     state_from(frame, element, tree, model)
 }
 
-/// The element's state, the viewport its box is given in and the device pixels per CSS pixel
-/// of the frame's process, asked together.
 pub(crate) fn placed(frame: &mut Frame, element: &Element) -> Result<(State, Rect, f64)> {
     let metrics = ("Page.getLayoutMetrics", json!({}));
     let [tree, model, metrics] = match primed(frame, element) {
@@ -125,8 +112,6 @@ pub(crate) fn placed(frame: &mut Frame, element: &Element) -> Result<(State, Rec
     Ok((state, viewport_of(metrics)?, ratio))
 }
 
-/// The first element `selector` matches in the frame and its state; `None` when nothing
-/// matches.
 pub(crate) fn state_of_first(
     frame: &mut Frame,
     selector: &str,
@@ -142,8 +127,6 @@ pub(crate) fn state_of_first(
     Ok(Some((element, state)))
 }
 
-/// The answers to [`tree_call`], [`box_call`] and `Page.getLayoutMetrics` that
-/// [`crate::cdp::target::find_placing`] read for the element, once.
 fn primed(frame: &mut Frame, element: &Element) -> Option<[Result<Value>; 3]> {
     let (node, primed) = frame.primed.take()?;
     (node == element.node).then_some(primed)
@@ -158,7 +141,6 @@ pub(crate) fn box_call(element: &Element) -> (&'static str, Value) {
     ("DOM.getBoxModel", json!({"backendNodeId": element.node}))
 }
 
-/// The element's state from the answers to [`tree_call`] and [`box_call`].
 fn state_from(
     frame: &mut Frame,
     element: &Element,
@@ -210,13 +192,11 @@ fn state_from(
     })
 }
 
-/// The element's border box, or `None` when it has no box.
 pub(crate) fn border(frame: &mut Frame, element: &Element) -> Result<Option<Rect>> {
     let (method, params) = box_call(element);
     border_of(element, frame.call(method, params))
 }
 
-/// The border box in the answer to [`box_call`], or `None` when the element has no box.
 pub(crate) fn border_of(element: &Element, model: Result<Value>) -> Result<Option<Rect>> {
     let model = match model {
         Ok(model) => model,
@@ -236,7 +216,6 @@ pub(crate) fn border_of(element: &Element, model: Result<Value>) -> Result<Optio
     Ok(bounds(&quad))
 }
 
-/// The rectangle around a quad of four corner points.
 pub(crate) fn bounds(quad: &[f64]) -> Option<Rect> {
     if quad.len() != 8 {
         return None;

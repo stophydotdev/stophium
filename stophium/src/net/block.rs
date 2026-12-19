@@ -1,11 +1,3 @@
-//! `--block`: filter lists, resource types and raw rules compiled into one adblock-rust engine
-//! file, which the browser loads through `--stophium-block`; and `stophium block check`, which
-//! loads an engine compiled from the same lists and rules with each rule's text kept, and says
-//! whether it blocks one request and by which rule.
-//!
-//! Engine files live in the cache. Each kind of request keeps one file, and a change to its
-//! lists makes a new file that replaces it the first time it is needed.
-
 #[cfg(test)]
 mod tests;
 
@@ -24,8 +16,6 @@ use crate::failure::{Code, Failure, Result};
 use crate::net::lists::write_atomically;
 use crate::{home, net::lists};
 
-/// The `adblock` crate version the engine files are written with. A test checks it against
-/// `Cargo.lock`, and it is part of every engine file's name.
 pub(crate) const ADBLOCK_VERSION: &str = "0.13.6";
 
 /// What `--block` takes: presets backed by filter lists, and resource types.
@@ -60,7 +50,6 @@ pub enum Blocked {
     Pings,
 }
 
-/// The rule that blocks each resource type, in the order engines compile them.
 const RULES: [(Blocked, &str); 9] = [
     (Blocked::Images, "*$image"),
     (Blocked::Fonts, "*$font"),
@@ -96,8 +85,6 @@ pub(crate) struct Flags {
     pub(crate) rules_file: Vec<PathBuf>,
 }
 
-/// The switch that hands the browser its compiled engine file.
-///
 /// The browser side depends on this file format: the bytes `adblock::Engine::serialize()`
 /// returns in the `adblock` crate [`ADBLOCK_VERSION`] (adblock-rust, default features), for an
 /// engine built by `Engine::new_with_filter_set` from a `FilterSet::new(false)`, so it holds no
@@ -109,15 +96,10 @@ pub(crate) fn switch(engine: &Path) -> String {
     format!("--stophium-block={}", engine.display())
 }
 
-/// The compiled engine file for `flags` in the cache, or `None` when they block nothing. This is
-/// the file the browser loads, without rule text.
 pub(crate) fn engine(flags: &Flags) -> Result<Option<PathBuf>> {
     engine_at(&home::cache()?, flags, false)
 }
 
-/// The engine file under `root`, whose lists are downloaded first when they are not cached yet.
-/// With `rule_text`, it is the larger file `stophium block check` loads to name the rule that
-/// matched, which the browser never loads.
 pub(crate) fn engine_at(root: &Path, flags: &Flags, rule_text: bool) -> Result<Option<PathBuf>> {
     let wanted = |kind: &Blocked| {
         use Blocked::{Ads, Annoyances, Fast, Fonts, Images, Media, Trackers};
@@ -144,14 +126,6 @@ pub(crate) fn engine_at(root: &Path, flags: &Flags, rule_text: bool) -> Result<O
     compiled(root, lists, rules, rule_text).map(Some)
 }
 
-/// The engine file for `lists`, each by name with its text, and `rules`, one per line, in the
-/// cache under `root`, compiled first when it is not there.
-///
-/// The file is named by a hash of the crate version, the rules and the names of the lists, then
-/// a hash of the lists' text. Unchanged lists reuse the file, and `stophium lists update` leaves
-/// it alone. Changed lists make a new file, which removes the older files of the same first part;
-/// one that cannot be removed only costs disk space. With `rule_text` the engine can say which
-/// rule matched, at the cost of a larger file.
 fn compiled(
     root: &Path,
     lists: Vec<(&'static str, String)>,
@@ -203,7 +177,6 @@ pub(crate) enum Command {
     },
 }
 
-/// What the engine decided for one request.
 #[cfg(feature = "cli")]
 #[derive(Debug)]
 pub(crate) struct Verdict {
@@ -212,7 +185,6 @@ pub(crate) struct Verdict {
     exception: Option<String>,
 }
 
-/// `stophium block check`.
 #[cfg(feature = "cli")]
 pub(crate) fn run(command: Command) -> Result<Output> {
     let Command::Check {
@@ -248,7 +220,6 @@ pub(crate) fn run(command: Command) -> Result<Output> {
     })
 }
 
-/// Loads a serialized engine and checks one request against it.
 #[cfg(feature = "cli")]
 pub(crate) fn verdict(engine: &[u8], url: &str, source_url: &str, kind: &str) -> Result<Verdict> {
     let mut loaded = Engine::default();

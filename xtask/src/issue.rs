@@ -1,5 +1,3 @@
-//! The tracking issue for a Chromium rebase: its title, its body, and whether to create or edit it.
-
 use serde::Deserialize;
 
 use crate::releases::Comparison;
@@ -24,7 +22,6 @@ pub(crate) enum Action {
     Keep,
 }
 
-/// The `sh` block under `## Build` in `chromium/README.md`.
 pub(crate) fn build_commands(readme: &str) -> Result<String, String> {
     let commands: Vec<&str> = readme
         .lines()
@@ -42,7 +39,6 @@ pub(crate) fn build_commands(readme: &str) -> Result<String, String> {
     }
 }
 
-/// The issue for a `comparison` that is behind by `days` since `since`.
 pub(crate) fn issue(comparison: &Comparison, since: &str, days: i64, commands: &str) -> Issue {
     let Comparison { ours, stable, .. } = comparison;
     let urgency = if days > OVERDUE_AFTER_DAYS {
@@ -74,7 +70,6 @@ To rebase:
     }
 }
 
-/// Edits the lowest numbered open tracking issue, or creates one when none is open.
 pub(crate) fn plan(open: &[Issue], issue: &Issue) -> Action {
     let tracking = open
         .iter()

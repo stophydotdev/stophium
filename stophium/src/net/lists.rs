@@ -1,5 +1,4 @@
-//! The filter lists behind `--block`: downloaded into the cache on first use, or all at once
-//! by `stophium lists update`. Their licences (GPL and CC BY-SA) keep them out of the repository.
+//! The filter lists' licences (GPL and CC BY-SA) keep them out of the repository.
 
 use std::fs;
 use std::io;
@@ -15,22 +14,16 @@ use crate::failure::{Code, Failure, Result};
 use crate::net::block::Blocked;
 use crate::{home, net::proxy};
 
-/// A list is a few megabytes; a slow link still gets a full minute.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Far above any list we fetch, so a runaway answer cannot fill the disk.
 const MAX_LIST_BYTES: u64 = 64 * 1024 * 1024;
 
-/// A filter list in Adblock Plus syntax, published at a fixed address, and the `--block`
-/// preset it backs.
 pub(crate) struct List {
     pub(crate) name: &'static str,
     url: &'static str,
     pub(crate) blocks: Blocked,
 }
 
-/// Every list, in the order engines compile them. `fanboy-annoyance` covers cookie banners,
-/// popups, newsletters and social widgets, and already includes the `EasyList` Cookie List.
 pub(crate) const ALL: [List; 3] = [
     List {
         name: "easylist",
@@ -87,7 +80,6 @@ pub(crate) fn run(action: Option<Action>) -> Result<Output> {
     })
 }
 
-/// The list's text from the cache under `root`, downloaded first when it is not there yet.
 pub(crate) fn text(root: &Path, list: &List) -> Result<String> {
     let path = path(root, list);
     match fs::read_to_string(&path) {
@@ -103,8 +95,6 @@ fn agent() -> Agent {
     proxy::agent(Proxy::try_from_env(), DOWNLOAD_TIMEOUT)
 }
 
-/// Downloads a list to `path` and returns its size. An answer that is not a filter list, such
-/// as a captive portal's page, is refused.
 fn download(agent: &Agent, url: &str, path: &Path) -> Result<usize> {
     let failed =
         |error: &dyn std::fmt::Display| Failure::new(Code::Lists, format!("{url}: {error}"));
@@ -123,7 +113,6 @@ fn download(agent: &Agent, url: &str, path: &Path) -> Result<usize> {
     Ok(text.len())
 }
 
-/// Writes through a temporary file next to `path`, so a reader never sees half of it.
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|error| Failure::io(dir, error))?;
@@ -168,7 +157,6 @@ mod tests {
     use crate::failure::Code;
     use crate::net::proxy;
 
-    /// Answers each request with `body` and hands over the request's head.
     fn serve(body: &'static str) -> (String, mpsc::Receiver<String>) {
         let (sender, heads) = mpsc::channel();
         let address = crate::cli::testing::listen(move |stream| {

@@ -1,14 +1,11 @@
-//! Every error the CLI reports: a stable code, whether the action ran, and what to do next.
-
 use std::fmt;
 use std::path::Path;
 
 use serde_json::{Value, json};
 
-/// Declares [`Code`] from one table: each variant, its name after `stophium.`, and its hint.
 macro_rules! codes {
     ($($code:ident $name:literal $next:literal)*) => {
-        /// What kind of thing went wrong. Agents branch on these, so names never change.
+        /// Agents branch on these, so names never change.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub(crate) enum Code {
             $($code,)*
@@ -68,14 +65,10 @@ codes! {
         "Look at the page with `stophium screenshot`. Name the fields with --username-selector, --password-selector or --submit-selector."
 }
 
-/// Whether the browser may have acted before the failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ran {
-    /// Nothing reached the page: retrying is safe.
     No,
-    /// The action was sent: look at the page before repeating it.
     Maybe,
-    /// The action ran to its end, as a page that loaded but showed a bot challenge.
     Yes,
 }
 
@@ -85,15 +78,12 @@ pub struct Failure {
     pub(crate) code: Code,
     pub(crate) ran: Ran,
     pub(crate) message: String,
-    /// More fields for the JSON error object, such as the challenge that stopped `open`.
     pub(crate) extra: Option<Value>,
 }
 
-/// The result of every fallible CLI step.
 pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 impl Failure {
-    /// A failure before anything reached the browser.
     pub(crate) fn new(code: Code, message: impl Into<String>) -> Self {
         Self {
             code,
@@ -103,12 +93,10 @@ impl Failure {
         }
     }
 
-    /// A file operation on `path` that failed with `error`.
     pub(crate) fn io(path: &Path, error: impl fmt::Display) -> Self {
         Self::new(Code::Io, format!("{}: {error}", path.display()))
     }
 
-    /// A failure after the action was sent.
     pub(crate) fn maybe_ran(code: Code, message: impl Into<String>) -> Self {
         Self {
             ran: Ran::Maybe,
@@ -116,7 +104,6 @@ impl Failure {
         }
     }
 
-    /// How `ran` reads in JSON and in text, where a failure says nothing when no action ran.
     fn ran(&self) -> (&'static str, &'static str) {
         match self.ran {
             Ran::No => ("no", ""),

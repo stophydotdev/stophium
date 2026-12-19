@@ -1,6 +1,3 @@
-//! Waiting by asking again: every loop that sleeps between checks goes through [`until`].
-//! [`exit`] waits for a process to end without asking, where the kernel can tell.
-
 use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,9 +6,8 @@ use rustix::process::Pid;
 
 use crate::failure::{Code, Failure, Result};
 
-/// Blocks until the process `pid` exits or `wake` has something to read, then returns once
-/// `gone` agrees or nothing more can wake it. Linux sleeps on a pidfd and `wake`, with no timer;
-/// elsewhere, or on a kernel without pidfds, [`until`] asks `gone` every `every`.
+/// Linux sleeps on a pidfd and `wake`, with no timer; elsewhere, or on a kernel without pidfds,
+/// [`until`] asks `gone` every `every`.
 pub(crate) fn exit(
     pid: Pid,
     wake: Option<&UnixStream>,
@@ -37,8 +33,6 @@ pub(crate) fn exit(
     until(Duration::MAX, every, || gone().then_some(()));
 }
 
-/// Asks `check` now and then every `every` until it gives a value, for at most `limit`, the
-/// last time as `limit` passes. `None` when it never did. `Duration::MAX` asks forever.
 pub(crate) fn until<T>(
     limit: Duration,
     every: Duration,
@@ -59,8 +53,6 @@ pub(crate) fn until<T>(
     }
 }
 
-/// [`until`] for a check that can fail, which stops at its first failure. Fails with `timeout`
-/// once `limit` passes, with `what` as the message: the check may have acted meanwhile.
 pub(crate) fn wait<T>(
     limit: Duration,
     every: Duration,

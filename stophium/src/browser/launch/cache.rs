@@ -1,8 +1,5 @@
-//! `--cache shared`: one HTTP disk cache for every session, so scripts, styles and images
-//! a page shares with earlier jobs come from disk instead of the network. Chromium's disk
-//! cache keeps its index in memory and writes it back at exit, so two browsers on one cache
-//! never see each other's entries and overwrite each other's index. One browser at a time
-//! holds the shared cache; the others keep their own.
+//! Chromium's disk cache keeps its index in memory and writes it back at exit, so two browsers
+//! on one cache never see each other's entries and overwrite each other's index.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
@@ -13,13 +10,11 @@ use rustix::fs::{FlockOperation, flock};
 
 use crate::poll;
 
-/// What a browser that asked for the shared cache and did not get it says.
 pub(crate) const CACHE_BUSY: &str =
     "another browser holds the shared cache, so this one keeps its own";
 
-/// Locks the cache in `dir` when no running browser holds it, else `None`. The browser gets
-/// the locked file as its standard input, so the lock lasts exactly as long as the browser
-/// and its helper processes run.
+/// The browser gets the locked file as its standard input, so the lock lasts exactly as long
+/// as the browser and its helper processes run.
 pub(super) fn take(dir: &Path) -> Result<Option<File>, String> {
     let failed = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
     fs::create_dir_all(dir).map_err(|error| failed(dir, error))?;
@@ -34,8 +29,7 @@ pub(super) fn take(dir: &Path) -> Result<Option<File>, String> {
     }
 }
 
-/// Returns once no browser holds the cache in `dir`, or after five seconds. Chromium's crash
-/// reporter holds it a moment after the browser exits.
+/// Chromium's crash reporter holds the cache a moment after the browser exits.
 pub(crate) fn wait_free(dir: &Path) {
     let free = || take(dir).map_or(Some(()), |taken| taken.map(drop));
     poll::until(Duration::from_secs(5), Duration::from_millis(10), free);

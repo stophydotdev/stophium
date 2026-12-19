@@ -1,5 +1,3 @@
-//! Starting Chromium with a stophium identity and finding its DevTools address.
-
 mod cache;
 #[cfg(test)]
 mod tests;
@@ -26,47 +24,35 @@ use crate::{net::block, poll};
 pub(crate) use cache::{CACHE_BUSY, wait_free};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
-/// How often a wait for Chromium to start, to exit or to let go of its profile checks again.
-/// Each check is a file read or a signal, so checking often costs little and ends the wait
-/// sooner.
 const POLL: Duration = Duration::from_millis(5);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
-/// How to start the browser.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Options {
     pub(crate) identity: Identity,
     pub(crate) headed: bool,
     pub(crate) proxy: Option<Upstream>,
     pub(crate) user_data_dir: Option<PathBuf>,
-    /// Kept in the session's record; the browser itself never sees it.
     #[cfg(feature = "cli")]
     pub(crate) allowed: Vec<Capability>,
-    /// Kept in the session's record; each command keeps to them.
     pub(crate) limits: Limits,
-    /// The HTTP cache folder every session shares, used when no other browser holds it.
     pub(crate) shared_cache: Option<PathBuf>,
-    /// The compiled `--block` engine file.
     pub(crate) block: Option<PathBuf>,
 }
 
-/// A running browser. Dropping it stops Chromium and removes a profile it created.
 pub(crate) struct Browser {
     child: Child,
     profile: PathBuf,
     owns_profile: bool,
     pub(crate) ws_url: String,
-    /// The shared cache it holds, if it got it.
     pub(crate) shared_cache: Option<PathBuf>,
 }
 
 impl Browser {
-    /// Whether Chromium is still running.
     pub(crate) fn running(&mut self) -> bool {
         self.child.try_wait().is_ok_and(|status| status.is_none())
     }
 
-    /// Chromium's process id.
     pub(crate) fn pid(&self) -> Pid {
         Pid::from_child(&self.child)
     }
@@ -114,13 +100,10 @@ fn terminate(group: Pid) {
     });
 }
 
-/// Starts Chromium and returns once its DevTools endpoint is listening, or with an error once
-/// `stop` is set.
 pub(crate) fn launch(options: &Options, stop: &AtomicBool) -> Result<Browser, String> {
     start(options, false, stop)
 }
 
-/// A browser that keeps running after this process exits, for a named session.
 #[derive(Debug)]
 pub(crate) struct Detached {
     pub(crate) pid: i32,
@@ -163,7 +146,6 @@ pub(crate) fn stat(pid: i32, index: usize) -> Option<String> {
     )
 }
 
-/// Whether the command line of the process `pid` holds `text`, in one argument or across them.
 pub(crate) fn runs_with(pid: i32, text: &str) -> bool {
     let words = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     words
@@ -188,8 +170,6 @@ pub(crate) fn can_block(chrome: &Path) -> Result<(), String> {
     ))
 }
 
-/// Refuses `--block` before the proxy relay or the shared cache is taken, and makes a fresh
-/// profile only once both are.
 pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result<Browser, String> {
     let device = options.identity.device()?;
     let chrome = options.identity.chrome()?;

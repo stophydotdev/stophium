@@ -1,5 +1,3 @@
-//! Tabs: listing them, picking one by a short id, and attaching to it.
-
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -9,10 +7,8 @@ use crate::cdp::{Connection, field};
 use crate::failure::{Code, Failure, Result};
 use crate::poll;
 
-/// How many characters of a tab's id the CLI prints. Any unique prefix selects the tab.
 const SHORT_ID: usize = 8;
 
-/// A tab as Chromium lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Tab {
     #[serde(rename = "targetId")]
@@ -35,20 +31,15 @@ impl Tab {
     }
 }
 
-/// The part of a tab's id the CLI prints.
 pub(crate) fn short(id: &str) -> &str {
     id.get(..SHORT_ID).unwrap_or(id)
 }
 
-/// The open tabs in the browser context `id`, or in every context for `None`, in Chromium's
-/// order.
 pub(crate) fn list(connection: &mut Connection, id: Option<&str>) -> Result<Vec<Tab>> {
     let targets = connection.call_as("Target.getTargets", json!({}), None)?;
     Ok(pages(targets, id))
 }
 
-/// [`list`], with a session attached to the tab `target` at the same time when there is one:
-/// `None` when that failed, as for a tab that closed.
 pub(crate) fn list_attaching(
     connection: &mut Connection,
     id: Option<&str>,
@@ -69,14 +60,12 @@ struct Targets {
     tabs: Vec<Tab>,
 }
 
-/// The tabs among `targets` in the browser context `id`, or in every context for `None`.
 fn pages(targets: Targets, id: Option<&str>) -> Vec<Tab> {
     let mut tabs = targets.tabs;
     tabs.retain(|tab| tab.kind == "page" && (id.is_none() || tab.context.as_deref() == id));
     tabs
 }
 
-/// The tab named by `wanted`, a prefix of its id; else the last tab used; else the first.
 pub(crate) fn pick(tabs: &[Tab], wanted: Option<&str>, last: Option<&str>) -> Result<Tab> {
     let Some(prefix) = wanted.map(str::to_ascii_uppercase) else {
         let tab = last.and_then(|id| tabs.iter().find(|tab| tab.id == id));
@@ -102,7 +91,6 @@ pub(crate) struct Attached {
     pub(crate) id: String,
 }
 
-/// A session on the tab, with page events turned on.
 pub(crate) fn attach(connection: &mut Connection, tab: &Tab) -> Result<Attached> {
     let session = connection.attach(&tab.id)?;
     let attached = Attached {
@@ -113,7 +101,6 @@ pub(crate) fn attach(connection: &mut Connection, tab: &Tab) -> Result<Attached>
     Ok(attached)
 }
 
-/// Turns page events on in the tab and waits until they are.
 pub(crate) fn enable(connection: &mut Connection, tab: &Attached) -> Result<()> {
     connection.call("Page.enable", json!({}), Some(&tab.session))?;
     Ok(())
@@ -137,9 +124,8 @@ pub(crate) fn watch_lifecycle(connection: &mut Connection, tab: &Attached) -> Re
     Ok(())
 }
 
-/// Opens a tab in the browser context `within`, or in the default one for `None`, in a
-/// window of its own when `window`. Chromium reads `newWindow: false` as a tab in a window the
-/// context has, which a new context lacks, so it goes only when true.
+/// Chromium reads `newWindow: false` as a tab in a window the context has, which a new context
+/// lacks, so it goes only when true.
 pub(crate) fn create(
     connection: &mut Connection,
     url: &str,
@@ -157,8 +143,7 @@ pub(crate) fn create(
     tab.ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the new tab closed at once"))
 }
 
-/// Closes the tab and returns once Chromium no longer lists it: `Target.closeTarget` answers
-/// before the tab is gone.
+/// `Target.closeTarget` answers before the tab is gone.
 pub(crate) fn close(connection: &mut Connection, tab: &Tab) -> Result<()> {
     connection.call("Target.closeTarget", json!({"targetId": tab.id}), None)?;
     let what = format!("close tab {}", tab.short_id());

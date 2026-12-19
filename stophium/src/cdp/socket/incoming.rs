@@ -1,6 +1,3 @@
-//! Telling Chromium's messages apart: answers, by the id of the command they answer, and
-//! events.
-
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
@@ -8,18 +5,13 @@ use serde_json::value::RawValue;
 use super::Event;
 use crate::failure::{self, Code, Failure};
 
-/// One message from Chromium.
 #[derive(Debug)]
 pub(super) enum Incoming {
-    /// The answer to the command with this id.
     Answer(u64, Outcome),
     Event(Event),
-    /// A control frame, an event the byte meter took, or text that is not a message.
     Other,
 }
 
-/// A command's result, still as JSON text so the caller reads it into the type it wants, or
-/// Chromium's error message.
 pub(super) type Outcome = Result<Box<RawValue>, String>;
 
 #[derive(Deserialize)]
@@ -57,12 +49,10 @@ impl Incoming {
     }
 }
 
-/// The string at `pointer` in `value`, if there is one.
 pub(crate) fn text<'v>(value: &'v Value, pointer: &str) -> Option<&'v str> {
     value.pointer(pointer)?.as_str()
 }
 
-/// The string at `pointer` in the reply to `method`, or a `protocol` failure.
 pub(crate) fn field(reply: &Value, pointer: &str, method: &str) -> failure::Result<String> {
     let value = text(reply, pointer).map(str::to_owned);
     value.ok_or_else(|| Failure::new(Code::Protocol, format!("{method} returned no {pointer}")))

@@ -1,5 +1,3 @@
-//! Opening a tunnel through the upstream proxy, with its login, for one connection.
-
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Mutex, PoisonError};
@@ -11,22 +9,15 @@ use base64::engine::general_purpose::STANDARD;
 use super::traffic::{Counted, Traffic};
 use super::{Login, Scheme, Upstream, authority};
 
-/// How long reaching the upstream and its handshake may take.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The longest reply head stophium reads from an HTTP proxy.
 const MAX_HEAD: usize = 16 * 1024;
 
-/// How long the upstream's addresses are kept before its name is looked up again.
 const ADDRESSES_KEPT: Duration = Duration::from_secs(30);
 
-/// The upstream and its addresses, looked up once for every connection: a lookup through the
-/// system's resolver takes about a millisecond. They are kept for [`ADDRESSES_KEPT`], and
-/// forgotten when none of them answers.
 pub(crate) struct Resolved {
     pub(crate) upstream: Upstream,
     kept: Mutex<Option<(Instant, Vec<SocketAddr>)>>,
-    /// What every connection through the upstream carried.
     pub(crate) traffic: Traffic,
 }
 
@@ -41,7 +32,6 @@ impl Resolved {
         }
     }
 
-    /// The kept addresses, or new ones. Connections that come during a lookup wait for it.
     fn addresses(&self) -> io::Result<Vec<SocketAddr>> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((found, addresses)) = kept.as_ref()
@@ -56,8 +46,6 @@ impl Resolved {
     }
 }
 
-/// A connection to `host:port` through the upstream, ready for the client's bytes. Only the
-/// handshake is sent: no `User-Agent` or other header beyond `Host` and the login.
 pub(crate) fn open(resolved: &Resolved, host: &str, port: u16) -> io::Result<TcpStream> {
     let upstream = &resolved.upstream;
     let no_address = format!("{}: no address", upstream.host);
@@ -89,8 +77,8 @@ pub(crate) fn open(resolved: &Resolved, host: &str, port: u16) -> io::Result<Tcp
     Ok(stream)
 }
 
-/// Asks for the tunnel, then reads the reply up to its blank line one byte at a time, so no
-/// byte of the tunnel is consumed.
+/// Reads the reply up to its blank line one byte at a time, so no byte of the tunnel is
+/// consumed.
 fn http_connect(
     stream: &mut (impl Read + Write),
     login: Option<&Login>,
@@ -173,7 +161,6 @@ fn counted(text: &str) -> io::Result<Vec<u8>> {
     Ok([&[length], text.as_bytes()].concat())
 }
 
-/// Reads exactly `N` bytes.
 pub(crate) fn read_array<const N: usize>(stream: &mut impl Read) -> io::Result<[u8; N]> {
     let mut bytes = [0; N];
     stream.read_exact(&mut bytes)?;

@@ -1,12 +1,9 @@
-//! Chrome stable releases from Google's Version History API, and how long stable has been ahead of a version.
-
 use std::fmt;
 
 use serde::Deserialize;
 
 const DAY: i64 = 86_400;
 
-/// A Chrome version compared component by component: major, minor, build, patch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Version([u64; 4]);
 
@@ -28,8 +25,6 @@ impl fmt::Display for Version {
     }
 }
 
-/// Our version set against the newest stable release. `behind` holds when the first newer
-/// release started serving and how many whole days ago that was.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Comparison {
     pub(crate) ours: Version,
@@ -56,8 +51,6 @@ struct Serving {
     start_time: String,
 }
 
-/// Compares `ours` with the stable releases in one API page.
-///
 /// Days behind count from the first release newer than `ours` that started serving, so they
 /// measure how long stable has been ahead. A page that stops short of that release undercounts.
 pub(crate) fn compare(page: &str, ours: Version, now: i64) -> Result<Comparison, String> {

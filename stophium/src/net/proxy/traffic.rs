@@ -1,6 +1,3 @@
-//! The bytes a proxy carried for one browser context: what the relay sent the upstream and
-//! got back, its handshake included, as a proxy that bills by the gigabyte counts them.
-
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -21,7 +18,6 @@ impl Bytes {
     }
 }
 
-/// Counts bytes from the threads of every connection of one context.
 #[derive(Debug, Default)]
 pub(crate) struct Traffic {
     sent: AtomicU64,
@@ -29,7 +25,6 @@ pub(crate) struct Traffic {
     open: AtomicU64,
 }
 
-/// One connection through the upstream, counted open until it drops.
 pub(crate) struct Open<'a>(&'a Traffic);
 
 impl Drop for Open<'_> {
@@ -47,13 +42,11 @@ impl Traffic {
         self.received.fetch_add(as_u64(bytes), Ordering::Relaxed);
     }
 
-    /// Counts a connection open until the guard drops.
     pub(crate) fn opened(&self) -> Open<'_> {
         self.open.fetch_add(1, Ordering::SeqCst);
         Open(self)
     }
 
-    /// Connections open now.
     pub(crate) fn open(&self) -> u64 {
         self.open.load(Ordering::SeqCst)
     }
@@ -70,7 +63,6 @@ fn as_u64(bytes: usize) -> u64 {
     u64::try_from(bytes).unwrap_or(u64::MAX)
 }
 
-/// A stream whose reads and writes count against `traffic`.
 pub(crate) struct Counted<'a, S> {
     pub(crate) stream: &'a mut S,
     pub(crate) traffic: &'a Traffic,

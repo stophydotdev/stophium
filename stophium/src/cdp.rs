@@ -1,6 +1,3 @@
-//! DevTools: one socket to the browser, and the frames, elements, scripts and input reached
-//! through it.
-
 pub(crate) mod element;
 pub(crate) mod eval;
 pub(crate) mod frame;

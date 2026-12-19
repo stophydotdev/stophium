@@ -44,8 +44,6 @@ pub struct Item {
     pub value: String,
 }
 
-/// The cookies of the browser context `within`, and the localStorage of each web origin a tab
-/// of the browser context `context_id` shows.
 pub(crate) fn capture(
     connection: &mut Connection,
     context_id: Option<&str>,
@@ -67,9 +65,6 @@ pub(crate) fn capture(
     Ok(State { cookies, origins })
 }
 
-/// Sets every cookie in the browser context `within`, then writes each origin's localStorage
-/// on an empty page from that origin. An origin that is not http or https, or whose page
-/// fails, is skipped.
 pub(crate) fn apply(
     connection: &mut Connection,
     within: Option<&str>,
@@ -102,8 +97,6 @@ pub(crate) fn apply(
     })
 }
 
-/// What [`apply`] loaded: how many cookies, and the origins whose localStorage it wrote or
-/// skipped.
 pub(crate) struct Loaded {
     pub(crate) cookies: usize,
     pub(crate) origins: Vec<String>,

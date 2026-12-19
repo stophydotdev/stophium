@@ -1,9 +1,5 @@
-//! What one command spent against its session's limits.
-//!
-//! `--limit memory` runs a thread while the command does, that reads the resident memory of
-//! each renderer of the session's browser and kills one that holds more than the cap. Pages see
-//! no switch and no DevTools call. `--js-flags=--max-old-space-size` would bound only the
-//! JavaScript heap, and pages read that bound back as `performance.memory.jsHeapSizeLimit`.
+//! `--js-flags=--max-old-space-size` would bound only the JavaScript heap, and pages read that
+//! bound back as `performance.memory.jsHeapSizeLimit`.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -21,34 +17,23 @@ use crate::cdp::Event;
 use crate::failure::{Code, Failure, Result};
 use crate::{browser::launch, poll};
 
-/// How long a wait on the browser may block before it checks the time and memory limits again.
 const TICK: Duration = Duration::from_millis(50);
-/// How often the memory watch reads the renderers' memory. A page that allocates 1 GB a second
-/// passes the cap by at most a tenth of that before it is stopped.
 const MEMORY_POLL: Duration = Duration::from_millis(100);
 /// How a renderer's command line names it. The zygote forks renderers and rewrites their
 /// command line into one string, so the switch is not an argument of its own.
 const RENDERER: &str = "--type=renderer";
 
-/// One command's spending. Every connection the command opens shares it.
 #[derive(Default)]
 pub(crate) struct Budget {
-    /// When the command first reached the browser.
     started: OnceCell<Instant>,
     limits: Cell<Limits>,
-    /// Bytes received for each request, by request id.
     received: RefCell<HashMap<String, u64>>,
     refused: Cell<bool>,
-    /// The running memory watch: dropping the sender stops it at once.
     watch: RefCell<Option<(Sender<()>, JoinHandle<()>)>>,
-    /// The pid and memory of the first renderer the memory watch killed.
     killed: Arc<OnceLock<(i32, u64)>>,
 }
 
 impl Budget {
-    /// Applies `limits` to the browser whose process group is `group` from now until the
-    /// command ends, the time limit counting from the first call. Starting a browser takes no
-    /// time from it.
     pub(crate) fn begin(&self, limits: Limits, group: i32) {
         self.started.get_or_init(Instant::now);
         self.limits.set(limits);
@@ -63,18 +48,15 @@ impl Budget {
         });
     }
 
-    /// The byte cap, when the command's connections must count what the network delivers.
     pub(crate) fn bytes(&self) -> Option<u64> {
         self.limits.get().bytes
     }
 
-    /// How long a wait may block between checks, or `None` with no time or memory limit.
     pub(crate) fn tick(&self) -> Option<Duration> {
         let limits = self.limits.get();
         (limits.time.is_some() || limits.memory.is_some()).then_some(TICK)
     }
 
-    /// Fails once the command has run out of time, or a renderer passed the memory limit.
     pub(crate) fn check(&self, what: &str) -> Result<()> {
         self.check_memory(what)?;
         match (self.limits.get().time, self.started.get()) {
@@ -98,14 +80,12 @@ impl Budget {
         Err(Failure::maybe_ran(Code::Limit, message))
     }
 
-    /// Sleeps for `duration`, or fails as [`Budget::check`] does once a limit runs out.
     pub(crate) fn sleep(&self, duration: Duration) -> Result<()> {
         let every = self.tick().unwrap_or(duration);
         poll::until(duration, every, || self.check("wait").err()).map_or(Ok(()), Err)
     }
 
-    /// Counts a network event's bytes. True for the event that first takes the total past the
-    /// cap. `Network.dataReceived` gives each chunk as it arrives, by its size on the wire
+    /// `Network.dataReceived` gives each chunk as it arrives, by its size on the wire
     /// when Chromium knows it and else decoded; `Network.loadingFinished` gives the request's
     /// size on the wire with its headers, which replaces its chunks. Chromium hands a script's
     /// body to a background parser, so a script counts only once it has finished.
@@ -128,8 +108,6 @@ impl Budget {
         received.values().sum::<u64>() > cap && !self.refused.replace(true)
     }
 
-    /// Stops the memory watch, so it cannot kill a renderer after this, and fails if it killed
-    /// one, unless the command already failed for a limit.
     pub(crate) fn stop(&self, failed_for_limit: bool) -> Result<()> {
         if let Some((stop, thread)) = self.watch.take() {
             drop(stop);
@@ -141,14 +119,12 @@ impl Budget {
         self.check_memory("the command")
     }
 
-    /// The bytes the tab received, once the byte cap refused its later requests.
     pub(crate) fn refused(&self) -> Option<u64> {
         let received = self.received.borrow().values().sum();
         self.refused.get().then_some(received)
     }
 }
 
-/// Kills each renderer of the browser `group` that holds more than `cap`, until `stopped`.
 fn watch(group: i32, cap: u64, stopped: &Receiver<()>, killed: &OnceLock<(i32, u64)>) {
     while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(MEMORY_POLL) {
         let kill =

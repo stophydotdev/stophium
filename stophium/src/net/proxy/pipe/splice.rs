@@ -1,6 +1,3 @@
-//! Both ways of a tunnel on one thread, each through a pipe in the kernel, so the bytes never
-//! pass through this process.
-
 use std::io;
 use std::net::{Shutdown, TcpStream};
 use std::os::fd::OwnedFd;
@@ -17,10 +14,8 @@ const SPLICED: usize = 64 * 1024;
 /// Splices never wait: `poll` waits for whichever socket either way needs.
 const FLAGS: SpliceFlags = SpliceFlags::MOVE.union(SpliceFlags::NONBLOCK);
 
-/// A socket a way waits for, and whether to read from it or write to it.
 type Wait<'a> = Option<(&'a TcpStream, PollFlags)>;
 
-/// One way of a tunnel: what `from` sent, `held` bytes of which wait in the pipe for `to`.
 struct Way<'a> {
     count: &'a dyn Fn(usize),
     from: &'a TcpStream,
@@ -48,8 +43,6 @@ impl<'a> Way<'a> {
         })
     }
 
-    /// Moves what it can without waiting; the socket it waits for then, or `None` once it
-    /// is done.
     fn advance(&mut self) -> rustix::io::Result<Wait<'a>> {
         let mut wait = None;
         while !self.done && wait.is_none() {
@@ -62,7 +55,6 @@ impl<'a> Way<'a> {
         Ok(wait)
     }
 
-    /// Splices what `from` has into the pipe; marks the way ended at its end.
     fn fill(&mut self) -> rustix::io::Result<Wait<'a>> {
         match splice(self.from, None, &self.into, None, SPLICED, FLAGS) {
             Ok(0) => self.ended = true,
@@ -77,7 +69,6 @@ impl<'a> Way<'a> {
         Ok(None)
     }
 
-    /// Splices what the pipe holds on to `to`.
     fn drain(&mut self) -> rustix::io::Result<Wait<'a>> {
         match splice(&self.out, None, self.to, None, self.held, FLAGS) {
             Ok(sent) => self.held -= sent,
@@ -88,7 +79,6 @@ impl<'a> Way<'a> {
         Ok(None)
     }
 
-    /// Ends `to`'s side: `from` ended, or the way failed.
     fn end(&mut self) -> Wait<'a> {
         self.to.shutdown(Shutdown::Write).ok();
         (self.done, self.held) = (true, 0);
@@ -127,8 +117,6 @@ pub(super) fn both(client: &TcpStream, site: &TcpStream, traffic: &Traffic) -> i
     Ok(true)
 }
 
-/// Advances both ways and returns the sockets they wait for, ending a way that failed.
-/// `None` when the kernel cannot splice, on the `first` call.
 fn advance<'a>(ways: &mut [Way<'a>; 2], first: bool) -> Option<Vec<(&'a TcpStream, PollFlags)>> {
     let mut waits = Vec::with_capacity(2);
     for way in ways {

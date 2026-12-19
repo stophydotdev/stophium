@@ -47,7 +47,6 @@ fn pages(path: &str, port: u16) -> String {
     button(format!("press {level}")) + if level < 4 { &inner } else { "" }
 }
 
-/// A session on the page at `path` of a new server, and the server's port.
 fn open(path: &str) -> (Session, u16) {
     let port = testing::serve(pages);
     let url = format!("http://127.0.0.1:{port}{path}");

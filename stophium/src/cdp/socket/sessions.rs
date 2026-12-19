@@ -1,14 +1,9 @@
-//! Sessions: attaching to a target, or using the session attached to it before.
-
 use serde_json::{Value, json};
 
 use super::{Connection, field};
 use crate::failure::Result;
 
 impl Connection {
-    /// A session on the target: the one this connection attached before, while Chromium keeps
-    /// it, else a new one. Under a byte cap it turns on the network events the cap counts,
-    /// which changes nothing a page can observe.
     pub(crate) fn attach(&mut self, target: &str) -> Result<String> {
         if let Some(session) = self.link.borrow().sessions.get(target) {
             return Ok(session.clone());
@@ -18,8 +13,6 @@ impl Connection {
         self.attached(target, attached)
     }
 
-    /// [`Connection::attach`], with `call` sent to the browser at the same time, so both take
-    /// one round trip. Returns `call`'s result, and the session or why the attach failed.
     pub(crate) fn attach_with(
         &mut self,
         target: &str,
@@ -35,7 +28,6 @@ impl Connection {
         Ok((answer?, self.attached(target, attached)))
     }
 
-    /// The session in an answer to `Target.attachToTarget`, kept for `target`.
     fn attached(&mut self, target: &str, attached: Result<Value>) -> Result<String> {
         let session = field(&attached?, "/sessionId", "Target.attachToTarget")?;
         (self.link.borrow_mut().sessions).insert(target.to_owned(), session.clone());

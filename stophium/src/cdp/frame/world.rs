@@ -1,8 +1,5 @@
-//! The frame's isolated world: the elements commands resolve in it and the functions they call
-//! on them, which the page's own scripts cannot see. Chromium makes a new world for every
-//! `Page.createIsolatedWorld`, even under a name it was given before, and each lives as long as
-//! its document, so a world made in the frame's current document by an earlier command, or on
-//! a kept connection, is used again; once the frame shows another document, a new one is made.
+//! Chromium makes a new world for every `Page.createIsolatedWorld`, even under a name it was given
+//! before, and each lives as long as its document.
 
 use serde_json::{Value, json};
 
@@ -46,7 +43,6 @@ impl Frame {
         )
     }
 
-    /// The element as an object in the frame's isolated world.
     pub(crate) fn object(&mut self, node: u64) -> Result<String> {
         if let Some(object) = self.objects.get(&node) {
             return Ok(object.clone());
@@ -60,9 +56,6 @@ impl Frame {
         })
     }
 
-    /// Calls `function` with the first element `selector` matches in the frame's document as
-    /// `this`, in its isolated world, as [`Frame::query`] and then [`Frame::call_on`] would,
-    /// in one call: `arguments` are `{"value": ...}` ones. `None` when no element matches.
     pub(crate) fn call_on_first(
         &mut self,
         selector: &str,
@@ -96,10 +89,6 @@ impl Frame {
         }
     }
 
-    /// The backend node id of the first element `selector` matches in the frame's document,
-    /// in document order, found without a script where the browser can, else from its
-    /// isolated world; `None` when none does. Fails with
-    /// `usage` for a selector that is not valid CSS.
     pub(crate) fn query(&mut self, selector: &str) -> Result<Option<u64>> {
         match self.read_node(self.first(selector), "") {
             Err(failure) if unknown(&failure) => {}
@@ -115,8 +104,6 @@ impl Frame {
         self.hold(&described?, object).map(Some)
     }
 
-    /// The first element `selector` matches, as [`Frame::query`] finds it, as an object in the
-    /// frame's isolated world, before its node id is known: calls can take it as `objectId`.
     pub(crate) fn query_object(&mut self, selector: &str) -> Result<Option<String>> {
         let quoted = Value::String(selector.to_owned()).to_string();
         let expression = format!("document.querySelector({quoted})");
@@ -131,8 +118,6 @@ impl Frame {
         Ok(crate::cdp::text(&found, "/result/objectId").map(str::to_owned))
     }
 
-    /// The backend node id in `described`, an answer to `DOM.describeNode` for `object`, which
-    /// later calls on that node use.
     pub(crate) fn hold(&mut self, described: &Value, object: String) -> Result<u64> {
         let node = described
             .pointer("/node/backendNodeId")
@@ -144,9 +129,6 @@ impl Frame {
         Ok(node)
     }
 
-    /// Runs `step` in the frame's isolated world: the one this command used, else the one an
-    /// earlier command made in the frame's current document, else a new one when that one is
-    /// gone or there is none.
     fn in_world<T>(&mut self, mut step: impl FnMut(&mut Self, i64) -> Result<T>) -> Result<T> {
         if let Some(world) = self.world {
             return step(self, world);
@@ -186,7 +168,6 @@ impl Frame {
         step(self, id)
     }
 
-    /// Works in `world` from now on; objects resolved in another world are forgotten.
     fn enter_world(&mut self, world: i64) {
         if self.world != Some(world) {
             self.objects.clear();

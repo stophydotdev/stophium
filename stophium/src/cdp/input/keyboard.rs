@@ -1,6 +1,3 @@
-//! The keyboard's half of the hand: typing, key combos, keys held between commands and the
-//! select-all shortcut. Each command's key events go out together, in order.
-
 use serde_json::json;
 
 use super::Hand;
@@ -12,9 +9,6 @@ use crate::failure::Result;
 const KEY: &str = "Input.dispatchKeyEvent";
 
 impl Hand {
-    /// Types `text` into the focused element one key at a time, with Shift for capitals and
-    /// symbols. `\n` presses Enter; characters a US keyboard lacks are inserted as an input
-    /// method would, with one `input` event and no key events.
     pub(crate) fn type_text(&mut self, frame: &mut Frame, text: &str) -> Result<()> {
         let mut calls = Vec::new();
         self.typing(&mut calls, text)?;
@@ -40,7 +34,6 @@ impl Hand {
         frame.top_calls(calls)
     }
 
-    /// Adds the events that type `text` to `calls`.
     fn typing(&self, calls: &mut Vec<Call>, text: &str) -> Result<()> {
         let shift: Vec<Key> = Key::named("Shift").into_iter().collect();
         let enter = combo("Enter")?;
@@ -55,7 +48,6 @@ impl Hand {
         Ok(())
     }
 
-    /// Presses a key with the modifiers written before it, such as `Enter` or `Control+a`.
     pub(crate) fn press(&mut self, frame: &mut Frame, keys: &str) -> Result<()> {
         let (modifiers, key) = combo(keys)?;
         let mut calls = Vec::new();
@@ -63,14 +55,11 @@ impl Hand {
         frame.top_calls(calls)
     }
 
-    /// The modifier mask of the keys held down.
     pub(crate) fn modifiers(&self) -> u8 {
         let held = self.keys.iter().filter_map(|name| Key::named(name));
         held.fold(0, |mask, key| mask | key.modifier_bit())
     }
 
-    /// Presses the keys of a combo such as `Shift` or `Control+a` down, modifiers first, and
-    /// holds them, for later commands too, until [`Hand::key_up`].
     pub(crate) fn key_down(&mut self, frame: &mut Frame, keys: &str) -> Result<()> {
         let (modifiers, pressed) = combo(keys)?;
         let mut calls = Vec::new();
@@ -82,7 +71,6 @@ impl Hand {
         frame.top_calls(calls)
     }
 
-    /// Lets go of the keys of a combo, the key first and then its modifiers.
     pub(crate) fn key_up(&mut self, frame: &mut Frame, keys: &str) -> Result<()> {
         let (modifiers, pressed) = combo(keys)?;
         let mut calls = Vec::new();
@@ -94,9 +82,6 @@ impl Hand {
         frame.top_calls(calls)
     }
 
-    /// Holds the modifiers down in order, presses `key`, and lets go in reverse, each modifier
-    /// its own key as on a keyboard, adding the events to `calls`. Modifiers held down already
-    /// stay held.
     fn chord(&self, calls: &mut Vec<Call>, modifiers: &[Key], key: &Key) {
         let mut mask = self.modifiers();
         let modifiers: Vec<&Key> = modifiers

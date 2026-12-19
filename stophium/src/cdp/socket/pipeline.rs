@@ -1,6 +1,5 @@
-//! Several commands to one session for about the time of one: every command goes before any
-//! answer is read. Chromium handles a session's commands in the order they came, so input
-//! events keep their order, and answers may come back in any order.
+//! Chromium handles a session's commands in the order they came, so input events keep their order,
+//! and answers may come back in any order.
 
 use std::time::{Duration, Instant};
 
@@ -10,22 +9,15 @@ use super::incoming::{Incoming, Outcome};
 use super::{COMMAND_TIMEOUT, Connection, Link};
 use crate::failure::{Code, Failure, Result};
 
-/// How many commands go out before their answers are read: a long text sends thousands of
-/// key events, and neither side should hold them all at once.
 const WINDOW: usize = 64;
 
-/// A DevTools method and its parameters.
 pub(crate) type Call = (&'static str, Value);
 
 impl Connection {
-    /// Sends `calls` to the session `at`, or to the browser for `None`, [`WINDOW`] at a time,
-    /// and waits for every answer. Fails with the first failure once all of them came.
     pub(crate) fn pipeline(&mut self, calls: Vec<Call>, at: Option<&str>) -> Result<()> {
         self.pipeline_for(calls, at, COMMAND_TIMEOUT)
     }
 
-    /// [`Connection::pipeline`], failing with `timeout` once the answers to a window of calls
-    /// take longer than `limit`.
     pub(crate) fn pipeline_for<M: AsRef<str>>(
         &mut self,
         calls: Vec<(M, Value)>,
@@ -42,7 +34,6 @@ impl Connection {
     }
 }
 
-/// Sends each call without waiting; returns each one's id and method.
 fn send<M: AsRef<str>>(
     link: &mut Link,
     calls: impl Iterator<Item = (M, Value)>,
@@ -53,8 +44,6 @@ fn send<M: AsRef<str>>(
 }
 
 impl Connection {
-    /// Sends `calls` to the session `at` together and returns each one's result, in their
-    /// order, once every answer came.
     pub(crate) fn together<const N: usize>(
         &mut self,
         calls: [(&str, Value); N],
@@ -71,7 +60,6 @@ impl Connection {
     }
 }
 
-/// Reads until each command in `sent` has its result in `results`, keeping the events between.
 fn collect(
     link: &mut Link,
     sent: &[(u64, &str)],
@@ -91,7 +79,6 @@ fn collect(
     Ok(())
 }
 
-/// Puts the answer to the command `id`, as JSON or its failure, in its place in `results`.
 fn settle(sent: &[(u64, &str)], results: &mut [Option<Result<Value>>], id: u64, outcome: Outcome) {
     let Some(index) = sent.iter().position(|(sent, _)| *sent == id) else {
         return;
@@ -104,7 +91,6 @@ fn settle(sent: &[(u64, &str)], results: &mut [Option<Result<Value>>], id: u64, 
     }
 }
 
-/// Reads until every command in `pending` is answered, keeping the events that come between.
 fn answers<M: AsRef<str>>(
     link: &mut Link,
     mut pending: Vec<(u64, M)>,
@@ -126,8 +112,6 @@ fn answers<M: AsRef<str>>(
     failed.map_or(Ok(()), Err)
 }
 
-/// Takes the command `id` off `pending`, with its failure if it failed. An answer to another
-/// command, sent earlier without waiting, is dropped.
 fn answered<M: AsRef<str>>(
     pending: &mut Vec<(u64, M)>,
     id: u64,
