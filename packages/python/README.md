@@ -56,3 +56,14 @@ asyncio.run(main())
 Both examples print `Welcome`. To use an existing browser, skip installation
 and pass its executable path as `chrome`. If you omit `chrome`, Stophium checks
 `STOPHIUM_CHROME` and then the cached browser.
+
+## Sandbox
+
+`launch()` runs Chromium with its sandbox on, though Playwright turns it off
+by default. The sandbox needs a non-root user and, on Linux, unprivileged user
+namespaces. When those are missing, `launch()` raises `SandboxError` naming
+the cause. Fix the host, or pass `launch(playwright, sandbox=False)` to run
+without the sandbox, for example as root in a throwaway container. Without it,
+a page that exploits the browser runs with your process's rights.
+`launch_args()` returns `chromium_sandbox` for your own `chromium.launch()`
+and takes the same `sandbox` argument.

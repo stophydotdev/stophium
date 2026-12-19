@@ -7,7 +7,7 @@ import pytest
 from playwright.async_api import async_playwright
 from playwright.sync_api import sync_playwright
 
-from stophium import Identity, launch, launch_args, launch_async
+from stophium import Identity, SandboxError, _sandbox, launch, launch_args, launch_async
 
 os.environ.setdefault(
     "STOPHIUM_BIN", str(Path(__file__).resolve().parents[3] / "target" / "debug" / "stophium")
@@ -30,6 +30,8 @@ def test_launch_args_turns_an_identity_into_stophium_switches() -> None:
     assert args.executable_path == "/opt/stophium/chrome"
     assert args.args == ["--stophium-seed=7"]
     assert args.env == {"TZ": "Asia/Tokyo"}
+    assert args.chromium_sandbox is True
+    assert launch_args(chrome="/opt/stophium/chrome", sandbox=False).chromium_sandbox is False
 
 
 def test_launch_args_turns_block_and_rules_into_one_blocklist_switch(
@@ -84,6 +86,58 @@ def test_launch_and_launch_async_hand_the_identity_to_the_cli_not_to_playwright(
     assert [options["args"] for options in launched] == [by_type, by_rule]
     assert launched[0]["headless"] is True
     assert {"chrome", "seed", "block", "rules"}.isdisjoint({*launched[0], *launched[1]})
+    assert [options["chromium_sandbox"] for options in launched] == [True, True]
+
+
+def test_launch_and_launch_async_turn_the_sandbox_off_only_when_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launched: list[dict[str, object]] = []
+
+    def record(**options: object) -> None:
+        launched.append(options)
+
+    async def record_async(**options: object) -> None:
+        launched.append(options)
+
+    with sync_playwright() as playwright:
+        monkeypatch.setattr(playwright.chromium, "launch", record)
+        _ = launch(playwright, chrome="/opt/stophium/chrome", sandbox=False)
+
+    async def start() -> None:
+        async with async_playwright() as playwright:
+            monkeypatch.setattr(playwright.chromium, "launch", record_async)
+            _ = await launch_async(playwright, chrome="/opt/stophium/chrome", sandbox=False)
+
+    asyncio.run(start())
+    assert [options["chromium_sandbox"] for options in launched] == [False, False]
+    assert all("sandbox" not in options for options in launched)
+
+
+def test_only_chromiums_sandbox_failure_names_the_cause_and_the_opt_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(**_options: object) -> None:
+        message = "Target page, context or browser has been closed\nNo usable sandbox!"
+        raise RuntimeError(message)
+
+    def missing(**_options: object) -> None:
+        message = "Executable doesn't exist at /opt/stophium/chrome"
+        raise RuntimeError(message)
+
+    root = _sandbox.Host(platform="linux", uid=0, read=lambda _path: None)
+    monkeypatch.setattr(_sandbox, "real_host", lambda: root)
+    with sync_playwright() as playwright:
+        monkeypatch.setattr(playwright.chromium, "launch", fail)
+        with pytest.raises(SandboxError, match=r"runs as root.*sandbox=False") as raised:
+            _ = launch(playwright, chrome="/opt/stophium/chrome")
+        assert isinstance(raised.value.__cause__, RuntimeError)
+        with pytest.raises(RuntimeError, match="has been closed"):
+            _ = launch(playwright, chrome="/opt/stophium/chrome", sandbox=False)
+        monkeypatch.setattr(playwright.chromium, "launch", missing)
+        with pytest.raises(RuntimeError, match="doesn't exist") as unrelated:
+            _ = launch(playwright, chrome="/opt/stophium/chrome")
+        assert not isinstance(unrelated.value, SandboxError)
 
 
 def test_cli_failures_and_unexpected_output_are_errors(
