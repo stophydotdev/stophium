@@ -2,6 +2,7 @@
 
 mod cache;
 mod owned;
+mod stderr;
 #[cfg(test)]
 mod tests;
 mod window;
@@ -113,7 +114,8 @@ pub(crate) struct Detached {
 }
 
 /// Starts Chromium in its own process group with no terminal output, so it outlives the
-/// command that started it. [`Started::stop`] ends it.
+/// command that started it. [`Started::stop`] ends it. A failed start ends with Chromium's last
+/// stderr lines.
 pub(crate) fn launch_detached(options: &Options) -> Result<Detached, String> {
     let browser = start(options, true, &AtomicBool::new(false))?;
     let pid = i32::try_from(browser.child.id()).map_err(|error| format!("pid: {error}"))?;
@@ -184,6 +186,7 @@ pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result
     let shared = options.shared_cache.as_deref();
     let lock = shared.map(cache::take).transpose()?.flatten();
     let shared_cache = options.shared_cache.clone().filter(|_| lock.is_some());
+    let tail = quiet.then(stderr::Tail::pipe).transpose()?;
     let fresh = || fresh_profile().map(|dir| (dir, true));
     let given = options.user_data_dir.clone().map(|dir| (dir, false));
     let made = given.map_or_else(fresh, Ok);
@@ -199,16 +202,19 @@ pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result
         .args(arguments)
         .envs(options.identity.env())
         .process_group(0);
-    if quiet {
+    let tail = tail.map(|(tail, writer)| {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
-    }
+            .stderr(writer);
+        tail
+    });
     if let Some(lock) = lock {
         command.stdin(lock);
     }
-    let child = command.spawn().map_err(|error| {
+    let spawned = command.spawn();
+    drop(command);
+    let child = spawned.map_err(|error| {
         if owns_profile {
             remove_profile(&profile);
         }
@@ -227,7 +233,17 @@ pub(crate) fn start(options: &Options, quiet: bool, stop: &AtomicBool) -> Result
     if let Some(relay) = relay {
         relay.start(browser.child.id())?;
     }
-    browser.ws_url = wait_for_endpoint(&mut browser.child, &ready_file, stop)?;
+    match (
+        wait_for_endpoint(&mut browser.child, &ready_file, stop),
+        tail,
+    ) {
+        (Ok(url), _) => browser.ws_url = url,
+        (Err(error), None) => return Err(error),
+        (Err(error), Some(tail)) => {
+            drop(browser);
+            return Err(tail.explain(error));
+        }
+    }
     Ok(browser)
 }
 
