@@ -55,6 +55,9 @@ pub struct Settings {
     pub per_read: u64,
     /// The memory left free for the rest of the machine: reads wait while less is free.
     pub reserve: u64,
+    /// Whether the pool keeps one browser launched for its default device, from when it is
+    /// made, and one slot on it ready, so a first read waits for no launch.
+    pub warm: bool,
 }
 
 impl Default for Settings {
@@ -69,6 +72,7 @@ impl Default for Settings {
             retire_above: None,
             per_read: 128 << 20,
             reserve: 256 << 20,
+            warm: true,
         }
     }
 }
@@ -148,18 +152,22 @@ pub struct Pool {
 }
 
 impl Pool {
-    /// A pool that starts no browser until a read needs one.
+    /// A pool, which starts its first browser now when `warm`, else when a read needs one.
     #[must_use]
     pub fn new(settings: Settings) -> Self {
         let room = Admission::new(settings.per_core, settings.per_read, settings.reserve);
-        Self {
+        let pool = Self {
             settings,
             room,
             browsers: Mutex::new(HashMap::new()),
             started: Arc::default(),
             running: Arc::default(),
             failed: Arc::default(),
+        };
+        if pool.settings.warm {
+            drop(pool.browsers(&Read::default()));
         }
+        pool
     }
 
     /// Reads a page in a fresh context on a pooled browser, then closes the context. The read
@@ -243,7 +251,7 @@ impl Pool {
         };
         let pool = r2d2::Pool::builder()
             .max_size(self.settings.browsers.max(1).saturating_mul(contexts))
-            .min_idle(Some(0))
+            .min_idle(Some(u32::from(self.settings.warm && key.is_none())))
             .test_on_check_out(true)
             .build_unchecked(manager);
         browsers.insert(key, pool.clone());

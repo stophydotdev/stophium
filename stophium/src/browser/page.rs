@@ -25,28 +25,31 @@ pub(crate) fn goto(
 ) -> Result<Option<Value>> {
     tab::watch_lifecycle(connection, tab)?;
     watch_responses(connection, tab)?;
-    navigate(connection, tab, url, None)
+    navigate(connection, tab, url, None).map(|(response, _)| response)
 }
 
 /// [`goto`] in a tab whose lifecycle and response events are already on. With `load_for`,
 /// waits for the document's `DOMContentLoaded`, then for its load event up to `load_for`
-/// more: a page that is readable once parsed need not wait out its slowest image.
+/// more: a page that is readable once parsed need not wait out its slowest image. Returns the
+/// document's loader too, which names its later lifecycle events.
 pub(crate) fn navigate(
     connection: &mut Connection,
     tab: &Attached,
     url: &str,
     load_for: Option<Duration>,
-) -> Result<Option<Value>> {
+) -> Result<(Option<Value>, Option<String>)> {
     let navigated = connection.call("Page.navigate", json!({"url": url}), Some(&tab.session))?;
     if let Some(error) = text(&navigated, "/errorText").filter(|error| !error.is_empty()) {
         return Err(Failure::new(Code::Navigation, format!("{url}: {error}")));
     }
     let Some(loader) = text(&navigated, "/loaderId") else {
-        return Ok(None);
+        return Ok((None, None));
     };
+    let named = Some(loader.to_owned());
     let what = format!("load {url}");
     let Some(load_for) = load_for else {
-        return arrive(connection, tab, lifecycle(tab, "load", loader), &what);
+        let response = arrive(connection, tab, lifecycle(tab, "load", loader), &what)?;
+        return Ok((response, named));
     };
     let parsed = arrive(
         connection,
@@ -56,7 +59,7 @@ pub(crate) fn navigate(
     )?;
     match connection.wait_for(lifecycle(tab, "load", loader), load_for, &what) {
         Err(failure) if failure.code != Code::Timeout => Err(failure),
-        _ => Ok(parsed),
+        _ => Ok((parsed, named)),
     }
 }
 

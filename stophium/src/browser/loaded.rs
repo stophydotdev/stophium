@@ -138,7 +138,8 @@ impl BrowserContext<'_> {
         setup.push(("Page.setLifecycleEventsEnabled", json!({"enabled": true})));
         setup.push(("Network.enable", json!({})));
         connection.pipeline(setup, Some(&attached.session))?;
-        let response = page::navigate(connection, &attached, url, Some(LOAD_AFTER_PARSED))?;
+        let (response, document) =
+            page::navigate(connection, &attached, url, Some(LOAD_AFTER_PARSED))?;
         let status = response
             .as_ref()
             .and_then(|response| response.get("status"));
@@ -152,7 +153,8 @@ impl BrowserContext<'_> {
                 .is_none_or(|response| challenge::may_show(title, response))
         };
         if settle::hollow(&shot) && !shows(&shot) {
-            (shot, cookies) = self.settle(connection, &attached, (ends, state))?;
+            (shot, cookies) =
+                self.settle(connection, &attached, (ends, state, document.as_deref()))?;
         }
         let wait = ends
             .saturating_duration_since(Instant::now())
