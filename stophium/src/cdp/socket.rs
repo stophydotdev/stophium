@@ -1,5 +1,3 @@
-//! One DevTools WebSocket: commands out, responses and events back, all on the caller's thread.
-
 mod early;
 mod incoming;
 mod inline;
@@ -29,10 +27,8 @@ pub(crate) use inline::{Answered, Inline, Outbox};
 pub(crate) use kept::World;
 pub(crate) use pipeline::Call;
 
-/// How long a DevTools command may take before it fails.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Events nobody waited for are kept for a later wait, up to this many.
 const KEPT_EVENTS: usize = 1_000;
 
 /// Whether a call failed because the browser does not know its method, as Chromium without
@@ -41,9 +37,6 @@ pub(crate) fn unknown(failure: &Failure) -> bool {
     failure.code == Code::Protocol && failure.message.ends_with("wasn't found")
 }
 
-/// A DevTools connection. Every call blocks until its answer arrives; events that arrive
-/// meanwhile are queued for [`Connection::wait_for`]. Clones share one WebSocket, which lets a
-/// long-lived `batch` or `mcp` keep one connection for all its commands.
 #[derive(Clone)]
 pub(crate) struct Connection {
     link: Rc<RefCell<Link>>,
@@ -53,25 +46,15 @@ struct Link {
     socket: WebSocket<TcpStream>,
     next_id: u64,
     events: VecDeque<Event>,
-    /// The session this connection attached to each target, by target id, until Chromium
-    /// detaches it.
     sessions: HashMap<String, String>,
-    /// The isolated world it knows of in each frame's document, oldest first.
     worlds: Vec<World>,
-    /// The command this connection works for, while one does.
     budget: Option<Rc<Budget>>,
-    /// What handles each message as soon as it is read, for a plain command's dialog guard.
     inline: Option<Box<dyn Inline>>,
-    /// Calls sent before the command asks for them.
     early: Vec<early::Early>,
-    /// The read timeout the socket has, once one is set.
     armed: Option<Duration>,
-    /// Methods this browser does not know, such as stophium's own in another Chromium: a
-    /// call to one fails at once.
     unknown: Vec<String>,
 }
 
-/// An event Chromium sent, with the session it belongs to.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Event {
     pub(crate) method: String,
@@ -80,7 +63,6 @@ pub(crate) struct Event {
 }
 
 impl Connection {
-    /// Connects to a `ws://` DevTools address, as printed by `stophium serve`.
     pub(crate) fn open(ws_url: &str) -> Result<Self> {
         let failed = |at: &str, error: &dyn std::fmt::Display| {
             Failure::new(Code::Connection, format!("{at}: {error}"))
@@ -113,13 +95,10 @@ impl Connection {
         })
     }
 
-    /// Sends a command, to a page session or the browser, and returns its result.
     pub(crate) fn call(&mut self, method: &str, params: Value, at: Option<&str>) -> Result<Value> {
         self.call_as(method, params, at)
     }
 
-    /// [`Connection::call`], reading the result straight into `T`. Fields `T` leaves out are
-    /// skipped unread, which makes a large reply much cheaper than as a [`Value`].
     pub(crate) fn call_as<T: DeserializeOwned>(
         &mut self,
         method: &str,
@@ -142,19 +121,14 @@ impl Connection {
         reply
     }
 
-    /// Sends a command without waiting. Its answer is dropped unless [`Connection::reply`]
-    /// waits for it next.
     pub(crate) fn send(&mut self, method: &str, params: Value, at: Option<&str>) -> Result<u64> {
         self.link.borrow_mut().send(method, params, at)
     }
 
-    /// The result of the command [`Connection::send`] numbered `id`, or a `timeout` failure
-    /// once `limit` passes.
     pub(crate) fn reply(&mut self, id: u64, method: &str, limit: Duration) -> Result<Value> {
         self.link.borrow_mut().reply_as(id, method, limit)
     }
 
-    /// Returns the first event, queued or new, that `wanted` accepts.
     pub(crate) fn wait_for(
         &mut self,
         wanted: impl Fn(&Event) -> bool,
@@ -171,7 +145,6 @@ impl Link {
         self.write(method, params, session)
     }
 
-    /// Sends a command, leaving the calls sent early as they are.
     fn write(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<u64> {
         self.next_id += 1;
         let id = self.next_id;
@@ -233,8 +206,6 @@ impl Link {
         }
     }
 
-    /// Keeps an event nobody waited for, for a later wait, up to [`KEPT_EVENTS`]. Gives nothing
-    /// back to the wait that read it.
     fn keep<T>(&mut self, event: Event) -> Option<T> {
         if self.events.len() == KEPT_EVENTS {
             self.events.pop_front();
@@ -244,7 +215,6 @@ impl Link {
     }
 }
 
-/// A command as Chromium reads it, written straight from its parts.
 #[derive(Serialize)]
 struct Command<'a> {
     id: u64,
@@ -254,7 +224,6 @@ struct Command<'a> {
     session: Option<&'a str>,
 }
 
-/// The text of the command `id`.
 fn command(
     id: u64,
     method: &str,
@@ -269,7 +238,6 @@ fn command(
     })
 }
 
-/// Repeats `step` until it yields a value or fails.
 fn until<T>(mut step: impl FnMut() -> Result<Option<T>>) -> Result<T> {
     loop {
         if let Some(value) = step()? {

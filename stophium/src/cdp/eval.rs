@@ -1,5 +1,4 @@
-//! JavaScript run in the page's own main world, where the page can see what it does. Nothing
-//! turns on the `Runtime` domain: `Runtime.evaluate` runs on the frame's session as it is,
+//! Nothing turns on the `Runtime` domain: `Runtime.evaluate` runs on the frame's session as it is,
 //! which pages cannot tell from no DevTools at all.
 
 use serde_json::{Value, json};
@@ -7,8 +6,6 @@ use serde_json::{Value, json};
 use crate::cdp::frame::{Frame, thrown};
 use crate::failure::{Code, Failure, Ran, Result};
 
-/// Runs `script` in the main world of the frame and returns its `Runtime.RemoteObject`, after a
-/// promise settles. A script that throws fails with what it threw; it ran.
 pub(crate) fn evaluate(frame: &mut Frame, script: &str) -> Result<Value> {
     let mut params = json!({"expression": script, "awaitPromise": true, "returnByValue": true});
     if let Some(fields) = params.as_object_mut().filter(|_| frame.place.inner) {
@@ -29,8 +26,6 @@ pub(crate) fn evaluate(frame: &mut Frame, script: &str) -> Result<Value> {
     Ok(reply.get("result").cloned().unwrap_or_default())
 }
 
-/// The value of a `Runtime.RemoteObject`: as JSON, or as JavaScript writes one that JSON
-/// cannot hold, such as `NaN`.
 pub(crate) fn value(result: &Value) -> Value {
     let plain = result.get("value");
     let value = plain.or_else(|| result.get("unserializableValue"));

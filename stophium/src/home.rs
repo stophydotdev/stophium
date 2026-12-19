@@ -1,19 +1,12 @@
-//! Where stophium keeps its files between runs.
-
 use std::env;
 use std::path::{Path, PathBuf};
 
 use crate::failure::{Code, Failure, Result};
 
-/// `STOPHIUM_HOME`, else `stophium` in `XDG_CACHE_HOME`, else `~/.cache/stophium`: sessions,
-/// filter lists and engines, proxy exits, devices, the shared HTTP cache and the installed
-/// browser each keep a folder inside it.
 pub(crate) fn cache() -> Result<PathBuf> {
     folder("XDG_CACHE_HOME", ".cache")
 }
 
-/// `STOPHIUM_HOME`, else `stophium` in `XDG_DATA_HOME`, else `~/.local/share/stophium`. Saved
-/// logins are data, not cache, so they live here, apart from sessions.
 pub(crate) fn data() -> Result<PathBuf> {
     folder("XDG_DATA_HOME", ".local/share")
 }

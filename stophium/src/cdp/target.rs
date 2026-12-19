@@ -1,5 +1,3 @@
-//! What a command acts on: a ref from `stophium snapshot`, or a CSS selector as a fallback.
-
 use std::fmt;
 
 use serde_json::json;
@@ -10,7 +8,6 @@ use crate::cdp::reference::Ref;
 use crate::cdp::unknown;
 use crate::failure::{Code, Failure, Result};
 
-/// An element as the command line names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
     Ref(Ref),
@@ -18,7 +15,6 @@ pub(crate) enum Target {
 }
 
 impl Target {
-    /// A ref when it is written like one, `@42kqv` or `42kqv`; a CSS selector otherwise.
     pub(crate) fn parse(text: &str) -> Result<Self> {
         if text.starts_with('@') || text.parse::<Ref>().is_ok() {
             return text.parse().map(Self::Ref);
@@ -42,7 +38,6 @@ impl fmt::Display for Target {
     }
 }
 
-/// One element on the page, by Chromium's backend node id, and the name the command gave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Element {
     pub(crate) node: u64,
@@ -58,8 +53,6 @@ pub(crate) fn find(frame: &mut Frame, target: &Target) -> Result<Element> {
     find_reading(frame, target, false)
 }
 
-/// [`find`] for an action that reads the element's state and box next: a ref's check goes
-/// with that read, in one round trip, and [`element::placed`] takes its answers.
 pub(crate) fn find_placing(frame: &mut Frame, target: &Target) -> Result<Element> {
     find_reading(frame, target, true)
 }
@@ -113,13 +106,10 @@ fn find_reading(frame: &mut Frame, target: &Target, placing: bool) -> Result<Ele
     })
 }
 
-/// The failure for a selector that matches no element.
 pub(crate) fn unmatched(selector: &str) -> Failure {
     Failure::new(Code::NotFound, format!("no element matches `{selector}`"))
 }
 
-/// A failed `DOM.querySelector` or `DOM.querySelectorAll`: a usage failure when `selector` is
-/// not valid CSS.
 pub(crate) fn invalid(selector: &str, failure: Failure) -> Failure {
     if failure.message.contains("while querying") {
         let message = format!("`{selector}` is not a valid CSS selector");
@@ -129,8 +119,6 @@ pub(crate) fn invalid(selector: &str, failure: Failure) -> Failure {
     }
 }
 
-/// Turns Chromium's errors about a node into what they mean for the element: it left the
-/// page, or it has no box.
 pub(crate) fn lost(element: &Element, failure: Failure) -> Failure {
     let says = |words: [&str; 2]| {
         failure.code == Code::Protocol && words.iter().any(|word| failure.message.contains(word))

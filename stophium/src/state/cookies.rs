@@ -1,5 +1,3 @@
-//! Cookies of a browser context, read and set through DevTools.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -51,7 +49,6 @@ impl Cookie {
     }
 }
 
-/// Every cookie in the browser context `within`, the default one for `None`.
 pub(crate) fn all(connection: &mut Connection, within: Option<&str>) -> Result<Vec<Cookie>> {
     let reply = call(connection, "getCookies", within, json!({}))?;
     let cookies = reply.get("cookies").cloned().unwrap_or_default();
@@ -63,7 +60,6 @@ pub(crate) fn put(connection: &mut Connection, within: Option<&str>, all: &[Cook
     call(connection, "setCookies", within, json!({"cookies": all})).map(drop)
 }
 
-/// Calls `Storage.<method>` in the browser context `within`.
 pub(crate) fn call(
     connection: &mut Connection,
     method: &str,

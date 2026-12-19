@@ -1,6 +1,3 @@
-//! `--proxy`: reading the scheme, the server and an optional login; matching the browser to
-//! the proxy's exit; and the relay that lets Chromium use a proxy that needs a login.
-
 mod exit;
 mod local;
 mod owner;
@@ -32,16 +29,13 @@ pub(crate) use traffic::Traffic;
 #[cfg(test)]
 pub(crate) use tunnel::read_array;
 
-/// How stophium talks to the upstream proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) enum Scheme {
-    /// HTTP CONNECT, with `Proxy-Authorization: Basic` for a login.
     Http,
-    /// SOCKS5, with RFC 1929 user name and password for a login. The proxy resolves names.
     Socks5,
 }
 
-/// A user name and password for the upstream. SOCKS5 limits each to 255 bytes.
+/// SOCKS5 limits the user name and the password to 255 bytes each.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Login {
     pub(crate) user: String,
@@ -55,20 +49,16 @@ impl fmt::Debug for Login {
     }
 }
 
-/// A checked `--proxy` address.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Upstream {
     pub(crate) scheme: Scheme,
-    /// A name or an IP address. An IPv6 address has no brackets.
     pub(crate) host: String,
     pub(crate) port: u16,
     pub(crate) login: Option<Login>,
 }
 
 impl Upstream {
-    /// Reads `http://user:pass@host:port` or `socks5://user:pass@host:port`. The login is
-    /// optional and percent-decoded; an address without a scheme is HTTP. Errors never
-    /// repeat the address, so a password cannot leak into a log.
+    /// Errors never repeat the address, so a password cannot leak into a log.
     pub(crate) fn parse(address: &str) -> Result<Self, String> {
         let invalid = |why: &str| {
             format!(
@@ -106,7 +96,6 @@ impl Upstream {
         format!("{scheme}://{}", authority(&self.host, self.port))
     }
 
-    /// The same proxy for stophium's own requests, letting the proxy resolve names.
     pub(crate) fn client(&self) -> Result<Proxy, String> {
         let protocol = match self.scheme {
             Scheme::Http => ureq::ProxyProtocol::Http,
@@ -125,8 +114,6 @@ impl Upstream {
     }
 }
 
-/// An agent that sends only what each request needs: no `User-Agent`, `Accept` or
-/// `Accept-Encoding`, and no cookies. With `proxy`, every request goes through it.
 pub(crate) fn agent(proxy: Option<Proxy>, timeout: Duration) -> Agent {
     Agent::config_builder()
         .proxy(proxy)
@@ -151,7 +138,6 @@ fn parse_login(text: &str) -> Result<Login, &'static str> {
     Ok(Login { user, password })
 }
 
-/// `host:port`, with brackets around an IPv6 address.
 pub(crate) fn authority(host: &str, port: u16) -> String {
     if host.contains(':') {
         format!("[{host}]:{port}")

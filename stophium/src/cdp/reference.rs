@@ -1,5 +1,3 @@
-//! Refs: handles on snapshot elements that a later command can still act on.
-
 use std::fmt;
 use std::str::FromStr;
 
@@ -21,12 +19,6 @@ pub(crate) struct Ref {
 
 /// Lowercase letters hashed from a document's `loaderId`. They change on every new document
 /// and stay the same across same-document changes such as `pushState`.
-///
-/// A ref in the tab's main frame carries three letters and is checked against that one
-/// document: a stale one slips through 1 in 17,576 navigations, and then reaches an element
-/// only when the navigation started a process that reuses its node id. A ref in an iframe
-/// carries five, 1 in 11,881,376, as it is checked against every iframe in the tab and the
-/// iframes must not share letters with each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Tag {
     Main([u8; 3]),
@@ -34,7 +26,6 @@ pub(crate) enum Tag {
 }
 
 impl Tag {
-    /// The tag of the document Chromium calls `loader`, in the tab's main frame or an iframe.
     pub(crate) fn of(loader: &str, main: bool) -> Self {
         let mut hash = loader.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
             (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)

@@ -1,12 +1,3 @@
-//! Bot challenges: telling a vendor's challenge page from the page a site meant to send, and
-//! waiting a while for one to clear by itself. stophium detects challenges and never solves
-//! them.
-//!
-//! `markers.json` lists the signs that give each vendor's challenge away, as the vendor's docs
-//! or a public writeup describe them; the pull request that adds an entry cites its source. The
-//! first entry a page shows names its challenge, so the most telling ones come first. A `block`
-//! is a vendor's refusal without a challenge page the table knows.
-
 #[cfg(test)]
 mod tests;
 
@@ -21,61 +12,42 @@ use crate::browser::tab::Attached;
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
 
-/// How often a challenge is checked again while it may clear.
 const POLL: Duration = Duration::from_millis(250);
 
 /// Reads the markers in an isolated world, which the page's scripts cannot see.
 /// `document.cookie` throws in a `data:` page.
 const READ: &str = include_str!("challenge/read.js");
 
-/// One vendor's challenge: the signs that must all show when it is there, at most one of them
-/// an element.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Marker {
     vendor: String,
     kind: String,
-    /// The statuses the document must have come with for the signs to count; any when empty.
     #[serde(default)]
     status: Vec<u64>,
-    /// A header of the response the document came in, by lower-case name, whose lower-case
-    /// value holds this text.
     header: Option<(String, String)>,
-    /// A cookie the page can read whose name starts with this text.
     cookie: Option<String>,
-    /// An element in the document that matches this CSS selector.
     element: Option<String>,
-    /// The document's whole title.
     title: Option<String>,
 }
 
-/// Every marker, the most telling first.
 fn markers() -> Vec<Marker> {
     serde_json::from_str(include_str!("challenge/markers.json")).unwrap_or_default()
 }
 
-/// What a page shows that can give a challenge away: read from the document, or from the
-/// response it came in.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Page {
-    /// The headers of the response the document came in, when the command saw it come.
     headers: Value,
-    /// The status the document came with, or 0 when unknown.
     status: u64,
     title: String,
-    /// The cookies the page can read, as `document.cookie` lists them.
     cookies: String,
-    /// Whether each marker's selector matches, in table order; empty before the document is
-    /// read.
     matched: Vec<bool>,
     url: String,
-    /// Whether the document finished loading.
     ready: bool,
 }
 
 impl Page {
-    /// The first marker the page shows.
     fn marker(&self) -> Option<Marker> {
         let read = self.matched.iter().map(|found| Some(*found));
         let mut found = markers().into_iter().zip(read.chain(iter::repeat(None)));
@@ -91,9 +63,6 @@ impl Page {
 }
 
 impl Marker {
-    /// Whether the page shows every sign. `matched` says whether the marker's selector
-    /// matches; it is `None` before the document is read, when element and cookie signs may
-    /// yet show.
     fn shows(&self, page: &Page, matched: Option<bool>) -> bool {
         let status = self.status.is_empty() || self.status.contains(&page.status);
         let header = |(name, text): &(String, String)| {
@@ -139,10 +108,8 @@ impl Challenge {
     }
 }
 
-/// Checks the page the tab landed on, given the response its document came in, and waits up
-/// to `wait` for a challenge to clear by itself. `None` for a page with no challenge, else the
-/// challenge and the address it showed at. The document is read only when the response and the
-/// title leave a marker possible: a renderer just done loading answers late.
+/// The document is read only when the response and the title leave a marker possible: a
+/// renderer just done loading answers late.
 pub(crate) fn landed(
     connection: &mut Connection,
     tab: &Attached,
@@ -190,7 +157,6 @@ pub(crate) fn landed(
     }
 }
 
-/// The challenge the tab shows now, read from the document alone, and the tab's address.
 pub(crate) fn shown(
     connection: &mut Connection,
     tab: &Attached,
@@ -203,8 +169,6 @@ pub(crate) fn shown(
     ))
 }
 
-/// Whether some marker may show once the document is read, judged from the response it came
-/// in and the tab's title alone.
 fn may_show(connection: &mut Connection, tab: &Attached, response: &Value) -> Result<bool> {
     let info = connection.call("Target.getTargetInfo", json!({}), Some(&tab.session))?;
     let title = crate::cdp::text(&info, "/targetInfo/title");

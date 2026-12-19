@@ -1,15 +1,9 @@
-//! Moving a tunnel's bytes between its two sockets.
-
 use std::io;
 use std::net::{Shutdown, TcpStream};
 use std::thread;
 
 use super::traffic::Traffic;
 
-/// Copies both ways until each side finishes, passing each end-of-stream along. On Linux one
-/// thread moves both ways through the kernel; elsewhere, or where the kernel cannot splice
-/// these sockets, each way copies on a thread of its own.
-/// Counts what goes to `site` as sent and what comes back as received.
 pub(crate) fn pipe(client: &TcpStream, site: &TcpStream, traffic: &Traffic) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     if splice::both(client, site, traffic)? {
@@ -22,8 +16,6 @@ pub(crate) fn pipe(client: &TcpStream, site: &TcpStream, traffic: &Traffic) -> i
     Ok(())
 }
 
-/// Copies what `from` sends to `to` until `from` ends, then ends `to`'s side. Returns how many
-/// bytes it copied.
 fn pass(mut from: &TcpStream, mut to: &TcpStream) -> usize {
     let copied = io::copy(&mut from, &mut to).unwrap_or(0);
     to.shutdown(Shutdown::Write).ok();

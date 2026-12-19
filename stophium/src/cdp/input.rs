@@ -1,7 +1,3 @@
-//! Real input: trusted mouse and keyboard events, sent as fast as the page takes them. Each
-//! press follows a move onto its spot, which lands on a whole device pixel near the element's
-//! middle. [`keyboard`] holds the keyboard's half of the hand, and [`keys`] the keys.
-
 mod keyboard;
 mod keys;
 
@@ -18,13 +14,9 @@ use crate::failure::Result;
 const PRESSED_FORCE: f64 = 0.5;
 /// Pixels one notch of a mouse wheel scrolls in Chrome on Windows.
 const NOTCH: f64 = 100.0;
-/// The most notches one turn of the wheel takes.
 const MAX_NOTCHES: f64 = 50.0;
-/// How far a press lands from the element's middle: a normal spread with this standard
-/// deviation, as a share of the way to its edge, cut off at the edge.
 const SCATTER: f64 = 0.35;
 
-/// A point in the frame's viewport, in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Point {
     pub(crate) x: f64,
@@ -56,23 +48,16 @@ impl Button {
 /// `Input.dispatchKeyEvent` on the tab, so the page sees them as trusted, like a person's.
 /// Points are in the tab's viewport.
 pub(crate) struct Hand {
-    /// Where the mouse is now. Saved in the session so the next command starts here.
     pub(crate) mouse: Point,
-    /// The button held down, which stays held between commands until `mouse up`.
     pub(crate) held: Option<Button>,
-    /// The keys held down, by name, which stay held between commands until `keyup`. Held
-    /// modifiers go with every mouse and key event, as Shift does with a click.
     pub(crate) keys: Vec<String>,
     /// Device pixels per CSS pixel, read once the mouse is first used. A real pointer only
     /// ever lands on whole device pixels.
     scale: Option<f64>,
-    /// Random numbers for where presses land. Not for anything secret.
     rng: u64,
 }
 
 impl Hand {
-    /// A hand whose mouse is where the last command left it, holding what it held, or
-    /// somewhere in the frame when no command moved it on this tab.
     pub(crate) fn new(frame: &mut Frame, last: Option<(Point, Option<Button>)>) -> Result<Self> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -98,8 +83,6 @@ impl Hand {
         Ok(hand)
     }
 
-    /// Device pixels per CSS pixel, with the mouse moved onto a whole device pixel the first
-    /// time: a command that only types never reads it.
     fn scale(&mut self, frame: &mut Frame) -> Result<f64> {
         if let Some(scale) = self.scale {
             return Ok(scale);
@@ -109,29 +92,23 @@ impl Hand {
         Ok(scale)
     }
 
-    /// Takes the tab's device pixels per CSS pixel from layout metrics read for another
-    /// reason, unless it knows them already.
     pub(crate) fn know_scale(&mut self, scale: f64) {
         if self.scale.is_none() {
             (self.scale, self.mouse) = (Some(scale), on_pixel(self.mouse, scale));
         }
     }
 
-    /// Moves the mouse straight to `to`, in one move, and waits until the page has it.
     pub(crate) fn move_to(&mut self, frame: &mut Frame, to: Point) -> Result<()> {
         let moved = self.moved(frame, to)?;
         frame.top_call("Input.dispatchMouseEvent", moved)?;
         Ok(())
     }
 
-    /// [`Hand::move_to`], without waiting: the press that follows goes after it.
     pub(crate) fn move_sending(&mut self, frame: &mut Frame, to: Point) -> Result<()> {
         let moved = self.moved(frame, to)?;
         frame.top_send("Input.dispatchMouseEvent", moved)
     }
 
-    /// The event that moves the mouse to `to`, landing on a whole device pixel; the mouse is
-    /// there from now on.
     fn moved(&mut self, frame: &mut Frame, to: Point) -> Result<Value> {
         let point = on_pixel(to, self.scale(frame)?);
         let button = self.held.map_or(json!("none"), |held| json!(held));
@@ -141,9 +118,6 @@ impl Hand {
         Ok(self.mouse_event(moved, buttons))
     }
 
-    /// Where in an element the next press lands, as a share of the way from its middle to
-    /// each edge, from -1 to 1. People aim for the middle and land around it, never twice on
-    /// the same pixel.
     pub(crate) fn aim(&mut self) -> Point {
         Point {
             x: self.scatter(),
@@ -151,7 +125,6 @@ impl Hand {
         }
     }
 
-    /// Clicks where the mouse is `count` times: twice is a double click.
     pub(crate) fn clicks(&mut self, frame: &mut Frame, count: u8) -> Result<()> {
         self.scale(frame)?;
         let events = (1..=count).flat_map(|click| {
@@ -162,7 +135,6 @@ impl Hand {
         frame.top_calls(calls.collect())
     }
 
-    /// Presses `button` where the mouse is, the `count`th time in a row.
     pub(crate) fn down(&mut self, frame: &mut Frame, button: Button, count: u8) -> Result<()> {
         self.scale(frame)?;
         let pressed = self.pressed(button, count);
@@ -170,7 +142,6 @@ impl Hand {
         Ok(())
     }
 
-    /// Releases `button` where the mouse is, the `count`th time in a row.
     pub(crate) fn up(&mut self, frame: &mut Frame, button: Button, count: u8) -> Result<()> {
         self.scale(frame)?;
         let released = self.released(button, count);
@@ -195,8 +166,6 @@ impl Hand {
         json!({"type": kind, "x": x, "y": y, "button": button, "clickCount": count})
     }
 
-    /// `event` with the `buttons` held, the modifiers held, and the force of a held button
-    /// when one is.
     fn mouse_event(&self, mut event: Value, buttons: u8) -> Value {
         if let Some(fields) = event.as_object_mut() {
             fields.insert("buttons".to_owned(), buttons.into());
@@ -228,7 +197,6 @@ impl Hand {
         Ok(())
     }
 
-    /// A number in `low..high`.
     fn between(&mut self, low: f64, high: f64) -> f64 {
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 7;
@@ -237,8 +205,6 @@ impl Hand {
         low + (high - low) * f64::from(bits) / f64::from(u32::MAX)
     }
 
-    /// A share from -1 to 1, mostly near 0: where along one axis a press lands, from the
-    /// middle to the edge.
     fn scatter(&mut self) -> f64 {
         let (radius, turn) = (self.between(f64::EPSILON, 1.0), self.between(0.0, 1.0));
         let normal = (-2.0 * radius.ln()).sqrt() * (std::f64::consts::TAU * turn).cos();
@@ -246,7 +212,6 @@ impl Hand {
     }
 }
 
-/// How many notches of the wheel come closest to `delta` pixels, signed.
 fn notches(delta: f64) -> f64 {
     if delta == 0.0 {
         return 0.0;
@@ -257,7 +222,6 @@ fn notches(delta: f64) -> f64 {
         .copysign(delta)
 }
 
-/// The pixels the notch after `turned` others scrolls, on the way to `notches` notches.
 fn notch(notches: f64, turned: f64) -> f64 {
     if turned < notches.abs() {
         NOTCH.copysign(notches)
@@ -266,7 +230,6 @@ fn notch(notches: f64, turned: f64) -> f64 {
     }
 }
 
-/// `point` moved to the nearest whole device pixel.
 fn on_pixel(point: Point, scale: f64) -> Point {
     Point {
         x: (point.x * scale).round() / scale,
@@ -281,7 +244,6 @@ fn pixel_ratio(frame: &mut Frame) -> Result<f64> {
     Ok(ratio_of(&metrics))
 }
 
-/// Device pixels per CSS pixel in an answer to `Page.getLayoutMetrics`.
 pub(crate) fn ratio_of(metrics: &Value) -> f64 {
     let width = |name: &str| {
         let width = metrics.pointer(&format!("/{name}/clientWidth"));

@@ -1,5 +1,3 @@
-//! Release assets over HTTPS, each checked against the release's `SHA256SUMS`.
-
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -10,15 +8,12 @@ use sha2::{Digest, Sha256};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
 
-/// A GitHub release, or a mirror of its downloads.
 pub(crate) struct Release {
     agent: Agent,
     url: String,
 }
 
 impl Release {
-    /// The release whose assets are under `url`. HTTPS goes through rustls and trusts the
-    /// certificates the OS trusts. Proxies come from `HTTPS_PROXY` and `ALL_PROXY`.
     pub(crate) fn new(url: String) -> Self {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let tls = TlsConfig::builder()
@@ -29,7 +24,6 @@ impl Release {
         Self { agent, url }
     }
 
-    /// The sha256 the release's `SHA256SUMS` lists for `asset`.
     pub(crate) fn checksum(&self, asset: &str) -> Result<String, String> {
         let url = format!("{}/SHA256SUMS", self.url);
         let sums = self.agent.get(&url).call();
@@ -39,8 +33,6 @@ impl Release {
         listed.ok_or_else(|| format!("{url} lists no {asset}"))
     }
 
-    /// Downloads `asset` to `to`, hashing as it writes, and fails unless its sha256 is
-    /// `expected`.
     pub(crate) fn download(&self, asset: &str, expected: &str, to: &Path) -> Result<(), String> {
         let url = format!("{}/{asset}", self.url);
         writeln!(io::stderr().lock(), "stophium: downloading {url}").ok();
@@ -67,8 +59,8 @@ impl Release {
     }
 }
 
-/// The checksum `sums` lists for `asset`. Each line is what `sha256sum` prints: the hex
-/// digest, a space, then a space or `*`, then the file name.
+/// Each line is what `sha256sum` prints: the hex digest, a space, then a space or `*`, then the
+/// file name.
 fn checksum_for<'a>(sums: &'a str, asset: &str) -> Option<&'a str> {
     sums.lines().find_map(|line| {
         let (digest, name) = line.split_once(' ')?;
@@ -78,7 +70,6 @@ fn checksum_for<'a>(sums: &'a str, asset: &str) -> Option<&'a str> {
     })
 }
 
-/// A file writer that hashes every byte it writes.
 struct Hashed {
     file: BufWriter<File>,
     hasher: Sha256,

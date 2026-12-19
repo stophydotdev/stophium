@@ -1,5 +1,3 @@
-//! Moving between the frames of a tab, across the processes cross-site iframes run in.
-
 use std::collections::VecDeque;
 
 use serde_json::{Value, json};
@@ -10,8 +8,6 @@ use crate::cdp::reference::Tag;
 use crate::cdp::text;
 use crate::failure::{Code, Failure, Result};
 
-/// Where one frame is: the DevTools session of the process it runs in, and the `<iframe>`s
-/// on the way there from the tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Place {
     pub(crate) session: String,
@@ -19,31 +15,22 @@ pub(crate) struct Place {
     /// of its own. It stays the same from one command to the next, as sessions do not.
     pub(crate) target: String,
     pub(crate) id: String,
-    /// A frame below its session's root frame, whose document is not the session's own.
     pub(crate) inner: bool,
-    /// The `<iframe>` holding each process's root frame on the way from the tab, outermost
-    /// first. Empty for a frame in the tab's own process.
     pub(crate) hops: Vec<Hop>,
 }
 
-/// An `<iframe>` whose frame runs in another process than the document it is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Hop {
-    /// The session of the process the `<iframe>` element is in.
     pub(crate) session: String,
-    /// The `<iframe>` element's backend node id.
     pub(crate) owner: u64,
 }
 
 impl Frame {
-    /// Moves to the frame with `id`, anywhere in the tab.
     pub(crate) fn enter(&mut self, id: &str) -> Result<()> {
         let found = seek(self, |frame| text(frame, "/id") == Some(id))?;
         found.then_some(()).ok_or_else(gone)
     }
 
-    /// Moves into the frame that the `<iframe>` element `owner`, in the current frame, holds.
-    /// False when `owner` holds no frame.
     pub(crate) fn enter_owned(&mut self, owner: u64) -> Result<bool> {
         let described = self.call("DOM.describeNode", json!({"backendNodeId": owner}))?;
         let Some(id) = text(&described, "/node/frameId") else {
@@ -63,8 +50,6 @@ impl Frame {
         Ok(true)
     }
 
-    /// Moves to the frame whose current document `tag` names. False when no frame has it, as
-    /// after that frame navigated.
     pub(crate) fn reach(&mut self, tag: Tag) -> Result<bool> {
         if self.tag()? == tag {
             return Ok(true);
@@ -80,8 +65,6 @@ impl Frame {
         })
     }
 
-    /// The frame `id`, which runs in a process of its own and is held by the `<iframe>`
-    /// `owner` in `parent`'s process, through a session on it.
     fn attach(&mut self, parent: &Place, id: &str, owner: u64) -> Result<Place> {
         let session = self.connection.attach(id)?;
         let hop = Hop {
@@ -97,16 +80,12 @@ impl Frame {
         })
     }
 
-    /// `point`, given in the viewport of the root frame of the frame's process, in the tab's
-    /// viewport.
     pub(crate) fn in_tab(&mut self, point: Point) -> Result<Point> {
         let hops = self.place.hops.clone();
         let mut hops = hops.iter().rev();
         hops.try_fold(point, |point, hop| self.through(hop, point))
     }
 
-    /// `point`, given in the viewport of the frame `hop`'s `<iframe>` holds, in the viewport
-    /// of the process the `<iframe>` is in.
     pub(crate) fn through(&mut self, hop: &Hop, point: Point) -> Result<Point> {
         let model = self.connection.call(
             "DOM.getBoxModel",
@@ -127,9 +106,6 @@ impl Frame {
     }
 }
 
-/// Moves `frame` to the first frame in the tab whose `Page.getFrameTree` entry `wanted`
-/// accepts, looking through each process's frames before the processes their iframes run in.
-/// False when none does.
 fn seek(frame: &mut Frame, wanted: impl Fn(&Value) -> bool) -> Result<bool> {
     let targets = frame
         .connection
@@ -169,8 +145,6 @@ fn seek(frame: &mut Frame, wanted: impl Fn(&Value) -> bool) -> Result<bool> {
     Ok(false)
 }
 
-/// The root frame of the process the frame `child` runs in, through a session on it, held by
-/// an `<iframe>` in `parent`'s process; `None` when it cannot be reached.
 fn hop(frame: &mut Frame, parent: &Place, child: &str) -> Option<Place> {
     let session = Some(parent.session.as_str());
     let owner = frame
@@ -180,7 +154,6 @@ fn hop(frame: &mut Frame, parent: &Place, child: &str) -> Option<Place> {
     frame.attach(parent, child, owner).ok()
 }
 
-/// The failure for a chosen frame that left the page.
 pub(super) fn gone() -> Failure {
     Failure::new(
         Code::NotFound,
@@ -188,7 +161,6 @@ pub(super) fn gone() -> Failure {
     )
 }
 
-/// Every frame in a `Page.getFrameTree` node and below it, parents first.
 pub(super) fn flatten(node: &Value) -> Vec<&Value> {
     let children = node.get("childFrames").and_then(Value::as_array);
     let children = children.into_iter().flatten().flat_map(flatten);

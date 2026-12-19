@@ -1,6 +1,3 @@
-//! Checks that no lint expresses: file size, the `AGENTS.md` budget, plain comments, and the
-//! Chromium patch rules: `series` lists every patch exactly once, and no patch creates a file.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
@@ -12,9 +9,6 @@ const AGENTS_MAX_TOKENS: usize = 1_000;
 const BYTES_PER_TOKEN: usize = 4;
 const PATCHES: &str = "chromium/patches/";
 
-/// Files imported from Stophy's Chromium fork that are over the size limit.
-/// Split each one once a build can verify the change, then delete its line: a line for a file
-/// that is back under the limit, or gone, fails the check.
 const SIZE_EXCEPTIONS: &[&str] = &[
     "chromium/checks/gpu_check.py",
     "chromium/checks/gpu_probe.js",

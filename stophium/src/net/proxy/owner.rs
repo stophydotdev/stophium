@@ -6,12 +6,7 @@ use std::io;
 use std::net::SocketAddr::V4;
 use std::net::{SocketAddrV4, TcpStream};
 
-/// Whether the user `user` opened `client`, a connection to a listener on 127.0.0.1.
-///
-/// Linux looks the client's socket up by its two addresses through `sock_diag` netlink, as
-/// `ss` does: one lookup, however many sockets the machine has. Where netlink cannot be used,
-/// it reads `/proc/net/tcp` and `/proc/net/tcp6`, one row per socket on the machine. A client
-/// that is not found is refused.
+/// A client that is not found is refused.
 #[cfg(target_os = "linux")]
 pub(crate) fn opened_by(client: &TcpStream, user: u32) -> bool {
     let (Ok(V4(from)), Ok(V4(to))) = (client.peer_addr(), client.local_addr()) else {
@@ -37,8 +32,6 @@ const IPPROTO_TCP: u8 = 6;
 /// `AF_INET` and `AF_INET6`: a client on an IPv6 socket reaches 127.0.0.1 as `::ffff:127.0.0.1`.
 const FAMILIES: [u8; 2] = [2, 10];
 
-/// The owner of the TCP socket whose own address is `from` and whose peer is `to`, from
-/// `sock_diag`, or `None` when the kernel has no such socket.
 #[cfg(target_os = "linux")]
 fn looked_up(from: SocketAddrV4, to: SocketAddrV4) -> io::Result<Option<u32>> {
     use rustix::net::{AddressFamily, SocketFlags, SocketType, netlink, socket_with};
@@ -58,8 +51,6 @@ fn looked_up(from: SocketAddrV4, to: SocketAddrV4) -> io::Result<Option<u32>> {
     Ok(None)
 }
 
-/// One `SOCK_DIAG_BY_FAMILY` request for the socket at `from` connected to `to`. Returns the
-/// found socket's own port, its peer's port and its owner.
 #[cfg(target_os = "linux")]
 fn ask(
     socket: &std::os::fd::OwnedFd,
@@ -109,9 +100,8 @@ fn ask(
     }
 }
 
-/// The owner listed for the socket at `from` connected to `to` in `/proc/net/tcp` or
-/// `/proc/net/tcp6`. The kernel prints each 32-bit word of an address as it sits in memory,
-/// and the v6 table shows an IPv4 address as `::ffff:a.b.c.d`.
+/// The kernel prints each 32-bit word of an address as it sits in memory, and the v6 table shows an
+/// IPv4 address as `::ffff:a.b.c.d`.
 #[cfg(target_os = "linux")]
 fn listed(from: SocketAddrV4, to: SocketAddrV4) -> Option<u32> {
     use std::io::{BufRead, BufReader};
@@ -139,8 +129,6 @@ mod tests {
     use std::net::SocketAddr::V4;
     use std::net::{IpAddr, Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 
-    /// A connection from `client` to a listener on 127.0.0.1: both ends, and the served end's
-    /// peer and own address.
     fn connected(client: IpAddr) -> (TcpStream, TcpStream, SocketAddrV4, SocketAddrV4) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();

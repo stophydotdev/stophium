@@ -1,5 +1,3 @@
-//! Pull request size: a change small enough to review properly.
-
 use crate::{GENERATED, Problems, has_extension};
 
 const MAX_CHANGED_LINES: usize = 1_500;

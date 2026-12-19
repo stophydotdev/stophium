@@ -1,6 +1,3 @@
-//! `localStorage` and `sessionStorage`, read and written through DevTools' `DOMStorage`
-//! domain, never by running script in the page.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -11,10 +8,8 @@ use crate::failure::{Code, Failure, Result};
 use crate::poll;
 use crate::state::Item;
 
-/// How long DevTools may take to show an empty page from an origin.
 const BLANK_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How often [`at_origin`] asks whether the tab it closed has left Chromium's tab list.
 const CLOSE_POLL: Duration = Duration::from_millis(5);
 
 /// Which of a page's two storage areas.
@@ -25,7 +20,6 @@ pub(crate) enum Area {
     Session,
 }
 
-/// One origin's storage area, through the DevTools session `tab` of a tab that shows it.
 pub(crate) struct Place<'a> {
     tab: &'a str,
     origin: &'a str,
@@ -65,7 +59,6 @@ impl<'a> Place<'a> {
     }
 }
 
-/// `scheme://host[:port]` of an http or https address, with default ports left out.
 pub(crate) fn origin_of(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
@@ -82,8 +75,6 @@ pub(crate) fn origin_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| format!("{scheme}://{}", host.to_ascii_lowercase()))
 }
 
-/// Runs `work` on a new tab in the browser context `within`, showing an empty page from
-/// `origin`, then closes the tab. DevTools serves the page, so no request reaches the network.
 /// `DOMStorage` only reaches origins that a frame shows, which is why loading storage needs this.
 pub(crate) fn at_origin<T>(
     connection: &mut Connection,
@@ -107,8 +98,6 @@ pub(crate) fn at_origin<T>(
     outcome
 }
 
-/// Answers the tab's document request with an empty page and waits for it to load. Requests
-/// from other tabs that match the pattern go on to the network unchanged.
 fn serve_empty_page(connection: &mut Connection, target: &str) -> Result<String> {
     let session = connection.attach(target)?;
     connection.call("Page.enable", json!({}), Some(&session))?;

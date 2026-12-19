@@ -1,6 +1,3 @@
-//! Browser contexts: isolated jobs in one browser, each with its own cookies, storage, cache
-//! and proxy.
-
 #[cfg(test)]
 mod tests;
 
@@ -16,7 +13,6 @@ use crate::failure::{Code, Failure, Result};
 use crate::net::proxy::{Bytes, Local, Lookup, Upstream};
 use crate::state::{self, State};
 
-/// How long [`BrowserContext::close`] waits for the proxy's connections to end.
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 /// How to make a browser context. `Context::default()` has no proxy and the browser's time
@@ -42,7 +38,6 @@ pub struct BrowserContext<'browser> {
     pub(crate) id: String,
     pub(crate) timezone: Option<String>,
     pub(crate) challenge_wait: Duration,
-    /// The tab of the last read, kept so [`BrowserContext::state`] reads its localStorage.
     pub(crate) last: RefCell<Option<Tab>>,
     relay: Option<Local>,
 }
@@ -118,8 +113,6 @@ impl Drop for BrowserContext<'_> {
     }
 }
 
-/// Makes a browser context whose requests go through `proxy`, a server address without a
-/// login, and returns its id.
 pub(crate) fn create(connection: &mut Connection, proxy: Option<&str>) -> Result<String> {
     let mut params = json!({"disposeOnDetach": false});
     if let (Some(proxy), Some(fields)) = (proxy, params.as_object_mut()) {
@@ -129,7 +122,6 @@ pub(crate) fn create(connection: &mut Connection, proxy: Option<&str>) -> Result
     field(&created, "/browserContextId", "Target.createBrowserContext")
 }
 
-/// Closes every tab of the browser context `id` and forgets it.
 pub(crate) fn dispose(connection: &mut Connection, id: &str) -> Result<()> {
     let params = json!({"browserContextId": id});
     connection.call("Target.disposeBrowserContext", params, None)?;

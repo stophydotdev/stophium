@@ -1,12 +1,5 @@
-//! The local relay that lets Chromium use a proxy that needs a login.
-//!
 //! Chromium's `--proxy-server` takes no credentials, and no stophium process stays around to
-//! answer the browser's login challenges. So a launch through a proxy with a login also
-//! starts the hidden `stophium relay`. It serves a listener on 127.0.0.1 as a SOCKS5 proxy
-//! without a login, and opens each connection through the upstream with the login. It runs in
-//! the browser's process group, so stopping the browser stops it, and it exits once the
-//! browser is gone. It drops connections from other users, where the platform can tell them
-//! apart: see [`opened_by`].
+//! answer the browser's login challenges.
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
@@ -25,8 +18,6 @@ use super::tunnel::{self, Resolved, read_array};
 use super::{Scheme, Upstream};
 use crate::{browser::launch, poll};
 
-/// A relay's listener, bound before the browser starts so the browser's command line can
-/// name it, and the upstream it will open connections through.
 pub(crate) struct Relay {
     listener: TcpListener,
     port: u16,
@@ -34,7 +25,6 @@ pub(crate) struct Relay {
 }
 
 impl Relay {
-    /// Listens on 127.0.0.1 for the browser that will use `upstream`.
     pub(crate) fn bind(upstream: &Upstream) -> Result<Self, String> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failed)?;
         let port = listener.local_addr().map_err(failed)?.port();
@@ -46,7 +36,6 @@ impl Relay {
         })
     }
 
-    /// Where Chromium finds the relay: SOCKS5 on 127.0.0.1, with no login.
     pub(crate) fn local(&self) -> Upstream {
         let host = Ipv4Addr::LOCALHOST.to_string();
         let port = self.port;
@@ -58,10 +47,8 @@ impl Relay {
         }
     }
 
-    /// Starts `stophium relay` in the process group of the browser `pid`, with the listener as
-    /// its standard output. The upstream goes over a pipe, never the command line, so other
-    /// users cannot read the login. Connections the browser opens before the relay runs wait
-    /// in the listener's queue.
+    /// The upstream goes over a pipe, never the command line, so other users cannot read the
+    /// login. Connections the browser opens before the relay runs wait in the listener's queue.
     pub(crate) fn start(self, pid: u32) -> Result<(), String> {
         let mut child = Command::new(std::env::current_exe().map_err(failed)?)
             .arg("relay")
@@ -81,8 +68,6 @@ fn failed(error: impl std::fmt::Display) -> String {
     format!("proxy relay: {error}")
 }
 
-/// `stophium relay`: serves the listener it gets as its standard output, through the upstream
-/// it reads from its standard input, until the browser that leads its process group is gone.
 pub(crate) fn run() -> io::Result<()> {
     let listener = TcpListener::from(io::stdout().as_fd().try_clone_to_owned()?);
     listener.local_addr()?;
@@ -95,8 +80,7 @@ pub(crate) fn run() -> io::Result<()> {
     Ok(())
 }
 
-/// Accepts SOCKS5 clients without a login, each on its own thread. A client the user `user`
-/// did not open is dropped without an answer.
+/// A client the user `user` did not open is dropped without an answer.
 pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream, user: u32) {
     let upstream = Arc::new(Resolved::new(upstream.clone()));
     for client in listener.incoming().flatten() {

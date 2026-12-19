@@ -1,5 +1,3 @@
-//! Matching the browser to its proxy's exit: time zone, language and WebRTC address.
-
 use std::fs::{self, DirBuilder};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::IpAddr;
@@ -22,7 +20,6 @@ const GEOJS: &str = "https://get.geojs.io/v1/ip/geo.json";
 /// exit about this long, and usually name the session in the user name.
 const REUSE_FOR: Duration = Duration::from_mins(30);
 
-/// The language most browsers use in each country, by ISO 3166 code. Others use English.
 const LANGUAGES: &str = "\
     AE:ar AL:sq AM:hy AR:es AT:de AZ:az BD:bn BE:nl BG:bg BH:ar BO:es BR:pt BY:ru \
     CH:de CL:es CN:zh CO:es CR:es CY:el CZ:cs DE:de DK:da DO:es DZ:ar EC:es EE:et EG:ar \
@@ -32,7 +29,6 @@ const LANGUAGES: &str = "\
     RU:ru SA:ar SE:sv SI:sl SK:sk SV:es TH:th TN:ar TR:tr TW:zh UA:uk UY:es UZ:uz VE:es \
     VN:vi";
 
-/// Where the proxy's traffic reaches the internet, as `GeoJS` names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Exit {
     pub(crate) ip: IpAddr,
@@ -40,14 +36,12 @@ pub(crate) struct Exit {
     pub(crate) country_code: String,
 }
 
-/// Where exits are looked up and kept.
 pub(crate) struct Lookup {
     pub(crate) endpoint: String,
     pub(crate) cache: Option<PathBuf>,
 }
 
 impl Lookup {
-    /// `GeoJS`, with answers kept in the stophium cache folder.
     pub(crate) fn geojs() -> Self {
         let cache = crate::home::cache().ok().map(|root| root.join("exits"));
         Self {
@@ -56,8 +50,6 @@ impl Lookup {
         }
     }
 
-    /// Fills the time zone, locale and WebRTC address the caller left out from the exit of
-    /// `proxy`.
     pub(crate) fn match_identity(&self, proxy: &Upstream, identity: &mut Identity) -> Result<()> {
         let set = [&identity.timezone, &identity.locale, &identity.webrtc_ip];
         if set.iter().all(|field| field.is_some()) {
@@ -74,11 +66,8 @@ impl Lookup {
         Ok(())
     }
 
-    /// The exit of `proxy`: one kept for it within [`REUSE_FOR`], else one request through the
-    /// proxy itself. The kept file is named by a hash of everything that picks the exit; the
-    /// password goes in only as part of that hash, so a wrong one finds no kept exit and fails
-    /// its own lookup. The folder is private to the user, and a lookup that cannot be kept is
-    /// only repeated next time.
+    /// The password goes in only as part of the kept file's name hash, so a wrong one finds no
+    /// kept exit and fails its own lookup. The folder is private to the user.
     pub(crate) fn exit(&self, proxy: &Upstream) -> Result<Exit> {
         let mut hasher = DefaultHasher::new();
         let login = proxy
@@ -133,7 +122,6 @@ impl Lookup {
     }
 }
 
-/// The browser locale for a country, such as `de-AT`.
 pub(crate) fn locale(country: &str) -> String {
     let language = LANGUAGES
         .split_whitespace()

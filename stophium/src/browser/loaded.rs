@@ -1,6 +1,3 @@
-//! Reading one page in a browser context: its status, document, final address and any bot
-//! challenge on it.
-
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 

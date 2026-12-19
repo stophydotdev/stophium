@@ -10,11 +10,8 @@ use crate::cli::testing::{Session, data_url, listen, run};
 use crate::failure::{Code, Ran};
 
 const MB: u64 = 1 << 20;
-/// How much the streaming frame sends, unless the browser stops reading.
 const STREAMED: u64 = 64 * MB;
 
-/// A server for `/hang`, whose image never loads, and `/stream`, whose frame streams
-/// [`STREAMED`] bytes at about 6 MB a second; and how many bytes it has streamed.
 fn server() -> (String, Arc<AtomicU64>) {
     let sent = Arc::new(AtomicU64::new(0));
     let counted = Arc::clone(&sent);

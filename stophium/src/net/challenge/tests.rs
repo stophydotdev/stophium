@@ -8,8 +8,6 @@ use crate::cli::commands::{self, Move};
 use crate::cli::testing::{self, Session, options};
 use crate::failure::{Code, Ran};
 
-/// Pages that answer as each kind of challenge would. `/clears` drops its marker after 400 ms,
-/// as a challenge a good fingerprint passes does.
 fn pages(path: &str, _: u16) -> String {
     let refused = |headers: &str, body: &str| {
         let head = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\nConnection: close";
@@ -86,9 +84,6 @@ fn open_fails_on_a_challenge_that_stays_and_says_when_one_clears() {
     );
 }
 
-/// Signs count only with their statuses and each other; before the document is read, only a
-/// page whose response and title leave a marker possible needs it read. Durations take whole
-/// milliseconds or seconds.
 #[test]
 fn markers_need_every_sign_and_durations_take_ms_or_s() {
     let table = markers();

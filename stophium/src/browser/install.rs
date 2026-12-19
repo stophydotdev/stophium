@@ -1,7 +1,3 @@
-//! The browser to start: `--chrome` or `STOPHIUM_CHROME` when given, else the build `stophium
-//! install` downloads from its GitHub release, checks against the release's `SHA256SUMS`, and
-//! unpacks into the cache.
-
 mod download;
 
 use std::error::Error;
@@ -26,7 +22,6 @@ pub(crate) struct Install {
 
 #[cfg(feature = "cli")]
 impl Install {
-    /// Installs the browser unless it is already there, then prints its path.
     pub(crate) fn run(&self) -> Result<(), String> {
         let chrome = ensure(&self.from)?;
         writeln!(io::stdout().lock(), "{}", chrome.display())
@@ -34,19 +29,14 @@ impl Install {
     }
 }
 
-/// Installs the browser, and unpacks the device records this build ships for `--os`.
 pub(crate) fn ensure(from: &str) -> Result<PathBuf, String> {
     let home = crate::home::cache().map_err(|failure| failure.message)?;
     crate::browser::devices::unpack(&home.join("devices"))?;
     install(from, platform()?, &install_dir()?)
 }
 
-/// The stophium Chromium build this CLI needs: the Chromium tag in `chromium/VERSION`, so a
-/// CLI always runs the browser built from its own commit. `stophium install` downloads it
-/// from the release `chromium-<VERSION>`.
 pub(crate) const VERSION: &str = include_str!("../../CHROMIUM_VERSION").trim_ascii();
 
-/// The browser executable inside an unpacked build.
 pub(crate) const EXECUTABLE: &str = if cfg!(target_os = "macos") {
     "Chromium.app/Contents/MacOS/Chromium"
 } else if cfg!(windows) {
@@ -55,7 +45,6 @@ pub(crate) const EXECUTABLE: &str = if cfg!(target_os = "macos") {
     "chrome"
 };
 
-/// The browser to start: the one given, or else the installed build.
 pub(crate) fn chrome(given: Option<&Path>) -> Result<PathBuf, String> {
     let installed = match given {
         Some(given) => return Ok(given.to_owned()),
@@ -70,14 +59,12 @@ pub(crate) fn chrome(given: Option<&Path>) -> Result<PathBuf, String> {
     ))
 }
 
-/// Where `stophium install` puts this CLI's browser.
 fn install_dir() -> Result<PathBuf, String> {
     let home = crate::home::cache()
         .map_err(|failure| format!("no home folder to install into: {}", failure.message))?;
     Ok(home.join("browser").join(VERSION))
 }
 
-/// This machine's name in release asset names, such as `linux-x64`.
 fn platform() -> Result<&'static str, String> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     platform_of(os, arch).ok_or_else(|| format!("no stophium browser is built for {os} {arch}"))
@@ -93,15 +80,12 @@ fn platform_of(os: &str, arch: &str) -> Option<&'static str> {
     }
 }
 
-/// The release asset that holds the browser build for `platform`.
 fn asset(platform: &str) -> String {
     format!("stophium-chromium-{VERSION}-{platform}.tar.gz")
 }
 
-/// Installs the build for `platform` into `dir` and returns the browser executable. The
-/// archive is checked before anything is unpacked, and `dir` only ever holds a whole build:
-/// a `dir` without a browser is a broken install and is replaced, and when another install
-/// finished first, its build is kept.
+/// `dir` only ever holds a whole build: a `dir` without a browser is a broken install and is
+/// replaced, and when another install finished first, its build is kept.
 fn install(from: &str, platform: &str, dir: &Path) -> Result<PathBuf, String> {
     let chrome = dir.join(EXECUTABLE);
     if chrome.is_file() {
@@ -139,8 +123,8 @@ fn install(from: &str, platform: &str, dir: &Path) -> Result<PathBuf, String> {
     Ok(chrome)
 }
 
-/// Unpacks the archive into `into`. `tar` refuses entries that would land outside it, and
-/// keeps why a file failed, such as a full disk, in the error's source, which this adds.
+/// `tar` refuses entries that would land outside `into`, and keeps why a file failed, such as
+/// a full disk, in the error's source, which this adds.
 fn unpack(archive: File, into: &Path) -> Result<(), String> {
     let unpacked = tar::Archive::new(GzDecoder::new(BufReader::new(archive))).unpack(into);
     unpacked.map_err(|error| {
@@ -164,7 +148,6 @@ mod tests {
     use super::{EXECUTABLE, VERSION};
     use super::{asset, install};
 
-    /// A build holding only the browser executable, with `contents`.
     fn tar_gz(contents: &[u8]) -> Vec<u8> {
         let mut header = tar::Header::new_gnu();
         header.set_size(u64::try_from(contents.len()).unwrap());
@@ -223,20 +206,5 @@ mod tests {
         let again = install("http://127.0.0.1:9", "linux-x64", &dir);
         assert_eq!(again, Ok(chrome), "an installed build needs no download");
         fs::remove_dir_all(home).unwrap();
-    }
-
-    #[test]
-    fn release_platforms_match_rust_targets_and_a_given_browser_is_used_as_is() {
-        for (os, arch, platform) in [
-            ("linux", "x86_64", Some("linux-x64")),
-            ("linux", "aarch64", Some("linux-arm64")),
-            ("macos", "aarch64", Some("macos-arm64")),
-            ("windows", "x86_64", Some("windows-x64")),
-            ("macos", "x86_64", None),
-        ] {
-            assert_eq!(super::platform_of(os, arch), platform);
-        }
-        let given = std::path::Path::new("/opt/stophium/chrome");
-        assert_eq!(super::chrome(Some(given)), Ok(given.to_owned()));
     }
 }

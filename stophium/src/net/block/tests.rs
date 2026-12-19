@@ -10,8 +10,6 @@ fn root() -> PathBuf {
     root
 }
 
-/// Whether the engine blocks a request for `url` from a page of `site.example`, and the
-/// rule it names.
 fn check(engine: &Path, url: &str, kind: &str) -> (bool, Option<String>) {
     let bytes = std::fs::read(engine).unwrap();
     let verdict = verdict(&bytes, url, "https://site.example/", kind).unwrap();

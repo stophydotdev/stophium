@@ -1,6 +1,3 @@
-//! The relay one browser context's proxy runs through, served on threads of this process for
-//! as long as the context lives.
-
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,9 +12,6 @@ use super::tunnel::Resolved;
 use super::{Scheme, Upstream};
 use crate::poll;
 
-/// A SOCKS5 listener on 127.0.0.1 without a login, opening each connection through the
-/// upstream with its login. Dropping it stops taking connections; open ones end with the
-/// context's sockets.
 pub(crate) struct Local {
     port: u16,
     stop: Arc<AtomicBool>,
@@ -25,7 +19,6 @@ pub(crate) struct Local {
 }
 
 impl Local {
-    /// Listens for the context that will use `upstream`.
     pub(crate) fn start(upstream: &Upstream) -> Result<Self, String> {
         let failed = |error: std::io::Error| format!("proxy relay: {error}");
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failed)?;
@@ -42,12 +35,10 @@ impl Local {
         })
     }
 
-    /// What the upstream carried for this relay so far.
     pub(crate) fn bytes(&self) -> Bytes {
         self.upstream.traffic.bytes()
     }
 
-    /// What the upstream carried once every connection ended, or once `grace` passed.
     pub(crate) fn finish(&self, grace: Duration) -> Bytes {
         let traffic = &self.upstream.traffic;
         poll::until(grace, Duration::from_millis(10), || {
@@ -56,7 +47,6 @@ impl Local {
         traffic.bytes()
     }
 
-    /// Where the context finds the relay: SOCKS5 on 127.0.0.1, with no login.
     pub(crate) fn upstream(&self) -> Upstream {
         Upstream {
             scheme: Scheme::Socks5,
@@ -74,7 +64,6 @@ impl Drop for Local {
     }
 }
 
-/// Relays each client until `stop` is set, each on its own thread.
 fn serve(listener: &TcpListener, upstream: &Arc<Resolved>, stop: &AtomicBool) {
     let user = geteuid().as_raw();
     for client in listener.incoming() {

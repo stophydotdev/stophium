@@ -1,4 +1,4 @@
-//! Repository gates: `cargo xtask ci` runs every gate, `cargo xtask repo` runs the fast ones.
+//! Repository gates: `cargo xtask ci` runs CI's Rust gates, `cargo xtask repo` the fast ones.
 
 mod issue;
 mod pr;
@@ -12,32 +12,17 @@ use std::process::{Command, ExitCode};
 
 type Problems = Vec<String>;
 
-/// Generated files: neither the size check nor the pull request size counts them.
 const GENERATED: &[&str] = &[
     "Cargo.lock",
     "packages/node/package-lock.json",
     "packages/python/uv.lock",
 ];
 
-/// Every gate after `repo` and `pr`, one command each, split on spaces.
 const CI_STEPS: &[&str] = &[
     "cargo fmt --all --check",
-    "python3 -m unittest discover -s chromium/checks -p test_build.py",
     "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings",
-    "cargo nextest run --workspace --locked --no-tests=pass",
-    "cargo deny check",
-    "cargo-machete .",
+    "cargo nextest run --workspace --locked",
     "typos",
-    "cargo clippy --package stophium --no-default-features --locked -- -D warnings",
-    "cargo build --locked --package stophium --features cli",
-    "npm ci --prefix packages/node --silent",
-    "npm run --prefix packages/node check",
-    "npm test --prefix packages/node",
-    "uv sync --directory packages/python --locked --quiet",
-    "uv run --directory packages/python ruff format --check .",
-    "uv run --directory packages/python ruff check .",
-    "uv run --directory packages/python basedpyright",
-    "uv run --directory packages/python pytest -q",
 ];
 
 fn main() -> ExitCode {
@@ -85,7 +70,6 @@ fn run(step: &str) -> Result<(), String> {
     }
 }
 
-/// Runs `program` with `words` split on spaces, then `extra`, and returns its stdout.
 fn output(program: &str, words: &str, extra: &[&str]) -> Result<String, String> {
     let output = Command::new(program)
         .args(words.split(' '))

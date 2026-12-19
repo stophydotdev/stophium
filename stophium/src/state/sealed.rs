@@ -1,6 +1,3 @@
-//! Files that can hold secrets: sealed with XChaCha20-Poly1305 when a key is available, and
-//! always written readable by their owner only.
-
 mod keychain;
 
 use std::fs::{self, OpenOptions};
@@ -22,7 +19,6 @@ const KEY_VAR: &str = "STOPHIUM_KEY";
 /// Marks a sealed file. A file without it is read as plain JSON.
 const FORMAT: &str = "stophium.sealed.v1";
 
-/// A 256-bit key.
 pub(crate) struct Key([u8; 32]);
 
 impl Key {
@@ -47,13 +43,10 @@ impl Key {
     }
 }
 
-/// The key: `STOPHIUM_KEY` when set, else stophium's key in the OS keychain, made there on
-/// first use. `None` when neither is available.
 pub(crate) fn key() -> Result<Option<Key>> {
     Ok(lookup()?.ok())
 }
 
-/// Like [`key`], but `no_key` when neither is available.
 pub(crate) fn required_key() -> Result<Key> {
     lookup()?.map_err(|why| {
         let message = format!("{KEY_VAR} is not set and no OS keychain answered: {why}");
@@ -61,7 +54,6 @@ pub(crate) fn required_key() -> Result<Key> {
     })
 }
 
-/// `STOPHIUM_KEY` when it is set, else the keychain's key or why no keychain answered.
 fn lookup() -> Result<std::result::Result<Key, String>> {
     let Some(hex) = std::env::var_os(KEY_VAR).filter(|hex| !hex.is_empty()) else {
         return Ok(keychain_key());
@@ -119,7 +111,6 @@ pub(crate) fn is_sealed(bytes: &[u8]) -> bool {
     envelope(bytes).is_some()
 }
 
-/// The plaintext of a file's bytes: decrypted when sealed, else the bytes as they are.
 pub(crate) fn unseal(key: Option<&Key>, purpose: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
     let Some(envelope) = envelope(&bytes) else {
         return Ok(bytes);

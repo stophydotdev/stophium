@@ -1,6 +1,3 @@
-//! The window a headless browser opens: maximized on the device's screen, or on the most
-//! common desktop screen when no device gives one.
-
 use std::fs;
 use std::path::Path;
 
@@ -34,9 +31,8 @@ const COMMON: Screen = Screen {
     device_pixel_ratio: None,
 };
 
-/// Switches for a headless window maximized on the screen the device at `device` was captured
-/// on, else on [`COMMON`]: as big as the available area and at its corner. Headless Chromium
-/// otherwise opens 780 by 580 at 10,10 on an 800 by 600 screen, which no desktop has.
+/// Headless Chromium otherwise opens 780 by 580 at 10,10 on an 800 by 600 screen, which no
+/// desktop has.
 /// `--screen-info` sets headless Chromium's own screen, in device pixels, so the window never
 /// outgrows the screen it is on. Chromium itself validates the record and reports what is
 /// wrong with it, so a record this cannot read falls back to [`COMMON`] silently.

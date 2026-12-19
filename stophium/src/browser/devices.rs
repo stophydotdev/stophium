@@ -1,13 +1,8 @@
-//! The device records that ship with stophium, captured with `chromium/devices/capture.html`
-//! and kept in `stophium/devices/`, unpacked into the folder `--os` picks from.
-
 use std::fs;
 use std::path::Path;
 
 include!(concat!(env!("OUT_DIR"), "/devices.rs"));
 
-/// Writes each shipped record into `dir` unless it is there as it ships. Records a user
-/// captured and saved there stay.
 pub(crate) fn unpack(dir: &Path) -> Result<(), String> {
     unpack_records(dir, RECORDS)
 }
