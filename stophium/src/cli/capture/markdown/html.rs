@@ -1,17 +1,9 @@
-//! Tags and text out of HTML, forgiving of what real pages get wrong.
-
-/// One piece of a page: text, a tag that opens with its attributes, or one that closes.
-/// Comments and doctypes never become tokens.
 pub(super) enum Token {
     Text(String),
     Open(String, Vec<(String, String)>),
     Close(String),
 }
 
-/// Every token of `html`. A self-closing tag is an open and a close. The contents of `script`
-/// and `style` are not markup, so they are left out. A tag needs a `>` after it, so a `<`
-/// with fewer bytes left than follow the last `>` is text; that keeps a page of bare `<a`
-/// linear.
 pub(super) fn tokenize(html: &str) -> Vec<Token> {
     let last = html.rfind('>').map_or(usize::MAX, |at| html.len() - at);
     let mut tokens = Vec::new();
@@ -78,7 +70,6 @@ fn tag_name(text: &str) -> Option<(String, &str)> {
         .then(|| (name.to_ascii_lowercase(), rest))
 }
 
-/// One attribute's name and value, quoted or not, and what follows it.
 fn attribute(text: &str) -> Option<(&str, String, &str)> {
     let end = text
         .char_indices()
@@ -108,8 +99,6 @@ fn skip_past<'a>(text: &'a str, end: &str) -> &'a str {
     text.split_once(end).map_or("", |(_, rest)| rest)
 }
 
-/// `text` with its character references decoded: the few named ones pages escape with, and
-/// numeric ones. Others stay as they are.
 fn decode(text: &str) -> String {
     let mut decoded = String::with_capacity(text.len());
     let mut rest = text;

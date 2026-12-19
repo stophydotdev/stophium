@@ -1,6 +1,3 @@
-//! A login site for tests, on a thread of the test process: a form with hidden decoy fields,
-//! then a one-time code, then a page only a signed-in visitor sees.
-
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,8 +10,6 @@ pub(crate) const USERNAME: &str = "ada@example.test";
 pub(crate) const PASSWORD: &str = "correct horse";
 pub(crate) const SECRET: &str = "JBSWY3DPEHPK3PXP";
 
-/// Decoys come first and match the same selectors as the real fields, so a filler that
-/// ignores visibility types into them and the site refuses the login.
 const LOGIN_PAGE: &str = r#"<title>sign in</title>
 <form method="post" action="/login">
 <input name="decoy1" autocomplete="username" style="display:none">
@@ -29,7 +24,6 @@ const CODE_PAGE: &str = r#"<title>one-time code</title>
 <input name="code" autocomplete="one-time-code" inputmode="numeric">
 <button>Verify</button></form>"#;
 
-/// Starts the site and returns its address, such as `http://127.0.0.1:43123`.
 pub(crate) fn start() -> String {
     format!(
         "http://{}",
@@ -79,7 +73,6 @@ fn respond(head: &str, body: &str) -> String {
     }
 }
 
-/// The code for now or for the previous period, as servers allow for clock drift.
 fn valid(code: &str) -> bool {
     let totp = Totp::parse(SECRET).unwrap();
     let now = SystemTime::now()
@@ -96,7 +89,6 @@ fn header<'h>(head: &'h str, name: &str) -> Option<&'h str> {
     })
 }
 
-/// A field of a `application/x-www-form-urlencoded` body, decoded.
 fn field(body: &str, name: &str) -> String {
     let mut pairs = body.split('&').filter_map(|pair| pair.split_once('='));
     let raw = pairs

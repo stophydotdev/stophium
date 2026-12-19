@@ -8,9 +8,6 @@ use serde_json::json;
 use super::{Dialogs, Planned};
 use crate::cdp::Event;
 
-/// The kept guard of `batch` and `mcp` answers on its own thread while the next command plans
-/// for its own tab: a prompt in the tab one command acts on never takes the answer planned
-/// for the next command's tab.
 #[test]
 fn a_prompt_never_takes_the_answer_planned_for_the_next_commands_tab() {
     let mut dialogs = Dialogs::new(Vec::new());

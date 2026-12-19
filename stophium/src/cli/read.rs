@@ -1,5 +1,3 @@
-//! Commands that read the page: `snapshot`, `get text|html|value|attr` and `is`.
-
 #[cfg(test)]
 mod tests;
 
@@ -117,8 +115,6 @@ const STYLES: &str = "function (names) {
   return Object.fromEntries(shown.map(name => [name, style.getPropertyValue(name)]));
 }";
 
-/// Text, values and styles come from an isolated world: the page cannot see the script that
-/// reads them. HTML, attributes, counts and boxes come from the DOM domain without any script.
 pub(crate) fn get(context: &Context, what: &GetElement) -> Result<Output> {
     let (GetElement::Text { target }
     | GetElement::Html { target }
@@ -172,7 +168,6 @@ pub(crate) fn get(context: &Context, what: &GetElement) -> Result<Output> {
     Ok(Output::new(text, json!({"target": name, "value": value})))
 }
 
-/// What `DOM.readNode` reads for `what` without a script; `None` for what it does not read.
 fn readable(what: &GetElement) -> Option<&'static str> {
     match what {
         GetElement::Text { .. } => Some("text"),
@@ -185,8 +180,6 @@ fn readable(what: &GetElement) -> Option<&'static str> {
     }
 }
 
-/// Reads `what` of the element with `DOM.readNode` where the browser can, else calls
-/// `function` on it in an isolated world.
 fn read(frame: &mut Frame, node: u64, what: &str, function: &str) -> Result<Value> {
     match frame.read_node(json!({"backendNodeId": node}), what) {
         Ok(Some((_, Some(value)))) => Ok(value),
@@ -195,7 +188,6 @@ fn read(frame: &mut Frame, node: u64, what: &str, function: &str) -> Result<Valu
     }
 }
 
-/// [`read`] on the first element `selector` matches in the frame; `None` when none does.
 fn read_first(
     frame: &mut Frame,
     selector: &str,
@@ -211,8 +203,6 @@ fn read_first(
     }
 }
 
-/// The function that reads `what` in an isolated world, with its arguments; `None` for what
-/// the DOM domain reads.
 fn script(what: &GetElement) -> Option<(&'static str, Vec<Value>)> {
     match what {
         GetElement::Text { .. } => Some((TEXT, Vec::new())),
@@ -223,7 +213,6 @@ fn script(what: &GetElement) -> Option<(&'static str, Vec<Value>)> {
     }
 }
 
-/// How many elements match `selector` in the frame.
 fn count(frame: &mut Frame, selector: &str) -> Result<usize> {
     let root = frame.document()?;
     let query = json!({"nodeId": root, "selector": selector});
@@ -235,7 +224,6 @@ fn count(frame: &mut Frame, selector: &str) -> Result<usize> {
         .map_or(0, Vec::len))
 }
 
-/// The element's border box in the tab's viewport, or null when it has none.
 fn in_view(frame: &mut Frame, element: &Element) -> Result<Value> {
     let Some(rect) = element::border(frame, element)? else {
         return Ok(Value::Null);
@@ -247,8 +235,6 @@ fn in_view(frame: &mut Frame, element: &Element) -> Result<Value> {
     Ok(json!({"x": corner.x, "y": corner.y, "width": rect.width, "height": rect.height}))
 }
 
-/// A value as text: a string as it is, a number without a needless `.0`, an object one
-/// `key: value` line per field, a box's as x, y, width and height, and null as nothing.
 fn shown(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -265,7 +251,6 @@ fn shown(value: &Value) -> String {
     }
 }
 
-/// The value of the attribute `name` in a `DOM.describeNode` reply; null when it has none.
 fn attribute(described: &Value, name: &str) -> Value {
     let pairs = described
         .pointer("/node/attributes")

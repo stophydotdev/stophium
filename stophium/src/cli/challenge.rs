@@ -1,5 +1,3 @@
-//! `stophium challenge`, and how commands that load a page report a bot challenge on it.
-
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -32,7 +30,6 @@ impl Default for Wait {
     }
 }
 
-/// [`challenge::landed`] for a command: a challenge that did not clear fails it.
 pub(crate) fn landed(
     connection: &mut Connection,
     tab: &Attached,
@@ -45,7 +42,6 @@ pub(crate) fn landed(
     }
 }
 
-/// Adds a challenge that cleared by itself to the output of the command that loaded the page.
 pub(crate) fn mention(mut output: Output, landed: Result<Option<Challenge>>) -> Result<Output> {
     let Some(cleared) = landed? else {
         return Ok(output);
@@ -85,13 +81,10 @@ fn challenged(shown: &Challenge, url: &str) -> Failure {
     }
 }
 
-/// The challenge as `vendor (kind)`.
 pub(crate) fn named(shown: &Challenge) -> String {
     format!("{} ({})", shown.vendor, shown.kind)
 }
 
-/// The challenge's vendor and kind, with whether it cleared and how long the command waited
-/// when it `waited`.
 fn report(shown: &Challenge, waited: bool) -> Value {
     let mut report = json!({"vendor": shown.vendor, "kind": shown.kind});
     if let Some(fields) = report.as_object_mut().filter(|_| waited) {
@@ -101,7 +94,6 @@ fn report(shown: &Challenge, waited: bool) -> Value {
     report
 }
 
-/// Reads a duration in whole milliseconds or seconds, such as `500ms` or `15s`.
 pub(crate) fn duration(text: &str) -> std::result::Result<Duration, String> {
     let ms = limit::amount(text, &[("s", 1_000), ("ms", 1)]);
     ms.map(Duration::from_millis)

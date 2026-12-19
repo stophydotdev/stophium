@@ -1,9 +1,3 @@
-//! Reading the command line. Building clap's whole tree of commands takes longer than most
-//! session commands spend with the browser, so a command whose first word names one part of
-//! the tree is read with that part alone, from the same definitions. Whatever that part cannot
-//! read, `--help`, `--version` and every mistake among it, is read again with the whole tree,
-//! which prints what it always has.
-
 use std::ffi::OsString;
 
 use clap::{
@@ -18,22 +12,17 @@ use crate::cli::network::ReportCommand;
 use crate::cli::read::ReadCommand;
 use crate::{cli::Cli, cli::Globals, cli::challenge, cli::cookies, cli::eval, cli::storage};
 
-/// The command line, as the whole tree reads it.
 pub(crate) fn cli() -> Cli {
     let args: Vec<OsString> = std::env::args_os().collect();
     part(&args).unwrap_or_else(|| Cli::parse_from(args))
 }
 
-/// `args` read with the part of the tree its first word names; `None` when no part covers
-/// that word or the part cannot read them.
 fn part(args: &[OsString]) -> Option<Cli> {
     let mut command = with(word(args.get(1..)?)?)?;
     let mut matches = command.try_get_matches_from_mut(args).ok()?;
     Cli::from_arg_matches_mut(&mut matches).ok()
 }
 
-/// The first word that is neither a global flag nor its value; `None` once another flag
-/// comes first.
 fn word(args: &[OsString]) -> Option<&str> {
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -54,7 +43,6 @@ fn word(args: &[OsString]) -> Option<&str> {
     None
 }
 
-/// The global flags and the part of the tree that holds the command `word`.
 fn with(word: &str) -> Option<Command> {
     let top = Globals::augment_args(Command::new("stophium"));
     let alone = |command: Command| Some(top.clone().subcommand(command));
@@ -124,7 +112,6 @@ mod tests {
     use super::{part, with, word};
     use crate::cli::Cli;
 
-    /// Each command line a part reads, written as on the command line.
     const LINES: &[&str] = &[
         "get text #out",
         "--json get html p",
@@ -182,7 +169,6 @@ mod tests {
             .collect()
     }
 
-    /// What `matches` read for `id`: its raw values, where they came from and where they were.
     type Read = (
         Option<Vec<OsString>>,
         Option<ValueSource>,
@@ -196,8 +182,6 @@ mod tests {
         (raw, matches.value_source(id), indices)
     }
 
-    /// Fails unless both read the same values from the same places, the commands below
-    /// included.
     fn same(whole: &ArgMatches, part: &ArgMatches, line: &str) {
         for id in whole.ids().chain(part.ids()) {
             let id = id.as_str();

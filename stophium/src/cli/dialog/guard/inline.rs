@@ -1,9 +1,3 @@
-//! The guard of a plain command, run on the command's own connection rather than on a thread
-//! and connection of its own: the connection attaches to every tab as the watch would, then
-//! answers dialogs and arms new tabs as it reads, whatever call it waits for. The command uses
-//! the sessions the guard attached, and its other connections share this one. Riders, such as
-//! the network recorder, run on it too.
-
 mod shared;
 
 use std::cell::{Cell, RefCell};
@@ -21,49 +15,31 @@ use crate::cli::watch::{self, Handler, RUN};
 use crate::failure::Result;
 use shared::Shared;
 
-/// How often [`pump`] looks again at what it waits for.
 const TICK: Duration = Duration::from_millis(10);
 
 thread_local! {
-    /// The guard of the command this thread runs.
     static GUARD: RefCell<Option<Guard>> = const { RefCell::new(None) };
 }
 
-/// What else runs on a plain command's connection beside its guard: a watch that turns
-/// something on in each tab before the command acts, reads what Chromium sends as the
-/// connection reads it, and is done once the answers it waits for came.
 pub(crate) trait Rider {
-    /// The calls each tab takes before it runs.
     fn calls(&self) -> Vec<Call>;
-    /// Takes note of a tab the guard attached.
     fn attach(&mut self, tab: &Attached);
-    /// Reads an event as soon as the connection reads it, sending what it needs without
-    /// waiting.
     fn event(&mut self, out: &mut dyn Outbox, event: &Event);
-    /// Takes the answer to a command it sent, as JSON text or Chromium's error; true when it
-    /// was one.
     fn answer(&mut self, id: u64, result: Answered<'_>) -> bool;
-    /// Whether answers it waits for are still on their way.
     fn busy(&self) -> bool;
 }
 
-/// A rider the command keeps a hold of too.
 pub(crate) type Ridden = Rc<RefCell<dyn Rider>>;
 
-/// A plain command's guard: waiting for the command to connect, with the answers planned for
-/// the next confirms and prompts and its riders, or running on the connection.
 enum Guard {
     Waiting(Vec<Planned>, Vec<Ridden>),
     On(Connection, Shared),
 }
 
-/// Guards the connection the command opens next: see [`running`].
 pub(in super::super) fn wait(plan: Vec<Planned>) {
     GUARD.set(Some(Guard::Waiting(plan, Vec::new())));
 }
 
-/// Lets the plan of the command's guard, once it runs, answer the dialogs of `tab` and the tabs
-/// it opens.
 pub(in super::super) fn act_on(tab: &str) {
     GUARD.with_borrow(|guard| {
         if let Some(Guard::On(_, shared)) = guard {
@@ -72,8 +48,6 @@ pub(in super::super) fn act_on(tab: &str) {
     });
 }
 
-/// Runs `rider` on the connection of the command's guard once it starts; false when no guard
-/// waits for the command to connect.
 pub(crate) fn ride(rider: Ridden) -> bool {
     GUARD.with_borrow_mut(|guard| match guard {
         Some(Guard::Waiting(_, riders)) => {
@@ -84,7 +58,6 @@ pub(crate) fn ride(rider: Ridden) -> bool {
     })
 }
 
-/// The connection the command's guard runs on, once it runs.
 fn connection() -> Option<Connection> {
     GUARD.with_borrow(|guard| match guard {
         Some(Guard::On(connection, _)) => Some(connection.clone()),
@@ -92,8 +65,6 @@ fn connection() -> Option<Connection> {
     })
 }
 
-/// The session's running browser and record, through the connection the command's guard runs
-/// on once it runs; else a new connection, which a waiting guard then starts on.
 pub(crate) fn running(store: &Store, name: &str) -> Result<Option<(Record, Connection)>> {
     if let Some(connection) = connection() {
         return Ok(store.load(name)?.map(|record| (record, connection)));
@@ -105,7 +76,6 @@ pub(crate) fn running(store: &Store, name: &str) -> Result<Option<(Record, Conne
     Ok(running)
 }
 
-/// Reads the guard's connection for `limit` at most, until `done`.
 pub(crate) fn pump(limit: Duration, done: impl Fn() -> bool) {
     let Some(mut connection) = connection() else {
         return;
@@ -118,7 +88,6 @@ pub(crate) fn pump(limit: Duration, done: impl Fn() -> bool) {
     }
 }
 
-/// Starts the waiting guard on `connection`. One that cannot attach guards nothing.
 fn start(connection: &Connection) {
     let waiting = GUARD.with_borrow_mut(|guard| match guard.take() {
         Some(Guard::Waiting(plan, riders)) => Some((plan, riders)),
@@ -142,9 +111,6 @@ fn start(connection: &Connection) {
     }
 }
 
-/// Attaches the guard to every tab, as a watch would, with the riders' calls and the command's
-/// first calls sent early beside it: the tab list, and each tab's frame tree. The command uses
-/// the guard's sessions. Every tab is armed before any is probed, so their round trips overlap.
 fn attach(connection: &mut Connection, shared: &Shared) -> Result<()> {
     connection.early("Target.getTargets", json!({}), None)?;
     let pages = json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
@@ -185,9 +151,6 @@ fn attach(connection: &mut Connection, shared: &Shared) -> Result<()> {
     Ok(())
 }
 
-/// Stops the command's guard once the answers it and its riders sent are taken: stops holding
-/// new tabs, which detaches every session the guard made, and lets each tab held since then
-/// run through a session of its own. Returns what the guard found.
 pub(in super::super) fn finish() -> Vec<Found> {
     let Some(Guard::On(mut connection, shared)) = GUARD.take() else {
         return Vec::new();
@@ -219,10 +182,6 @@ pub(in super::super) fn finish() -> Vec<Found> {
 }
 
 impl Dialogs {
-    /// [`Dialogs::answer`], without waiting for Chromium to take the answer: the connection
-    /// settles it as it reads the answer. A dialog that takes the plan waits while a planned
-    /// answer is on its way, so one Chromium refuses is given back before the next is taken;
-    /// the others are answered at once.
     fn post(&mut self, out: &mut dyn Outbox, event: &Event) {
         let planned = |answer: &Found| matches!(answer, Found::Dialog { planned: true, .. });
         let asked = self.asked(event);
@@ -243,7 +202,6 @@ impl Dialogs {
         }
     }
 
-    /// Answers the confirms and prompts that waited, once the answer they waited for settled.
     fn resume(&mut self, out: &mut dyn Outbox) {
         for event in std::mem::take(&mut self.waiting) {
             self.post(out, &event);
@@ -259,7 +217,6 @@ mod tests {
     use crate::cdp::{Event, Outbox};
     use crate::failure::Result;
 
-    /// The tab sessions and answers the guard posted, in order.
     #[derive(Default)]
     struct Posted(Vec<(String, Value)>);
 
@@ -275,8 +232,6 @@ mod tests {
         fn adopt(&mut self, _: &str, _: &str) {}
     }
 
-    /// While the acting tab's planned answer is on its way, its next confirm waits for it, and
-    /// another tab's confirm is dismissed at once.
     #[test]
     fn only_a_dialog_that_takes_the_plan_waits_for_a_planned_answer_on_its_way() {
         let accept = Planned {

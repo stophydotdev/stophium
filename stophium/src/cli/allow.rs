@@ -1,7 +1,3 @@
-//! `--allow`: what a session may do beyond reading and acting on the page. Reading is always
-//! allowed. Each capability reaches past the page, so the session must name it when it starts,
-//! and nothing can add one to a running session.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -50,8 +46,6 @@ pub(crate) struct Allow {
     pub(crate) limit: Option<Limits>,
 }
 
-/// Runs a session command once the session allows what it needs: see [`guarded`]. `open`
-/// places its own dialog guard and network recorder, after it starts the browser.
 pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> {
     for capability in needed(&command) {
         check(&command, context, capability)?;
@@ -64,10 +58,6 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
     guarded(command, context)
 }
 
-/// Runs a session command beside the dialog guard and the session's overrides, and one that
-/// acts on the page beside the network recorder too, without checking what the session allows.
-/// A command that calls no page runs beside neither, also where a long-lived `batch` or `mcp`
-/// keeps them, so it prints what it prints on its own.
 pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Output> {
     let records = network::records(&command);
     let pages = calls_pages(&command);
@@ -88,8 +78,6 @@ pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Outp
     budget::finish(&context.budget, outcome)
 }
 
-/// Whether `command` calls a page, which a dialog can hold and which can run script for it.
-/// The rest call only the browser, or read the session's files.
 fn calls_pages(command: &SessionCommand) -> bool {
     !matches!(
         command,
@@ -107,10 +95,6 @@ fn calls_pages(command: &SessionCommand) -> bool {
     )
 }
 
-/// Fails with `denied` unless the running session, or else the `open` that starts it, allows
-/// `capability`. Other commands on a session that is not running fail later with `no_session`.
-/// A record that grants it settles the check without connecting: a command on a browser that
-/// is gone fails later all the same.
 fn check(command: &SessionCommand, context: &Context, capability: Capability) -> Result<()> {
     let recorded = context.record().ok().flatten();
     if recorded.is_some_and(|record| record.allowed.contains(&capability)) {
@@ -131,7 +115,6 @@ fn check(command: &SessionCommand, context: &Context, capability: Capability) ->
     Err(Failure::new(Code::Denied, message))
 }
 
-/// The capabilities `command` needs, in the order they are checked.
 fn needed(command: &SessionCommand) -> Vec<Capability> {
     let paths: Vec<&Path> = if let SessionCommand::Screenshot { path, .. }
     | SessionCommand::Capture(CaptureCommand::Pdf { path }) = command

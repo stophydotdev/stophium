@@ -1,8 +1,3 @@
-//! The page as compact text for an agent: every element it can act on carries a ref.
-//!
-//! [`take`] reads Chromium's accessibility trees; [`render`] turns them into text. Nothing here
-//! runs script, in the page or anywhere else.
-
 mod ax;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -19,23 +14,17 @@ use crate::failure::{Code, Failure, Result};
 pub(crate) use ax::AxNode;
 use ax::{FullTree, NAME_CHARS, URL_CHARS, clip};
 
-/// How many times a snapshot is read again when the page navigates while it is read.
 const ATTEMPTS: usize = 3;
 
-/// How many iframes deep a snapshot reads. A deeper iframe shows as its `Iframe` line, and
-/// `stophium frame` on its ref reads inside it.
 const FRAME_LEVELS: usize = 3;
 
-/// The most characters of element lines `snapshot` prints unless told otherwise.
 pub(crate) const MAX_CHARS: usize = 20_000;
 
-/// What `snapshot` prints, and the refs in it.
 pub(crate) struct Rendered {
     pub(crate) text: String,
     pub(crate) refs: Vec<Labelled>,
 }
 
-/// A ref with the role and name its line shows.
 pub(crate) struct Labelled {
     pub(crate) reference: Ref,
     pub(crate) role: String,
@@ -48,31 +37,12 @@ impl Labelled {
     }
 }
 
-/// One line of a snapshot: an element or a block of text, indented by depth. An element's
-/// states come before its role. On a line with a ref, the name runs to the end of the line, or
-/// to ` = ` and the value, quoted only when it could be misread ([`unmistakable`]); a line
-/// without one, such as a section, quotes them, so it cannot pass for text.
-///
-/// ```text
-/// page "Sign in" https://example.com/login
-/// # Sign in
-/// form
-///   @12kqv required textbox Email = ada@example.com
-///   @14kqv checked checkbox Remember me
-///   @15kqv button Continue
-/// ```
 struct Line {
-    /// How many sections, such as `form` or `navigation`, and elements this one is inside.
     depth: usize,
-    /// Only elements an agent can act on have one.
     reference: Option<Ref>,
-    /// Chromium's role, such as `button` or `heading`; `text` for a block of text.
     role: String,
-    /// The accessible name, or the words of a `text` line.
     name: String,
-    /// The current value of an input, select or slider.
     value: Option<String>,
-    /// States Chromium reports, such as `checked` or `level=2`.
     states: Vec<String>,
 }
 
@@ -109,10 +79,6 @@ impl fmt::Display for Line {
     }
 }
 
-/// A name or value at the end of a line, bare, or quoted when it could be misread: when it
-/// holds ` = ` or ends in ` =`, so it could pass for a name and a value; starts with `=`, as a
-/// value after no name does; starts with a quote, as a quoted name does; or has a line break
-/// (U+2028 and U+2029 included) or spaces at either end.
 pub(crate) fn unmistakable(text: &str) -> String {
     let unclear = text.contains(" = ")
         || text.ends_with(" =")
@@ -126,9 +92,6 @@ pub(crate) fn unmistakable(text: &str) -> String {
     }
 }
 
-/// Reads the frame's accessibility tree, and those of the iframes in it, and renders them.
-/// With `interactive`, only elements with a ref, one per line without nesting. Lines past
-/// `max_chars` characters are cut and counted. The frame is where it was after.
 pub(crate) fn take(frame: &mut Frame, interactive: bool, max_chars: usize) -> Result<Rendered> {
     let start = frame.place.clone();
     let document = read(frame, FRAME_LEVELS);
@@ -136,14 +99,12 @@ pub(crate) fn take(frame: &mut Frame, interactive: bool, max_chars: usize) -> Re
     Ok(render(&document?, interactive, max_chars))
 }
 
-/// The words of every text node in the frame's document, a space apart.
 pub(crate) fn words(frame: &mut Frame) -> Result<String> {
     let tree = full_tree(frame)?;
     let words = tree.nodes.iter().filter(|node| node.role() == "StaticText");
     Ok(words.map(AxNode::raw_text).collect::<Vec<_>>().join(" "))
 }
 
-/// The frame's accessibility tree, its nodes in page order.
 pub(crate) fn full_tree(frame: &mut Frame) -> Result<FullTree> {
     let params = json!({"frameId": frame.place.id});
     let session = Some(frame.place.session.as_str());
@@ -152,18 +113,12 @@ pub(crate) fn full_tree(frame: &mut Frame) -> Result<FullTree> {
         .call_as("Accessibility.getFullAXTree", params, session)
 }
 
-/// One document's accessibility tree, the tag its refs carry, and the documents of the
-/// iframes in it, by the backend node id of their `<iframe>`.
 struct Document {
     tree: FullTree,
     tag: Tag,
     frames: HashMap<u64, Document>,
 }
 
-/// Reads the frame's document and, `levels` iframes deep, the documents inside it. An iframe
-/// that cannot be read, as when it goes away meanwhile, shows without its content. Reads
-/// again when the frame navigates meanwhile, so every ref carries the tag of the document it
-/// came from.
 fn read(frame: &mut Frame, levels: usize) -> Result<Document> {
     let mut settled = None;
     for _ in 0..ATTEMPTS {
@@ -193,7 +148,6 @@ fn read(frame: &mut Frame, levels: usize) -> Result<Document> {
     Ok(Document { tree, tag, frames })
 }
 
-/// The one step from Chromium's trees to text. Replace this to change how pages read.
 fn render(document: &Document, interactive: bool, max_chars: usize) -> Rendered {
     let root = document.tree.nodes.first();
     let title = root.map_or_default(|root| clip(&root.name(), NAME_CHARS));

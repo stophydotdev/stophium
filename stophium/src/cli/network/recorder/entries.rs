@@ -1,13 +1,9 @@
-//! What the recorder writes: a request that failed or matched, and what the page reported.
-
 use serde_json::{Value, json};
 
 use super::{BODY_BYTES, CONSOLE, Finished, NETWORK, REQUEST, Recording, append};
 use crate::cdp::{Connection, text};
 
 impl Finished {
-    /// The call for the request's body, and the session it goes to; `None` for a request that
-    /// got no response.
     pub(super) fn body(&self) -> Option<(&'static str, Value, &str)> {
         let status = self.request.response.get("status").and_then(Value::as_i64);
         let asked = json!({"requestId": self.id});
@@ -22,9 +18,6 @@ impl Finished {
 }
 
 impl Recording {
-    /// Writes a request that finished or failed to the console file when it failed; gives
-    /// back one that matched, which goes to the network file with its body. A request
-    /// canceled before an error status came, as by a navigation, did not fail.
     pub(super) fn ended(&mut self, id: &str, params: &Value) -> Option<Finished> {
         let request = self.pending.remove(id)?;
         let sent = &request.sent;
@@ -59,7 +52,6 @@ impl Recording {
         })
     }
 
-    /// Writes a matched request with its body to the network file.
     pub(super) fn write(&self, connection: &mut Connection, finished: Finished) {
         let reply = match finished.body() {
             Some((method, params, session)) => connection.call(method, params, Some(session)),
@@ -68,8 +60,6 @@ impl Recording {
         self.written(finished, &reply.unwrap_or_default());
     }
 
-    /// Writes a matched request to the network file, with the body in `reply`, Chromium's
-    /// answer to [`Finished::body`].
     pub(super) fn written(&self, finished: Finished, reply: &Value) {
         let Finished {
             tab,
@@ -117,13 +107,11 @@ impl Recording {
     }
 }
 
-/// `body` cut to at most [`BODY_BYTES`], and whether it was cut.
 pub(in crate::cli::network) fn cut(body: &str) -> (&str, bool) {
     let kept = body.floor_char_boundary(BODY_BYTES);
     (body.get(..kept).unwrap_or_default(), kept < body.len())
 }
 
-/// `entry` with each field of `optional` that is there.
 fn with<const N: usize>(mut entry: Value, optional: [(&str, Option<&str>); N]) -> Value {
     let present = optional
         .into_iter()

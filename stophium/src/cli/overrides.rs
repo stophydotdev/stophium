@@ -21,10 +21,8 @@ use crate::cli::watch::{self, Handler, RUN, Watch};
 use crate::failure::{Code, Failure, Result};
 use crate::state::storage::origin_of;
 
-/// How long a tab may take to take each override. A tab held by a dialog takes no more.
 const APPLY_WAIT: Duration = Duration::from_secs(1);
 
-/// Calls on these domains go to the browser once, not to each tab.
 const BROWSER: &str = "Browser.";
 
 /// Overrides that headless Chromium keeps after the session that set them goes, and the call
@@ -34,13 +32,10 @@ const UNDO: &[(&str, &str)] = &[(
     "Emulation.clearDeviceMetricsOverride",
 )];
 
-/// What the session set for its tabs, kept in its record.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Overrides {
-    /// The DevTools calls that set each override, by method: each tab takes them all.
     #[serde(default)]
     pub(crate) calls: BTreeMap<String, Value>,
-    /// The rules of `network route`, oldest first.
     #[serde(default)]
     pub(crate) routes: Vec<Route>,
     #[serde(default)]
@@ -49,7 +44,6 @@ pub(crate) struct Overrides {
     pub(crate) highlight: Option<Highlight>,
 }
 
-/// A login for the HTTP authentication prompts of one site.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Credentials {
     pub(crate) origin: String,
@@ -57,8 +51,6 @@ pub(crate) struct Credentials {
     pub(crate) password: String,
 }
 
-/// The element `highlight` outlines: its backend node id, and the target whose session reaches
-/// it: its tab, or the iframe it is in when that runs in a process of its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Highlight {
     pub(crate) target: String,
@@ -119,7 +111,6 @@ impl Overrides {
     }
 }
 
-/// A `name:value` header, as `set headers` and `network route --header` take them.
 pub(crate) fn header(pair: &str) -> Result<(String, String)> {
     let split = pair
         .split_once(':')
@@ -133,7 +124,6 @@ pub(crate) fn header(pair: &str) -> Result<(String, String)> {
     Ok((name.trim().to_owned(), value.trim().to_owned()))
 }
 
-/// The origin of `url`, as credentials and a granted location are bound to one site.
 pub(crate) fn site(url: &str) -> Result<String> {
     origin_of(url).ok_or_else(|| {
         let message = format!("`{url}` is no web site: open the site first, or give --origin");
@@ -141,12 +131,8 @@ pub(crate) fn site(url: &str) -> Result<String> {
     })
 }
 
-/// The watch a long-lived `batch` or `mcp` keeps, with the overrides it applies.
 pub(crate) type Kept = watch::Kept<Overrides>;
 
-/// Runs `command` with the session's overrides applied to every tab, by a watch of its own or
-/// the one a long-lived `batch` or `mcp` keeps, which starts again once they change. With none
-/// set, it only reads the session's record.
 pub(crate) fn applied<T>(context: &Context, command: impl FnOnce() -> Result<T>) -> Result<T> {
     let Ok(Some(record)) = context.store.load(&context.session) else {
         return command();
@@ -176,8 +162,6 @@ pub(crate) fn applied<T>(context: &Context, command: impl FnOnce() -> Result<T>)
     command()
 }
 
-/// The watch's side: the overrides it applies, the sessions it applied them in, and the
-/// requests it gave the credentials to.
 struct Applying {
     overrides: Overrides,
     sessions: Vec<String>,
@@ -187,8 +171,6 @@ struct Applying {
 impl Handler for Applying {
     const HOLD: bool = true;
 
-    /// Applies every override to the target, all sent at once and answered within
-    /// [`APPLY_WAIT`], then lets it run if it is held at its start.
     fn attach(&mut self, connection: &mut Connection, tab: &Attached, _open: bool) {
         let session = Some(tab.session.as_str());
         self.sessions.push(tab.session.clone());
@@ -232,8 +214,6 @@ impl Handler for Applying {
     }
 }
 
-/// Makes `call` in the target and waits for its answer, which may be a failure, as for an
-/// override an iframe does not take; false when the target does not answer in time.
 fn answers(connection: &mut Connection, session: Option<&str>, call: &(String, Value)) -> bool {
     let (method, params) = call;
     let sent = connection.send(method, params.clone(), session);
@@ -242,9 +222,6 @@ fn answers(connection: &mut Connection, session: Option<&str>, call: &(String, V
 }
 
 impl Applying {
-    /// Gives the credentials to their own site's server, once per request: a second prompt
-    /// means they were wrong. Other servers' prompts are cancelled, as a person cancels a
-    /// prompt they have no login for, and proxies' are left to the relay.
     fn login(&mut self, params: &Value) -> Value {
         let id = text(params, "/requestId").unwrap_or_default().to_owned();
         let url = text(params, "/request/url").unwrap_or_default();

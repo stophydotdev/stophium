@@ -1,6 +1,3 @@
-//! `next-page`: clicking the control that shows more of a list as `click` does, and waiting for
-//! the page to settle.
-
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
@@ -16,13 +13,9 @@ use crate::failure::Result;
 use crate::{browser::page, cli::snapshot, poll};
 
 const POLL: Duration = Duration::from_millis(150);
-/// A page that has changed is settled once it holds still this long.
 const QUIET: Duration = Duration::from_millis(600);
-/// A page that has neither changed nor started to load another by then did not react to the
-/// click.
 const NOTICE: Duration = Duration::from_millis(2_000);
 const LIMIT: Duration = Duration::from_secs(15);
-/// How long a page the click started to load may take to load, as long as `open` allows.
 const LOAD: Duration = Duration::from_secs(30);
 
 pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
@@ -56,7 +49,6 @@ pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
     })
 }
 
-/// The page's document and what it says, without the focus that the click moves.
 fn signature(frame: &mut Frame) -> Result<(String, u64)> {
     let mut hasher = DefaultHasher::new();
     for node in snapshot::full_tree(frame)?.nodes {
@@ -66,10 +58,6 @@ fn signature(frame: &mut Frame) -> Result<(String, u64)> {
     Ok((frame.loader()?, hasher.finish()))
 }
 
-/// Waits for the click's effect to come to rest, and says whether the page changed: a new
-/// document, or new text in it. A document the click starts to load is waited for until it
-/// loads, however slow its server; a page that neither changes nor starts to load another by
-/// [`NOTICE`] did not react.
 fn settle(frame: &mut Frame, before: &(String, u64)) -> Result<bool> {
     let started = Instant::now();
     let (mut last, mut moved) = (before.clone(), started);
@@ -105,10 +93,6 @@ mod tests {
 
     const SLOW: Duration = Duration::from_secs(3);
 
-    /// Each list is `/<kind>/<n>`, three pages long. `rel` links forward with `<a rel=next>`
-    /// under an unrelated link that comes first; `link` only with `<link rel=next>` and a plain
-    /// anchor; `button` with a Next button that goes by script. The last page has a disabled
-    /// Next button and no more.
     fn lists(path: &str, _port: u16) -> String {
         let mut parts = path.trim_start_matches('/').split('/');
         let (kind, page) = (parts.next().unwrap_or(""), parts.next().unwrap_or("1"));
@@ -123,8 +107,6 @@ mod tests {
         format!("<meta charset=utf-8><title>page {page}</title><h1>page {page}</h1>{more}")
     }
 
-    /// Serves [`lists`] slowly: the second page after [`SLOW`] without a byte, the third at
-    /// once up to its title, padded past what Chromium waits for, and the rest [`SLOW`] later.
     fn slow_lists(stream: &TcpStream) {
         let mut request = String::new();
         BufReader::new(stream).read_line(&mut request).ok();
@@ -165,8 +147,6 @@ mod tests {
         }
     }
 
-    /// Runs `next-page`, which has to report a change and end on the page titled `title`,
-    /// after [`SLOW`] when the server is slow.
     fn next_page(session: &Session, title: &str, slow: bool) {
         let started = Instant::now();
         let next = run(&session.context, &["next-page"]).unwrap();

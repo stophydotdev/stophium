@@ -1,5 +1,3 @@
-//! Capturing the page: `pdf`, `content` and screenshots with numbered marks.
-
 mod markdown;
 mod marks;
 
@@ -33,8 +31,6 @@ pub(crate) enum CaptureCommand {
     },
 }
 
-/// The PDF comes from the tab's own session; the HTML is the frame's as it is now, read
-/// through the DOM domain without page script.
 pub(crate) fn run(context: &Context, command: CaptureCommand) -> Result<Output> {
     let mut scope = Scope::open(context)?;
     let frame = &mut scope.frame;
@@ -70,8 +66,6 @@ pub(crate) fn run(context: &Context, command: CaptureCommand) -> Result<Output> 
     Ok(output)
 }
 
-/// A screenshot with a numbered box on every element a snapshot gives a ref, drawn into the
-/// image after capture so nothing is added to the page. Prints which number is which ref.
 pub(crate) fn marked(context: &Context, path: &Path, full: bool) -> Result<Output> {
     let mut scope = Scope::open(context)?;
     let frame = &mut scope.frame;
@@ -112,8 +106,6 @@ pub(crate) fn marked(context: &Context, path: &Path, full: bool) -> Result<Outpu
     })
 }
 
-/// Each element a snapshot gives a ref whose box shows in the screenshot, numbered from 1,
-/// with its box in the screenshot's CSS pixels.
 fn place(frame: &mut Frame, view: Rect, full: bool) -> Result<Vec<(usize, Rect, Labelled)>> {
     let (left, top) = if full { (view.x, view.y) } else { (0.0, 0.0) };
     let mut placed = Vec::new();

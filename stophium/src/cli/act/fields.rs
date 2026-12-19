@@ -1,5 +1,3 @@
-//! Choosing options in a `<select>` and giving a file input its files.
-
 use std::cmp::Ordering;
 use std::path::PathBuf;
 
@@ -17,15 +15,12 @@ use crate::failure::{Code, Failure, Result};
 const FILE_INPUT: &str =
     "function () { return this.localName === 'input' && this.type === 'file'; }";
 
-/// A `<select>`'s options, the chosen one and whether it takes several; null for another
-/// element.
 const OPTIONS: &str = "function () {
   if (this.localName !== 'select') return null;
   const options = [...this.options].map((option) => ({ value: option.value, label: option.label.trim(), disabled: option.disabled }));
   return { multiple: this.multiple, index: this.selectedIndex, options };
 }";
 
-/// Chooses the options at `indexes` in a `<select multiple>` and fires `input` and `change`.
 const CHOOSE: &str = "function (indexes) {
   [...this.options].forEach((option, index) => { option.selected = indexes.includes(index); });
   this.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
@@ -46,10 +41,6 @@ struct Choice {
     disabled: bool,
 }
 
-/// Chooses options by value or label. A single `<select>` is focused and moved with the arrow
-/// keys, as a person does, so the page sees trusted `input` and `change` events. A
-/// `<select multiple>` is set from an isolated world and fires untrusted events, as
-/// Playwright's does.
 pub(super) fn select(
     frame: &mut Frame,
     hand: &mut Hand,
@@ -92,7 +83,6 @@ fn options(frame: &mut Frame, element: &Element) -> Result<Choices> {
         .map_err(|error| Failure::new(Code::Protocol, format!("select options: {error}")))
 }
 
-/// The option whose value, or else label, is `value`; one a person could choose.
 fn index_of(choices: &Choices, value: &str, element: &Element) -> Result<usize> {
     let options = &choices.options;
     let by_value = options.iter().position(|choice| choice.value == value);
@@ -115,8 +105,6 @@ fn index_of(choices: &Choices, value: &str, element: &Element) -> Result<usize> 
     }
 }
 
-/// Focuses the `<select>` and presses the arrow keys until the option at `index` is chosen.
-/// The arrows skip disabled options, as they do for a person.
 fn arrow_to(frame: &mut Frame, hand: &mut Hand, element: &Element, index: usize) -> Result<()> {
     focus(frame, element)?;
     keeps_focus(frame, element)?;
@@ -137,7 +125,6 @@ fn arrow_to(frame: &mut Frame, hand: &mut Hand, element: &Element, index: usize)
     Err(Failure::maybe_ran(Code::NotEditable, message))
 }
 
-/// Gives a file input its files without opening a file picker.
 pub(super) fn upload(
     frame: &mut Frame,
     element: &Element,

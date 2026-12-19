@@ -72,7 +72,6 @@ fn new(context: &Context, name: &str, proxy: Option<&str>) -> Result<Output> {
     Ok(output)
 }
 
-/// Closes the context's tabs and forgets it.
 pub(crate) fn close(context: &Context, name: &str) -> Result<Output> {
     let (session, mut connection) = session(context)?;
     let record = find(context, name, &session)?;
@@ -114,8 +113,6 @@ fn list(context: &Context) -> Result<Output> {
     })
 }
 
-/// The record of the context `name` in the session's running browser. A context whose
-/// browser is gone went with it.
 pub(crate) fn find(context: &Context, name: &str, session: &Record) -> Result<Record> {
     let path = path(context, name)?;
     match session::read(&path)? {
@@ -128,7 +125,6 @@ pub(crate) fn find(context: &Context, name: &str, session: &Record) -> Result<Re
 }
 
 impl Context {
-    /// The record this command works with, unchecked: its context's, else the session's.
     pub(crate) fn record(&self) -> Result<Option<Record>> {
         match &self.within {
             Some(name) => session::read(&path(self, name)?),
@@ -143,14 +139,12 @@ impl Context {
         }
     }
 
-    /// Saves the tab `id` as the one later commands use when they name none.
     pub(crate) fn keep(&self, record: &mut Record, id: &str) -> Result<()> {
         record.tab = Some(id.to_owned());
         self.save(record)
     }
 }
 
-/// The session's running browser and record, whatever context the command names.
 pub(crate) fn session(context: &Context) -> Result<(Record, Connection)> {
     let stopped = || format!("session `{}` is not running", context.session);
     (context.session_browser()?).ok_or_else(|| Failure::new(Code::NoSession, stopped()))
@@ -161,7 +155,6 @@ fn path(context: &Context, name: &str) -> Result<PathBuf> {
     Ok(dir.join(session::file_name(name, "context")?))
 }
 
-/// Whether a proxy address carries a user or password, as in `http://user:pass@host:port`.
 fn has_login(proxy: &str) -> bool {
     let address = proxy.split_once("://").map_or(proxy, |(_, rest)| rest);
     address
@@ -175,7 +168,6 @@ mod tests {
     use crate::cli::testing::{self, Session, serve};
     use crate::failure::{Code, Ran};
 
-    /// Sets a `job` cookie from the query, then shows the page's cookies.
     const COOKIE_PAGE: &str = "<p id=out></p><script>if (location.search) document.cookie = \
         'job=' + location.search.slice(1); out.textContent = document.cookie || 'none'</script>";
 

@@ -1,5 +1,4 @@
-//! The `auth` command: a vault of logins, sealed with the keychain's key, and logging in with
-//! one. Passwords and TOTP secrets come in only on stdin and never leave in any output.
+//! Passwords and TOTP secrets come in only on stdin and never leave in any output.
 
 mod form;
 mod login;
@@ -136,7 +135,6 @@ pub(crate) fn run(context: &Context, action: Action) -> Result<Output> {
     Ok(Output { text, json })
 }
 
-/// Saves a login whose password, and TOTP secret if asked for, are lines of stdin.
 fn saved(vault: &Vault, key: &Key, save: Save) -> Result<Output> {
     if origin_of(&save.url).is_none() {
         return Err(Failure::new(
@@ -174,8 +172,6 @@ fn saved(vault: &Vault, key: &Key, save: Save) -> Result<Output> {
     })
 }
 
-/// Logs in on the session's tab: after opening the login page with `start`, which also
-/// starts the browser if needed, or on the page the tab shows when `start` is `None`.
 fn log_in(context: &Context, name: &str, login: &Login, start: Option<&Options>) -> Result<Output> {
     if let Some(options) = start
         && context.browser()?.is_none()
@@ -205,7 +201,6 @@ fn log_in(context: &Context, name: &str, login: &Login, start: Option<&Options>)
     Ok(output)
 }
 
-/// Everything about a login except its password and TOTP secret.
 fn describe(name: &str, login: &Login) -> Value {
     let chosen = &login.selectors;
     json!({

@@ -1,6 +1,3 @@
-//! Putting the keyboard focus in an element and checking it stayed there, so text never goes
-//! into another field.
-
 use serde_json::{Value, json};
 
 use super::ready::{Use, attempt};
@@ -10,18 +7,11 @@ use crate::cdp::target::{Element, lost};
 use crate::cdp::text;
 use crate::failure::{Code, Failure, Result};
 
-/// Where the focus is, seen from the element: whether the element has it, or for an editable
-/// region whether the focus and the caret are inside it; whether the browser presents itself
-/// as a Mac's, where shortcuts take Meta for Control; whether the element the focus is on can
-/// host a shadow root and shows none, so the focus may be further down in a closed one; and
-/// its start tag with its id and class, which names it once it took the focus. The walk starts
-/// at the document or shadow root holding the element, as a walk from the document cannot pass
-/// a closed shadow root above it, and goes down through the open roots below. A closed root
-/// reports its host as focused and hides its focused element, which only DevTools sees. Called
-/// with `end`, it returns the element the walk ends on while the element has the focus, and
-/// null once it does not. Which elements can host a shadow root is fixed by the DOM standard.
-/// `DOM.readNode`'s `focused` walks from the document and has no caret rule, so it says no for
-/// a field in a closed root and yes where the focus moved on inside an editable region.
+/// A walk from the document cannot pass a closed shadow root above the element. A closed root
+/// reports its host as focused and hides its focused element, which only DevTools sees. Which
+/// elements can host a shadow root is fixed by the DOM standard. `DOM.readNode`'s `focused`
+/// walks from the document and has no caret rule, so it says no for a field in a closed root and
+/// yes where the focus moved on inside an editable region.
 const FOCUSED: &str = "function (end) {
   const root = this.getRootNode();
   let active = root.activeElement;
@@ -38,20 +28,12 @@ const FOCUSED: &str = "function (end) {
   return [focused, navigator.platform.startsWith('Mac'), mayHost, taker];
 }";
 
-/// Whether a shadow root has a focused element.
 const ROOT_FOCUSED: &str = "function () { return this.activeElement !== null; }";
 
-/// Whether the element has the focus: when it does, whether the browser presents itself as a
-/// Mac's; when not, the element that took it, by its start tag, when the walk sees it.
 type Focus = std::result::Result<bool, Option<String>>;
 
-/// Puts the text cursor in the element as a person does, with a click, unless it has the
-/// focus already. Nothing is checked between the move and the click, so the move is not waited
-/// for: Chromium answers a move only at the next frame, and dispatches a queued move as soon as
-/// a press follows it, so the page still sees the move first. An element no pointer reaches
-/// right now, such as a field drawn off screen under a custom control, is focused directly
-/// instead. Fails when the page moves the focus elsewhere as the element takes it, so text
-/// never goes into another field. Says whether the browser presents itself as a Mac's.
+/// Chromium answers a move only at the next frame, and dispatches a queued move as soon as a
+/// press follows it, so the page still sees the move first.
 pub(super) fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) -> Result<bool> {
     if let Ok(mac) = focused(frame, element)? {
         return Ok(mac);
@@ -66,8 +48,6 @@ pub(super) fn click_into(frame: &mut Frame, hand: &mut Hand, element: &Element) 
     keeps_focus(frame, element)
 }
 
-/// Fails unless the element has the focus, naming the element that took it when the walk sees
-/// it, which the agent can act on instead; says whether the browser presents itself as a Mac's.
 pub(super) fn keeps_focus(frame: &mut Frame, element: &Element) -> Result<bool> {
     focused(frame, element)?.map_err(|taker| {
         let name = &element.name;
@@ -92,10 +72,6 @@ fn focused(frame: &mut Frame, element: &Element) -> Result<Focus> {
     Ok(Ok(yes(1)))
 }
 
-/// Whether the focus went past the element [`FOCUSED`] walks to, into a closed shadow root it
-/// hosts. DevTools sees the root and reaches it from the isolated world. A second walk finds the
-/// end again, and when it ends nowhere, as the element lost the focus since the first, the focus
-/// moved too.
 fn in_closed_root(frame: &mut Frame, element: &Element) -> Result<bool> {
     let walk = json!({"objectId": frame.object(element.node)?, "functionDeclaration": FOCUSED,
         "arguments": [{"value": true}]});
@@ -158,8 +134,6 @@ mod tests {
     use crate::cdp::target::{Target, find};
     use crate::cli::testing::Session;
 
-    /// The second walk of a focus check ends nowhere once the focus left the element, as when
-    /// the page moves it to another field between the check's two reads, so the check fails.
     #[test]
     fn the_walk_to_the_focus_ends_nowhere_once_the_element_lost_it() {
         let session = Session::open("<div id=editor contenteditable>Draft</div><input id=field>");

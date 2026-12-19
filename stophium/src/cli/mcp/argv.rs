@@ -10,7 +10,6 @@ use serde_json::Value;
 use super::tools::Tool;
 use crate::failure::{Code, Failure, Result};
 
-/// The argument `key` of a tool call as text: a string, or a number as JSON writes it.
 pub(super) fn text(args: &Value, key: &str) -> Result<Option<String>> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -24,7 +23,6 @@ pub(super) fn required(args: &Value, key: &str) -> Result<String> {
     text(args, key)?.ok_or_else(|| wrong(key, "given"))
 }
 
-/// Each string of the array argument `key`.
 pub(super) fn texts(args: &Value, key: &str) -> Result<Vec<String>> {
     let items = args.get(key).cloned().unwrap_or_default();
     let wrong = |_| wrong(key, "an array of strings");
@@ -36,7 +34,6 @@ fn wrong(key: &str, what: &str) -> Failure {
     Failure::new(Code::Usage, format!("`{key}` must be {what}"))
 }
 
-/// The argv for a call of `tool` with `args`, with `last` after every other value.
 pub(super) fn argv(tool: &Tool, args: &Value, last: Option<String>) -> Result<Vec<String>> {
     let (mut words, mut chosen) = (Vec::new(), String::new());
     for word in &tool.argv {
@@ -76,14 +73,12 @@ pub(super) fn argv(tool: &Tool, args: &Value, last: Option<String>) -> Result<Ve
     Ok(words)
 }
 
-/// The choice given as `name`, which must be one of `choices`.
 fn choose(args: &Value, name: &str, choices: &Value) -> Result<String> {
     let choices = strings(choices);
     let chosen = text(args, name)?.filter(|chosen| choices.contains(&chosen.as_str()));
     chosen.ok_or_else(|| wrong(name, &format!("one of {}", choices.join(", "))))
 }
 
-/// Each text the argument `name` gives: every item of an array, or its one text.
 fn values(args: &Value, name: &str, array: bool) -> Result<Vec<String>> {
     if array {
         return texts(args, name);
@@ -91,7 +86,6 @@ fn values(args: &Value, name: &str, array: bool) -> Result<Vec<String>> {
     Ok(text(args, name)?.into_iter().collect())
 }
 
-/// Whether the argument goes with the tool's choice.
 fn goes(arg: &Value, chosen: &str) -> bool {
     let listed = |key| strings(field(arg, key)).contains(&chosen);
     (field(arg, "for").is_null() || listed("for")) && !listed("not")
@@ -102,7 +96,6 @@ fn strings(list: &Value) -> Vec<&str> {
     items.filter_map(Value::as_str).collect()
 }
 
-/// The value of `key` in the object `value`, or `null`.
 fn field<'v>(value: &'v Value, key: &str) -> &'v Value {
     value.get(key).unwrap_or(&Value::Null)
 }

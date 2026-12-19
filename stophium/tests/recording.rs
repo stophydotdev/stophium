@@ -17,7 +17,6 @@ mod tests {
         animation:slide%201s%20linear%20infinite%20alternate}\
         </style><div></div><p style=height:3000px>tall</p>";
 
-    /// A session of its own in a folder of its own, closed and removed when dropped.
     struct Home(PathBuf);
 
     impl Home {
@@ -32,7 +31,6 @@ mod tests {
             Self(dir)
         }
 
-        /// The command's JSON, which a failure prints on stdout too.
         fn json(&self, words: &[&str]) -> Value {
             let out = Command::new(env!("CARGO_BIN_EXE_stophium"))
                 .arg("--json")
@@ -46,8 +44,6 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{words:?}: {error}: {stderr}"))
         }
 
-        /// Starts recording to `video` and waits until the recorder saved a frame, so stopping
-        /// it has something to keep; returns the recorder's pid.
         fn recording(&self, video: &str) -> i64 {
             let started = self.json(&["record", "start", video]);
             let first = self
@@ -59,8 +55,6 @@ mod tests {
             started["pid"].as_i64().unwrap()
         }
 
-        /// Stops the recording and checks it kept a video, or else the frames, for want of
-        /// ffmpeg.
         fn stopped(&self) {
             let stopped = self.json(&["record", "stop"]);
             let video = stopped["path"]
@@ -81,7 +75,6 @@ mod tests {
         }
     }
 
-    /// Whether `done` comes true within a minute.
     fn eventually(done: impl Fn() -> bool) -> bool {
         let waited = || {
             thread::sleep(Duration::from_millis(100));

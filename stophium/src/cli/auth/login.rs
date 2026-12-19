@@ -1,6 +1,3 @@
-//! Logging in with a saved login: the username and password form, a second page for the
-//! password when the site splits them, then a one-time code when the site asks for one.
-
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -35,9 +32,7 @@ const ONE_TIME_CODE: &[&str] = &[
     "input[inputmode=numeric]",
 ];
 
-/// Fills and submits the login form the tab shows, then a one-time code if the site asks.
-/// Every secret is typed only while the page is on the login's own origin. Returns whether a
-/// one-time code was filled.
+/// Every secret is typed only while the page is on the login's own origin.
 pub(crate) fn log_in(page: &mut Page<'_>, login: &Login) -> Result<bool> {
     let usage = |message: String| Failure::new(Code::Usage, message);
     let totp = login
@@ -109,7 +104,6 @@ fn selectors<'a>(chosen: Option<&'a str>, defaults: &[&'a str]) -> Vec<&'a str> 
     chosen.map_or_else(|| defaults.to_vec(), |selector| vec![selector])
 }
 
-/// The code for now, or for the next period when this one ends within three seconds.
 fn fresh_code(totp: &Totp) -> String {
     let now = || {
         SystemTime::now()

@@ -1,5 +1,3 @@
-//! `storage`: print, set and clear the tab's `localStorage` or `sessionStorage`.
-
 use serde_json::{Value, json};
 
 use crate::cli::commands::{Context, Output, current_attached};

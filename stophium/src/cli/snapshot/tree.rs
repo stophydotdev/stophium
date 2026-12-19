@@ -1,38 +1,28 @@
-//! Reads `Accessibility.getFullAXTree` into snapshot lines.
-
 use std::collections::HashMap;
 
 use super::ax::{AxNode, NAME_CHARS, TEXT_CHARS, clip, said, squash, text_line};
 use super::{Document, Line};
 use crate::cdp::reference::Ref;
 
-/// Roles an agent acts on. Each gets a ref; an `Iframe`'s ref is what `stophium frame` takes,
-/// and its document's lines follow it.
 const CONTROLS: &str = "Iframe button checkbox combobox link listbox menuitem menuitemcheckbox \
     menuitemradio option radio searchbox slider spinbutton switch tab textbox treeitem";
 
-/// Roles shown as their own line, with the lines inside them nested one level deeper.
 const SECTIONS: &str = "Iframe alertdialog banner complementary contentinfo dialog form main \
     menu menubar navigation region search tablist tabpanel toolbar tree";
 
-/// Inline roles: their text runs on with the text around them.
 const INLINE: &str = "abbr code deletion emphasis insertion mark strong subscript superscript time";
 
-/// Table cells: a row's cells share one line, a space apart.
 const CELLS: &str = "LayoutTableCell cell columnheader gridcell rowheader";
 
 /// Native inputs whose children are the browser's own widget parts.
 const NATIVE_INPUTS: &str = "Date DateTime InputTime";
 
-/// A native `<select>` lists this many options and counts the rest.
 const OPTIONS_SHOWN: usize = 10;
 
 fn listed(list: &str, role: &str) -> bool {
     list.split_whitespace().any(|listed| listed == role)
 }
 
-/// The lines of `document`, `depth` deep, with the documents of its iframes nested under
-/// their `Iframe` lines.
 pub(super) fn lines(document: &Document, depth: usize) -> Vec<Line> {
     let nodes = document
         .tree
@@ -60,7 +50,6 @@ pub(super) fn lines(document: &Document, depth: usize) -> Vec<Line> {
     reader.lines
 }
 
-/// Walks the tree in page order and keeps the lines worth reading.
 struct Reader<'t> {
     nodes: HashMap<&'t str, &'t AxNode>,
     document: &'t Document,
@@ -69,14 +58,10 @@ struct Reader<'t> {
     text_depth: usize,
 }
 
-/// Where a node sits.
 #[derive(Clone, Copy, Default)]
 struct Scope<'s> {
     depth: usize,
-    /// The lowercased name of the heading or control around it, whose words its text does
-    /// not repeat.
     inside: &'s str,
-    /// Its parent holds text itself, so a `generic` here is an inline `<span>`, not a block.
     in_text: bool,
 }
 
@@ -111,8 +96,6 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// The node's lines and those inside it. A section with no name and nothing inside to read
-    /// is left out.
     fn element(&mut self, node: &'t AxNode, scope: Scope<'_>) {
         let (role, name) = (node.role(), node.name());
         if node.ignored {
@@ -168,8 +151,6 @@ impl<'t> Reader<'t> {
             .filter_map(|id| self.nodes.get(id.as_str()).copied())
     }
 
-    /// A ref for an element an agent can act on: a control, or anything focusable that has
-    /// a name the control around it does not already say, a value, or editable text.
     fn reference(&self, node: &AxNode, name: &str, scope: Scope<'_>) -> Option<Ref> {
         let role = node.role();
         let content = (!name.is_empty() && !said(name, scope.inside))
@@ -182,8 +163,6 @@ impl<'t> Reader<'t> {
             .map(|node| Ref { node, document })
     }
 
-    /// The control's line, which replaces the label text just before it. A field's
-    /// children are its own text, so only a `<select>`'s options follow it.
     fn control(&mut self, node: &'t AxNode, reference: Ref, scope: Scope<'_>) {
         let mut control = node.line(Some(reference), scope.depth);
         if control.name.is_empty() {
@@ -254,8 +233,6 @@ impl<'t> Reader<'t> {
         self.children(node).flat_map(each).collect()
     }
 
-    /// A `title` on the control or inside it, such as the icon in an upvote link, to name
-    /// a control that has no name.
     fn description(&self, node: &'t AxNode) -> String {
         let own = node.description();
         if !own.is_empty() {
@@ -265,8 +242,6 @@ impl<'t> Reader<'t> {
         inner.find(|inner| !inner.is_empty()).unwrap_or_default()
     }
 
-    /// Ends the text block being read. Text with no letter or digit, such as a `|`
-    /// between links, is left out.
     fn flush(&mut self) {
         let words = squash(&self.text);
         self.text.clear();

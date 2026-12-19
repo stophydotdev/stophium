@@ -1,5 +1,3 @@
-//! What a command reports of the limits it spent.
-
 use serde_json::json;
 
 use crate::browser::limit::{Budget, SIZES, written};

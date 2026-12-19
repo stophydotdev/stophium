@@ -14,8 +14,6 @@ use crate::cli::held::Held;
 use crate::cli::testing::{self, Session};
 use crate::failure::{Code, Result};
 
-/// The shop page fetches a missing address as it loads. Its button fetches items, and its
-/// link fetches more items once the click is long over.
 fn shop(path: &str, _: u16) -> String {
     match path {
         "/api/items" => r#"{"items":[1,2]}"#.to_owned(),
@@ -29,7 +27,6 @@ fn shop(path: &str, _: u16) -> String {
     }
 }
 
-/// Runs `argv` as the command line would, on `held` when given.
 fn run(session: &Session, held: Option<&Rc<Held>>, argv: &[&str]) -> Result<Output> {
     let held = held.map(Rc::clone);
     testing::run(
@@ -41,7 +38,6 @@ fn run(session: &Session, held: Option<&Rc<Held>>, argv: &[&str]) -> Result<Outp
     )
 }
 
-/// The last part of each listed address.
 fn urls(listed: &Value) -> Vec<&str> {
     let entries = listed.as_array().unwrap();
     let urls = entries.iter().filter_map(|entry| entry["url"].as_str());
@@ -131,8 +127,6 @@ fn a_held_connection_records_between_commands() {
     assert_eq!(urls(&listed.json), ["missing", "later"], "{}", listed.text);
 }
 
-/// The two common tells of a DevTools client: a getter on an error's stack, and
-/// `Error.prepareStackTrace`, which only run when a client reads what the page logs.
 const PROBE: &str = "<p id=hits>0</p><button onclick=probe()>probe</button><script>
 let hits = 0;
 const hit = () => { hits += 1; document.getElementById('hits').textContent = hits; };
@@ -171,8 +165,6 @@ fn the_page_cannot_tell_it_is_recorded() {
     );
 }
 
-/// What a page can read about a fetch of `/api/data`: its status, type, headers and body, and
-/// its resource timing entry, timing aside.
 const PROBE_FETCH: &str = "fetch('/api/data?' + Math.random(), {cache: 'no-store'}).then(r =>
   r.text().then(body => {
     const entry = performance.getEntriesByType('resource').at(-1);
@@ -181,7 +173,6 @@ const PROBE_FETCH: &str = "fetch('/api/data?' + Math.random(), {cache: 'no-store
       entry.deliveryType, entry.initiatorType, entry.renderBlockingStatus];
   }), failed => 'failed: ' + failed.message)";
 
-/// What `fetch` of `path` gives the page: status, type, the `x-from` header and the body.
 fn fetched(session: &Session, path: &str) -> Value {
     let script = format!(
         "fetch('{path}').then(r => r.text().then(body => [r.status, r.headers.get('content-type'),

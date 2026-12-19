@@ -57,9 +57,6 @@ a | b | c
     assert_eq!(markdown(html), expected);
 }
 
-/// Messy HTML keeps its text; whitespace collapses and blank lines stay single; empty marks
-/// and script links leave nothing; known entities decode and the rest stay; code keeps the
-/// indentation of the list or quote it is in.
 #[test]
 fn edge_cases_keep_their_text() {
     let cases = [

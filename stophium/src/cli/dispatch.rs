@@ -1,5 +1,3 @@
-//! The commands that drive a named session's browser, and the function that runs each.
-
 use std::path::PathBuf;
 
 use clap::Subcommand;
@@ -146,7 +144,6 @@ pub(crate) enum WindowAction {
     New { url: Option<String> },
 }
 
-/// Runs one session command.
 pub(crate) fn session_command(
     command: SessionCommand,
     context: &Context,

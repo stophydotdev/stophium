@@ -1,5 +1,3 @@
-//! What the connection hands each message to as it reads: the guard and its riders.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -10,17 +8,14 @@ use crate::browser::tab::Attached;
 use crate::cdp::{Answered, Call, Event, Inline, Outbox};
 use crate::cli::watch::{self, Handler, RUN};
 
-/// The guard and its riders, held both by the connection, as it reads, and by the command.
 #[derive(Clone)]
 pub(super) struct Shared {
     pub(super) dialogs: Rc<RefCell<Dialogs>>,
     pub(super) riders: Vec<Ridden>,
-    /// Set as the guard lets the tabs go: a tab attached from then on is run by hand.
     pub(super) releasing: Rc<Cell<bool>>,
 }
 
 impl Shared {
-    /// The riders' calls for `tab`, once each has taken note of it.
     pub(super) fn calls(&self, tab: &Attached) -> Vec<Call> {
         let mut calls = Vec::new();
         for rider in &self.riders {
@@ -30,8 +25,6 @@ impl Shared {
         calls
     }
 
-    /// Arms a tab Chromium attached and holds at its start: page events, the riders' calls,
-    /// then lets it run. The command uses its session too. False for any other attach.
     fn arm_held(&self, out: &mut dyn Outbox, event: &Event) -> bool {
         let held = event.params.get("waitingForDebugger") == Some(&Value::Bool(true));
         let Some(tab) = watch::attached_to(event).filter(|_| held) else {
@@ -55,8 +48,6 @@ impl Shared {
 }
 
 impl Inline for Shared {
-    /// Hands the event to the riders, then answers a dialog in one of the guard's tabs, and
-    /// arms a tab Chromium holds at its start, as the watch's thread would.
     fn event(&mut self, out: &mut dyn Outbox, event: &Event) -> bool {
         for rider in &self.riders {
             rider.borrow_mut().event(out, event);

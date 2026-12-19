@@ -12,8 +12,6 @@ use crate::cli::carried::Answer;
 use crate::cli::commands::Context;
 use crate::cli::testing::{Session, data_url, run, serve};
 
-/// A delete button that asks to confirm, then to type DELETE, as the `dialogs` eval page does;
-/// it shows both answers. Plain commands and a kept guard, as `batch` and `mcp` hold, alike.
 #[test]
 fn planned_answers_go_in_order_and_the_last_holds_for_the_rest_of_the_action() {
     let session = Session::open(
@@ -127,9 +125,6 @@ fn a_dialog_between_commands_is_dismissed_by_the_next_command_and_a_loading_tab_
     assert!(closed.json["dialogs"].is_null(), "{}", closed.text);
 }
 
-/// A page whose button opens a popup that alerts at once, then again a second later, after
-/// the command that opened it has ended. The popup shares the opener's renderer, so the late
-/// alert stops the opener too.
 const OPENER: &str = "<title>opener</title><button onclick=pop()>pop</button><script>\
     function pop() { const popup = open(); popup.document.write(\"<title>popup</title><script>\
     alert('from the popup'); setTimeout(() => alert('late'), 1000)</\" + \"script>\"); \
@@ -156,7 +151,6 @@ fn alerts_in_a_popup_are_answered_during_and_between_commands() {
     assert!(next.text.contains("dismissed it unread"), "{}", next.text);
 }
 
-/// A guard that is killed leaves a popup held at its start, and the opener waiting on it.
 #[test]
 fn a_popup_held_for_a_guard_that_was_killed_runs_at_the_next_command() {
     let session = Session::open(

@@ -1,8 +1,3 @@
-//! Named sessions: one browser each, found again by later commands through a small file.
-//!
-//! There is no daemon. The browser itself keeps running; each command reads the session's
-//! file, connects to the browser's DevTools address, does its job and exits.
-
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -17,41 +12,32 @@ use crate::cli::allow::Capability;
 use crate::cli::carried::Carried;
 use crate::failure::{Code, Failure, Result};
 
-/// What a later command needs to reach a session's browser and clean up after it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Record {
     pub(crate) pid: i32,
     pub(crate) ws_url: String,
     pub(crate) profile: PathBuf,
     pub(crate) owns_profile: bool,
-    /// The tab the last command used, which commands without `--tab` use again.
     #[serde(default)]
     pub(crate) tab: Option<String>,
     #[serde(default)]
     pub(crate) carried: Carried,
-    /// What `--allow` let this session do beyond reading and acting on the page.
     #[serde(default)]
     pub(crate) allowed: Vec<Capability>,
-    /// What `--limit` lets each command spend.
     #[serde(default)]
     pub(crate) limits: Limits,
-    /// The shared HTTP cache the browser holds, if it got it.
     #[serde(default)]
     pub(crate) shared_cache: Option<PathBuf>,
-    /// The browser context whose tabs its commands use: the default one for a session, its
-    /// own for a `stophium context`. `None`, where Chromium did not name it, uses every tab.
     #[serde(default)]
     pub(crate) context_id: Option<String>,
 }
 
-/// The folder that holds one file per session.
 #[derive(Clone)]
 pub(crate) struct Store {
     dir: PathBuf,
 }
 
 impl Store {
-    /// The `sessions` folder in [`crate::home::cache`].
     pub(crate) fn from_env() -> Result<Self> {
         Ok(Self::at(crate::home::cache()?.join("sessions")))
     }
@@ -60,7 +46,6 @@ impl Store {
         Self { dir }
     }
 
-    /// The session's record, or `None` when it has none.
     pub(crate) fn load(&self, name: &str) -> Result<Option<Record>> {
         read(&self.path(name)?)
     }
@@ -69,17 +54,14 @@ impl Store {
         write(&self.path(name)?, record)
     }
 
-    /// The names of every session with a record, sorted.
     pub(crate) fn names(&self) -> Result<Vec<String>> {
         names(&self.dir)
     }
 
-    /// The folder of the session's context records.
     pub(crate) fn contexts(&self, name: &str) -> Result<PathBuf> {
         self.beside(name, "contexts")
     }
 
-    /// The running browser for `name`, after clearing a record whose browser is gone.
     pub(crate) fn running(&self, name: &str) -> Result<Option<(Record, Connection)>> {
         let Some(record) = self.load(name)? else {
             return Ok(None);
@@ -91,8 +73,6 @@ impl Store {
         Ok(None)
     }
 
-    /// The session's browser, started with `options` when it is not running yet. The flag
-    /// says whether this call started it.
     pub(crate) fn open(&self, name: &str, options: &Options) -> Result<(Record, Connection, bool)> {
         if let Some((record, connection)) = self.running(name)? {
             return Ok((record, connection, false));
@@ -123,9 +103,6 @@ impl Store {
         Ok((record, connection, true))
     }
 
-    /// Stops the session's browser and removes its record and any profile it made. Returns
-    /// whether there was a session to close.
-    ///
     /// `Browser.close` comes first because it lets Chromium write cookies and storage to
     /// the profile. Signals alone stop the network service before it flushes them. A browser
     /// that held the shared cache counts as closed once the cache is free for the next one.
@@ -145,8 +122,6 @@ impl Store {
         Ok(true)
     }
 
-    /// The folder that holds what the session's commands recorded, such as captured requests.
-    /// It goes with the session.
     pub(crate) fn folder(&self, name: &str) -> Result<PathBuf> {
         self.beside(name, "")
     }
@@ -160,7 +135,6 @@ impl Store {
         remove(&self.path(name)?)
     }
 
-    /// A file beside the session's record, named for what the session keeps in it.
     pub(crate) fn beside(&self, name: &str, extension: &str) -> Result<PathBuf> {
         Ok(self.path(name)?.with_extension(extension))
     }
@@ -170,7 +144,6 @@ impl Store {
     }
 }
 
-/// `name.json`, for a `what` name that cannot reach outside its folder.
 pub(crate) fn file_name(name: &str, what: &str) -> Result<String> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     if !name.is_empty() && name.len() <= 64 && name.chars().all(allowed) {
@@ -180,7 +153,6 @@ pub(crate) fn file_name(name: &str, what: &str) -> Result<String> {
     Err(Failure::new(Code::Usage, message))
 }
 
-/// The record at `path`, or `None` when there is none.
 pub(crate) fn read(path: &Path) -> Result<Option<Record>> {
     match fs::read(path) {
         Ok(text) => serde_json::from_slice(&text)
@@ -213,7 +185,6 @@ pub(crate) fn remove(path: &Path) -> Result<()> {
     }
 }
 
-/// The names of the records in `dir`, sorted.
 pub(crate) fn names(dir: &Path) -> Result<Vec<String>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,

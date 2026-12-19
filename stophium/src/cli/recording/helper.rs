@@ -1,11 +1,5 @@
-//! The recorders `start` runs as processes of their own.
-//!
-//! The video recorder saves Chromium's screencast frames as they arrive and makes them into a
-//! video when the recording ends. The screencast reaches the page through its own DevTools
-//! session and runs no script in it. The trace recorder reads the browser's trace events from
-//! the stream Chromium keeps for them and saves them as the JSON that Chrome's Performance panel
-//! and Perfetto open. Tracing belongs to the DevTools connection that started it, which is why a
-//! recorder holds one.
+//! Tracing belongs to the DevTools connection that started it, which is why a recorder holds
+//! one.
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
@@ -47,7 +41,6 @@ pub(crate) enum Recorder {
     },
 }
 
-/// Runs a recorder until it is told to stop, as the hidden commands `start` runs.
 pub(crate) fn recorder(job: &Recorder, stop: &AtomicBool) -> std::result::Result<(), String> {
     match job {
         Recorder::RecordHelper { ws_url, tab, path } => video(ws_url, tab, path, stop),
@@ -60,16 +53,12 @@ pub(crate) fn recorder(job: &Recorder, stop: &AtomicBool) -> std::result::Result
     .map_err(|failure| failure.message)
 }
 
-/// How long a recorder runs before it finishes by itself.
 pub(super) const MAX_RUN: Duration = Duration::from_mins(30);
 
-/// How much a video recorder saves before it finishes by itself.
 const MAX_BYTES: usize = 2 << 30;
 
-/// How often a recorder with nothing to save looks at whether it was told to stop.
 const TICK: Duration = Duration::from_millis(250);
 
-/// The least time a frame is shown, so two frames never share a timestamp.
 const LEAST_SHOWN: f64 = 0.001;
 
 /// The frames' list, in ffmpeg's concat format: each frame's file and how long it is shown. The
@@ -82,20 +71,14 @@ const CATEGORIES: &str = "devtools.timeline,disabled-by-default-devtools.timelin
     disabled-by-default-devtools.timeline.frame,v8.execute,toplevel,blink.user_timing,loading,\
     latencyInfo";
 
-/// How long Chromium may take to hand over the trace once it was asked to end.
 const END_WAIT: Duration = Duration::from_secs(60);
 
-/// The most a read takes from the trace's stream.
 const CHUNK: u32 = 1 << 20;
 
-/// Where a recording's frames go until ffmpeg has made the video from them. They stay when it
-/// cannot.
 pub(super) fn frames(video: &Path) -> PathBuf {
     video.with_extension("frames")
 }
 
-/// Records the tab until `stop` is set, the tab or the browser goes away, or a limit passes,
-/// then makes the video.
 pub(super) fn video(ws_url: &str, tab: &str, video: &Path, stop: &AtomicBool) -> Result<()> {
     let dir = frames(video);
     fs::create_dir(&dir).map_err(|error| Failure::io(&dir, error))?;
@@ -126,7 +109,6 @@ pub(super) fn video(ws_url: &str, tab: &str, video: &Path, stop: &AtomicBool) ->
     encode(video, &dir, times.is_empty())
 }
 
-/// Traces the browser until `stop` is set or [`MAX_RUN`] passes, then saves the trace to `path`.
 /// A browser that goes away takes its trace with it.
 pub(super) fn trace(
     ws_url: &str,
@@ -160,8 +142,6 @@ pub(super) fn trace(
     Ok(())
 }
 
-/// Says it records, which `start` waits for, then hands each event `wanted` accepts to `each`
-/// until `each` says to end, `stop` is set or [`MAX_RUN`] passes. Fails when the browser does.
 fn record(
     connection: &mut Connection,
     stop: &AtomicBool,
@@ -181,7 +161,6 @@ fn record(
     Ok(())
 }
 
-/// The frame as file number `number`, with when it was taken and how big it is.
 fn save(frame: &Value, dir: &Path, number: usize) -> Option<(f64, usize)> {
     let time = frame.pointer("/metadata/timestamp")?.as_f64()?;
     let jpeg = STANDARD.decode(frame.get("data")?.as_str()?).ok()?;
@@ -189,9 +168,8 @@ fn save(frame: &Value, dir: &Path, number: usize) -> Option<(f64, usize)> {
     Some((time, jpeg.len()))
 }
 
-/// Each frame shown until the next one was taken, so a page that changes in bursts plays back at
-/// the pace it had. The last stays until `ended`: ffmpeg learns how long a frame lasts only from
-/// the one after it, so the last is listed again to end the video there.
+/// ffmpeg learns how long a frame lasts only from the one after it, so the last is listed again
+/// to end the video at `ended`.
 fn concat_list(times: &[f64], ended: f64) -> String {
     let until = times.iter().skip(1).chain([&ended]);
     let mut list = String::new();
@@ -211,8 +189,6 @@ fn concat_list(times: &[f64], ended: f64) -> String {
     list
 }
 
-/// Makes the video with ffmpeg, honouring the frames' timestamps, and removes the frames. Without
-/// ffmpeg, or when it fails, they stay.
 fn encode(video: &Path, dir: &Path, empty: bool) -> Result<()> {
     if empty {
         return fs::remove_dir_all(dir).map_err(|error| Failure::io(dir, error));

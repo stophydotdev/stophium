@@ -1,5 +1,3 @@
-//! `tab`: list, open, select and close the tabs of the command's browser context.
-
 use serde_json::json;
 
 use super::{Context, Output, current, remember, running};
@@ -22,7 +20,6 @@ pub(crate) fn tabs(context: &Context) -> Result<Output> {
     Ok(Output::new(text.join("\n"), json.into()))
 }
 
-/// Opens a tab, in a window of its own when `window`, and uses it from now on.
 pub(crate) fn new_tab(context: &Context, url: Option<&str>, window: bool) -> Result<Output> {
     let (mut record, mut connection) = running(context)?;
     let within = record.context_id.as_deref();

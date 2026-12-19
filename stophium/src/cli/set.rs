@@ -1,6 +1,3 @@
-//! `set` and `highlight`: overrides for the session's tabs, kept in its record and applied
-//! while commands run by [`crate::cli::overrides`].
-
 mod devices;
 #[cfg(test)]
 mod tests;
@@ -95,8 +92,6 @@ pub(crate) enum Media {
     Screen,
 }
 
-/// What one `set` changed: its name, what to print, and each call it sets, or clears with
-/// `None`.
 type Changes = (&'static str, String, Vec<(&'static str, Option<Value>)>);
 
 pub(crate) fn run(context: &Context, command: SetCommand) -> Result<Output> {
@@ -182,7 +177,6 @@ pub(crate) fn run(context: &Context, command: SetCommand) -> Result<Output> {
     })
 }
 
-/// The site the tab shows, or `given`, as the origin credentials and a location are bound to.
 fn origin_for(
     context: &Context,
     connection: &mut Connection,
@@ -198,7 +192,6 @@ fn origin_for(
     site(&url)
 }
 
-/// Headers from `name:value` pairs, or from one JSON object of strings as agent-browser takes.
 fn headers_of(given: &[String]) -> Result<BTreeMap<String, String>> {
     if let [object] = given
         && object.trim_start().starts_with('{')
@@ -213,7 +206,6 @@ fn headers_of(given: &[String]) -> Result<BTreeMap<String, String>> {
     given.iter().map(|pair| header(pair)).collect()
 }
 
-/// The `Emulation.setEmulatedMedia` call for `features`; none clears it.
 fn media(features: &[Media]) -> Changes {
     let feature = |name, value| json!({"name": name, "value": value});
     let mut media = "";
@@ -236,9 +228,6 @@ fn media(features: &[Media]) -> Changes {
     ("media", text.trim_end().to_owned(), vec![(MEDIA, call)])
 }
 
-/// Outlines the element with the Overlay domain, never with styles in the page, for
-/// screenshots and headed debugging: from the next command on, while commands run. Without
-/// an element, removes the outline.
 pub(crate) fn highlight(context: &Context, target: Option<&str>) -> Result<Output> {
     let shown = target
         .map(|wanted| {

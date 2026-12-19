@@ -11,7 +11,7 @@ use crate::cli::auth::Selectors;
 use crate::failure::{Code, Failure, Result};
 use crate::state::sealed::{self, Key};
 
-/// A saved login. It has no `Debug`, so its secrets cannot reach a log by accident.
+/// It has no `Debug`, so its secrets cannot reach a log by accident.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Login {
     pub(crate) url: String,
@@ -20,15 +20,12 @@ pub(crate) struct Login {
     pub(crate) totp: Option<String>,
     #[serde(flatten)]
     pub(crate) selectors: Selectors,
-    /// Seconds since 1970.
     pub(crate) saved: u64,
 }
 
-/// The folder that holds the saved logins.
 pub(crate) struct Vault(PathBuf);
 
 impl Vault {
-    /// The `auth` folder in [`crate::home::data`].
     pub(crate) fn from_env() -> Result<Self> {
         Ok(Self(crate::home::data()?.join("auth")))
     }
@@ -64,7 +61,6 @@ impl Vault {
         serde_json::from_slice(&plain).map_err(|_| Failure::new(Code::Io, at("not a saved login")))
     }
 
-    /// The names of every saved login, sorted.
     pub(crate) fn names(&self) -> Result<Vec<String>> {
         let entries = match fs::read_dir(&self.0) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -78,7 +74,6 @@ impl Vault {
         Ok(names)
     }
 
-    /// Removes the login. Returns whether there was one.
     pub(crate) fn delete(&self, name: &str) -> Result<bool> {
         let path = self.path(name)?;
         match fs::remove_file(&path) {
@@ -112,8 +107,6 @@ mod tests {
     use crate::failure::Code;
     use crate::state::sealed::Key;
 
-    /// A login `next-core` saved as `shop` with the key `cd` repeated, before `Login` kept its
-    /// selectors in [`Selectors`].
     const SAVED_BY_NEXT_CORE: &str = r#"{"sealed":"stophium.sealed.v1","nonce":"vxlcyI9xfqkkDSRVyNpA/oC+1+Ykq1qh","data":"zod5YJW/AzIgLsuz8sYp2187+AA1DdXeLkEtyNvQPrgY6maiKWW9l4B4DyPBFcmuwVQVRBk30X4czAI+8RGzcJwCPtVSXCYDzBpR4w6elGmJNVJJ6NVCGXEjW788UFI0sp+F2Cq6/gXuLY+eTDUwyyoUJRENmuwlxfqhNBHWWujDNsODZvvk+gUBxVNbxFSQM3VqMh0uE5U++OWXNB5FCzRrWyYVjvctXKWqq7FRkS68In3WZdsfnzhUUlCXrFsd5Xj96SLp3kETU4w3pZJbD7nwVleLKksMYJBh00dhUdKv/hDWhA=="}"#;
 
     #[test]

@@ -1,17 +1,6 @@
-//! What the page did on the network and reported, recorded while commands act on it. Each such
-//! command runs beside a recorder: a thread with its own DevTools connection, attached to every
-//! tab with Chromium's `Network` and `Log` domains on. It writes each request whose address
-//! matches a `--capture` pattern, with its body, to the session's folder, and also what the
-//! page reported and every request that failed. A long-lived `batch` or `mcp` keeps one
-//! recorder for all its commands, so it records between them too.
-//!
-//! Neither domain shows the page a client: unlike `Runtime` and `Console`, neither reads the
-//! page's objects. The page's own console calls and uncaught exceptions reach a client only
-//! through those two, so reading them waits for a buffer inside Chromium.
-//!
-//! Each file holds one JSON line per entry, appended as each is recorded. A file that passes
-//! [`ROTATE_BYTES`] is moved aside, replacing the one moved aside before, so a session keeps at
-//! most two of each.
+//! Neither `Network` nor `Log` shows the page a client: unlike `Runtime` and `Console`, neither
+//! reads the page's objects. The page's own console calls and uncaught exceptions reach a client
+//! only through those two, so reading them waits for a buffer inside Chromium.
 
 mod recorder;
 pub(crate) mod route;
@@ -32,17 +21,12 @@ use crate::cli::wait;
 use crate::failure::{Failure, Result};
 pub(crate) use recorder::Kept;
 
-/// How many entries a listing shows at most: the newest.
 const SHOWN: usize = 500;
-/// The size past which a file is moved aside before the next entry.
 const ROTATE_BYTES: u64 = 64 << 20;
-/// The requests that matched a `--capture` pattern, each with its response and body.
 const NETWORK: &str = "network.jsonl";
-/// What the page reported, and every request that failed, from the source [`REQUEST`].
 const CONSOLE: &str = "console.jsonl";
 const REQUEST: &str = "request";
 
-/// One recorded entry, as its JSON line holds it.
 type Entry = Map<String, Value>;
 
 /// Commands that read what commands recorded.
@@ -133,8 +117,6 @@ pub(crate) fn run(context: &Context, command: ReportCommand) -> Result<Output> {
     })
 }
 
-/// A captured request as one line: method, status or error, type, address, size, and whether
-/// its body is in base64 or cut short.
 fn summary(entry: &Entry) -> String {
     let status = entry.get("status").filter(|status| status.is_i64());
     let error = || Some(entry.get("error")?.as_str()?.to_owned());
@@ -152,8 +134,6 @@ fn summary(entry: &Entry) -> String {
     line
 }
 
-/// Whether `command` acts on the page, and so runs beside a recorder. `open` starts its own,
-/// once the browser runs.
 pub(crate) fn records(command: &SessionCommand) -> bool {
     matches!(
         command,
@@ -165,9 +145,6 @@ pub(crate) fn records(command: &SessionCommand) -> bool {
     )
 }
 
-/// Runs `command` beside a recorder of the session's browser: the one a long-lived `batch` or
-/// `mcp` keeps, else one of its own. With `--capture` patterns, it then waits briefly for the
-/// requests they matched to finish.
 pub(crate) fn recorded(
     context: &Context,
     command: impl FnOnce() -> Result<Output>,
@@ -201,13 +178,10 @@ pub(crate) fn recorded(
     outcome
 }
 
-/// The text of `key` in `entry`, or nothing.
 fn field<'e>(entry: &'e Entry, key: &str) -> &'e str {
     entry.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// The newest reports that `keep` keeps by level and source, one line each; `none` says there
-/// were none.
 fn reports(folder: &Path, keep: impl Fn(&str, &str) -> bool, none: &str) -> Result<Output> {
     let kept = |entry: &Entry| keep(field(entry, "level"), field(entry, "source"));
     let entries = read(&folder.join(CONSOLE), kept)?;
@@ -227,7 +201,6 @@ fn reports(folder: &Path, keep: impl Fn(&str, &str) -> bool, none: &str) -> Resu
     Ok(Output { text, json })
 }
 
-/// Appends `entry` as one line, first moving the file aside once it passed [`ROTATE_BYTES`].
 fn append(path: &Path, entry: &Value) -> std::io::Result<()> {
     if fs::metadata(path).is_ok_and(|file| file.len() > ROTATE_BYTES) {
         fs::rename(path, aside(path))?;
@@ -244,8 +217,6 @@ fn append(path: &Path, entry: &Value) -> std::io::Result<()> {
         .write_all(&line)
 }
 
-/// The newest [`SHOWN`] entries that `keep` keeps, from the file and the one moved aside,
-/// oldest first. A line that does not read, such as one still being written, is skipped.
 fn read(path: &Path, keep: impl Fn(&Entry) -> bool) -> Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for file in [aside(path), path.to_owned()] {
@@ -261,7 +232,6 @@ fn read(path: &Path, keep: impl Fn(&Entry) -> bool) -> Result<Vec<Entry>> {
     Ok(entries.split_off(entries.len().saturating_sub(SHOWN)))
 }
 
-/// Removes the file and the one moved aside.
 fn clear(path: &Path) -> Result<Output> {
     for file in [aside(path), path.to_owned()] {
         if let Err(error) = fs::remove_file(&file)
