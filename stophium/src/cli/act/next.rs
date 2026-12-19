@@ -1,8 +1,6 @@
 //! `next-page`: clicking the control that shows more of a list as `click` does, and waiting for
 //! the page to settle.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -12,8 +10,9 @@ use super::perform::{Action, perform};
 use crate::cdp::frame::Frame;
 use crate::cdp::input::Hand;
 use crate::cli::commands::Output;
+use crate::cli::observe::signature;
 use crate::failure::Result;
-use crate::{browser::page, cli::snapshot, poll};
+use crate::{browser::page, poll};
 
 const POLL: Duration = Duration::from_millis(150);
 /// A page that has changed is settled once it holds still this long.
@@ -54,16 +53,6 @@ pub(super) fn next_page(frame: &mut Frame, hand: &mut Hand) -> Result<Output> {
             "url": url,
         }),
     })
-}
-
-/// The page's document and what it says, without the focus that the click moves.
-fn signature(frame: &mut Frame) -> Result<(String, u64)> {
-    let mut hasher = DefaultHasher::new();
-    for node in snapshot::full_tree(frame)?.nodes {
-        node.role().hash(&mut hasher);
-        node.raw_text().hash(&mut hasher);
-    }
-    Ok((frame.loader()?, hasher.finish()))
 }
 
 /// Waits for the click's effect to come to rest, and says whether the page changed: a new

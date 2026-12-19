@@ -58,14 +58,21 @@ impl Line {
     }
 
     /// Runs the command in its own `--context` and `--tab`, or else the context's, adding its
-    /// `--capture` patterns to the context's, keeping what `held` keeps and its grants.
-    pub(crate) fn run(self, context: &Context, held: Option<Rc<Held>>) -> Result<Output> {
+    /// `--capture` patterns to the context's, keeping what `held` keeps and its grants. It prints
+    /// what changed on the page when `observe` says so.
+    pub(crate) fn run(
+        self,
+        context: &Context,
+        held: Option<Rc<Held>>,
+        observe: bool,
+    ) -> Result<Output> {
         let context = Context {
             within: self.context.or_else(|| context.within.clone()),
             tab: self.tab.or_else(|| context.tab.clone()),
             held,
             capture: [context.capture.clone(), self.capture].concat(),
             granted: context.granted.clone(),
+            observe,
             ..Context::new(context.store.clone(), &context.session)
         };
         allow::run(self.command, &context)
@@ -112,12 +119,15 @@ pub(crate) fn parse(commands: &[Vec<String>]) -> Result<Vec<Line>> {
 
 /// Runs `lines` in order on the context's session, each in its own `--context` and `--tab` or
 /// else the context's, keeping one connection and one dialog guard for all of them: the
-/// context's, or else its own.
+/// context's, or else its own. Only the last command prints what changed on the page, since
+/// the snapshot before the batch.
 pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
     let mut ran = Ran::default();
     let held = context.held.as_ref().map_or_else(Rc::default, Rc::clone);
-    for line in lines {
-        match line.run(context, Some(Rc::clone(&held))) {
+    let last = lines.len();
+    for (line, number) in lines.into_iter().zip(1..) {
+        let observe = context.observe && number == last;
+        match line.run(context, Some(Rc::clone(&held)), observe) {
             Ok(output) => ran.outputs.push(output),
             Err(failure) => {
                 return Ran {

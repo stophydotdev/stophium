@@ -15,7 +15,8 @@
     "description": "The elements you can act on, iframes included, each with a ref such as @12kqv; interactive false adds the page's text. A navigation makes refs stale: snapshot again after anything that changes the page.",
     "args": {
       "interactive": {"type": "boolean", "default": true, "argv": "--interactive"},
-      "max_chars": {"type": "integer", "description": "Default 20000.", "argv": "--max-chars"}
+      "max_chars": {"type": "integer", "description": "Default 20000.", "argv": "--max-chars"},
+      "diff": {"type": "boolean", "description": "Only what changed since the last snapshot of the tab.", "argv": "--diff"}
     }
   },
   {

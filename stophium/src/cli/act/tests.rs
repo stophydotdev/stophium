@@ -47,9 +47,10 @@ fn clicks_and_wheels_reach_the_page_as_a_persons_do() {
         "maximized above a taskbar on a common screen, focused"
     );
 
-    assert_eq!(
-        run(&session.context, &["click", "#far"]).unwrap().text,
-        "ok"
+    let clicked = run(&session.context, &["click", "#far"]).unwrap().text;
+    assert!(
+        clicked.starts_with("ok\n\npage changed: 1 changed"),
+        "{clicked}"
     );
     assert_eq!(
         session.eval("document.querySelector('#far').textContent"),
@@ -250,7 +251,8 @@ fn find_acts_on_what_a_person_would_name() {
     assert_eq!(sent.json["matches"], 1);
     let target = sent.json["target"].as_str().unwrap();
     assert!(target.ends_with(r#" button "Send it""#), "{target}");
-    assert_eq!(sent.text, format!("ok {}", target.replace('"', "")));
+    let done = sent.text.lines().next().unwrap();
+    assert_eq!(done, format!("ok {}", target.replace('"', "")));
     let fields = "[...document.querySelectorAll('input, button')].map((field) => field.value || field.textContent)";
     assert_eq!(session.eval(fields), json!(["a@b.c", "rust", "sent"]));
     find(&["text", "more", "click"]).unwrap();
@@ -267,7 +269,7 @@ fn held_keys_stay_down_between_commands_and_go_with_later_clicks() {
         "{LOG}<button id=b onclick=\"this.textContent = event.shiftKey\">b</button>"
     ));
     let cli = |words: &[&str]| run(&session.context, words).unwrap().text;
-    assert_eq!(cli(&["keydown", "Shift"]), "ok");
+    assert!(cli(&["keydown", "Shift"]).starts_with("ok\n"));
     cli(&["click", "#b"]);
     assert_eq!(cli(&["get", "text", "#b"]), "true");
     let ups = || events(&session, "keyup").len();
