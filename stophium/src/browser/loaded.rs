@@ -33,14 +33,16 @@ pub struct Loaded {
     pub challenge: Option<Challenge>,
 }
 
-/// What one `Runtime.evaluate` reads off the page: its HTML, title and address, and with
-/// `state` its origin and localStorage.
+/// What one `Runtime.evaluate` reads off the page: its HTML, title and address, with
+/// `state` its origin and localStorage, and the status its document came with, 0 when
+/// unknown.
 #[derive(Deserialize)]
 struct Shot(
     String,
     String,
     String,
     Option<(String, Vec<(String, String)>)>,
+    u16,
 );
 
 #[derive(Deserialize)]
@@ -149,7 +151,11 @@ impl BrowserContext<'_> {
         if challenge.is_some() {
             (shot, cookies) = self.shoot(connection, &attached, state)?;
         }
-        let Shot(html, _, address, stored) = shot;
+        let Shot(html, _, address, stored, last) = shot;
+        let status = match challenge {
+            Some(_) if last != 0 => Some(last),
+            _ => status,
+        };
         let saved = cookies.map(|cookies| State {
             cookies,
             origins: stored.and_then(origin).into_iter().collect(),
@@ -174,8 +180,9 @@ impl BrowserContext<'_> {
         let expression = format!(
             "(() => {{ let stored = null; if ({state}) {{ try {{ stored = [location.origin, \
              Object.entries(localStorage)]; }} catch (_) {{}} }} const root = \
-             document.documentElement; return [root ? root.outerHTML : '', document.title, \
-             location.href, stored]; }})()"
+             document.documentElement; const loaded = performance.getEntriesByType('navigation')[0]; \
+             return [root ? root.outerHTML : '', document.title, location.href, stored, \
+             (loaded && loaded.responseStatus) || 0]; }})()"
         );
         let evaluate = json!({"expression": expression, "returnByValue": true});
         let session = Some(tab.session.as_str());

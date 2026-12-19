@@ -10,13 +10,18 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+/// The least time a read's context gets to close in, past the read's deadline.
+const CLOSE_FOR: Duration = Duration::from_secs(2);
+
 use manager::{Manager, Pooled};
 pub use room::{Admission, Admitted};
 
+use crate::browser::limit::{Budget, Limits};
 use crate::browser::{Browser, Context, Launch, Loaded};
 use crate::failure::{Code, Failure, Result};
 use crate::net::block::Blocked;
@@ -171,10 +176,10 @@ impl Pool {
             )
         })?;
         pooled.browser.served.fetch_add(1, Ordering::SeqCst);
-        let remaining = until.saturating_duration_since(Instant::now());
-        let outcome = self.read_in(&pooled, read, remaining);
+        let outcome = self.read_in(&pooled, read, until);
         if let Err(failure) = &outcome {
-            pooled.lost = matches!(failure.code, Code::Connection | Code::Limit);
+            pooled.lost = matches!(failure.code, Code::Connection | Code::Limit)
+                || (failure.code == Code::Timeout && !manager::answers(&pooled.browser.ws_url));
         }
         outcome
     }
@@ -201,10 +206,23 @@ impl Pool {
         }
     }
 
-    fn read_in(&self, pooled: &Pooled, read: &Read, left: Duration) -> Result<Outcome> {
+    /// Connects, makes the context and reads, all before `until`; then closes the context in
+    /// what is left of it, and at least [`CLOSE_FOR`], so a context is not left behind.
+    fn read_in(&self, pooled: &Pooled, read: &Read, until: Instant) -> Result<Outcome> {
         let running = &pooled.browser;
         let memory = self.settings.launch.memory;
-        let browser = Browser::connect(&running.ws_url, running.group, memory)?;
+        let browser = Browser::connect(&running.ws_url, running.group, memory, until)?;
+        let left = || until.saturating_duration_since(Instant::now());
+        let spend = |time: Duration| {
+            let budget = Rc::new(Budget::default());
+            let limits = Limits {
+                time: Some(time),
+                ..Limits::default()
+            };
+            budget.begin(limits, running.group);
+            browser.connection.clone().spend(budget);
+        };
+        spend(left());
         let country = read.country.as_deref().map(str::to_ascii_uppercase);
         let zone = country.as_deref().and_then(timezone).map(str::to_owned);
         let context = browser.context(Context {
@@ -213,7 +231,9 @@ impl Pool {
             locale: country.as_deref().map(locale),
             ..Context::default()
         })?;
-        let (page, state) = context.read_with(&read.url, left, read.state)?;
+        let read = context.read_with(&read.url, left(), read.state);
+        spend(left().max(CLOSE_FOR));
+        let (page, state) = read?;
         let bytes = context.close();
         Ok(Outcome { page, state, bytes })
     }

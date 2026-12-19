@@ -6,9 +6,16 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use serde_json::json;
+
 use super::memory;
 use crate::browser::launch::{self, Options};
+use crate::cdp::Connection;
 use crate::failure::{Code, Failure};
+
+/// How long a browser that a read timed out on may take to answer a DevTools call before it
+/// counts as hung.
+const PROBE: Duration = Duration::from_secs(2);
 
 /// How long a browser's measured memory is trusted before it is read again.
 const MEMORY_FOR: Duration = Duration::from_secs(2);
@@ -148,6 +155,20 @@ impl Manager {
         }
         spent
     }
+}
+
+/// Whether the browser at `ws_url` answers a DevTools call within [`PROBE`]. A read that
+/// timed out on a slow page leaves its browser healthy; one on a hung browser does not.
+pub(crate) fn answers(ws_url: &str) -> bool {
+    let until = Instant::now() + PROBE;
+    let Ok(mut connection) = Connection::open_until(ws_url, until) else {
+        return false;
+    };
+    let method = "Browser.getVersion";
+    let sent = connection.send(method, json!({}), None);
+    let left = until.saturating_duration_since(Instant::now());
+    sent.and_then(|id| connection.reply(id, method, left))
+        .is_ok()
 }
 
 impl r2d2::ManageConnection for Manager {

@@ -17,6 +17,7 @@ pub(crate) mod tab;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 use serde_json::Value;
 
@@ -91,16 +92,22 @@ impl Browser {
         let process = launch::start(options, true, &AtomicBool::new(false))
             .map_err(|message| Failure::new(Code::Launch, message))?;
         let group = process.pid().as_raw_nonzero().get();
-        let mut browser = Self::connect(&process.ws_url, group, None)?;
+        let until = Instant::now() + launch::READY_TIMEOUT;
+        let mut browser = Self::connect(&process.ws_url, group, None, until)?;
         browser.process = Some(process);
         Ok(browser)
     }
 
     /// A handle on a browser this process started and still owns elsewhere. Dropping it only
     /// closes its connection.
-    pub(crate) fn connect(ws_url: &str, group: i32, memory: Option<u64>) -> Result<Self> {
+    pub(crate) fn connect(
+        ws_url: &str,
+        group: i32,
+        memory: Option<u64>,
+        until: Instant,
+    ) -> Result<Self> {
         Ok(Self {
-            connection: Connection::open(ws_url)?,
+            connection: Connection::open_until(ws_url, until)?,
             group,
             process: None,
             memory,

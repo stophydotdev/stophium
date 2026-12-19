@@ -25,7 +25,8 @@ use crate::net::proxy::{Relay, Upstream};
 use crate::{net::block, poll};
 pub(crate) use cache::{CACHE_BUSY, wait_free};
 
-const READY_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long Chromium may take to start and answer DevTools.
+pub(crate) const READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often a wait for Chromium to start, to exit or to let go of its profile checks again.
 /// Each check is a file read or a signal, so checking often costs little and ends the wait
 /// sooner.

@@ -28,12 +28,15 @@ fn pages(path: &str, _: u16) -> String {
 /// this process with browsers of their own.
 const MARK: &str = "--stophium-pool-test-kills-this";
 
-fn marked_browsers_of_this_process() -> Vec<i32> {
+/// Marks the browser one test stops, so it hangs.
+const HANG: &str = "--stophium-pool-test-hangs-this";
+
+fn marked_browsers_of_this_process(mark: &str) -> Vec<i32> {
     let me = getpid().as_raw_nonzero().get().to_string();
     let pids = fs::read_dir("/proc").unwrap().flatten();
     let pids = pids.filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok());
     pids.filter(|pid| crate::browser::launch::stat(*pid, 1).as_deref() == Some(me.as_str()))
-        .filter(|pid| crate::browser::launch::runs_with(*pid, MARK))
+        .filter(|pid| crate::browser::launch::runs_with(*pid, mark))
         .collect()
 }
 
@@ -69,7 +72,7 @@ fn a_browser_retires_after_its_reads_and_one_killed_mid_read_is_replaced() {
     thread::scope(|scope| {
         let slow = scope.spawn(|| pool.read(&read("/slow")));
         thread::sleep(Duration::from_secs(1));
-        for pid in marked_browsers_of_this_process() {
+        for pid in marked_browsers_of_this_process(MARK) {
             kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL).ok();
         }
         assert!(slow.join().unwrap().is_err());
@@ -127,4 +130,40 @@ fn reads_past_the_cpu_slots_wait_and_time_out_saying_why() {
     drop(first);
     assert!(room.enter(soon()).is_ok());
     assert_eq!(room.reading(), 1);
+}
+
+#[test]
+fn a_hung_browser_fails_its_read_by_the_deadline_and_retires() {
+    let site = format!("http://127.0.0.1:{}", testing::serve(pages));
+    let pool = Pool::new(Settings {
+        launch: Launch {
+            args: vec![HANG.to_owned()],
+            ..Settings::default().launch
+        },
+        browsers: 1,
+        reserve: 0,
+        ..Settings::default()
+    });
+    let read = |deadline: u64| Read {
+        url: format!("{site}/"),
+        deadline: Duration::from_secs(deadline),
+        ..Read::default()
+    };
+    assert!(pool.read(&read(20)).is_ok());
+    let hung: Vec<Pid> = marked_browsers_of_this_process(HANG)
+        .into_iter()
+        .filter_map(Pid::from_raw)
+        .collect();
+    for pid in &hung {
+        kill_process(*pid, Signal::STOP).unwrap();
+    }
+    let started = Instant::now();
+    assert!(pool.read(&read(3)).is_err());
+    let took = started.elapsed();
+    for pid in &hung {
+        kill_process(*pid, Signal::CONT).ok();
+    }
+    assert!(took < Duration::from_secs(9), "{took:?}");
+    assert!(pool.read(&read(20)).is_ok());
+    assert_eq!(pool.status().started, 2);
 }

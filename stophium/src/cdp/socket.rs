@@ -4,6 +4,7 @@ mod early;
 mod incoming;
 mod inline;
 mod kept;
+mod open;
 mod pipeline;
 mod sessions;
 mod watching;
@@ -18,7 +19,6 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
 use crate::browser::limit::Budget;
@@ -80,39 +80,6 @@ pub(crate) struct Event {
 }
 
 impl Connection {
-    /// Connects to a `ws://` DevTools address, as printed by `stophium serve`.
-    pub(crate) fn open(ws_url: &str) -> Result<Self> {
-        let failed = |at: &str, error: &dyn std::fmt::Display| {
-            Failure::new(Code::Connection, format!("{at}: {error}"))
-        };
-        let host = ws_url
-            .strip_prefix("ws://")
-            .and_then(|rest| rest.split('/').next());
-        let host = host.ok_or_else(|| failed(ws_url, &"expected a ws:// address"))?;
-        let stream = TcpStream::connect(host).map_err(|error| failed(host, &error))?;
-        stream.set_nodelay(true).ok();
-        let config = WebSocketConfig::default()
-            .max_message_size(None)
-            .max_frame_size(None);
-        let (socket, _) = tungstenite::client::client_with_config(ws_url, stream, Some(config))
-            .map_err(|error| failed(ws_url, &error))?;
-        let link = Link {
-            socket,
-            next_id: 0,
-            events: VecDeque::new(),
-            sessions: HashMap::new(),
-            worlds: Vec::new(),
-            budget: None,
-            inline: None,
-            early: Vec::new(),
-            armed: None,
-            unknown: Vec::new(),
-        };
-        Ok(Self {
-            link: Rc::new(RefCell::new(link)),
-        })
-    }
-
     /// Sends a command, to a page session or the browser, and returns its result.
     pub(crate) fn call(&mut self, method: &str, params: Value, at: Option<&str>) -> Result<Value> {
         self.call_as(method, params, at)
@@ -280,7 +247,31 @@ fn until<T>(mut step: impl FnMut() -> Result<Option<T>>) -> Result<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
     use serde_json::json;
+
+    use super::Connection;
+    use crate::failure::Code;
+
+    #[test]
+    fn a_browser_that_takes_the_connection_but_never_answers_fails_by_the_deadline() {
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = silent.local_addr().unwrap();
+        let started = Instant::now();
+        let until = started + Duration::from_millis(300);
+        let refused = Connection::open_until(&format!("ws://{address}/devtools"), until);
+        assert_eq!(
+            refused.err().map(|failure| failure.code),
+            Some(Code::Connection)
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
 
     #[test]
     fn a_command_is_written_as_chromium_reads_it() {

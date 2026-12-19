@@ -17,6 +17,11 @@ fn pages(path: &str, _: u16) -> String {
         "/clears" => "<title>Just a moment...</title><script>setTimeout(() => \
             { document.title = 'Shop'; }, 400)</script>"
             .to_owned(),
+        "/passes" => "HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\n\
+            Connection: close\r\nServer: cloudflare\r\n\r\n<title>Just a moment...</title>\
+            <div class=cf-turnstile></div><script>setTimeout(() => location.replace('/'), \
+            300)</script>"
+            .to_owned(),
         _ => "<p id=out></p><script>if (location.search) document.cookie = 'job=' + \
             location.search.slice(1); out.textContent = document.cookie || 'none'</script>"
             .to_owned(),
@@ -89,6 +94,12 @@ fn contexts_keep_their_own_cookies_and_report_challenges_instead_of_failing() {
         ("cloudflare", "turnstile")
     );
     assert!(!challenge.cleared && challenge.waited >= Duration::from_millis(600));
+    let passed = a.read(&format!("{site}/passes"), SECONDS).unwrap();
+    assert!(passed.challenge.is_some_and(|shown| shown.cleared));
+    assert_eq!(
+        passed.status, 200,
+        "the status of the page past the challenge"
+    );
     let cleared = a.read(&format!("{site}/clears"), SECONDS).unwrap();
     assert!(cleared.challenge.is_some_and(|shown| shown.cleared));
     assert!(
