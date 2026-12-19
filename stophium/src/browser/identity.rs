@@ -10,43 +10,45 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 /// The binary and the identity it presents, shared by `serve` and `args`.
-#[derive(clap::Args, Debug, Clone, Default)]
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "cli", derive(clap::Args))]
 pub(crate) struct Identity {
     /// The stophium Chromium binary itself, not a launcher script that forks it. Defaults to
     /// the build `stophium install` downloads.
-    #[arg(long, env = "STOPHIUM_CHROME")]
+    #[cfg_attr(feature = "cli", arg(long, env = "STOPHIUM_CHROME"))]
     pub(crate) chrome: Option<PathBuf>,
     /// The OS to look like, taken from a real device captured on it. The host's own OS
     /// shows when left out.
-    #[arg(long, value_enum)]
+    #[cfg_attr(feature = "cli", arg(long, value_enum))]
     pub(crate) os: Option<Os>,
     /// The browser to look like. It always reports the Chromium version stophium ships.
-    #[arg(long, value_enum, default_value_t)]
+    #[cfg_attr(feature = "cli", arg(long, value_enum, default_value_t))]
     pub(crate) browser: Browser,
     /// One captured device record to look like, made with chromium/devices/capture.html.
     /// Overrides `--os`.
-    #[arg(long)]
+    #[cfg_attr(feature = "cli", arg(long))]
     pub(crate) device: Option<PathBuf>,
     /// Seed for canvas, audio and WebGL readback noise. Random when left out.
-    #[arg(long)]
+    #[cfg_attr(feature = "cli", arg(long))]
     pub(crate) seed: Option<u64>,
     /// IANA time zone the browser reports, such as `America/New_York`. Match it to the proxy's exit.
-    #[arg(long)]
+    #[cfg_attr(feature = "cli", arg(long))]
     pub(crate) timezone: Option<String>,
     /// Public IP that WebRTC reports. Match it to the proxy's exit.
-    #[arg(long)]
+    #[cfg_attr(feature = "cli", arg(long))]
     pub(crate) webrtc_ip: Option<String>,
     /// Language and region the browser reports, such as `de-DE`: `navigator.language`, Intl
     /// formats and Accept-Language. Match it to the proxy's exit.
-    #[arg(long)]
+    #[cfg_attr(feature = "cli", arg(long))]
     pub(crate) locale: Option<String>,
     /// Extra Chromium switches, after `--`.
-    #[arg(last = true)]
+    #[cfg_attr(feature = "cli", arg(last = true))]
     pub(crate) extra: Vec<String>,
 }
 
 /// An OS a device was captured on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 pub(crate) enum Os {
     Windows,
     Macos,
@@ -55,7 +57,8 @@ pub(crate) enum Os {
 
 /// A browser to look like. Each reports the Chromium version stophium ships, as the real
 /// browser of that version does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 pub(crate) enum Browser {
     #[default]
     Chrome,
@@ -81,7 +84,7 @@ impl Identity {
             return Err(format!(
                 "--browser {} needs a stophium Chromium build that presents it, which has not \
                  shipped yet; use --browser chrome",
-                name(&self.browser)
+                browser_name(self.browser)
             ));
         }
         match (&self.device, self.os) {
@@ -130,7 +133,7 @@ pub(crate) fn random_seed() -> u64 {
 
 /// One device captured on `os`, chosen by `seed` from the records in `dir`.
 fn pick(dir: &Path, os: Os, seed: u64) -> Result<PathBuf, String> {
-    let os = name(&os);
+    let os = os_name(os);
     let captured_on = |path: &PathBuf| {
         let record: Option<Value> = fs::read(path)
             .ok()
@@ -138,7 +141,7 @@ fn pick(dir: &Path, os: Os, seed: u64) -> Result<PathBuf, String> {
         let captured = record
             .as_ref()
             .and_then(|record| record.pointer("/platform/os"));
-        captured.and_then(Value::as_str) == Some(os.as_str())
+        captured.and_then(Value::as_str) == Some(os)
     };
     let entries = fs::read_dir(dir).into_iter().flatten().flatten();
     let mut captured: Vec<PathBuf> = entries
@@ -160,9 +163,23 @@ fn pick(dir: &Path, os: Os, seed: u64) -> Result<PathBuf, String> {
     })
 }
 
-fn name(value: &impl clap::ValueEnum) -> String {
-    let value = value.to_possible_value();
-    value.map_or_else(String::new, |value| value.get_name().to_owned())
+/// The OS as `--os` and device records name it.
+fn os_name(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "windows",
+        Os::Macos => "macos",
+        Os::Linux => "linux",
+    }
+}
+
+/// The browser as `--browser` names it.
+fn browser_name(browser: Browser) -> &'static str {
+    match browser {
+        Browser::Chrome => "chrome",
+        Browser::Edge => "edge",
+        Browser::Brave => "brave",
+        Browser::Helium => "helium",
+    }
 }
 
 #[cfg(test)]

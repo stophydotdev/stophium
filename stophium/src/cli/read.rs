@@ -7,11 +7,12 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 
 use crate::cdp::element;
-use crate::cdp::frame::{Frame, Scope};
+use crate::cdp::frame::Frame;
 use crate::cdp::input::Point;
 use crate::cdp::target::{self, Element, Target, lost};
 use crate::cdp::unknown;
 use crate::cli::commands::{Context, Output};
+use crate::cli::scope::Scope;
 use crate::cli::snapshot::{self, Labelled, MAX_CHARS};
 use crate::failure::Result;
 

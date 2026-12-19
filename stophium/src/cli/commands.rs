@@ -73,7 +73,7 @@ impl Context {
         let Some((session, mut connection)) = self.session_browser()? else {
             return Ok(None);
         };
-        self.budget.begin(&session);
+        self.budget.begin(session.limits, session.pid);
         connection.spend(Rc::clone(&self.budget));
         let record = match &self.within {
             Some(name) => contexts::find(self, name, &session)?,
@@ -127,7 +127,7 @@ pub(crate) fn open(
         fields.insert("started".to_owned(), fresh.is_some().into());
     }
     if let Some(record) = fresh.filter(|_| options.shared_cache.is_some()) {
-        crate::browser::launch::mention_cache(&mut output, record.shared_cache.is_some());
+        crate::cli::flags::mention_cache(&mut output, record.shared_cache.is_some());
     }
     Ok(output)
 }

@@ -2,8 +2,9 @@
 
 use std::path::PathBuf;
 
-use super::Options;
 use crate::browser::identity::Identity;
+use crate::browser::launch::{CACHE_BUSY, Options};
+use crate::cli::commands::Output;
 use crate::failure::{Code, Failure};
 use crate::net::block;
 use crate::net::proxy::{Lookup, Upstream};
@@ -68,5 +69,19 @@ impl Launch {
             shared_cache,
             ..Options::default()
         })
+    }
+}
+
+/// Says which cache a browser started with `--cache shared` got.
+pub(crate) fn mention_cache(output: &mut Output, shared: bool) {
+    if !shared {
+        output.text.push('\n');
+        output.text.push_str(CACHE_BUSY);
+    }
+    if let Some(fields) = output.json.as_object_mut() {
+        fields.insert(
+            "cache".to_owned(),
+            if shared { "shared" } else { "own" }.into(),
+        );
     }
 }

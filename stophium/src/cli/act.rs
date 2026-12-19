@@ -16,11 +16,12 @@ use std::path::PathBuf;
 use clap::{Subcommand, ValueEnum};
 use serde_json::json;
 
-use crate::cdp::frame::{Frame, Scope};
+use crate::cdp::frame::Frame;
 use crate::cdp::input::{Button, Hand};
 use crate::cdp::target::{self, Target};
 use crate::cli::carried::Pointer;
 use crate::cli::commands::{Context, Output};
+use crate::cli::scope::Scope;
 use crate::failure::{Failure, Ran, Result};
 use find::{By, Wanted};
 use perform::{Action, Detail, perform};

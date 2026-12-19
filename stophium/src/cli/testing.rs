@@ -14,10 +14,10 @@ use serde_json::{Map, Value, json};
 
 use crate::browser::identity::{Identity, random_seed};
 use crate::browser::launch::Options;
-use crate::cdp::frame::Scope;
 use crate::cli::allow::Capability;
 use crate::cli::batch::Line;
 use crate::cli::commands::{self, Context, Output};
+use crate::cli::scope::Scope;
 use crate::cli::session::Store;
 use crate::failure::Result;
 

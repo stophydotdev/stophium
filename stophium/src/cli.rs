@@ -5,12 +5,16 @@ pub(crate) mod act;
 pub(crate) mod allow;
 pub(crate) mod auth;
 pub(crate) mod batch;
+pub(crate) mod budget;
 pub(crate) mod capture;
 pub(crate) mod carried;
 pub(crate) mod commands;
 pub(crate) mod contexts;
+pub(crate) mod cookies;
 pub(crate) mod dialog;
 pub(crate) mod dispatch;
+pub(crate) mod eval;
+pub(crate) mod flags;
 pub(crate) mod flow;
 pub(crate) mod held;
 #[cfg(test)]
@@ -21,10 +25,13 @@ pub(crate) mod overrides;
 pub(crate) mod parse;
 pub(crate) mod read;
 pub(crate) mod recording;
+pub(crate) mod scope;
 pub(crate) mod session;
 pub(crate) mod set;
 pub(crate) mod skills;
 pub(crate) mod snapshot;
+pub(crate) mod state;
+pub(crate) mod storage;
 #[cfg(test)]
 pub(crate) mod testing;
 pub(crate) mod wait;
@@ -48,9 +55,9 @@ use crate::poll;
 use serde::Serialize;
 
 use crate::browser::identity::Identity;
-use crate::browser::launch::Launch;
 use crate::cli::commands::{Context, Output};
 use crate::cli::dispatch::SessionCommand;
+use crate::cli::flags::Launch;
 use crate::cli::session::Store;
 use crate::failure::Failure;
 

@@ -4,12 +4,13 @@ use std::path::PathBuf;
 
 use clap::Subcommand;
 
-use crate::browser::launch::{self, Launch};
+use crate::browser::launch;
 use crate::cli::commands::{self, Context, Move, Output};
+use crate::cli::flags::Launch;
 use crate::failure::Failure;
 use crate::{
-    cli::act, cli::allow, cli::auth, cli::capture, cli::contexts, cli::flow, cli::network,
-    cli::read, cli::recording, cli::set, net::challenge, state, state::cookies, state::storage,
+    cli::act, cli::allow, cli::auth, cli::capture, cli::contexts, cli::cookies, cli::flow,
+    cli::network, cli::read, cli::recording, cli::set, cli::state, cli::storage, net::challenge,
 };
 
 /// Commands that drive a named session's browser.
@@ -103,7 +104,7 @@ pub(crate) enum SessionCommand {
     Capture(capture::CaptureCommand),
     /// Run JavaScript in the page and print its value. Needs a session started with
     /// `--allow eval`; the page can see what the script does.
-    Eval(crate::cdp::eval::Eval),
+    Eval(crate::cli::eval::Eval),
     /// Override the viewport, device, location, network or media of every tab, while
     /// commands run.
     Set {
@@ -204,7 +205,7 @@ pub(crate) fn session_command(
         SessionCommand::Act(command) => act::run(context, command),
         SessionCommand::Flow(command) => flow::run(context, command),
         SessionCommand::Capture(command) => capture::run(context, command),
-        SessionCommand::Eval(eval) => crate::cdp::eval::run(context, eval),
+        SessionCommand::Eval(eval) => crate::cli::eval::run(context, eval),
         SessionCommand::Set { what } => set::run(context, what),
         SessionCommand::Highlight { target } => set::highlight(context, target.as_deref()),
         SessionCommand::Report(command) => network::run(context, command),
