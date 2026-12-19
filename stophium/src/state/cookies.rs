@@ -54,7 +54,12 @@ impl Cookie {
 /// Every cookie in the browser context `within`, the default one for `None`.
 pub(crate) fn all(connection: &mut Connection, within: Option<&str>) -> Result<Vec<Cookie>> {
     let reply = call(connection, "getCookies", within, json!({}))?;
-    let cookies = reply.get("cookies").cloned().unwrap_or_default();
+    parse(reply)
+}
+
+/// The cookies in a `Storage.getCookies` reply.
+pub(crate) fn parse(mut reply: Value) -> Result<Vec<Cookie>> {
+    let cookies = reply.get_mut("cookies").map_or_default(Value::take);
     let failed = |error: serde_json::Error| format!("Storage.getCookies: {error}");
     serde_json::from_value(cookies).map_err(|error| Failure::new(Code::Protocol, failed(error)))
 }

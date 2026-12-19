@@ -25,6 +25,18 @@ pub(crate) fn goto(
 ) -> Result<Option<Value>> {
     tab::watch_lifecycle(connection, tab)?;
     watch_responses(connection, tab)?;
+    navigate(connection, tab, url, None)
+}
+
+/// [`goto`] in a tab whose lifecycle and response events are already on. With `load_for`,
+/// waits for the document's `DOMContentLoaded`, then for its load event up to `load_for`
+/// more: a page that is readable once parsed need not wait out its slowest image.
+pub(crate) fn navigate(
+    connection: &mut Connection,
+    tab: &Attached,
+    url: &str,
+    load_for: Option<Duration>,
+) -> Result<Option<Value>> {
     let navigated = connection.call("Page.navigate", json!({"url": url}), Some(&tab.session))?;
     if let Some(error) = text(&navigated, "/errorText").filter(|error| !error.is_empty()) {
         return Err(Failure::new(Code::Navigation, format!("{url}: {error}")));
@@ -33,7 +45,19 @@ pub(crate) fn goto(
         return Ok(None);
     };
     let what = format!("load {url}");
-    arrive(connection, tab, lifecycle(tab, "load", loader), &what)
+    let Some(load_for) = load_for else {
+        return arrive(connection, tab, lifecycle(tab, "load", loader), &what);
+    };
+    let parsed = arrive(
+        connection,
+        tab,
+        lifecycle(tab, "DOMContentLoaded", loader),
+        &what,
+    )?;
+    match connection.wait_for(lifecycle(tab, "load", loader), load_for, &what) {
+        Err(failure) if failure.code != Code::Timeout => Err(failure),
+        _ => Ok(parsed),
+    }
 }
 
 /// Whether `event` says the document `loader` in the tab's main frame reached the lifecycle

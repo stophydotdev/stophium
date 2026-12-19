@@ -11,7 +11,6 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::cdp::{Answered, Connection, Event, Inline, Outbox, text};
-use crate::failure::Result;
 
 /// The children of a target, paused as they start until they took the context's overrides.
 const CHILDREN: &str = "Target.setAutoAttach";
@@ -41,31 +40,29 @@ impl Emulation {
         Self { calls }
     }
 
-    /// Sets the overrides on the tab `session`, and has Chromium pause each iframe and worker
-    /// the tab starts until [`Emulation::watch`] set them there too.
-    pub(crate) fn apply(&self, connection: &mut Connection, session: &str) -> Result<()> {
+    /// The calls that set the overrides on a tab, and have Chromium pause each iframe and
+    /// worker the tab starts until [`Emulation::watch`] set them there too; none for a
+    /// context that overrides nothing. They go in one batch with the tab's other setup.
+    pub(crate) fn calls(&self) -> Vec<(&'static str, Value)> {
         if self.calls.is_empty() {
-            return Ok(());
+            return Vec::new();
         }
-        for (method, params) in &self.calls {
-            connection.call(method, params.clone(), Some(session))?;
-        }
-        Ok(())
+        let mut calls = self.calls.clone();
+        calls.push((CHILDREN, children()));
+        calls
     }
 
-    /// Sets the overrides on every child target of the tab `session` in the browser context
-    /// `context` that starts while `connection` reads, until the returned guard drops. A
-    /// worker's target names no browser context, so a child counts as the tab's when its
-    /// parent's session is one this handler set up. An iframe that starts once nothing reads
-    /// stays paused until something does.
-    pub(crate) fn watch(&self, connection: &Connection, context: &str, session: &str) -> Watching {
+    /// Sets the overrides on every child target of the tab `session` that starts while
+    /// `connection` reads, until the returned guard drops: a target whose parent's session is
+    /// the tab's or a child's. An iframe that starts once nothing reads stays paused until
+    /// something does.
+    pub(crate) fn watch(&self, connection: &Connection, session: &str) -> Watching {
         let mut connection = connection.clone();
         if self.calls.is_empty() {
             return Watching(None);
         }
         let inner = connection.take_inline();
         connection.set_inline(Box::new(Children {
-            context: context.to_owned(),
             sessions: HashSet::from([session.to_owned()]),
             calls: self.calls.clone(),
             posted: HashSet::new(),
@@ -108,8 +105,6 @@ fn children() -> Value {
 
 /// The inline handler that sets the overrides on each child target as it attaches.
 struct Children {
-    /// The browser context whose targets it handles.
-    context: String,
     /// The tab's session and those of its children, whose own children are ours too.
     sessions: HashSet<String>,
     calls: Vec<(&'static str, Value)>,
@@ -125,10 +120,11 @@ impl Inline for Children {
             .session
             .as_ref()
             .is_some_and(|parent| self.sessions.contains(parent));
-        let context = text(&event.params, "/targetInfo/browserContextId");
-        let ours = event.method == "Target.attachedToTarget"
-            && (parent || context == Some(self.context.as_str()));
         let session = text(&event.params, "/sessionId").map(str::to_owned);
+        let new = session
+            .as_ref()
+            .is_some_and(|session| !self.sessions.contains(session));
+        let ours = event.method == "Target.attachedToTarget" && parent && new;
         let Some(session) = session.filter(|_| ours) else {
             return self
                 .inner

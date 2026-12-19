@@ -133,12 +133,45 @@ impl Lookup {
     }
 }
 
+/// The time zone of each country's capital, the one a context with an exit in that country
+/// shows unless told otherwise: a country with several zones gets one of them.
+const ZONES: &str = "\
+    AE:Asia/Dubai AL:Europe/Tirane AM:Asia/Yerevan AR:America/Argentina/Buenos_Aires \
+    AT:Europe/Vienna AU:Australia/Sydney AZ:Asia/Baku BD:Asia/Dhaka BE:Europe/Brussels \
+    BG:Europe/Sofia BH:Asia/Bahrain BO:America/La_Paz BR:America/Sao_Paulo BY:Europe/Minsk \
+    CA:America/Toronto CH:Europe/Zurich CL:America/Santiago CN:Asia/Shanghai \
+    CO:America/Bogota CR:America/Costa_Rica CY:Asia/Nicosia CZ:Europe/Prague DE:Europe/Berlin \
+    DK:Europe/Copenhagen DO:America/Santo_Domingo DZ:Africa/Algiers EC:America/Guayaquil \
+    EE:Europe/Tallinn EG:Africa/Cairo ES:Europe/Madrid FI:Europe/Helsinki FR:Europe/Paris \
+    GB:Europe/London GE:Asia/Tbilisi GR:Europe/Athens GT:America/Guatemala HK:Asia/Hong_Kong \
+    HN:America/Tegucigalpa HR:Europe/Zagreb HU:Europe/Budapest ID:Asia/Jakarta \
+    IE:Europe/Dublin IL:Asia/Jerusalem IN:Asia/Kolkata IQ:Asia/Baghdad IR:Asia/Tehran \
+    IS:Atlantic/Reykjavik IT:Europe/Rome JO:Asia/Amman JP:Asia/Tokyo KE:Africa/Nairobi \
+    KR:Asia/Seoul KW:Asia/Kuwait KZ:Asia/Almaty LB:Asia/Beirut LT:Europe/Vilnius \
+    LU:Europe/Luxembourg LV:Europe/Riga MA:Africa/Casablanca MD:Europe/Chisinau \
+    MK:Europe/Skopje MX:America/Mexico_City MY:Asia/Kuala_Lumpur NG:Africa/Lagos \
+    NI:America/Managua NL:Europe/Amsterdam NO:Europe/Oslo NZ:Pacific/Auckland \
+    PA:America/Panama PE:America/Lima PH:Asia/Manila PK:Asia/Karachi PL:Europe/Warsaw \
+    PR:America/Puerto_Rico PT:Europe/Lisbon PY:America/Asuncion QA:Asia/Qatar \
+    RO:Europe/Bucharest RS:Europe/Belgrade RU:Europe/Moscow SA:Asia/Riyadh \
+    SE:Europe/Stockholm SG:Asia/Singapore SI:Europe/Ljubljana SK:Europe/Bratislava \
+    SV:America/El_Salvador TH:Asia/Bangkok TN:Africa/Tunis TR:Europe/Istanbul TW:Asia/Taipei \
+    UA:Europe/Kyiv US:America/New_York UY:America/Montevideo UZ:Asia/Tashkent \
+    VE:America/Caracas VN:Asia/Ho_Chi_Minh ZA:Africa/Johannesburg";
+
 /// The browser locale for a country, such as `de-AT`.
 pub(crate) fn locale(country: &str) -> String {
     let language = LANGUAGES
         .split_whitespace()
         .find_map(|pair| pair.strip_prefix(country)?.strip_prefix(':'));
     format!("{}-{country}", language.unwrap_or("en"))
+}
+
+/// The time zone [`ZONES`] gives `country`, such as `Europe/Berlin` for `DE`.
+pub(crate) fn timezone(country: &str) -> Option<&'static str> {
+    ZONES
+        .split_whitespace()
+        .find_map(|pair| pair.strip_prefix(country)?.strip_prefix(':'))
 }
 
 fn recent(path: &Path) -> Option<Exit> {

@@ -1,13 +1,13 @@
 //! Opening a tunnel through the upstream proxy, with its login, for one connection.
 
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::net::{IpAddr, TcpStream};
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
+use super::reach::{self, Ahead, Tunnels};
 use super::traffic::{Counted, Traffic};
 use super::{Login, Scheme, Upstream, authority};
 
@@ -17,42 +17,25 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 /// The longest reply head stophium reads from an HTTP proxy.
 const MAX_HEAD: usize = 16 * 1024;
 
-/// How long the upstream's addresses are kept before its name is looked up again.
-const ADDRESSES_KEPT: Duration = Duration::from_secs(30);
-
-/// The upstream and its addresses, looked up once for every connection: a lookup through the
-/// system's resolver takes about a millisecond. They are kept for [`ADDRESSES_KEPT`], and
-/// forgotten when none of them answers.
+/// The upstream, the sockets to it, and what every connection through it carried.
 pub(crate) struct Resolved {
     pub(crate) upstream: Upstream,
-    kept: Mutex<Option<(Instant, Vec<SocketAddr>)>>,
+    /// A socket opened before the first tunnel asked for one.
+    pub(crate) ahead: Ahead,
+    /// The tunnels open now, which [`Tunnels::cut`] ends.
+    pub(crate) tunnels: Tunnels,
     /// What every connection through the upstream carried.
     pub(crate) traffic: Traffic,
 }
 
 impl Resolved {
     pub(crate) fn new(upstream: Upstream) -> Self {
-        let kept = Mutex::new(None);
-        let traffic = Traffic::default();
         Self {
             upstream,
-            kept,
-            traffic,
+            ahead: Ahead::default(),
+            tunnels: Tunnels::default(),
+            traffic: Traffic::default(),
         }
-    }
-
-    /// The kept addresses, or new ones. Connections that come during a lookup wait for it.
-    fn addresses(&self) -> io::Result<Vec<SocketAddr>> {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((found, addresses)) = kept.as_ref()
-            && found.elapsed() < ADDRESSES_KEPT
-        {
-            return Ok(addresses.clone());
-        }
-        let (host, port) = (self.upstream.host.as_str(), self.upstream.port);
-        let addresses: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
-        *kept = Some((Instant::now(), addresses.clone()));
-        Ok(addresses)
     }
 }
 
@@ -60,18 +43,8 @@ impl Resolved {
 /// handshake is sent: no `User-Agent` or other header beyond `Host` and the login.
 pub(crate) fn open(resolved: &Resolved, host: &str, port: u16) -> io::Result<TcpStream> {
     let upstream = &resolved.upstream;
-    let no_address = format!("{}: no address", upstream.host);
-    let mut stream = Err(io::Error::new(io::ErrorKind::NotFound, no_address));
-    for address in resolved.addresses()? {
-        stream = TcpStream::connect_timeout(&address, HANDSHAKE_TIMEOUT);
-        if stream.is_ok() {
-            break;
-        }
-    }
-    if stream.is_err() {
-        *resolved.kept.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
-    let mut stream = stream?;
+    let ahead = resolved.ahead.take();
+    let mut stream = ahead.map_or_else(|| reach::connect(&upstream.host, upstream.port), Ok)?;
     stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let login = upstream.login.as_ref();
@@ -178,26 +151,4 @@ pub(crate) fn read_array<const N: usize>(stream: &mut impl Read) -> io::Result<[
     let mut bytes = [0; N];
     stream.read_exact(&mut bytes)?;
     Ok(bytes)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::net::TcpListener;
-
-    use super::{Resolved, open};
-    use crate::net::proxy::Upstream;
-
-    #[test]
-    fn the_upstreams_addresses_are_kept_until_none_of_them_answers() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let upstream = Upstream::parse(&format!("http://localhost:{port}")).unwrap();
-        let resolved = Resolved::new(upstream);
-        let found = resolved.addresses().unwrap();
-        assert!(found.iter().any(|address| address.port() == port));
-        assert_eq!(resolved.addresses().unwrap(), found);
-        drop(listener);
-        assert!(open(&resolved, "site.test", 80).is_err());
-        assert!(resolved.kept.lock().unwrap().is_none());
-    }
 }

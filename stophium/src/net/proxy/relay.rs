@@ -123,7 +123,9 @@ pub(super) fn relay(mut client: TcpStream, upstream: &Resolved, user: u32) -> io
     let (host, port) = read_target(&mut client)?;
     let site = tunnel::open(upstream, &host, port);
     client.write_all(&[5, u8::from(site.is_err()), 0, 1, 0, 0, 0, 0, 0, 0])?;
-    pipe(&client, &site?, &upstream.traffic)
+    let site = site?;
+    let _held = upstream.tunnels.hold(&client, &site)?;
+    pipe(&client, &site, &upstream.traffic)
 }
 
 /// Reads an RFC 1928 CONNECT request and returns its host and port.
