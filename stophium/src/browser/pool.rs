@@ -15,14 +15,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use manager::{Manager, Pooled};
-use room::Room;
+pub use room::{Admission, Admitted};
 
 use crate::browser::{Browser, Context, Launch, Loaded};
 use crate::failure::{Code, Failure, Result};
+use crate::net::block::Blocked;
 use crate::net::proxy::{Bytes, locale};
 use crate::state::State;
 
-/// How a pool starts and keeps its browsers.
+/// How a pool starts and keeps its browsers. By default every page blocks images, fonts and
+/// media, which a read rarely needs; set `launch.block` to load them.
 #[derive(Debug, Clone)]
 pub struct Settings {
     /// How each browser starts. A read's `device` replaces its `device`.
@@ -32,11 +34,14 @@ pub struct Settings {
     /// The most reads one browser runs at once, each in a context of its own. A browser that
     /// crashes fails every read it runs, so this bounds what one crash takes down.
     pub contexts: u32,
+    /// The most reads at once per core this process may use. A page renders on the CPU, so
+    /// past a few per core every read only gets slower.
+    pub per_core: u32,
     /// How many reads a browser serves before the pool replaces it.
     pub retire_after: u64,
     /// The PSS in bytes past which a browser takes no new reads, and goes once its last read
-    /// finished.
-    pub retire_above: u64,
+    /// finished. Half the machine's memory, or its cgroup's limit, when `None`.
+    pub retire_above: Option<u64>,
     /// The memory one read is counted to need while it starts.
     pub per_read: u64,
     /// The memory left free for the rest of the machine: reads wait while less is free.
@@ -46,11 +51,15 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            launch: Launch::default(),
+            launch: Launch {
+                block: vec![Blocked::Images, Blocked::Fonts, Blocked::Media],
+                ..Launch::default()
+            },
             browsers: 4,
-            contexts: 10,
+            contexts: 3,
+            per_core: 3,
             retire_after: 150,
-            retire_above: 1 << 30,
+            retire_above: None,
             per_read: 128 << 20,
             reserve: 256 << 20,
         }
@@ -118,7 +127,7 @@ type Key = Option<PathBuf>;
 /// country.
 pub struct Pool {
     settings: Settings,
-    room: Room,
+    room: Admission,
     browsers: Mutex<HashMap<Key, r2d2::Pool<Manager>>>,
     started: Arc<AtomicU64>,
     running: Arc<AtomicU32>,
@@ -128,7 +137,7 @@ impl Pool {
     /// A pool that starts no browser until a read needs one.
     #[must_use]
     pub fn new(settings: Settings) -> Self {
-        let room = Room::new(settings.per_read, settings.reserve);
+        let room = Admission::new(settings.per_core, settings.per_read, settings.reserve);
         Self {
             settings,
             room,
@@ -163,6 +172,18 @@ impl Pool {
             pooled.lost = matches!(failure.code, Code::Connection | Code::Limit);
         }
         outcome
+    }
+
+    /// The most reads the pool runs at once, cores times [`Settings::per_core`].
+    #[must_use]
+    pub fn capacity(&self) -> u64 {
+        self.room.capacity()
+    }
+
+    /// The pool's admission, for sessions on this machine to share with its reads.
+    #[must_use]
+    pub fn admission(&self) -> &Admission {
+        &self.room
     }
 
     /// How many browsers the pool started and runs, and how many reads it serves now.
@@ -210,7 +231,10 @@ impl Pool {
             options: launch.options()?,
             contexts,
             retire_after: self.settings.retire_after,
-            retire_above: self.settings.retire_above,
+            retire_above: self
+                .settings
+                .retire_above
+                .unwrap_or_else(|| memory::total() / 2),
             started: Arc::clone(&self.started),
             running: Arc::clone(&self.running),
             taking: Mutex::default(),

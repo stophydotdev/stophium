@@ -22,8 +22,8 @@ mod state;
 
 pub use browser::identity::Os;
 pub use browser::{
-    Browser, BrowserContext, Context, Launch, Loaded, Outcome, Page, Pool, Read, Settings, Status,
-    install, launch,
+    Admission, Admitted, Browser, BrowserContext, Context, Launch, Loaded, Outcome, Page, Pool,
+    Read, Session, Settings, Status, install, launch,
 };
 #[cfg(feature = "cli")]
 pub use cli::run_cli;

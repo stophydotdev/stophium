@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process};
 use stophium::{Pool, Read, Settings};
 
+use crate::failures;
 use crate::memory::{self, Sample, Sampler, megabytes};
 use crate::{Bench, Error, Run};
 
@@ -20,6 +21,8 @@ struct Done {
     ok: bool,
     challenged: bool,
     bytes: u64,
+    /// Why it failed: its code and the start of its message.
+    failure: Option<String>,
 }
 
 /// What the reading threads share.
@@ -93,6 +96,7 @@ fn read_once(pool: &Pool, read: &Read) -> Done {
     let outcome = pool.read(read);
     let took = started.elapsed();
     let ok = outcome.is_ok();
+    let failure = outcome.as_ref().err().map(failures::cause);
     let challenged = outcome
         .as_ref()
         .is_ok_and(|outcome| outcome.page.challenge.is_some());
@@ -102,6 +106,7 @@ fn read_once(pool: &Pool, read: &Read) -> Done {
         ok,
         challenged,
         bytes,
+        failure,
     }
 }
 
@@ -176,7 +181,7 @@ impl Tally {
         writeln!(
             out,
             "| {} | {} | {} | {ok} | {failed} | {challenged} | {rate:.2} | {:.2} | {:.2} | \
-             {} | {busiest} | {} | {} | {} | {} | {} |",
+             {} | {busiest} | {} | {} | {} | {} | {} | {} |",
             bench.label,
             bench.reads,
             bench.concurrency,
@@ -188,6 +193,7 @@ impl Tally {
             megabytes(self.per_read()),
             megabytes(peak.own),
             per_read_bytes >> 10,
+            failures::counted(self.done.iter().filter_map(|read| read.failure.as_deref())),
         )?;
         Ok(())
     }
@@ -200,7 +206,8 @@ impl Bench {
             launch: self.launch(),
             browsers: self.browsers,
             contexts: u32::try_from(self.contexts).unwrap_or(u32::MAX),
-            retire_above: self.retire_above << 20,
+            per_core: self.per_core,
+            retire_above: self.retire_above.map(|megabytes| megabytes << 20),
             per_read: self.per_read << 20,
             reserve: self.reserve << 20,
             ..Settings::default()
