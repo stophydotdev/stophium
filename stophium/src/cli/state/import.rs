@@ -100,7 +100,7 @@ pub(crate) fn from_chrome(args: &Args) -> Result<State> {
     let state = browser.and_then(|browser| {
         let state = Connection::open(&browser.ws_url);
         let state = state.and_then(|mut connection| read(&mut connection, &args.domains));
-        launch::stop_group(browser.pid);
+        browser.started.stop();
         state
     });
     launch::remove_profile(&copy);
