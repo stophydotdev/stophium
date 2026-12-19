@@ -1,5 +1,6 @@
-//! Commands that read the page: `snapshot`, `get text|html|value|attr` and `is`.
+//! Commands that read the page: `snapshot`, `read`, `get text|html|value|attr` and `is`.
 
+mod markdown;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -7,6 +8,7 @@ mod tests;
 use clap::Subcommand;
 use serde_json::{Value, json};
 
+pub(crate) use markdown::{Read, convert};
 pub(crate) use snapshot::Snapshot;
 
 use crate::cdp::element;
@@ -24,6 +26,9 @@ pub(crate) enum ReadCommand {
     /// Print the page as text, iframes included, with a ref such as @12kqv on every element
     /// you can act on.
     Snapshot(Snapshot),
+    /// Print the page's main content, without menus, headers, footers and ads, as Markdown
+    /// with its links.
+    Read(Read),
     /// Print whether an element is visible, enabled or checked, as true or false.
     Is {
         #[command(subcommand)]
@@ -65,6 +70,7 @@ pub(crate) fn run(context: &Context, command: ReadCommand) -> Result<Output> {
     let mut scope = Scope::open(context)?;
     let frame = &mut scope.frame;
     let output = match command {
+        ReadCommand::Read(flags) => markdown::run(frame, &flags)?,
         ReadCommand::Snapshot(flags) => {
             let (short, id) = (scope.tab.short_id(), &scope.tab.id);
             snapshot::run(context, frame, (short, id), flags)?

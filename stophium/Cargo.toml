@@ -13,7 +13,7 @@ workspace = true
 
 [features]
 default = ["cli"]
-cli = ["dep:clap", "dep:hmac", "dep:png", "dep:signal-hook", "dep:url"]
+cli = ["dep:clap", "dep:hmac", "dep:png", "dep:signal-hook", "dep:stophy-parser", "dep:url"]
 
 [dependencies]
 clap = { version = "4", features = ["derive", "env"], optional = true }
@@ -25,6 +25,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 base64 = "0.23.1"
 tungstenite = "0.30.0"
 png = { version = "0.18", optional = true }
+stophy-parser = { version = "0.3.1", optional = true }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls", "platform-verifier", "socks-proxy"] }
 rustls = "0.23"
 sha2 = "0.11"

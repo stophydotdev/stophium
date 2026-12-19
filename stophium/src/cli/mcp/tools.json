@@ -22,6 +22,16 @@
     }
   },
   {
+    "name": "read",
+    "argv": ["read"],
+    "description": "The page's main content as Markdown with its links, without menus, headers, footers or ads. Read this way when you only need what the page says; snapshot when you need refs to act on.",
+    "args": {
+      "links": {"type": "boolean", "description": "Only the links, each once.", "argv": "--links"},
+      "within": {"type": "string", "description": "Only inside this ref or CSS selector.", "argv": "--within"},
+      "max_chars": {"type": "integer", "description": "Default 20000.", "argv": "--max-chars"}
+    }
+  },
+  {
     "name": "act",
     "argv": ["{action}"],
     "description": "Act with real mouse and keyboard input.",

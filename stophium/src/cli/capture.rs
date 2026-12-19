@@ -1,6 +1,5 @@
 //! Capturing the page: `pdf`, `content` and screenshots with numbered marks.
 
-mod markdown;
 mod marks;
 
 use std::fs;
@@ -19,7 +18,6 @@ use crate::cli::commands::{Context, Output};
 use crate::cli::scope::Scope;
 use crate::cli::snapshot::{self, Labelled};
 use crate::failure::{Failure, Result};
-use markdown::markdown;
 
 /// Commands that capture the page.
 #[derive(Subcommand)]
@@ -56,7 +54,11 @@ pub(crate) fn run(context: &Context, command: CaptureCommand) -> Result<Output> 
             let html = outer.get("outerHTML").and_then(Value::as_str);
             let html = html.unwrap_or_default();
             let (text, format) = if as_markdown {
-                (markdown(html).trim_end().to_owned(), "markdown")
+                let url = frame.info()?;
+                let url = url.get("url").and_then(Value::as_str).unwrap_or_default();
+                let parsed = crate::cli::read::convert(html, url, false)?;
+                let pages = parsed.pages.iter().map(|page| page.markdown.trim());
+                (pages.collect::<Vec<_>>().join("\n\n"), "markdown")
             } else {
                 (html.to_owned(), "html")
             };
@@ -166,7 +168,7 @@ mod tests {
         let html = content(false).unwrap().text;
         assert!(html.contains("<h1>Shop</h1>"), "{html}");
         let markdown = content(true).unwrap().text;
-        assert_eq!(markdown, "# Shop\n\nHello **you**\n\n[Go](/a) Buy");
+        assert_eq!(markdown, "# Shop\n\nHello **you**\n\n[Go](data:/a)");
 
         let png = dir.join("marked.png");
         let shot = marked(&session.context, &png, false).unwrap();

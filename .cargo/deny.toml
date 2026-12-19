@@ -21,6 +21,7 @@ allow = [
   "Unicode-3.0",
   "CDLA-Permissive-2.0",
   "MPL-2.0",
+  "Zlib",
 ]
 private = { ignore = true }
 unused-allowed-license = "allow"
@@ -30,6 +31,7 @@ multiple-versions = "deny"
 wildcards = "deny"
 skip-tree = [
   { crate = "thiserror@1", reason = "adblock 0.13.6, the newest, still uses thiserror 1 and through it syn 2" },
+  { crate = "pdf_oxide", reason = "stophy-parser's PDF reader: its image and tiff dependencies, at their newest, pin older fax, weezl and miniz_oxide than pdf_oxide and flate2 use" },
 ]
 
 [sources]
