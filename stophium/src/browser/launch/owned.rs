@@ -1,8 +1,10 @@
 //! Signals reach only processes stophium started, since a pid outlives the process it named.
 
-use rustix::process::{Pid, Signal, WaitOptions, kill_process_group, waitpgid};
+use std::fs;
 
-use super::{POLL, SHUTDOWN_GRACE, alive, runs_with, stat, wait_for_exit};
+use rustix::process::{Pid, Signal, WaitOptions, kill_process, kill_process_group, waitpgid};
+
+use super::{POLL, SHUTDOWN_GRACE, alive, runs_with, wait_for_exit};
 use crate::poll;
 
 /// Switches every browser stophium starts carries, whatever its identity.
@@ -34,9 +36,9 @@ impl Started {
     /// Ends the process group this process leads, after giving it the grace to exit on its
     /// own, unless its pid now names another process.
     pub(crate) fn stop(self) {
-        if let Some(group) = self.group().filter(|_| self.still_ours()) {
+        if let Some((group, members)) = self.members() {
             wait_for_exit(group);
-            terminate(self);
+            end(self, group, &members);
         }
     }
 
@@ -44,19 +46,52 @@ impl Started {
         Pid::from_raw(self.pid).filter(|_| self.pid > 1)
     }
 
-    /// Linux hands out no pid that still names a process group, so a pid no process holds
-    /// leaves this process's group, if any member remains, as the one to signal.
+    /// Only a start time read now that equals the recorded one proves the pid is ours. A pid
+    /// no process holds proves nothing about its group: once the group empties, its number can
+    /// lead a new one. Outside Linux there is no start time, and the pid alone names it.
     fn still_ours(self) -> bool {
-        match (start_time(self.pid), self.start_time) {
-            (Some(now), Some(then)) => now == then,
-            (Some(_), None) => false,
-            (None, _) => true,
-        }
+        ours(start_time(self.pid), self.start_time)
+    }
+
+    /// The group, and every process in it with the start time it has now, while the leader is
+    /// verifiably ours. Once the leader is gone, only these members are signaled, each while
+    /// its own start time still matches.
+    fn members(self) -> Option<(Pid, Vec<Self>)> {
+        let group = self.group().filter(|_| self.still_ours())?;
+        let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
+        let pids = entries.filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok());
+        let members = pids.filter_map(|pid| match group_and_start(pid)? {
+            (leader, start_time) if leader == self.pid => Some(Self {
+                pid,
+                start_time: Some(start_time),
+            }),
+            _ => None,
+        });
+        Some((group, members.collect()))
+    }
+
+    fn lives(self) -> bool {
+        self.still_ours() && Pid::from_raw(self.pid).is_some_and(alive)
+    }
+}
+
+fn ours(now: Option<u64>, recorded: Option<u64>) -> bool {
+    match (now, recorded) {
+        (Some(now), Some(then)) => now == then,
+        (None, None) => cfg!(not(target_os = "linux")),
+        _ => false,
     }
 }
 
 fn start_time(pid: i32) -> Option<u64> {
-    stat(pid, 19)?.parse().ok()
+    group_and_start(pid).map(|(_, start_time)| start_time)
+}
+
+/// Fields 5 and 22 of `/proc/<pid>/stat`, read at once so both describe the same process.
+fn group_and_start(pid: i32) -> Option<(i32, u64)> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    Some((fields.get(2)?.parse().ok()?, fields.get(19)?.parse().ok()?))
 }
 
 /// Ends a detached browser that has already received `Browser.close` over CDP, once its pid
@@ -76,24 +111,34 @@ pub(crate) fn stop_group(pid: i32) {
 }
 
 pub(super) fn terminate(started: Started) {
-    let Some(group) = started.group().filter(|_| started.still_ours()) else {
-        return;
-    };
-    if alive(group) {
-        kill_process_group(group, Signal::TERM).ok();
-        wait_for_exit(group);
+    if let Some((group, members)) = started.members() {
+        end(started, group, &members);
     }
-    if !started.still_ours() {
-        return;
-    }
-    kill_process_group(group, Signal::KILL).ok();
+}
+
+fn end(started: Started, group: Pid, members: &[Started]) {
+    signal(started, group, members, Signal::TERM);
+    wait_for_exit(group);
+    signal(started, group, members, Signal::KILL);
     poll::until(SHUTDOWN_GRACE, POLL, || {
         let collected = matches!(
             waitpgid(group, WaitOptions::NOHANG),
             Err(rustix::io::Errno::CHILD)
         );
-        (collected && !alive(group)).then_some(())
+        (collected && !members.iter().any(|member| member.lives())).then_some(())
     });
+}
+
+fn signal(started: Started, group: Pid, members: &[Started], signal: Signal) {
+    if started.still_ours() {
+        kill_process_group(group, signal).ok();
+        return;
+    }
+    for member in members.iter().filter(|member| member.still_ours()) {
+        if let Some(pid) = Pid::from_raw(member.pid) {
+            kill_process(pid, signal).ok();
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -104,7 +149,7 @@ mod tests {
 
     use rustix::process::Pid;
 
-    use super::{Started, stop_group};
+    use super::{Started, ours, stop_group};
 
     fn spawn(program: &str, args: &[&str]) -> io::Result<(Child, i32)> {
         let child = Command::new(program).args(args).process_group(0).spawn()?;
@@ -152,5 +197,19 @@ mod tests {
         assert!(running(&mut child));
         started.stop();
         assert!(!running(&mut child));
+    }
+
+    #[test]
+    fn only_a_start_time_read_now_that_matches_the_recorded_one_counts_as_ours() {
+        assert!(ours(Some(5), Some(5)));
+        let refused = [
+            (Some(6), Some(5)),
+            (None, Some(5)),
+            (Some(5), None),
+            (None, None),
+        ];
+        for (now, recorded) in refused {
+            assert!(!ours(now, recorded), "{now:?} {recorded:?}");
+        }
     }
 }

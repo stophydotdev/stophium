@@ -3,12 +3,12 @@
 //! There is no daemon. The browser itself keeps running; each command reads the session's
 //! file, connects to the browser's DevTools address, does its job and exits.
 
+mod private;
 #[cfg(test)]
 mod tests;
 
-use std::fs::{self, DirBuilder};
-use std::io::ErrorKind;
-use std::os::unix::fs::DirBuilderExt;
+use std::fs;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -101,7 +101,7 @@ impl Store {
         if let Ok(connection) = Connection::open(&record.ws_url) {
             return Ok(Some((record, connection)));
         }
-        self.forget(name, &record)?;
+        self.end(name, &record, false)?;
         Ok(None)
     }
 
@@ -174,6 +174,17 @@ impl Store {
         let answered = Connection::open(&record.ws_url)
             .map(|mut connection| connection.call("Browser.close", json!({}), None).ok())
             .is_ok();
+        self.end(name, &record, answered)?;
+        Ok(Some(if answered {
+            Closed::Stopped
+        } else {
+            Closed::Stale
+        }))
+    }
+
+    /// Stops the browser, signaling it only when its recorded start time still matches or,
+    /// for a record without one, when it answered; then removes the record and the profile.
+    fn end(&self, name: &str, record: &Record, answered: bool) -> Result<()> {
         match record.start_time {
             Some(start_time) => Started {
                 pid: record.pid,
@@ -186,19 +197,14 @@ impl Store {
         if let Some(cache) = &record.shared_cache {
             launch::wait_free(cache);
         }
-        self.forget(name, &record)?;
-        Ok(Some(if answered {
-            Closed::Stopped
-        } else {
-            Closed::Stale
-        }))
+        self.forget(name, record)
     }
 
     /// The folder that holds what the session's commands recorded, such as captured requests.
     /// It goes with the session, and only its owner can read it.
     pub(crate) fn folder(&self, name: &str) -> Result<PathBuf> {
         let folder = self.beside(name, "")?;
-        private_dir(&folder)?;
+        private::dir(&folder)?;
         Ok(folder)
     }
 
@@ -250,11 +256,16 @@ pub(crate) fn write(path: &Path, record: &Record) -> Result<()> {
         return Ok(());
     }
     if let Some(dir) = path.parent() {
-        private_dir(dir)?;
+        private::dir(dir)?;
     }
-    let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
-    fs::write(&partial, text).map_err(|error| Failure::io(&partial, error))?;
-    fs::rename(&partial, path).map_err(|error| Failure::io(path, error))
+    let (partial, mut file) = private::partial(path)?;
+    let written = file.write_all(text.as_bytes());
+    drop(file);
+    if let Err(error) = written.and_then(|()| fs::rename(&partial, path)) {
+        fs::remove_file(&partial).ok();
+        return Err(Failure::io(path, error));
+    }
+    Ok(())
 }
 
 pub(crate) fn remove(path: &Path) -> Result<()> {
@@ -278,12 +289,4 @@ pub(crate) fn names(dir: &Path) -> Result<Vec<String>> {
     let mut names: Vec<String> = names.collect();
     names.sort();
     Ok(names)
-}
-
-fn private_dir(dir: &Path) -> Result<()> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(|error| Failure::io(dir, error))
 }
