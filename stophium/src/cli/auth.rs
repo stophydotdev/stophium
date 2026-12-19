@@ -82,7 +82,7 @@ pub(crate) struct LogIn {
     #[command(flatten)]
     selectors: Selectors,
     #[command(flatten)]
-    launch: Box<crate::browser::launch::Launch>,
+    launch: Box<crate::cli::flags::Launch>,
 }
 
 pub(crate) fn run(context: &Context, action: Action) -> Result<Output> {

@@ -1,7 +1,6 @@
 //! Starting Chromium with a stophium identity and finding its DevTools address.
 
 mod cache;
-mod flags;
 #[cfg(test)]
 mod tests;
 mod window;
@@ -20,11 +19,11 @@ use rustix::process::{
 
 use crate::browser::identity::{Identity, random_seed};
 use crate::browser::limit::Limits;
+#[cfg(feature = "cli")]
 use crate::cli::allow::Capability;
 use crate::net::proxy::{Relay, Upstream};
 use crate::{net::block, poll};
-pub(crate) use cache::{CACHE_BUSY, mention_cache, wait_free};
-pub(crate) use flags::Launch;
+pub(crate) use cache::{CACHE_BUSY, wait_free};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often a wait for Chromium to start, to exit or to let go of its profile checks again.
@@ -41,6 +40,7 @@ pub(crate) struct Options {
     pub(crate) proxy: Option<Upstream>,
     pub(crate) user_data_dir: Option<PathBuf>,
     /// Kept in the session's record; the browser itself never sees it.
+    #[cfg(feature = "cli")]
     pub(crate) allowed: Vec<Capability>,
     /// Kept in the session's record; each command keeps to them.
     pub(crate) limits: Limits,

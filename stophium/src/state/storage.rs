@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 
 use crate::browser::tab;
 use crate::cdp::{Connection, Event};
-use crate::cli::commands::{Context, Output, current_attached};
 use crate::failure::{Code, Failure, Result};
 use crate::poll;
 use crate::state::Item;
@@ -19,20 +18,11 @@ const BLANK_TIMEOUT: Duration = Duration::from_secs(10);
 const CLOSE_POLL: Duration = Duration::from_millis(5);
 
 /// Which of a page's two storage areas.
-#[derive(Clone, Copy, clap::ValueEnum)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 pub(crate) enum Area {
     Local,
     Session,
-}
-
-#[derive(clap::Subcommand)]
-pub(crate) enum Action {
-    /// Print every item, or one item's value.
-    Get { key: Option<String> },
-    /// Set one item.
-    Set { key: String, value: String },
-    /// Remove every item.
-    Clear,
 }
 
 /// One origin's storage area, through the DevTools session `tab` of a tab that shows it.
@@ -47,7 +37,12 @@ impl<'a> Place<'a> {
         Self { tab, origin, area }
     }
 
-    fn call(&self, connection: &mut Connection, method: &str, params: Value) -> Result<Value> {
+    pub(crate) fn call(
+        &self,
+        connection: &mut Connection,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
         let local = matches!(self.area, Area::Local);
         let id = json!({"securityOrigin": self.origin, "isLocalStorage": local});
         let mut params = params;
@@ -68,52 +63,6 @@ impl<'a> Place<'a> {
         let item = json!({"key": key, "value": value});
         self.call(connection, "setDOMStorageItem", item).map(drop)
     }
-}
-
-pub(crate) fn run(context: &Context, area: Area, action: Option<Action>) -> Result<Output> {
-    let (mut record, mut connection, chosen, attached) = current_attached(context)?;
-    let no_page = || Failure::new(Code::Usage, "the tab shows no web page: open one first");
-    let origin = origin_of(&chosen.url).ok_or_else(no_page)?;
-    let session = attached.session;
-    let place = Place::new(&session, &origin, area);
-    let (text, json) = match action.unwrap_or(Action::Get { key: None }) {
-        Action::Get { key: None } => {
-            let items = place.items(&mut connection)?;
-            let lines: Vec<String> = items
-                .iter()
-                .map(|item| format!("{}={}", item.name, item.value))
-                .collect();
-            let json = items.into_iter().map(|item| (item.name, item.value.into()));
-            (lines.join("\n"), Value::Object(json.collect()))
-        }
-        Action::Get { key: Some(key) } => {
-            let items = place.items(&mut connection)?;
-            let value = items
-                .into_iter()
-                .find(|item| item.name == key)
-                .map(|item| item.value);
-            (
-                value.clone().unwrap_or_default(),
-                json!({"key": key, "value": value}),
-            )
-        }
-        Action::Set { key, value } => {
-            place.set(&mut connection, &key, &value)?;
-            (
-                format!("set {key} for {origin}"),
-                json!({"origin": origin, "set": key}),
-            )
-        }
-        Action::Clear => {
-            place.call(&mut connection, "clear", json!({}))?;
-            (
-                format!("cleared {origin}"),
-                json!({"origin": origin, "cleared": true}),
-            )
-        }
-    };
-    context.keep(&mut record, &chosen.id)?;
-    Ok(Output { text, json })
 }
 
 /// `scheme://host[:port]` of an http or https address, with default ports left out.

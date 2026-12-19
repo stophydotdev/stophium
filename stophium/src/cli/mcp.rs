@@ -22,7 +22,7 @@ use crate::cli::commands::Context;
 use crate::cli::held::Held;
 use crate::cli::session::Store;
 use crate::failure::{Code, Failure, Result};
-use crate::{browser::launch::Launch, cli::dispatch::SessionCommand, net::challenge};
+use crate::{cli::dispatch::SessionCommand, cli::flags::Launch, net::challenge};
 use tools::Tool;
 
 const PROTOCOL_VERSION: &str = "2025-06-18";

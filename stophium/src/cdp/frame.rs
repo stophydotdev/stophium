@@ -10,12 +10,10 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::browser::tab::{self, Tab};
+use crate::browser::tab;
 use crate::cdp::element::Rect;
 use crate::cdp::reference::Tag;
 use crate::cdp::{Call, Connection, field, text};
-use crate::cli::commands::{Context, current_attached};
-use crate::cli::session::Record;
 use crate::failure::{Code, Failure, Result};
 use place::Place;
 
@@ -37,33 +35,6 @@ pub(crate) struct Frame {
     document: Option<String>,
     /// Answers read early for an element, by backend node id, that its next read takes.
     pub(crate) primed: Option<(u64, [Result<Value>; 3])>,
-}
-
-/// What a page command works on: the session's record, its tab and the frame in that tab.
-pub(crate) struct Scope {
-    pub(crate) record: Record,
-    pub(crate) tab: Tab,
-    pub(crate) frame: Frame,
-}
-
-impl Scope {
-    /// The session's current tab, and the frame chosen in it or else its main frame.
-    pub(crate) fn open(context: &Context) -> Result<Self> {
-        let (record, mut connection, tab, attached) = current_attached(context)?;
-        connection.know_worlds(&record.carried.worlds);
-        tab::enable_sending(&mut connection, &attached)?;
-        let mut frame = Frame::main(connection, attached);
-        if let Some(chosen) = record.carried.frames.get(&tab.id) {
-            frame.enter(chosen)?;
-        }
-        Ok(Self { record, tab, frame })
-    }
-
-    /// Saves this tab as the one later commands use, with the isolated worlds they can use again.
-    pub(crate) fn save(&mut self, context: &Context) -> Result<()> {
-        self.record.carried.worlds = self.frame.connection.worlds();
-        context.keep(&mut self.record, &self.tab.id)
-    }
 }
 
 impl Frame {

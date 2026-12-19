@@ -18,6 +18,7 @@ use adblock::lists::{FilterSet, ParseOptions, parse_filter};
 use adblock::request::Request;
 use serde_json::json;
 
+#[cfg(feature = "cli")]
 use crate::cli::commands::Output;
 use crate::failure::{Code, Failure, Result};
 use crate::net::lists::write_atomically;
@@ -28,7 +29,8 @@ use crate::{home, net::lists};
 pub(crate) const ADBLOCK_VERSION: &str = "0.13.6";
 
 /// What `--block` takes: presets backed by filter lists, and resource types.
-#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 pub(crate) enum Blocked {
     /// Ads, with `EasyList`.
     Ads,
@@ -72,18 +74,25 @@ const RULES: [(Blocked, &str); 9] = [
 ];
 
 /// What the browser blocks. `open`, `serve` and `args` share these flags.
-#[derive(clap::Args, Debug, Clone, Default)]
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "cli", derive(clap::Args))]
 pub(crate) struct Flags {
     /// Block these, comma separated. `stylesheets` and `scripts` change what pages show and are
     /// easy for a site to detect.
-    #[arg(long, value_enum, value_delimiter = ',', value_name = "WHAT")]
+    #[cfg_attr(
+        feature = "cli",
+        arg(long, value_enum, value_delimiter = ',', value_name = "WHAT")
+    )]
     pub(crate) block: Vec<Blocked>,
     /// Also block with this filter line in Adblock Plus syntax, such as `||ads.example^`.
     /// Repeatable.
-    #[arg(long = "rules", value_name = "LINE", allow_hyphen_values = true)]
+    #[cfg_attr(
+        feature = "cli",
+        arg(long = "rules", value_name = "LINE", allow_hyphen_values = true)
+    )]
     pub(crate) rules: Vec<String>,
     /// Also block with the filter lines in this file. Repeatable.
-    #[arg(long, value_name = "PATH")]
+    #[cfg_attr(feature = "cli", arg(long, value_name = "PATH"))]
     pub(crate) rules_file: Vec<PathBuf>,
 }
 
@@ -174,26 +183,28 @@ fn compiled(
     Ok(path)
 }
 
-#[derive(clap::Subcommand)]
+#[cfg(feature = "cli")]
+#[cfg_attr(feature = "cli", derive(clap::Subcommand))]
 pub(crate) enum Command {
     /// Print whether the engine that the block flags compile to blocks a request, and by which rule.
     Check {
         url: String,
         /// The request's resource type.
-        #[arg(long = "type", default_value = "other", value_parser = [
+        #[cfg_attr(feature = "cli", arg(long = "type", default_value = "other", value_parser = [
             "document", "subdocument", "stylesheet", "script", "image", "font", "media", "object",
             "xhr", "websocket", "ping", "other",
-        ])]
+        ]))]
         kind: String,
         /// The page that makes the request. Left out, the request counts as third-party.
-        #[arg(long)]
+        #[cfg_attr(feature = "cli", arg(long))]
         source_url: Option<String>,
-        #[command(flatten)]
+        #[cfg_attr(feature = "cli", command(flatten))]
         flags: Flags,
     },
 }
 
 /// What the engine decided for one request.
+#[cfg(feature = "cli")]
 #[derive(Debug)]
 pub(crate) struct Verdict {
     pub(crate) blocked: bool,
@@ -202,6 +213,7 @@ pub(crate) struct Verdict {
 }
 
 /// `stophium block check`.
+#[cfg(feature = "cli")]
 pub(crate) fn run(command: Command) -> Result<Output> {
     let Command::Check {
         url,
@@ -237,6 +249,7 @@ pub(crate) fn run(command: Command) -> Result<Output> {
 }
 
 /// Loads a serialized engine and checks one request against it.
+#[cfg(feature = "cli")]
 pub(crate) fn verdict(engine: &[u8], url: &str, source_url: &str, kind: &str) -> Result<Verdict> {
     let mut loaded = Engine::default();
     loaded

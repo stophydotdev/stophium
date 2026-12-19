@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use rustix::fs::{FlockOperation, flock};
 
-use crate::cli::commands::Output;
 use crate::poll;
 
 /// What a browser that asked for the shared cache and did not get it says.
@@ -32,20 +31,6 @@ pub(super) fn take(dir: &Path) -> Result<Option<File>, String> {
         Ok(()) => Ok(Some(lock)),
         Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(None),
         Err(error) => Err(failed(&path, error.into())),
-    }
-}
-
-/// Says which cache a browser started with `--cache shared` got.
-pub(crate) fn mention_cache(output: &mut Output, shared: bool) {
-    if !shared {
-        output.text.push('\n');
-        output.text.push_str(CACHE_BUSY);
-    }
-    if let Some(fields) = output.json.as_object_mut() {
-        fields.insert(
-            "cache".to_owned(),
-            if shared { "shared" } else { "own" }.into(),
-        );
     }
 }
 

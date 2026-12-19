@@ -5,10 +5,10 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use super::{Server, results, serve};
-use crate::browser::launch::Launch;
 use crate::cli::allow::Allow;
 use crate::cli::batch::Ran;
 use crate::cli::commands::Output;
+use crate::cli::flags::Launch;
 use crate::cli::testing::{Session, data_url, options};
 
 /// An MCP server on a test session, which the session closes when dropped.

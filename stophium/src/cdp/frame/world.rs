@@ -7,9 +7,9 @@
 use serde_json::{Value, json};
 
 use super::{Frame, thrown};
+use crate::cdp::World;
 use crate::cdp::target;
 use crate::cdp::{field, unknown};
-use crate::cli::carried::World;
 use crate::failure::{Code, Failure, Result};
 
 impl Frame {

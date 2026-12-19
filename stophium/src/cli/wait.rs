@@ -7,9 +7,10 @@ use serde_json::{Value, json};
 
 use crate::browser::page;
 use crate::browser::tab;
-use crate::cdp::frame::{Frame, Scope};
+use crate::cdp::frame::Frame;
 use crate::cdp::target::{self, Target};
 use crate::cli::commands::{self, Context, Output, current, current_attached};
+use crate::cli::scope::Scope;
 use crate::cli::snapshot;
 use crate::failure::{Code, Failure, Result};
 use crate::poll;
