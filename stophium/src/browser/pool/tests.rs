@@ -153,11 +153,11 @@ fn a_hung_browser_fails_its_read_by_the_deadline_and_retires() {
     let pool = Pool::new(Settings {
         launch: Launch {
             args: vec![HANG.to_owned()],
-            ..Settings::default().launch
+            ..Launch::default()
         },
         browsers: 1,
         reserve: 0,
-        ..Settings::default()
+        ..unblocked()
     });
     let read = |deadline: u64| Read {
         url: format!("{site}/"),
@@ -192,11 +192,11 @@ fn a_crashed_renderer_fails_its_read_at_once_and_keeps_the_browser() {
     let pool = Pool::new(Settings {
         launch: Launch {
             args: vec![CRASH.to_owned()],
-            ..Settings::default().launch
+            ..Launch::default()
         },
         browsers: 1,
         reserve: 0,
-        ..Settings::default()
+        ..unblocked()
     });
     let read = |path: &str| Read {
         url: format!("{site}{path}"),
@@ -240,7 +240,7 @@ fn a_browser_that_cannot_start_fails_the_read_fast_with_launch() {
             ..Launch::default()
         },
         reserve: 0,
-        ..Settings::default()
+        ..unblocked()
     });
     let started = Instant::now();
     let read = Read {
