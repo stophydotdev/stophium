@@ -266,7 +266,17 @@ fn work_whose_memory_outlasts_it_waits_for_room_even_alone() {
     let full = Admission::with_slots(3, 0, u64::MAX);
     let soon = || Instant::now() + Duration::from_millis(300);
     drop(full.enter(soon()).unwrap());
-    let refused = full.enter_lasting(soon()).err().unwrap();
+    let started = Instant::now();
+    let refused = full
+        .enter_or_busy(Instant::now() + Duration::from_secs(20))
+        .err()
+        .unwrap();
+    assert_eq!(refused.code, crate::failure::Code::Busy, "{refused}");
     assert!(refused.to_string().contains("no memory"), "{refused}");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
     assert_eq!(full.reading(), 0);
 }

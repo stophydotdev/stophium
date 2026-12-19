@@ -38,6 +38,7 @@ codes! {
     Navigation "navigation" "Check the address, the network and the proxy."
     Timeout "timeout" "It may still finish: check the page before you repeat it."
     Crashed "crashed" "The page's renderer crashed or its tab closed; open the page again."
+    Busy "busy" "This machine is full: retry on another, as an HTTP 503 tells a load balancer to."
     NoSession "no_session" "Start one with `stophium open <url>`."
     NoTab "no_tab" "Pick a tab from `stophium tab list`."
     NoContext "no_context"

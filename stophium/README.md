@@ -40,8 +40,9 @@ fn main() -> Result<(), stophium::Error> {
 ```
 
 A `Pool` runs many reads at once. Each read gets a fresh context on a pooled browser and returns
-the page and the state. A browser is replaced after `retire_after` reads or once it dies, and a
-read waits while the machine lacks the memory for it:
+the page, and its cookies and localStorage when `Read::state` asks. A browser is replaced after
+`retire_after` reads or once it dies, and a read waits while the machine lacks the CPU or memory
+for it:
 
 ```no_run
 let pool = stophium::Pool::new(stophium::Settings::default());
@@ -53,6 +54,43 @@ let read = stophium::Read {
 let outcome = pool.read(&read)?;
 # Ok::<(), stophium::Error>(())
 ```
+
+## Scaling from zero
+
+A service can keep nothing on a machine between requests, so machines stop when idle and start
+on demand. A session lives as a `Parked` value: its context's settings, cookies, localStorage
+and page. `Parked::to_bytes` gives bytes to keep anywhere, such as R2 or Postgres, and
+`Pool::resume` wakes them on any machine, reads, and returns the session parked again:
+
+```no_run
+let pool = stophium::Pool::new(stophium::Settings::default());
+let stored = stophium::Parked::new(stophium::Context::default()).to_bytes();
+let parked = stophium::Parked::from_bytes(&stored)?;
+let url = Some("https://example.com/");
+let (page, parked) = pool.resume(&parked, url, std::time::Duration::from_secs(60))?;
+let stored = parked.to_bytes();
+# Ok::<(), stophium::Error>(())
+```
+
+A wake on a full machine fails at once with `stophium.busy`; answer it with HTTP 503, so the load
+balancer sends the request to another machine. `Pool::capacity()`, cores times `per_core`, is
+how many reads one machine runs at once. On Fly.io, cap each machine at it and let Fly start and
+suspend machines (with one core and the default `per_core`, capacity is 3):
+
+```toml
+[http_service]
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 3 # Pool::capacity()
+    hard_limit = 3 # Pool::capacity()
+```
+
+Suspend keeps Chromium warm and needs a machine of at most 2 GB. `Sizing::for_this_machine`
+says how many browsers and sessions such a machine holds; the pool's defaults use it.
 
 The bundled browser download supports Linux x64. To use a local Chromium
 executable, skip installation and use `Browser::launch_with_path(path)`

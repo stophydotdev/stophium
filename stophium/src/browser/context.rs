@@ -7,6 +7,7 @@ mod tests;
 use std::cell::RefCell;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::browser::Browser;
@@ -25,7 +26,8 @@ const DISPOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How to make a browser context. `Context::default()` has no proxy, and the browser's time
 /// zone and language.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Context {
     /// The proxy for this context only: `http://user:pass@host:port` or
     /// `socks5://user:pass@host:port`, login optional. It runs through a relay in this process.
