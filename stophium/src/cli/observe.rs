@@ -82,9 +82,11 @@ pub(crate) fn look(
 
 /// Waits for what an action started to settle, then adds what changed on the page to the
 /// action's output: in its text after a blank line, and as `page` in its JSON. A page that
-/// cannot be read leaves the output as it was, with the reason, as the action itself worked.
+/// cannot be read leaves the output as it was, with the reason, as the action itself worked;
+/// one the `--limit bytes` cap cut short is not read, as it is not whole and reading it costs
+/// more than the cap meant to spend.
 pub(crate) fn after(context: &Context, frame: &mut Frame, tab: &str, output: Output) -> Output {
-    if !context.observe {
+    if !context.observe || context.budget.refused().is_some() {
         return output;
     }
     settle(frame);
