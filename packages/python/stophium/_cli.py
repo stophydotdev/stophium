@@ -39,7 +39,11 @@ def run(command: str, *args: str) -> str:
 
 
 async def run_async(command: str, *args: str) -> str:
-    """Run a CLI command without blocking the event loop."""
+    """Run a CLI command without blocking the event loop.
+
+    Cancelling the call ends the CLI before the cancellation propagates, even when the caller
+    cancels again while it waits.
+    """
     pipe = asyncio.subprocess.PIPE
     process = await asyncio.create_subprocess_exec(
         cli_path(os.environ), command, *args, stdout=pipe, stderr=pipe
@@ -47,7 +51,10 @@ async def run_async(command: str, *args: str) -> str:
     try:
         stdout, stderr = await process.communicate()
     except BaseException:
-        await _end(process)
+        ending = asyncio.create_task(_end(process))
+        while not ending.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(ending)
         raise
     return _output(command, process.returncode, stdout, stderr)
 

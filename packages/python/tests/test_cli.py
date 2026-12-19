@@ -22,9 +22,13 @@ def test_cli_path_prefers_stophium_bin_then_the_wheel_then_path(
     assert cli_path({"STOPHIUM_BIN": "/opt/stophium"}) == "/opt/stophium"
 
 
-@pytest.mark.parametrize("trap", ["", "trap '' TERM\n"], ids=["terminated", "killed"])
+@pytest.mark.parametrize(
+    ("trap", "cancels"),
+    [("", 1), ("trap '' TERM\n", 1), ("trap '' TERM\n", 2)],
+    ids=["terminated", "killed", "killed-despite-a-second-cancel"],
+)
 def test_a_cancelled_call_ends_and_reaps_the_cli(
-    trap: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    trap: str, cancels: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pid_file = tmp_path / "pid"
     fake = tmp_path / "stophium"
@@ -40,6 +44,9 @@ def test_a_cancelled_call_ends_and_reaps_the_cli(
                 break
             await asyncio.sleep(0.01)
         _ = call.cancel()
+        for _ in range(cancels - 1):
+            await asyncio.sleep(0.1)
+            _ = call.cancel()
         with pytest.raises(asyncio.CancelledError):
             await call
         return int(pid_file.read_text(encoding="utf-8"))
