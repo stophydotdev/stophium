@@ -15,6 +15,7 @@ def test_install_reuses_the_cached_browser(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setenv("STOPHIUM_DOWNLOAD_URL", "http://127.0.0.1:9")
     home = tmp_path / "browser cache"
     monkeypatch.setenv("STOPHIUM_HOME", str(home))
+    monkeypatch.setenv("PATH", str(tmp_path))
     version = (root / "chromium/VERSION").read_text(encoding="utf-8").strip()
     executable = "Chromium.app/Contents/MacOS/Chromium" if sys.platform == "darwin" else "chrome"
     browser = home / "browser" / version / executable

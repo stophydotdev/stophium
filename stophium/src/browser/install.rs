@@ -1,8 +1,9 @@
-//! The browser to start: `--chrome` or `STOPHIUM_CHROME` when given, else the build `stophium
-//! install` downloads from its GitHub release, checks against the release's `SHA256SUMS`, and
-//! unpacks into the cache.
+//! The browser to start: `--chrome` or `STOPHIUM_CHROME` when given, else a packaged
+//! `stophium-chrome` of this version, else the build `stophium install` downloads from its
+//! GitHub release, checks against the release's `SHA256SUMS`, and unpacks into the cache.
 
 mod download;
+mod packaged;
 
 use std::error::Error;
 use std::fs::{self, File};
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use flate2::read::GzDecoder;
 
 use download::Release;
+use packaged::packaged;
 
 pub(crate) const RELEASES: &str = "https://github.com/stophydotdev/stophium/releases/download";
 
@@ -34,11 +36,15 @@ impl Install {
     }
 }
 
-/// Installs the browser, and unpacks the device records this build ships for `--os`.
+/// Installs the browser unless this version is packaged, and unpacks the device records this
+/// build ships for `--os`.
 pub(crate) fn ensure(from: &str) -> Result<PathBuf, String> {
     let home = crate::home::cache().map_err(|failure| failure.message)?;
     crate::browser::devices::unpack(&home.join("devices"))?;
-    install(from, platform()?, &install_dir()?)
+    match packaged() {
+        Some(chrome) => Ok(chrome),
+        None => install(from, platform()?, &install_dir()?),
+    }
 }
 
 /// The stophium Chromium build this CLI needs: the Chromium tag in `chromium/VERSION`, so a
@@ -55,12 +61,15 @@ pub(crate) const EXECUTABLE: &str = if cfg!(target_os = "macos") {
     "chrome"
 };
 
-/// The browser to start: the one given, or else the installed build.
+/// The browser to start: the one given, else the packaged one, else the installed build.
 pub(crate) fn chrome(given: Option<&Path>) -> Result<PathBuf, String> {
-    let installed = match given {
-        Some(given) => return Ok(given.to_owned()),
-        None => install_dir()?.join(EXECUTABLE),
-    };
+    if let Some(given) = given {
+        return Ok(given.to_owned());
+    }
+    if let Some(chrome) = packaged() {
+        return Ok(chrome);
+    }
+    let installed = install_dir()?.join(EXECUTABLE);
     if installed.is_file() {
         return Ok(installed);
     }

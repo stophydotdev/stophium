@@ -12,6 +12,9 @@ test("install reports download failures and returns the cached browser path offl
   t.after(() => rm(home, { recursive: true, force: true }));
   process.env["STOPHIUM_BIN"] ??= fileURLToPath(new URL("../../../target/debug/stophium", import.meta.url));
   process.env["STOPHIUM_HOME"] = home;
+  const path = process.env["PATH"];
+  t.after(() => { process.env["PATH"] = path; });
+  process.env["PATH"] = home;
   process.env["STOPHIUM_DOWNLOAD_URL"] = "invalid://offline";
   await assert.rejects(install(), /invalid:\/\/offline/);
 
