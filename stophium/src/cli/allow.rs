@@ -2,6 +2,8 @@
 //! allowed. Each capability reaches past the page, so the session must name it when it starts,
 //! and nothing can add one to a running session.
 
+mod file_url;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -195,10 +197,7 @@ fn needed(command: &SessionCommand) -> Vec<Capability> {
         action: WindowAction::New { url: Some(url) },
     } = command
     {
-        let url = url.trim_start().to_ascii_lowercase();
-        let url = url.strip_prefix("view-source:").unwrap_or(&url);
-        return url
-            .starts_with("file:")
+        return file_url::opens_files(url)
             .then_some(Capability::Files)
             .into_iter()
             .collect();
