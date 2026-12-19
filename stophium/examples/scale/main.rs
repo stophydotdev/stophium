@@ -9,7 +9,8 @@
 //! ```
 //!
 //! Each run writes one Markdown table row; `--header` writes the table's header first. Flags:
-//! `--label`, `--browsers` (per device), `--contexts` (reads or sessions to a browser),
+//! `--label`, `--browsers` (per device), `--contexts` (reads or sessions to a browser; 3
+//! reads, or the sessions [`stophium::Sizing`] fits, when left out),
 //! `--per-core` (reads at once per core), `--retire-above` (MB of PSS past which a browser
 //! takes no new reads; half the machine's memory if left out), `--per-read` and `--reserve`
 //! (MB), `--block fonts,ads` (a comma list of [`stophium::Blocked`] names on top of the
@@ -18,8 +19,9 @@
 //! turn), `--mix light,heavy,challenge,cleared` (pages, in turn), `--real example.com,...`
 //! (read these real sites over https instead), `--kill browser|renderer` (once half the
 //! reads are done),
-//! `--idle` (seconds the sessions sit) and `--park` (seconds a session sits before it parks;
-//! never if left out).
+//! `--idle` (seconds the sessions sit), `--park` (seconds a session sits before it parks;
+//! never if left out) and `--wake-deadline` (seconds a parked session may take to wake, 60
+//! if left out).
 //!
 //! A reads or sessions row ends with its failures counted by cause; stderr gets each failure
 //! in full. Reads and session commands wait for an [`stophium::Admission`] slot, `--per-core`
@@ -40,7 +42,7 @@ use std::net::SocketAddr;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::thread;
 
-use stophium::{Blocked, Launch, Read};
+use stophium::{Blocked, Launch, Read, Sizing};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -67,8 +69,11 @@ pub(crate) struct Bench {
     real: Vec<String>,
     kill: Option<String>,
     sessions: usize,
-    contexts: usize,
+    /// Reads or sessions to a browser; 3 reads, or what [`Sizing`] holds, when not given.
+    contexts: Option<usize>,
     idle: u64,
+    /// Seconds a parked session may take to wake, the wait for memory included.
+    wake_deadline: u64,
 }
 
 /// The servers a run reads through.
@@ -77,6 +82,19 @@ pub(crate) struct Run {
 }
 
 impl Bench {
+    /// Reads at once on one browser.
+    pub(crate) fn reads_per_browser(&self) -> usize {
+        self.contexts.unwrap_or(3)
+    }
+
+    /// Sessions on one browser.
+    pub(crate) fn sessions_per_browser(&self) -> usize {
+        let sized = Sizing::for_this_machine(3, self.per_core).sessions_per_browser;
+        self.contexts
+            .unwrap_or_else(|| usize::try_from(sized).unwrap_or(1))
+            .max(1)
+    }
+
     fn parse(mut words: impl Iterator<Item = String>) -> Result<Self, Error> {
         let mut bench = Self {
             mode: words.next().unwrap_or_else(|| "reads".to_owned()),
@@ -98,8 +116,9 @@ impl Bench {
             real: Vec::new(),
             kill: None,
             sessions: 100,
-            contexts: 3,
+            contexts: None,
             idle: 10,
+            wake_deadline: 60,
         };
         while let Some(flag) = words.next() {
             let value = (flag != "--header").then(|| words.next()).flatten();
@@ -134,8 +153,9 @@ impl Bench {
             "--real" => self.real = list(&value),
             "--kill" => self.kill = Some(value),
             "--sessions" => self.sessions = value.parse()?,
-            "--contexts" => self.contexts = value.parse()?,
+            "--contexts" => self.contexts = Some(value.parse()?),
             "--idle" => self.idle = value.parse()?,
+            "--wake-deadline" => self.wake_deadline = value.parse()?,
             _ => return Err(format!("unknown flag {flag}").into()),
         }
         Ok(())

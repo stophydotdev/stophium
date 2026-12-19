@@ -84,3 +84,21 @@ fn a_session_waits_for_an_admission_slot_and_opens_nothing_without_one() {
     assert!(refused.to_string().contains("no CPU slot"), "{refused}");
     assert_eq!(contexts(&browser), before);
 }
+
+#[test]
+fn a_session_does_not_wake_without_room_in_memory() {
+    let page = format!("http://127.0.0.1:{}/app", testing::serve(pages));
+    let browser = Browser::launch(&Launch::default()).unwrap();
+    let before = contexts(&browser);
+    let full = Admission::with_slots(3, 0, u64::MAX);
+    let mut session = browser
+        .session(Context::default(), Duration::from_secs(600))
+        .admitted_by(&full);
+    let refused = session
+        .read(&page, Duration::from_millis(300))
+        .err()
+        .unwrap();
+    assert!(refused.to_string().contains("no memory"), "{refused}");
+    assert!(session.wake(Duration::from_millis(300)).is_err());
+    assert_eq!(contexts(&browser), before);
+}

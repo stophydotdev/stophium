@@ -7,6 +7,7 @@ mod manager;
 mod memory;
 mod reaper;
 mod room;
+mod sizing;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use manager::{Manager, Pooled};
 pub use room::{Admission, Admitted};
+pub use sizing::Sizing;
 
 use crate::browser::limit::{Budget, Limits, deadline_after};
 use crate::browser::{Browser, Context, Launch, Loaded};
@@ -29,8 +31,7 @@ use crate::failure::{Code, Failure, Result};
 use crate::net::proxy::{Bytes, locale, timezone};
 use crate::state::State;
 
-/// How a pool starts and keeps its browsers. By default every page blocks images, fonts and
-/// media when the browser can, which stophium's Chromium can and stock Chromium cannot.
+/// How a pool starts and keeps its browsers.
 #[derive(Debug, Clone)]
 pub struct Settings {
     /// How each browser starts. A read's `device` replaces its `device`. A `block` the
@@ -39,7 +40,7 @@ pub struct Settings {
     /// Whether pages block images, fonts and media, which a read rarely needs, when the
     /// browser can. Stock Chromium cannot, and then loads them.
     pub block_heavy: bool,
-    /// The most browsers for one device.
+    /// The most browsers for one device; [`Sizing`] picks the default.
     pub browsers: u32,
     /// The most reads one browser runs at once, each in a context of its own. A browser that
     /// crashes fails every read it runs, so this bounds what one crash takes down.
@@ -63,7 +64,7 @@ impl Default for Settings {
         Self {
             launch: Launch::default(),
             block_heavy: true,
-            browsers: 4,
+            browsers: Sizing::for_this_machine(3, 3).browsers,
             contexts: 3,
             per_core: 3,
             retire_after: 150,

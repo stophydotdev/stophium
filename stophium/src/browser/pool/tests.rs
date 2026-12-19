@@ -260,3 +260,13 @@ fn a_deadline_too_far_off_to_name_fails_as_usage_instead_of_panicking() {
     let failure = pool.read(&read).err().unwrap();
     assert_eq!(failure.code, crate::failure::Code::Usage, "{failure}");
 }
+
+#[test]
+fn work_whose_memory_outlasts_it_waits_for_room_even_alone() {
+    let full = Admission::with_slots(3, 0, u64::MAX);
+    let soon = || Instant::now() + Duration::from_millis(300);
+    drop(full.enter(soon()).unwrap());
+    let refused = full.enter_lasting(soon()).err().unwrap();
+    assert!(refused.to_string().contains("no memory"), "{refused}");
+    assert_eq!(full.reading(), 0);
+}

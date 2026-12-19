@@ -48,7 +48,9 @@ impl Browser {
 
 impl<'browser> Session<'browser> {
     /// Has each read and wake wait for a slot of `admission` first, within its deadline, as
-    /// opening a context and loading a page take the CPU a pool's reads take.
+    /// opening a context and loading a page take the CPU a pool's reads take. It waits for
+    /// room in memory too, even when nothing else runs: a woken context stays, and a burst of
+    /// wakes must not fill the machine. One that finds none in time fails with `no memory`.
     #[must_use]
     pub fn admitted_by(mut self, admission: &'browser Admission) -> Self {
         self.admission = Some(admission);
@@ -150,7 +152,7 @@ impl<'browser> Session<'browser> {
     /// A slot of the session's admission, if it has one, before `until`.
     fn admit(&self, until: Instant) -> Result<Option<Admitted<'browser>>> {
         self.admission
-            .map(|admission| admission.enter(until))
+            .map(|admission| admission.enter_lasting(until))
             .transpose()
     }
 

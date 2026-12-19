@@ -64,8 +64,20 @@ impl Admission {
     /// leaves `per_read` beyond the reserve, or fails at `until`. With no read running one
     /// always goes, so a pool on a full machine still makes progress.
     pub(crate) fn enter(&self, until: Instant) -> Result<Admitted<'_>> {
+        self.enter_as(until, false)
+    }
+
+    /// [`Admission::enter`] for work whose memory outlasts it, as a session's context does
+    /// once it woke: it waits for room in memory even when nothing else runs, as one that
+    /// went anyway would stay, and a burst of them could fill the machine until the kernel
+    /// kills a browser.
+    pub(crate) fn enter_lasting(&self, until: Instant) -> Result<Admitted<'_>> {
+        self.enter_as(until, true)
+    }
+
+    fn enter_as(&self, until: Instant, lasting: bool) -> Result<Admitted<'_>> {
         let mut reads = self.reads.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut admitted = self.admit(&mut reads);
+        let mut admitted = self.admit(&mut reads, lasting);
         while admitted.is_none() {
             let left = Some(until.saturating_duration_since(Instant::now()));
             let full = reads.reading >= self.slots;
@@ -73,7 +85,7 @@ impl Admission {
             let left = left.filter(|left| !left.is_zero()).ok_or_else(late)?;
             let waited = self.finished.wait_timeout(reads, left.min(RECHECK));
             reads = waited.unwrap_or_else(PoisonError::into_inner).0;
-            admitted = self.admit(&mut reads);
+            admitted = self.admit(&mut reads, lasting);
         }
         let started = admitted.unwrap_or_else(Instant::now);
         Ok(Admitted {
@@ -83,7 +95,7 @@ impl Admission {
     }
 
     /// Admits a read if there is room, and returns when.
-    fn admit(&self, reads: &mut Reads) -> Option<Instant> {
+    fn admit(&self, reads: &mut Reads, lasting: bool) -> Option<Instant> {
         if reads.reading >= self.slots {
             return None;
         }
@@ -91,7 +103,8 @@ impl Admission {
         let warming = u64::try_from(reads.warming.len()).unwrap_or(u64::MAX);
         let needed = self.per_read.saturating_mul(warming + 1);
         let free = available().unwrap_or(u64::MAX);
-        let room = reads.reading == 0 || free >= self.reserve.saturating_add(needed);
+        let first = reads.reading == 0 && !lasting;
+        let room = first || free >= self.reserve.saturating_add(needed);
         room.then(|| {
             let started = Instant::now();
             reads.reading += 1;
@@ -156,6 +169,6 @@ fn late(full: bool) -> Failure {
 /// The cores this process may use. On Linux the standard library counts the cgroup's
 /// `cpu.max` quota and the CPU affinity mask, so a container or Fly Machine with one core
 /// gets one.
-fn cores() -> u64 {
+pub(super) fn cores() -> u64 {
     thread::available_parallelism().map_or(1, |cores| u64::try_from(cores.get()).unwrap_or(1))
 }
