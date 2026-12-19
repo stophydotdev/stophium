@@ -64,6 +64,14 @@ pub(crate) struct Args {
     switches: Vec<String>,
 }
 
+impl Args {
+    /// Whether these name the program to run: a browser path, or switches, some of which
+    /// name a program Chromium runs.
+    pub(crate) fn chooses_program(&self) -> bool {
+        self.browser.is_some() || !self.switches.is_empty()
+    }
+}
+
 /// Copies the profile, reads it with a headless browser, then removes the copy.
 pub(crate) fn from_chrome(args: &Args) -> Result<State> {
     let home = std::env::var_os("HOME").map(|home| Path::new(&home).join(DEFAULT_PROFILE));

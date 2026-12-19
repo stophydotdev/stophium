@@ -2,6 +2,8 @@
 //! allowed. Each capability reaches past the page, so the session must name it when it starts,
 //! and nothing can add one to a running session.
 
+mod file_url;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -35,7 +37,17 @@ pub(crate) enum Capability {
     Downloads,
     /// Intercept and change the page's requests.
     Route,
+    /// Save, load or import cookies and localStorage with `state`. Whoever types `state` on
+    /// the command line grants it; an `mcp` client needs it, and no tool runs `state` yet.
+    State,
+    /// Save logins and log in with them through `auth`. Whoever types `auth` on the command
+    /// line grants it; an `mcp` client needs it, and no tool runs `auth` yet.
+    Auth,
 }
+
+/// What only the person at the command line grants by typing the command: an `mcp` client
+/// needs each named in `mcp --allow`.
+const PERSONAL: [Capability; 2] = [Capability::State, Capability::Auth];
 
 /// The flags of `open` and `mcp` that hold for as long as the session runs.
 #[derive(clap::Args, Debug, Clone, Default)]
@@ -108,10 +120,22 @@ fn calls_pages(command: &SessionCommand) -> bool {
 }
 
 /// Fails with `denied` unless the running session, or else the `open` that starts it, allows
-/// `capability`. Other commands on a session that is not running fail later with `no_session`.
-/// A record that grants it settles the check without connecting: a command on a browser that
-/// is gone fails later all the same.
+/// `capability`. A context's own grants, which `mcp` sets, are the only ones it has. Other
+/// commands on a session that is not running fail later with `no_session`. A record that grants
+/// it settles the check without connecting: a command on a browser that is gone fails later all
+/// the same.
 fn check(command: &SessionCommand, context: &Context, capability: Capability) -> Result<()> {
+    let name = format!("{capability:?}").to_lowercase();
+    if let Some(granted) = &context.granted {
+        if granted.contains(&capability) {
+            return Ok(());
+        }
+        let message = format!("`stophium mcp` was started without `--allow {name}`");
+        return Err(Failure::new(Code::Denied, message));
+    }
+    if PERSONAL.contains(&capability) {
+        return Ok(());
+    }
     let recorded = context.record().ok().flatten();
     if recorded.is_some_and(|record| record.allowed.contains(&capability)) {
         return Ok(());
@@ -126,7 +150,7 @@ fn check(command: &SessionCommand, context: &Context, capability: Capability) ->
     if granted.contains(&capability) {
         return Ok(());
     }
-    let (session, name) = (&context.session, format!("{capability:?}").to_lowercase());
+    let session = &context.session;
     let message = format!("session `{session}` was started without `--allow {name}`");
     Err(Failure::new(Code::Denied, message))
 }
@@ -141,6 +165,10 @@ fn needed(command: &SessionCommand) -> Vec<Capability> {
         paths.iter().map(PathBuf::as_path).collect()
     } else if let SessionCommand::Recording(command) = command {
         command.path().into_iter().collect()
+    } else if let SessionCommand::State { .. } = command {
+        return vec![Capability::State];
+    } else if let SessionCommand::Auth { .. } = command {
+        return vec![Capability::Auth];
     } else if let SessionCommand::Eval(eval) = command {
         let file = eval.file.as_deref().filter(|path| !inside(path));
         return [Some(Capability::Eval), file.map(|_| Capability::Files)]
@@ -169,10 +197,7 @@ fn needed(command: &SessionCommand) -> Vec<Capability> {
         action: WindowAction::New { url: Some(url) },
     } = command
     {
-        let url = url.trim_start().to_ascii_lowercase();
-        let url = url.strip_prefix("view-source:").unwrap_or(&url);
-        return url
-            .starts_with("file:")
+        return file_url::opens_files(url)
             .then_some(Capability::Files)
             .into_iter()
             .collect();
