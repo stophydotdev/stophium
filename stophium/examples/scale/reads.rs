@@ -3,13 +3,13 @@
 
 use std::io::Write;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process};
-use stophium::{Pool, Read, Settings};
+use stophium::{Launch, Pool, Read, Settings};
 
 use crate::memory::{self, Sample, Sampler, megabytes};
 use crate::{Bench, Error, Run};
@@ -26,9 +26,8 @@ struct Done {
 struct Shared<'run> {
     bench: &'run Bench,
     run: &'run Run,
-    pool: Pool,
+    pool: Arc<Pool>,
     next: AtomicUsize,
-    busy: Arc<AtomicU64>,
     done: Mutex<Vec<Done>>,
 }
 
@@ -45,12 +44,13 @@ pub(crate) fn run(bench: &Bench, run: &Run, out: &mut impl Write) -> Result<(), 
     let shared = Shared {
         bench,
         run,
-        pool: Pool::new(bench.settings()),
+        pool: Arc::new(Pool::new(bench.settings())),
         next: AtomicUsize::new(0),
-        busy: Arc::new(AtomicU64::new(0)),
         done: Mutex::new(Vec::with_capacity(bench.reads)),
     };
-    let sampler = Sampler::start(Arc::clone(&shared.busy), Duration::from_millis(500));
+    let pool = Arc::clone(&shared.pool);
+    let reading = move || pool.status().reading;
+    let sampler = Sampler::start(Box::new(reading), Duration::from_millis(500));
     let started = Instant::now();
     thread::scope(|scope| {
         if let Some(target) = bench.kill.as_deref() {
@@ -79,9 +79,7 @@ impl Shared<'_> {
         };
         while let Some(index) = claim() {
             let read = self.bench.read(self.run, index);
-            self.busy.fetch_add(1, Ordering::SeqCst);
             let finished = read_once(&self.pool, &read);
-            self.busy.fetch_sub(1, Ordering::SeqCst);
             let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
             done.push(finished);
         }
@@ -196,8 +194,17 @@ impl Tally {
 impl Bench {
     /// The pool settings this bench asks for.
     pub(crate) fn settings(&self) -> Settings {
+        let default = Settings::default();
         Settings {
-            launch: self.launch(),
+            launch: Launch {
+                block: Vec::new(),
+                ..self.launch()
+            },
+            block: if self.block.is_empty() {
+                default.block
+            } else {
+                self.block.clone()
+            },
             browsers: self.browsers,
             contexts: u32::try_from(self.contexts).unwrap_or(u32::MAX),
             reads: self
@@ -207,7 +214,7 @@ impl Bench {
             reserve: self.memory.map_or(self.reserve << 20, |limit| {
                 memory::available().saturating_sub(limit << 20)
             }),
-            ..Settings::default()
+            ..default
         }
     }
 }

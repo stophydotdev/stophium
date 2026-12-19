@@ -10,7 +10,8 @@
 //!
 //! Each run writes one Markdown table row; `--header` writes the table's header first. Flags:
 //! `--label`, `--browsers` (per device and country), `--per-read` and `--reserve` (MB),
-//! `--block fast,images` (a comma list of [`stophium::Blocked`] names), `--args` (Chromium
+//! `--block fast,images` (a comma list of [`stophium::Blocked`] names, for the pool's reads and
+//! every session), `--whole` (reads load whole pages), `--args` (Chromium
 //! switches, space separated), `--countries DE,US` (one per read, in turn), `--mix
 //! light,heavy,challenge,cleared` (pages, in turn), `--real example.com,...` (read these real
 //! sites over https instead), `--kill browser|renderer` (once half the reads are done),
@@ -57,6 +58,7 @@ pub(crate) struct Bench {
     contexts: usize,
     cap: Option<u32>,
     memory: Option<u64>,
+    whole: bool,
     idle: u64,
 }
 
@@ -86,18 +88,21 @@ impl Bench {
             contexts: 1,
             cap: None,
             memory: None,
+            whole: false,
             idle: 10,
         };
         while let Some(flag) = words.next() {
-            let value = (flag != "--header").then(|| words.next()).flatten();
+            let switch = flag == "--header" || flag == "--whole";
+            let value = (!switch).then(|| words.next()).flatten();
             bench.set(&flag, value)?;
         }
         Ok(bench)
     }
 
     fn set(&mut self, flag: &str, value: Option<String>) -> Result<(), Error> {
-        if flag == "--header" {
-            self.header = true;
+        if flag == "--header" || flag == "--whole" {
+            self.header |= flag == "--header";
+            self.whole |= flag == "--whole";
             return Ok(());
         }
         let value = value.ok_or_else(|| format!("{flag} needs a value"))?;
@@ -150,6 +155,7 @@ impl Bench {
             proxy: Some(site::proxy_url(run.proxy)),
             timezone: Some(zone(&country).to_owned()),
             country: Some(country),
+            block: !self.whole,
             ..Read::default()
         }
     }

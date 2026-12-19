@@ -19,14 +19,21 @@ use room::Room;
 
 use crate::browser::{Browser, Context, Launch, Loaded};
 use crate::failure::{Code, Failure, Result};
+use crate::net::block::Blocked;
 use crate::net::proxy::{Bytes, locale};
 use crate::state::State;
 
 /// How a pool starts and keeps its browsers.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    /// How each browser starts. A read's `device` replaces its `device`.
+    /// How each browser starts. A read's `device` replaces its `device`, and a read that
+    /// blocks adds [`Settings::block`] to its `block`.
     pub launch: Launch,
+    /// What reads block unless they ask for whole pages: by default ads, images, fonts and
+    /// media, which a read of the HTML never needs and the proxy bills by the byte. Tracker
+    /// and annoyance lists stay off: `EasyPrivacy` blocks the scripts of `DataDome`, `PerimeterX`
+    /// and Akamai, and a page behind their wall can then never clear its challenge.
+    pub block: Vec<Blocked>,
     /// The most browsers for one device.
     pub browsers: u32,
     /// The most reads one browser runs at once, each in a context of its own. A browser that
@@ -50,6 +57,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             launch: Launch::default(),
+            block: SCRAPE.to_vec(),
             browsers: 4,
             contexts: 16,
             retire_after: 500,
@@ -76,6 +84,8 @@ pub struct Read {
     pub timezone: Option<String>,
     /// How long the whole read may take, the wait for a browser and for memory included.
     pub deadline: Duration,
+    /// Blocks what [`Settings::block`] lists. True by default; false loads whole pages.
+    pub block: bool,
 }
 
 impl Default for Read {
@@ -86,6 +96,7 @@ impl Default for Read {
             country: None,
             device: None,
             timezone: None,
+            block: true,
             deadline: Duration::from_secs(60),
         }
     }
@@ -114,7 +125,16 @@ pub struct Status {
     pub reading: u64,
 }
 
-type Key = Option<PathBuf>;
+/// What one-off reads block by default.
+const SCRAPE: [Blocked; 4] = [
+    Blocked::Ads,
+    Blocked::Images,
+    Blocked::Fonts,
+    Blocked::Media,
+];
+
+/// Browsers are kept per device, and apart for reads that block and reads that do not.
+type Key = (Option<PathBuf>, bool);
 
 /// Browsers for many reads at once, kept per device. Each browser runs up to
 /// [`Settings::contexts`] reads at once, each in a context of its own with its own cookies,
@@ -200,15 +220,21 @@ impl Pool {
 
     /// The browsers for the read's device, made the first time they are needed.
     fn browsers(&self, read: &Read) -> Result<r2d2::Pool<Manager>> {
-        let key = read.device.clone();
+        let key = (read.device.clone(), read.block);
         let mut browsers = self.browsers.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(pool) = browsers.get(&key) {
             return Ok(pool.clone());
         }
-        let launch = Launch {
-            device: key.clone().or_else(|| self.settings.launch.device.clone()),
+        let mut launch = Launch {
+            device: key
+                .0
+                .clone()
+                .or_else(|| self.settings.launch.device.clone()),
             ..self.settings.launch.clone()
         };
+        if read.block {
+            launch.block.extend(&self.settings.block);
+        }
         let contexts = self.settings.contexts.max(1);
         let manager = Manager {
             options: launch.options()?,
