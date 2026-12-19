@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::cdp::World;
 use crate::cdp::input::{Button, Point};
 use crate::cli::overrides::Overrides;
 
@@ -30,18 +31,6 @@ pub(crate) struct Carried {
     /// shows the same document.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) worlds: Vec<World>,
-}
-
-/// An isolated world in one document: the target whose session reaches its frame, the frame,
-/// the document's loader id and the world's execution context id. Context ids count up in
-/// each renderer process, so once the frame moves to another process the same id can name
-/// another world, even the page's own; a document never moves, so its loader id rules that out.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct World {
-    pub(crate) target: String,
-    pub(crate) frame: String,
-    pub(crate) loader: String,
-    pub(crate) id: i64,
 }
 
 /// The mouse and keyboard on one tab: where the mouse is, in the tab's viewport, the button

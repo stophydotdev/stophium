@@ -14,7 +14,8 @@ use std::rc::Rc;
 use serde_json::json;
 
 use super::{Connection, Event, Link};
-use crate::cli::carried::World;
+use serde::{Deserialize, Serialize};
+
 use crate::failure::Result;
 
 /// How many isolated worlds a connection and a session's record keep at most: the newest.
@@ -129,4 +130,16 @@ impl Link {
         }
         event.method != "Network.responseReceived"
     }
+}
+
+/// An isolated world in one document: the target whose session reaches its frame, the frame,
+/// the document's loader id and the world's execution context id. Context ids count up in
+/// each renderer process, so once the frame moves to another process the same id can name
+/// another world, even the page's own; a document never moves, so its loader id rules that out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct World {
+    pub(crate) target: String,
+    pub(crate) frame: String,
+    pub(crate) loader: String,
+    pub(crate) id: i64,
 }

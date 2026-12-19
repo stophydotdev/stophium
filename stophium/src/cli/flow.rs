@@ -3,11 +3,11 @@
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::cdp::frame::Scope;
 use crate::cdp::target::{self, Target};
 use crate::cli::carried::Answer;
 use crate::cli::commands::{Context, Output, current};
 use crate::cli::dialog;
+use crate::cli::scope::Scope;
 use crate::cli::wait::{self, Wait};
 use crate::failure::{Code, Failure, Result};
 

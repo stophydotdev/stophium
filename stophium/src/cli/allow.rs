@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::browser::limit::Limits;
 use crate::cli::act::ActCommand;
+use crate::cli::budget;
 use crate::cli::capture::CaptureCommand;
 use crate::cli::commands::{Context, Output};
 use crate::cli::dispatch::{Get, WindowAction};
@@ -17,8 +18,8 @@ use crate::cli::flow::FlowCommand;
 use crate::cli::network::{NetworkCommand, ReportCommand, route};
 use crate::failure::{Code, Failure, Result};
 use crate::{
-    cli::dialog, cli::dispatch::SessionCommand, cli::dispatch::TabAction, cli::network,
-    cli::overrides, state::cookies,
+    cli::cookies, cli::dialog, cli::dispatch::SessionCommand, cli::dispatch::TabAction,
+    cli::network, cli::overrides,
 };
 
 /// Something a session may do only when `--allow` named it as the session started.
@@ -58,7 +59,7 @@ pub(crate) fn run(command: SessionCommand, context: &Context) -> Result<Output> 
     if matches!(command, SessionCommand::Open { .. }) {
         let outcome = crate::cli::dispatch::session_command(command, context);
         crate::cli::watch::ended();
-        return context.budget.finish(outcome);
+        return budget::finish(&context.budget, outcome);
     }
     guarded(command, context)
 }
@@ -84,7 +85,7 @@ pub(crate) fn guarded(command: SessionCommand, context: &Context) -> Result<Outp
         recorded()
     };
     crate::cli::watch::ended();
-    context.budget.finish(outcome)
+    budget::finish(&context.budget, outcome)
 }
 
 /// Whether `command` calls a page, which a dialog can hold and which can run script for it.

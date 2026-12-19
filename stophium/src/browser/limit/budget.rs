@@ -14,12 +14,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{Limits, SIZES, TIMES, written};
 use crate::cdp::Event;
-use crate::cli::commands::Output;
-use crate::cli::session::Record;
 use crate::failure::{Code, Failure, Result};
 use crate::{browser::launch, poll};
 
@@ -48,15 +46,16 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
-    /// Applies the session's limits from now until the command ends, the time limit counting
-    /// from the first call. Starting a browser takes no time from it.
-    pub(crate) fn begin(&self, record: &Record) {
+    /// Applies `limits` to the browser whose process group is `group` from now until the
+    /// command ends, the time limit counting from the first call. Starting a browser takes no
+    /// time from it.
+    pub(crate) fn begin(&self, limits: Limits, group: i32) {
         self.started.get_or_init(Instant::now);
-        self.limits.set(record.limits);
-        let Some(cap) = record.limits.memory else {
+        self.limits.set(limits);
+        let Some(cap) = limits.memory else {
             return;
         };
-        let (group, killed) = (record.pid, Arc::clone(&self.killed));
+        let killed = Arc::clone(&self.killed);
         self.watch.borrow_mut().get_or_insert_with(|| {
             let (stop, stopped) = mpsc::channel();
             let thread = thread::spawn(move || watch(group, cap, &stopped, &killed));
@@ -129,38 +128,23 @@ impl Budget {
         received.values().sum::<u64>() > cap && !self.refused.replace(true)
     }
 
-    /// The command's result once its limits are counted: a renderer it killed turns any result
-    /// into that failure, and refused requests are said in the output or the failure. The
-    /// memory watch stops first, so it cannot kill a renderer after this reports.
-    pub(crate) fn finish(&self, outcome: Result<Output>) -> Result<Output> {
+    /// Stops the memory watch, so it cannot kill a renderer after this, and fails if it killed
+    /// one, unless the command already failed for a limit.
+    pub(crate) fn stop(&self, failed_for_limit: bool) -> Result<()> {
         if let Some((stop, thread)) = self.watch.take() {
             drop(stop);
             thread.join().ok();
         }
-        if !matches!(&outcome, Err(failure) if failure.code == Code::Limit) {
-            self.check_memory("the command")?;
+        if failed_for_limit {
+            return Ok(());
         }
-        if !self.refused.get() {
-            return outcome;
-        }
-        let received: u64 = self.received.borrow().values().sum();
-        let (got, cap) = (
-            written(received, &SIZES),
-            written(self.bytes().unwrap_or(0), &SIZES),
-        );
-        let note = format!(
-            "limit bytes reached: the tab received {got} of `--limit bytes={cap}`, so stophium refused its later requests and stopped its loads"
-        );
-        let mut output = outcome.map_err(|failure| Failure {
-            message: format!("{}; {note}", failure.message),
-            ..failure
-        })?;
-        output.text = format!("{}\n{note}", output.text);
-        if let Some(fields) = output.json.as_object_mut() {
-            let limit = json!({"reached": "bytes", "received": received});
-            fields.insert("limit".to_owned(), limit);
-        }
-        Ok(output)
+        self.check_memory("the command")
+    }
+
+    /// The bytes the tab received, once the byte cap refused its later requests.
+    pub(crate) fn refused(&self) -> Option<u64> {
+        let received = self.received.borrow().values().sum();
+        self.refused.get().then_some(received)
     }
 }
 

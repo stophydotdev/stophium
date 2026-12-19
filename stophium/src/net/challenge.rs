@@ -20,6 +20,7 @@ use crate::browser::limit;
 use crate::browser::page;
 use crate::browser::tab::{self, Attached};
 use crate::cdp::Connection;
+#[cfg(feature = "cli")]
 use crate::cli::commands::{Context, Output, current_attached};
 use crate::failure::{Code, Failure, Ran, Result};
 
@@ -31,15 +32,16 @@ const POLL: Duration = Duration::from_millis(250);
 const READ: &str = include_str!("challenge/read.js");
 
 /// How long a command that loads a page waits for a challenge on it to clear by itself.
-#[derive(clap::Args, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "cli", derive(clap::Args))]
 pub(crate) struct Wait {
     /// How long to wait for a bot challenge to clear by itself, such as `15s` or `500ms`.
-    #[arg(
+    #[cfg_attr(feature = "cli", arg(
         long = "challenge-wait",
         value_name = "DURATION",
         default_value = "15s",
         value_parser = duration
-    )]
+    ))]
     pub(crate) wait: Duration,
 }
 
@@ -188,6 +190,7 @@ pub(crate) fn landed(
 }
 
 /// Adds a challenge that cleared by itself to the output of the command that loaded the page.
+#[cfg(feature = "cli")]
 pub(crate) fn mention(mut output: Output, landed: Result<Option<Cleared>>) -> Result<Output> {
     let Some(Cleared(marker, waited)) = landed? else {
         return Ok(output);
@@ -202,6 +205,7 @@ pub(crate) fn mention(mut output: Output, landed: Result<Option<Cleared>>) -> Re
 
 /// `stophium challenge`: the challenge the tab shows now. It reads the document alone, as the
 /// headers of a response that came before the command are gone.
+#[cfg(feature = "cli")]
 pub(crate) fn check(context: &Context) -> Result<Output> {
     let (mut record, mut connection, chosen, attached) = current_attached(context)?;
     tab::enable(&mut connection, &attached)?;

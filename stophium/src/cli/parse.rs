@@ -16,7 +16,7 @@ use crate::cli::dispatch::{Get, TabAction};
 use crate::cli::flow::FlowCommand;
 use crate::cli::network::ReportCommand;
 use crate::cli::read::ReadCommand;
-use crate::{cdp::eval, cli::Cli, cli::Globals, net::challenge, state::cookies, state::storage};
+use crate::{cli::Cli, cli::Globals, cli::cookies, cli::eval, cli::storage, net::challenge};
 
 /// The command line, as the whole tree reads it.
 pub(crate) fn cli() -> Cli {

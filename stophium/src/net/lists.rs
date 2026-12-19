@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 use ureq::{Agent, Proxy};
 
+#[cfg(feature = "cli")]
 use crate::cli::commands::Output;
 use crate::failure::{Code, Failure, Result};
 use crate::net::block::Blocked;
@@ -49,7 +50,9 @@ pub(crate) const ALL: [List; 3] = [
 ];
 
 /// `stophium lists`: what is cached and how old it is, or `update` to download them again.
-#[derive(clap::Subcommand, Clone, Copy)]
+#[cfg(feature = "cli")]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "cli", derive(clap::Subcommand))]
 pub(crate) enum Action {
     /// List the cached filter lists and their age.
     List,
@@ -58,6 +61,7 @@ pub(crate) enum Action {
     Update,
 }
 
+#[cfg(feature = "cli")]
 pub(crate) fn run(action: Option<Action>) -> Result<Output> {
     let root = home::cache()?;
     let (mut lines, mut entries) = (Vec::new(), Vec::new());
@@ -133,6 +137,7 @@ fn path(root: &Path, list: &List) -> PathBuf {
     root.join("lists").join(format!("{}.txt", list.name))
 }
 
+#[cfg(feature = "cli")]
 fn age(path: &Path) -> Option<Duration> {
     let modified = fs::metadata(path).and_then(|file| file.modified()).ok()?;
     Some(
@@ -142,6 +147,7 @@ fn age(path: &Path) -> Option<Duration> {
     )
 }
 
+#[cfg(feature = "cli")]
 fn words(age: Duration) -> String {
     let minutes = age.as_secs() / 60;
     match (minutes / (60 * 24), minutes / 60, minutes) {

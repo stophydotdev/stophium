@@ -11,15 +11,19 @@ readme = "README.md"
 [lints]
 workspace = true
 
+[features]
+default = ["cli"]
+cli = ["dep:clap", "dep:hmac", "dep:png", "dep:signal-hook"]
+
 [dependencies]
-clap = { version = "4", features = ["derive", "env"] }
-signal-hook = "0.3"
+clap = { version = "4", features = ["derive", "env"], optional = true }
+signal-hook = { version = "0.3", optional = true }
 rustix = { version = "1", features = ["event", "fs", "net", "pipe", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 base64 = "0.23.1"
 tungstenite = "0.30.0"
-png = "0.18"
+png = { version = "0.18", optional = true }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls", "platform-verifier", "socks-proxy"] }
 rustls = "0.23"
 sha2 = "0.11"
@@ -29,7 +33,7 @@ percent-encoding = "2.3.2"
 adblock.workspace = true
 chacha20poly1305 = "0.11.0"
 getrandom = "0.4.4"
-hmac = "0.13.0"
+hmac = { version = "0.13.0", optional = true }
 sha1 = "0.11.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -37,3 +41,7 @@ dbus = { version = "0.9.12", features = ["vendored"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7.0"
+
+[[bin]]
+name = "stophium"
+required-features = ["cli"]

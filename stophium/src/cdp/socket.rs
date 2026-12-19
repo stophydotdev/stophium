@@ -22,11 +22,11 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
 use crate::browser::limit::Budget;
-use crate::cli::carried::World;
 use crate::failure::{Code, Failure, Result};
 use incoming::{Incoming, Outcome};
 pub(crate) use incoming::{field, text};
 pub(crate) use inline::{Answered, Inline, Outbox};
+pub(crate) use kept::World;
 pub(crate) use pipeline::Call;
 
 /// How long a DevTools command may take before it fails.

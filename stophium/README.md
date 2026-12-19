@@ -21,3 +21,10 @@ The bundled browser download supports Linux x64. To use a local Chromium
 executable, skip installation and use `Browser::launch_with_path(path)`
 or set `STOPHIUM_CHROME` before calling `launch()`. Installation reuses
 the versioned cache. Only navigate to pages you have permission to access.
+
+The default `cli` feature builds the `stophium` command line. A service that
+embeds the library can leave it out, and with it clap:
+
+```toml
+stophium = { version = "0.1.0", default-features = false }
+```

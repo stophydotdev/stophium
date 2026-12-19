@@ -16,13 +16,15 @@ use download::Release;
 pub(crate) const RELEASES: &str = "https://github.com/stophydotdev/stophium/releases/download";
 
 /// Where `stophium install` downloads from.
-#[derive(clap::Args)]
+#[cfg(feature = "cli")]
+#[cfg_attr(feature = "cli", derive(clap::Args))]
 pub(crate) struct Install {
     /// A mirror of stophium's GitHub release downloads, holding `chromium-<version>/<asset>`.
-    #[arg(long, env = "STOPHIUM_DOWNLOAD_URL", default_value = RELEASES)]
+    #[cfg_attr(feature = "cli", arg(long, env = "STOPHIUM_DOWNLOAD_URL", default_value = RELEASES))]
     from: String,
 }
 
+#[cfg(feature = "cli")]
 impl Install {
     /// Installs the browser unless it is already there, then prints its path.
     pub(crate) fn run(&self) -> Result<(), String> {

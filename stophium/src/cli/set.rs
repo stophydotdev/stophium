@@ -12,11 +12,11 @@ use serde_json::{Value, json};
 
 use crate::browser::tab;
 use crate::cdp::Connection;
-use crate::cdp::frame::Scope;
 use crate::cdp::target::{self, Target};
 use crate::cli::commands::{Context, Output};
 use crate::cli::contexts;
 use crate::cli::overrides::{Credentials, Highlight, header, site};
+use crate::cli::scope::Scope;
 use crate::failure::{Code, Failure, Result};
 
 const METRICS: &str = "Emulation.setDeviceMetricsOverride";

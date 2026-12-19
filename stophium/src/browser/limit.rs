@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use budget::Budget;
 
-const SIZES: [(&str, u64); 3] = [("gb", 1 << 30), ("mb", 1 << 20), ("kb", 1 << 10)];
+pub(crate) const SIZES: [(&str, u64); 3] = [("gb", 1 << 30), ("mb", 1 << 20), ("kb", 1 << 10)];
 const TIMES: [(&str, u64); 3] = [("m", 60_000), ("s", 1_000), ("ms", 1)];
 
 /// The caps a session started with, any of them unset.
@@ -73,7 +73,7 @@ pub(crate) fn amount(value: &str, units: &[(&str, u64)]) -> Option<u64> {
 
 /// `amount` as `--limit` writes it: in the largest of `units` that divides it. A size no unit
 /// divides, or that only `kb` divides past a megabyte, is written in MB with one decimal.
-fn written(amount: u64, units: &[(&str, u64)]) -> String {
+pub(crate) fn written(amount: u64, units: &[(&str, u64)]) -> String {
     let unit = units.iter().find(|(name, scale)| {
         amount.is_multiple_of(*scale) && !(*name == "kb" && amount >= 1 << 20)
     });

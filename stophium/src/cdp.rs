@@ -9,4 +9,6 @@ pub(crate) mod reference;
 mod socket;
 pub(crate) mod target;
 
-pub(crate) use socket::{Answered, Call, Connection, Event, Inline, Outbox, field, text, unknown};
+pub(crate) use socket::{
+    Answered, Call, Connection, Event, Inline, Outbox, World, field, text, unknown,
+};
