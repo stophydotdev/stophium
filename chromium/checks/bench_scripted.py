@@ -3,8 +3,9 @@
 are done by a fixed script, each tool the way its own guide teaches: no model, so it repeats
 exactly and costs nothing. A model may take other steps; bench_agents.py measures that.
 
-- stophium: `open` prints the page, each action prints what it did and what changed, `read`
-  prints the main content as Markdown.
+- stophium: `open` prints the page's refs, each action prints what it did and what changed,
+  `read` prints the main content as plain text; with `--batch`, each flow is one `batch`, as
+  its guide teaches for steps known in advance.
 - stophium-before (a build before snapshot diffs): `snapshot -i` after `open` and after each
   action, `snapshot` to read.
 - agent-browser: `snapshot -i` after `open`, each action with `--observe` for its delta, `read`
@@ -17,6 +18,7 @@ Tokens are counted with tiktoken's o200k_base, as bench_tokens.py does:
 """
 
 import argparse
+import json
 import subprocess
 import time
 
@@ -49,7 +51,6 @@ FLOWS = {
         ("act", "fill", "#user-name", "standard_user"),
         ("act", "fill", "#password", "secret_sauce"),
         ("act", "click", "#login-button"),
-        ("act", "select", ".product_sort_container", "lohi"),
         ("act", "click", "#add-to-cart-sauce-labs-onesie"),
         ("act", "click", ".shopping_cart_link"),
         ("act", "click", "#checkout"),
@@ -80,14 +81,18 @@ def commands(tool, step):
     return [rest] + ([["snapshot", "-i"]] if tool == "stophium-before" else [])
 
 
-def run_flow(tool, binary, steps):
+def run_flow(tool, binary, steps, batch):
+    """Runs the flow's commands one at a time, or with `batch` stophium's all in one `batch`, as
+    its guide teaches for steps known in advance."""
+    argvs = [argv for step in steps for argv in commands(tool, step)]
+    if batch and tool == "stophium":
+        argvs = [["batch", json.dumps(argvs)]]
     tokens, count = 0, 0
-    for step in steps:
-        for argv in commands(tool, step):
-            done = subprocess.run([binary, "--session", "scripted", *argv], capture_output=True,
-                                  text=True, timeout=180)
-            tokens += len(ENCODING.encode(done.stdout + done.stderr, disallowed_special=()))
-            count += 1
+    for argv in argvs:
+        done = subprocess.run([binary, "--session", "scripted", *argv], capture_output=True,
+                              text=True, timeout=180)
+        tokens += len(ENCODING.encode(done.stdout + done.stderr, disallowed_special=()))
+        count += 1
     subprocess.run([binary, "--session", "scripted", "close"], capture_output=True)
     return tokens, count
 
@@ -97,6 +102,7 @@ def main():
     parser.add_argument("--stophium", required=True)
     parser.add_argument("--before", required=True)
     parser.add_argument("--agent-browser", required=True)
+    parser.add_argument("--batch", action="store_true", help="stophium runs each flow in one batch")
     args = parser.parse_args()
     tools = {"stophium": args.stophium, "stophium-before": args.before,
              "agent-browser": args.agent_browser}
@@ -107,7 +113,7 @@ def main():
         cells = []
         for tool, binary in tools.items():
             started = time.monotonic()
-            tokens, count = run_flow(tool, binary, steps)
+            tokens, count = run_flow(tool, binary, steps, args.batch)
             seconds = time.monotonic() - started
             totals[tool][0] += tokens
             totals[tool][1] += count

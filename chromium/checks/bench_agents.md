@@ -33,6 +33,28 @@ What this shows:
   - Tool time. Each stophium action reads the page before and after and waits until it holds still, about 0.35 s against 0.26 s for agent-browser's `--observe` and 0.12 s for a bare action. In tool time alone, agent-browser is 15% faster over the six flows. One model turn costs seconds, so stophium should still finish sooner end to end, but only the model runs below can show that.
   - Simple reads. On `product`, stophium-before reads fewer tokens (376 against 520), because `open` now prints the page's refs before `read`.
 
+## Second round without a model
+
+The model runs below found browser-use cheapest and agent-browser fastest. The second round made four changes:
+
+- `batch` takes its commands as an argument, and the skill teaches batching every known step.
+- `read` is bounded to 4,000 characters, drops link addresses unless `--links` is given, and adds `--match`.
+- A snapshot of only refs starts with a 300-character text preview.
+- Less work per action: an action inside a batch reads nothing before it, a field action skips the quiet wait, and the snapshot after an action reuses settle's last tree read.
+
+`checkout` here leaves out the sort `select`, which fails on saucedemo on this and the earlier stack alike (`stophium.not_editable`).
+
+| build | tokens | commands | seconds |
+|---|---|---|---|
+| stack before the second round | 8,925 | 36 | 12.6 |
+| second round, one command at a time | 5,782 | 36 | 9.7 |
+| second round, each flow one `batch` (`--batch`) | 2,415 | 6 | 10.2 |
+| agent-browser 0.45.1 | 17,195 | 42 | 10.6 |
+
+- Bounded reads cut `docs` from 6,015 to 2,247 tokens one command at a time, and to 903 in a batch.
+- Less work per action cut tool time 23% (12.6 s to 9.7 s).
+- Run as one batch, these known flows take 6 commands instead of 36. In a model run a batch ends wherever the agent needs to see the page first, so the real saving is smaller.
+
 ## Results with the model (`bench_agents.py`)
 
 Run on 2026-12-20: 3 runs of all 20 tasks per tool, 240 runs, `claude-sonnet-5-5`. stophium is this stack, stophium-before is `origin/main` (fff84de), agent-browser is 0.45.1, browser-use is 1.0.12. Every tool drove the same system Chromium 159 headless. Cost is computed from the token counts at the prices above and comes to $4.23 with a $0.16 pilot, far under the $40 plan, so nothing was cut.
