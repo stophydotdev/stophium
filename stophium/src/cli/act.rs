@@ -244,6 +244,16 @@ fn with_hand(
     context: &Context,
     act: impl FnOnce(&mut Frame, &mut Hand) -> Result<Output>,
 ) -> Result<Output> {
+    with_hand_on(context, false, act)
+}
+
+/// [`with_hand`] for an action that only sets a field when `field`, which the page shows
+/// changed as soon as it ran.
+fn with_hand_on(
+    context: &Context,
+    field: bool,
+    act: impl FnOnce(&mut Frame, &mut Hand) -> Result<Output>,
+) -> Result<Output> {
     let mut scope = Scope::open(context)?;
     let tab = scope.tab.id.clone();
     let last = scope.record.carried.mouse.take();
@@ -256,7 +266,7 @@ fn with_hand(
         .frame
         .top_send("Page.setInterceptFileChooserDialog", intercept)?;
     let start = scope.frame.place.clone();
-    let before = observe::before(&mut scope.frame, &tab);
+    let before = observe::before(context, &mut scope.frame, &tab, field);
     let outcome = act(&mut scope.frame, &mut hand);
     let outcome = outcome.map(|output| {
         scope.frame.go(start);
@@ -295,7 +305,7 @@ fn freehand(
 /// Does `action` to the element `target` names.
 fn on(context: &Context, target: &str, action: &Action) -> Result<Output> {
     let target = Target::parse(target)?;
-    with_hand(context, |frame, hand| {
+    with_hand_on(context, action.sets_field(), |frame, hand| {
         let element = if action.places() {
             target::find_placing(frame, &target)?
         } else {
