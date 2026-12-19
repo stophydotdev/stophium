@@ -114,7 +114,7 @@ Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer
 
 ## Capabilities
 
-Reading and acting on the page are always allowed. The user grants more when the session starts, with `open --allow` or `mcp --allow`: `files` for upload, pdf and screenshot paths outside the working directory, and `file:` pages; `eval`, `downloads` and `route` for the commands that need them. A command that needs a capability the session lacks fails with `stophium.denied`. `mcp` gets only what `mcp --allow` names.
+Reading and acting on the page are always allowed. The user grants more when the session starts, with `open --allow` or `mcp --allow`: `files` for upload, pdf and screenshot paths outside the working directory, and `file:` pages; `eval`, `downloads` and `route` for their commands. A command that needs a capability the session lacks fails with `stophium.denied`. `mcp` gets only what `mcp --allow` names.
 
 ## Limits
 
