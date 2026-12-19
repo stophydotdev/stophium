@@ -19,8 +19,9 @@
 //! turn), `--mix light,heavy,challenge,cleared` (pages, in turn), `--real example.com,...`
 //! (read these real sites over https instead), `--kill browser|renderer` (once half the
 //! reads are done),
-//! `--idle` (seconds the sessions sit) and `--park` (seconds a session sits before it parks;
-//! never if left out).
+//! `--idle` (seconds the sessions sit), `--park` (seconds a session sits before it parks;
+//! never if left out) and `--wake-deadline` (seconds a parked session may take to wake, 60
+//! if left out).
 //!
 //! A reads or sessions row ends with its failures counted by cause; stderr gets each failure
 //! in full. Reads and session commands wait for an [`stophium::Admission`] slot, `--per-core`
@@ -71,6 +72,8 @@ pub(crate) struct Bench {
     /// Reads or sessions to a browser; 3 reads, or what [`Sizing`] holds, when not given.
     contexts: Option<usize>,
     idle: u64,
+    /// Seconds a parked session may take to wake, the wait for memory included.
+    wake_deadline: u64,
 }
 
 /// The servers a run reads through.
@@ -115,6 +118,7 @@ impl Bench {
             sessions: 100,
             contexts: None,
             idle: 10,
+            wake_deadline: 60,
         };
         while let Some(flag) = words.next() {
             let value = (flag != "--header").then(|| words.next()).flatten();
@@ -151,6 +155,7 @@ impl Bench {
             "--sessions" => self.sessions = value.parse()?,
             "--contexts" => self.contexts = Some(value.parse()?),
             "--idle" => self.idle = value.parse()?,
+            "--wake-deadline" => self.wake_deadline = value.parse()?,
             _ => return Err(format!("unknown flag {flag}").into()),
         }
         Ok(())

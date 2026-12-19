@@ -119,7 +119,7 @@ impl Hold<'_> {
 
     fn wake(&self, session: &mut Session<'_>) {
         let started = Instant::now();
-        match session.wake(DEADLINE) {
+        match session.wake(Duration::from_secs(self.bench.wake_deadline)) {
             Ok(_) => {
                 let mut wakes = self.wakes.lock().unwrap_or_else(PoisonError::into_inner);
                 wakes.push(started.elapsed());
