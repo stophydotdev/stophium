@@ -86,6 +86,18 @@ fn open_fails_on_a_challenge_that_stays_and_says_when_one_clears() {
     );
 }
 
+/// Every marker has a sign known before the document is read: a status, a header or a
+/// title. So a page whose response and title rule every marker out needs no DOM read.
+#[test]
+fn every_marker_shows_in_the_response_or_title_too() {
+    let bare = markers()
+        .into_iter()
+        .filter(|marker| marker.status.is_empty() && marker.header.is_none())
+        .filter(|marker| marker.title.is_none());
+    let bare: Vec<String> = bare.map(|marker| marker.vendor).collect();
+    assert_eq!(bare, Vec::<String>::new());
+}
+
 /// Signs count only with their statuses and each other; before the document is read, only a
 /// page whose response and title leave a marker possible needs it read. Durations take whole
 /// milliseconds or seconds.

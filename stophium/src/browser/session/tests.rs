@@ -38,6 +38,14 @@ fn a_parked_session_holds_no_context_and_wakes_with_its_cookies_storage_and_page
     let browser = Browser::launch(&Launch::default()).unwrap();
     let before = contexts(&browser);
 
+    let mut far = browser.session(Context::default(), Duration::ZERO);
+    let too_far = far.read(&page, Duration::MAX).err().unwrap();
+    assert_eq!(too_far.code, crate::failure::Code::Usage, "{too_far}");
+    assert!(far.wake(Duration::MAX).is_err() && far.parked());
+    let context = browser.context(Context::default()).unwrap();
+    assert!(context.read(&page, Duration::MAX).is_err());
+    drop(context);
+
     let mut busy = browser.session(Context::default(), Duration::from_secs(600));
     busy.read(&page, SECONDS).unwrap();
     assert!(!busy.park_if_idle().unwrap());

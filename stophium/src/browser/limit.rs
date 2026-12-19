@@ -7,7 +7,7 @@ mod budget;
 mod tests;
 
 use std::str::FromStr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,16 @@ impl FromStr for Limits {
         }
         Ok(limits)
     }
+}
+
+/// The instant `after` from now, or a `usage` failure for a deadline too far off to name, such
+/// as `Duration::MAX`, which plain addition would panic on.
+pub(crate) fn deadline_after(after: Duration) -> crate::failure::Result<Instant> {
+    let far = || {
+        let message = format!("a deadline of {after:?} is too far off");
+        crate::failure::Failure::new(crate::failure::Code::Usage, message)
+    };
+    Instant::now().checked_add(after).ok_or_else(far)
 }
 
 /// A whole number followed by one of `units`, times that unit's size.

@@ -2,14 +2,20 @@
 //! that runs several reads at once, and the pool retires a browser after enough reads, once
 //! it grew too big, or once it crashed.
 
+mod blocking;
 mod manager;
 mod memory;
+mod reaper;
 mod room;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
+
+/// How long a read waits on r2d2 for a browser before it looks for a failed launch.
+const LEND_STEP: Duration = Duration::from_secs(1);
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -17,18 +23,22 @@ use std::time::{Duration, Instant};
 use manager::{Manager, Pooled};
 pub use room::{Admission, Admitted};
 
+use crate::browser::limit::{Budget, Limits, deadline_after};
 use crate::browser::{Browser, Context, Launch, Loaded};
 use crate::failure::{Code, Failure, Result};
-use crate::net::block::Blocked;
 use crate::net::proxy::{Bytes, locale, timezone};
 use crate::state::State;
 
 /// How a pool starts and keeps its browsers. By default every page blocks images, fonts and
-/// media, which a read rarely needs; set `launch.block` to load them.
+/// media when the browser can, which stophium's Chromium can and stock Chromium cannot.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    /// How each browser starts. A read's `device` replaces its `device`.
+    /// How each browser starts. A read's `device` replaces its `device`. A `block` the
+    /// browser cannot carry out fails the first read with `usage`.
     pub launch: Launch,
+    /// Whether pages block images, fonts and media, which a read rarely needs, when the
+    /// browser can. Stock Chromium cannot, and then loads them.
+    pub block_heavy: bool,
     /// The most browsers for one device.
     pub browsers: u32,
     /// The most reads one browser runs at once, each in a context of its own. A browser that
@@ -51,10 +61,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            launch: Launch {
-                block: vec![Blocked::Images, Blocked::Fonts, Blocked::Media],
-                ..Launch::default()
-            },
+            launch: Launch::default(),
+            block_heavy: true,
             browsers: 4,
             contexts: 3,
             per_core: 3,
@@ -136,6 +144,8 @@ pub struct Pool {
     browsers: Mutex<HashMap<Key, r2d2::Pool<Manager>>>,
     started: Arc<AtomicU64>,
     running: Arc<AtomicU32>,
+    /// When a browser last failed to start, and why.
+    failed: Arc<Mutex<Option<(Instant, String)>>>,
 }
 
 impl Pool {
@@ -149,6 +159,7 @@ impl Pool {
             browsers: Mutex::new(HashMap::new()),
             started: Arc::default(),
             running: Arc::default(),
+            failed: Arc::default(),
         }
     }
 
@@ -160,23 +171,53 @@ impl Pool {
     /// Returns an error if the deadline passes before memory or a browser is free, a browser
     /// cannot start, or the read itself fails.
     pub fn read(&self, read: &Read) -> Result<Outcome> {
-        let until = Instant::now() + read.deadline;
+        let until = deadline_after(read.deadline)?;
         let _admitted = self.room.enter(until)?;
         let browsers = self.browsers(read)?;
-        let left = until.saturating_duration_since(Instant::now());
-        let mut pooled = browsers.get_timeout(left).map_err(|error| {
-            Failure::new(
-                Code::Timeout,
-                format!("no browser free before the deadline: {error}"),
-            )
-        })?;
+        let mut pooled = self.lend(&browsers, until)?;
         pooled.browser.served.fetch_add(1, Ordering::SeqCst);
-        let remaining = until.saturating_duration_since(Instant::now());
-        let outcome = self.read_in(&pooled, read, remaining);
+        let outcome = self.read_in(&pooled, read, until);
         if let Err(failure) = &outcome {
-            pooled.lost = matches!(failure.code, Code::Connection | Code::Limit);
+            pooled.lost = matches!(failure.code, Code::Connection | Code::Limit)
+                || (failure.code == Code::Timeout && !manager::answers(&pooled.browser.ws_url));
         }
         outcome
+    }
+
+    /// A slot on one of `browsers` before `until`. Fails with `launch` as soon as a browser
+    /// failed to start during the wait, rather than at the deadline: r2d2 keeps retrying with
+    /// its own backoff, and a read that waits on it would only report a timeout.
+    fn lend(
+        &self,
+        browsers: &r2d2::Pool<Manager>,
+        until: Instant,
+    ) -> Result<r2d2::PooledConnection<Manager>> {
+        let asked = Instant::now();
+        let step = || {
+            until
+                .saturating_duration_since(Instant::now())
+                .min(LEND_STEP)
+        };
+        loop {
+            match browsers.get_timeout(step()) {
+                Ok(pooled) => return Ok(pooled),
+                Err(error) => self.give_up(asked, until, &error)?,
+            }
+        }
+    }
+
+    /// Fails a read waiting since `asked` for a browser once one failed to start since, or
+    /// once `until` is too near for another wait.
+    fn give_up(&self, asked: Instant, until: Instant, error: &r2d2::Error) -> Result<()> {
+        let failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, why)) = failed.as_ref().filter(|(at, _)| *at >= asked) {
+            return Err(Failure::new(Code::Launch, why.clone()));
+        }
+        if until.saturating_duration_since(Instant::now()).is_zero() {
+            let message = format!("no browser free before the deadline: {error}");
+            return Err(Failure::new(Code::Timeout, message));
+        }
+        Ok(())
     }
 
     /// The most reads the pool runs at once, cores times [`Settings::per_core`].
@@ -201,10 +242,20 @@ impl Pool {
         }
     }
 
-    fn read_in(&self, pooled: &Pooled, read: &Read, left: Duration) -> Result<Outcome> {
+    /// Connects, makes the context and reads, all before `until`; then closes the context,
+    /// which waits at most a couple of seconds for a hung browser.
+    fn read_in(&self, pooled: &Pooled, read: &Read, until: Instant) -> Result<Outcome> {
         let running = &pooled.browser;
         let memory = self.settings.launch.memory;
-        let browser = Browser::connect(&running.ws_url, running.group, memory)?;
+        let browser = Browser::connect(&running.ws_url, running.group, memory, until)?;
+        let left = || until.saturating_duration_since(Instant::now());
+        let budget = Rc::new(Budget::default());
+        let limits = Limits {
+            time: Some(left()),
+            ..Limits::default()
+        };
+        budget.begin(limits, running.group);
+        browser.connection.clone().spend(budget);
         let country = read.country.as_deref().map(str::to_ascii_uppercase);
         let zone = country.as_deref().and_then(timezone).map(str::to_owned);
         let context = browser.context(Context {
@@ -213,7 +264,7 @@ impl Pool {
             locale: country.as_deref().map(locale),
             ..Context::default()
         })?;
-        let (page, state) = context.read_with(&read.url, left, read.state)?;
+        let (page, state) = context.read_with(&read.url, left(), read.state)?;
         let bytes = context.close();
         Ok(Outcome { page, state, bytes })
     }
@@ -229,6 +280,7 @@ impl Pool {
             device: key.clone().or_else(|| self.settings.launch.device.clone()),
             ..self.settings.launch.clone()
         };
+        let launch = blocking::with_blocking(launch, self.settings.block_heavy)?;
         let contexts = self.settings.contexts.max(1);
         let manager = Manager {
             options: launch.options()?,
@@ -241,6 +293,8 @@ impl Pool {
             started: Arc::clone(&self.started),
             running: Arc::clone(&self.running),
             taking: Mutex::default(),
+            launching: Mutex::default(),
+            failed: Arc::clone(&self.failed),
         };
         let pool = r2d2::Pool::builder()
             .max_size(self.settings.browsers.max(1).saturating_mul(contexts))

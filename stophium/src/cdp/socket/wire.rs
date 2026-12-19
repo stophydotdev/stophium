@@ -15,6 +15,26 @@ use crate::failure::{Code, Failure, Result};
 /// this.
 const ARMED_WITHIN: Duration = Duration::from_millis(1);
 
+/// Whether `event` says the tab of `session` crashed or went away.
+fn ended(event: &super::Event, session: &str) -> bool {
+    match event.method.as_str() {
+        "Inspector.targetCrashed" => event.session.as_deref() == Some(session),
+        "Target.detachedFromTarget" => {
+            event.params.get("sessionId").and_then(Value::as_str) == Some(session)
+        }
+        _ => false,
+    }
+}
+
+impl super::Connection {
+    /// Fails every wait at once, a call's or an event's, once the tab of `session` crashes or
+    /// detaches, until `None`: otherwise a wait sits out its whole timeout for an answer or
+    /// event that cannot come. Its renderer reports a crash only once `Inspector.enable` ran.
+    pub(crate) fn guard(&mut self, session: Option<&str>) {
+        self.link.borrow_mut().guarded = session.map(str::to_owned);
+    }
+}
+
 impl Link {
     /// The next message, read before `deadline` and while the budget lasts.
     pub(super) fn next(&mut self, deadline: Instant, what: &str) -> Result<Incoming> {
@@ -62,6 +82,15 @@ impl Link {
         };
         if self.metered(event) {
             return Ok(Some(Incoming::Other));
+        }
+        if let Some(guarded) = self.guarded.as_deref()
+            && ended(event, guarded)
+        {
+            let what = format!(
+                "{}: the tab's renderer crashed or the tab closed",
+                event.method
+            );
+            return Err(Failure::maybe_ran(Code::Crashed, what));
         }
         if event.method == "Target.detachedFromTarget" {
             let gone = event.params.get("sessionId").and_then(Value::as_str);

@@ -1,6 +1,6 @@
 //! Moving a tunnel's bytes between its two sockets.
 
-use std::io;
+use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::thread;
 
@@ -22,12 +22,26 @@ pub(crate) fn pipe(client: &TcpStream, site: &TcpStream, traffic: &Traffic) -> i
     Ok(())
 }
 
-/// Copies what `from` sends to `to` until `from` ends, then ends `to`'s side. Returns how many
-/// bytes it copied.
+/// Copies what `from` sends to `to` until `from` ends, either side fails or the tunnel idles
+/// past its timeout, then ends `to`'s side. Returns how many bytes it copied, up to the end.
 fn pass(mut from: &TcpStream, mut to: &TcpStream) -> usize {
-    let copied = io::copy(&mut from, &mut to).unwrap_or(0);
+    let mut buffer = vec![0; 64 * 1024];
+    let mut copied = 0_usize;
+    loop {
+        let read = match from.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        let chunk = buffer.get(..read).unwrap_or_default();
+        if to.write_all(chunk).is_err() {
+            break;
+        }
+        copied = copied.saturating_add(read);
+    }
     to.shutdown(Shutdown::Write).ok();
-    usize::try_from(copied).unwrap_or(usize::MAX)
+    copied
 }
 
 #[cfg(target_os = "linux")]

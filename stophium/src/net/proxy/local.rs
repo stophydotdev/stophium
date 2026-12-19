@@ -10,7 +10,7 @@ use std::time::Duration;
 use rustix::process::geteuid;
 
 use super::reach;
-use super::relay::relay;
+use super::relay::hand_off;
 use super::traffic::Bytes;
 use super::tunnel::Resolved;
 use super::{Scheme, Upstream};
@@ -74,7 +74,9 @@ impl Local {
 }
 
 impl Drop for Local {
+    /// Stops taking connections and ends every tunnel still open: the context is gone.
     fn drop(&mut self) {
+        self.upstream.tunnels.cut();
         self.stop.store(true, Ordering::SeqCst);
         TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).ok();
     }
@@ -96,9 +98,11 @@ fn serve(listener: &TcpListener, upstream: &Arc<Resolved>, stop: &AtomicBool) {
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        let upstream = Arc::clone(upstream);
         if let Ok(client) = client {
-            thread::spawn(move || relay(client, &upstream, user));
+            hand_off(client, upstream, user);
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

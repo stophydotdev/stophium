@@ -51,8 +51,22 @@ impl Incoming {
                 method,
                 session: raw.session,
                 params: raw.params,
+                size: text.len(),
             }),
             (None, None) => Self::Other,
+        }
+    }
+}
+
+impl Event {
+    /// An event as a test makes one, from no message.
+    #[cfg(test)]
+    pub(crate) fn made(method: &str, session: &str, params: Value) -> Self {
+        Self {
+            method: method.to_owned(),
+            session: Some(session.to_owned()),
+            params,
+            size: 0,
         }
     }
 }
@@ -99,7 +113,8 @@ mod tests {
             Event {
                 method,
                 session,
-                params: json!({})
+                params: json!({}),
+                size: event.size,
             }
         );
         assert!(matches!(Incoming::parse("not json"), Incoming::Other));

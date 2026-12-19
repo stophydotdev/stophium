@@ -4,6 +4,7 @@ mod early;
 mod incoming;
 mod inline;
 mod kept;
+mod open;
 mod pipeline;
 mod sessions;
 mod watching;
@@ -18,7 +19,6 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
 use crate::browser::limit::Budget;
@@ -34,6 +34,9 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Events nobody waited for are kept for a later wait, up to this many.
 const KEPT_EVENTS: usize = 1_000;
+/// The most bytes of events kept for later waits: a page's network events can carry large
+/// headers, and a flood of them must not grow the process without bound.
+const KEPT_BYTES: usize = 32 << 20;
 
 /// Whether a call failed because the browser does not know its method, as Chromium without
 /// stophium's patches does not know stophium's own.
@@ -69,6 +72,8 @@ struct Link {
     /// Methods this browser does not know, such as stophium's own in another Chromium: a
     /// call to one fails at once.
     unknown: Vec<String>,
+    /// The session whose crash or detach fails every wait at once, set by [`Connection::guard`].
+    guarded: Option<String>,
 }
 
 /// An event Chromium sent, with the session it belongs to.
@@ -77,42 +82,11 @@ pub(crate) struct Event {
     pub(crate) method: String,
     pub(crate) session: Option<String>,
     pub(crate) params: Value,
+    /// The bytes of the message it came in, 0 for one made here.
+    pub(crate) size: usize,
 }
 
 impl Connection {
-    /// Connects to a `ws://` DevTools address, as printed by `stophium serve`.
-    pub(crate) fn open(ws_url: &str) -> Result<Self> {
-        let failed = |at: &str, error: &dyn std::fmt::Display| {
-            Failure::new(Code::Connection, format!("{at}: {error}"))
-        };
-        let host = ws_url
-            .strip_prefix("ws://")
-            .and_then(|rest| rest.split('/').next());
-        let host = host.ok_or_else(|| failed(ws_url, &"expected a ws:// address"))?;
-        let stream = TcpStream::connect(host).map_err(|error| failed(host, &error))?;
-        stream.set_nodelay(true).ok();
-        let config = WebSocketConfig::default()
-            .max_message_size(None)
-            .max_frame_size(None);
-        let (socket, _) = tungstenite::client::client_with_config(ws_url, stream, Some(config))
-            .map_err(|error| failed(ws_url, &error))?;
-        let link = Link {
-            socket,
-            next_id: 0,
-            events: VecDeque::new(),
-            sessions: HashMap::new(),
-            worlds: Vec::new(),
-            budget: None,
-            inline: None,
-            early: Vec::new(),
-            armed: None,
-            unknown: Vec::new(),
-        };
-        Ok(Self {
-            link: Rc::new(RefCell::new(link)),
-        })
-    }
-
     /// Sends a command, to a page session or the browser, and returns its result.
     pub(crate) fn call(&mut self, method: &str, params: Value, at: Option<&str>) -> Result<Value> {
         self.call_as(method, params, at)
@@ -233,14 +207,21 @@ impl Link {
         }
     }
 
-    /// Keeps an event nobody waited for, for a later wait, up to [`KEPT_EVENTS`]. Gives nothing
-    /// back to the wait that read it.
+    /// Keeps an event nobody waited for, for a later wait. Gives nothing back to the wait that
+    /// read it.
     fn keep<T>(&mut self, event: Event) -> Option<T> {
-        if self.events.len() == KEPT_EVENTS {
-            self.events.pop_front();
-        }
-        self.events.push_back(event);
+        keep_within(&mut self.events, event);
         None
+    }
+}
+
+/// Adds `event` to `kept`, dropping the oldest until at most [`KEPT_EVENTS`] events of at
+/// most [`KEPT_BYTES`] remain.
+fn keep_within(kept: &mut VecDeque<Event>, event: Event) {
+    kept.push_back(event);
+    let mut bytes: usize = kept.iter().map(|queued| queued.size).sum();
+    while kept.len() > KEPT_EVENTS || (bytes > KEPT_BYTES && kept.len() > 1) {
+        bytes -= kept.pop_front().map_or(0, |dropped| dropped.size);
     }
 }
 
@@ -280,7 +261,52 @@ fn until<T>(mut step: impl FnMut() -> Result<Option<T>>) -> Result<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
     use serde_json::json;
+
+    use std::collections::VecDeque;
+
+    use super::{Connection, Event, KEPT_BYTES, KEPT_EVENTS, keep_within};
+    use crate::failure::Code;
+
+    #[test]
+    fn a_browser_that_takes_the_connection_but_never_answers_fails_by_the_deadline() {
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = silent.local_addr().unwrap();
+        let started = Instant::now();
+        let until = started + Duration::from_millis(300);
+        let refused = Connection::open_until(&format!("ws://{address}/devtools"), until);
+        assert_eq!(
+            refused.err().map(|failure| failure.code),
+            Some(Code::Connection)
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn kept_events_stay_within_their_count_and_bytes() {
+        let event = |size| Event {
+            method: "Network.responseReceived".to_owned(),
+            session: None,
+            params: json!({}),
+            size,
+        };
+        let mut kept = VecDeque::new();
+        for _ in 0..3 {
+            keep_within(&mut kept, event(KEPT_BYTES / 2));
+        }
+        assert_eq!(kept.len(), 2);
+        for _ in 0..KEPT_EVENTS + 5 {
+            keep_within(&mut kept, event(1));
+        }
+        assert_eq!(kept.len(), KEPT_EVENTS);
+    }
 
     #[test]
     fn a_command_is_written_as_chromium_reads_it() {

@@ -27,6 +27,17 @@ use crate::{browser::launch, poll};
 
 /// A relay's listener, bound before the browser starts so the browser's command line can
 /// name it, and the upstream it will open connections through.
+/// How long a client may take to ask for its tunnel.
+const NEGOTIATION_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a tunnel may carry nothing either way before it ends. Chromium opens a new one
+/// for its next request.
+pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_mins(2);
+
+/// The most tunnels one context's relay holds open; Chromium keeps at most 32 sockets to one
+/// proxy.
+const MAX_TUNNELS: u64 = 64;
+
 pub(crate) struct Relay {
     listener: TcpListener,
     port: u16,
@@ -100,18 +111,38 @@ pub(crate) fn run() -> io::Result<()> {
 pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream, user: u32) {
     let upstream = Arc::new(Resolved::new(upstream.clone()));
     for client in listener.incoming().flatten() {
-        let upstream = Arc::clone(&upstream);
-        thread::spawn(move || relay(client, &upstream, user));
+        hand_off(client, &upstream, user);
     }
 }
 
-pub(super) fn relay(mut client: TcpStream, upstream: &Resolved, user: u32) -> io::Result<()> {
-    let _open = upstream.traffic.opened();
+/// One tunnel's place among the [`MAX_TUNNELS`], given back when it drops.
+struct Place(Arc<Resolved>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.traffic.release();
+    }
+}
+
+/// Relays `client` on a thread of its own, unless [`MAX_TUNNELS`] are open already or no
+/// thread can start; the client is then dropped, which closes it.
+pub(super) fn hand_off(client: TcpStream, upstream: &Arc<Resolved>, user: u32) {
+    if !upstream.traffic.claim(MAX_TUNNELS) {
+        return;
+    }
+    let place = Place(Arc::clone(upstream));
+    let relaying = thread::Builder::new().spawn(move || relay(client, &place.0, user));
+    drop(relaying);
+}
+
+fn relay(mut client: TcpStream, upstream: &Resolved, user: u32) -> io::Result<()> {
     if !opened_by(&client, user) {
         let other = "another user's connection";
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, other));
     }
     client.set_nodelay(true)?;
+    client.set_read_timeout(Some(NEGOTIATION_TIMEOUT))?;
+    client.set_write_timeout(Some(NEGOTIATION_TIMEOUT))?;
     let [version, count] = read_array(&mut client)?;
     let mut methods = vec![0; usize::from(count)];
     client.read_exact(&mut methods)?;
@@ -123,8 +154,13 @@ pub(super) fn relay(mut client: TcpStream, upstream: &Resolved, user: u32) -> io
     let (host, port) = read_target(&mut client)?;
     let site = tunnel::open(upstream, &host, port);
     client.write_all(&[5, u8::from(site.is_err()), 0, 1, 0, 0, 0, 0, 0, 0])?;
-    let site = site?;
+    let (site, early) = site?;
+    client.write_all(&early)?;
     let _held = upstream.tunnels.hold(&client, &site)?;
+    for socket in [&client, &site] {
+        socket.set_read_timeout(Some(IDLE_TIMEOUT))?;
+        socket.set_write_timeout(Some(IDLE_TIMEOUT))?;
+    }
     pipe(&client, &site, &upstream.traffic)
 }
 

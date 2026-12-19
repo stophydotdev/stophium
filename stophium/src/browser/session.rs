@@ -5,9 +5,11 @@
 #[cfg(test)]
 mod tests;
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::browser::{Admission, Browser, BrowserContext, Context, Loaded};
+use crate::browser::limit::{Budget, Limits, deadline_after};
+use crate::browser::{Admission, Admitted, Browser, BrowserContext, Context, Loaded};
 use crate::failure::Result;
 use crate::net::proxy::Bytes;
 use crate::state::State;
@@ -57,34 +59,32 @@ impl<'browser> Session<'browser> {
     /// in a fresh one with the parked state.
     ///
     /// # Errors
-    /// Returns an error if no slot frees up in time, the context cannot open, its state
-    /// cannot load, or the read fails.
+    /// Returns an error if the deadline is too far off to name, no slot frees up in time, the
+    /// context cannot open, its state cannot load, or the read fails.
     pub fn read(&mut self, url: &str, deadline: Duration) -> Result<Loaded> {
-        let until = Instant::now() + deadline;
-        let _slot = self
-            .admission
-            .map(|admission| admission.enter(until))
-            .transpose()?;
-        let left = until.saturating_duration_since(Instant::now());
-        let loaded = self.context()?.read(url, left)?;
-        self.url = Some(loaded.url.clone());
-        self.used = Instant::now();
-        Ok(loaded)
+        let until = deadline_after(deadline)?;
+        let _slot = self.admit(until)?;
+        self.read_until(url, until)
     }
 
-    /// The live context, waking the session if it is parked: a fresh context gets the parked
-    /// cookies and localStorage, and loads the page it showed again within `deadline`.
+    /// The live context, waking the session if it is parked: after a slot, a fresh context
+    /// gets the parked cookies and localStorage, and loads the page it showed again, all
+    /// within `deadline`.
     ///
     /// # Errors
-    /// Returns an error if the context cannot open, its state cannot load, or the page fails.
+    /// Returns an error if the deadline is too far off to name, no slot frees up in time, the
+    /// context cannot open, its state cannot load, or the page fails.
     pub fn wake(&mut self, deadline: Duration) -> Result<&BrowserContext<'browser>> {
-        if self.live.is_none()
-            && let Some(url) = self.url.clone()
-        {
-            self.read(&url, deadline)?;
+        let until = deadline_after(deadline)?;
+        if self.live.is_none() {
+            let _slot = self.admit(until)?;
+            match self.url.clone() {
+                Some(url) => drop(self.read_until(&url, until)?),
+                None => drop(self.context(until)?),
+            }
         }
         self.used = Instant::now();
-        self.context()
+        self.context(until)
     }
 
     /// Parks the session if no command came for its park window. Returns whether it is
@@ -125,13 +125,48 @@ impl<'browser> Session<'browser> {
         &self.saved
     }
 
-    fn context(&mut self) -> Result<&BrowserContext<'browser>> {
-        let live = if let Some(live) = self.live.take() {
-            live
-        } else {
-            let fresh = self.browser.context(self.context.clone())?;
-            fresh.load_state(&self.saved)?;
-            fresh
+    /// A fresh context with the parked cookies and localStorage, made and restored before
+    /// `until`: the browser's calls spend the time left, as a read's do.
+    fn restore(&self, until: Instant) -> Result<BrowserContext<'browser>> {
+        let mut connection = self.browser.connection.clone();
+        let budget = Rc::new(Budget::default());
+        let limits = Limits {
+            time: Some(until.saturating_duration_since(Instant::now())),
+            ..Limits::default()
+        };
+        budget.begin(limits, self.browser.group);
+        connection.spend(budget);
+        let restored = self
+            .browser
+            .context(self.context.clone())
+            .and_then(|fresh| {
+                fresh.load_state(&self.saved)?;
+                Ok(fresh)
+            });
+        connection.spend(Rc::new(Budget::default()));
+        restored
+    }
+
+    /// A slot of the session's admission, if it has one, before `until`.
+    fn admit(&self, until: Instant) -> Result<Option<Admitted<'browser>>> {
+        self.admission
+            .map(|admission| admission.enter(until))
+            .transpose()
+    }
+
+    fn read_until(&mut self, url: &str, until: Instant) -> Result<Loaded> {
+        let context = self.context(until)?;
+        let loaded = context.read(url, until.saturating_duration_since(Instant::now()))?;
+        self.url = Some(loaded.url.clone());
+        self.used = Instant::now();
+        Ok(loaded)
+    }
+
+    /// The live context, or a fresh one with the parked state, restored before `until`.
+    fn context(&mut self, until: Instant) -> Result<&BrowserContext<'browser>> {
+        let live = match self.live.take() {
+            Some(live) => live,
+            None => self.restore(until)?,
         };
         Ok(self.live.insert(live))
     }

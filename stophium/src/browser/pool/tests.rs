@@ -9,17 +9,12 @@ use super::{Pool, Read, Settings};
 use crate::Launch;
 use crate::cli::testing;
 
-/// Pool settings that block nothing: CI runs stock Chromium, which cannot block.
-fn unblocked() -> Settings {
-    Settings {
-        launch: Launch::default(),
-        ..Settings::default()
-    }
-}
-
 fn pages(path: &str, _: u16) -> String {
     if path == "/slow" {
         thread::sleep(Duration::from_secs(4));
+    }
+    if path == "/hangs" {
+        return "<title>Wait</title><img src=/slow>".to_owned();
     }
     "<title>Shop</title><script>document.cookie = 'sid=1'</script>".to_owned()
 }
@@ -28,12 +23,15 @@ fn pages(path: &str, _: u16) -> String {
 /// this process with browsers of their own.
 const MARK: &str = "--stophium-pool-test-kills-this";
 
-fn marked_browsers_of_this_process() -> Vec<i32> {
+/// Marks the browser one test stops, so it hangs.
+const HANG: &str = "--stophium-pool-test-hangs-this";
+
+fn marked_browsers_of_this_process(mark: &str) -> Vec<i32> {
     let me = getpid().as_raw_nonzero().get().to_string();
     let pids = fs::read_dir("/proc").unwrap().flatten();
     let pids = pids.filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok());
     pids.filter(|pid| crate::browser::launch::stat(*pid, 1).as_deref() == Some(me.as_str()))
-        .filter(|pid| crate::browser::launch::runs_with(*pid, MARK))
+        .filter(|pid| crate::browser::launch::runs_with(*pid, mark))
         .collect()
 }
 
@@ -48,7 +46,7 @@ fn a_browser_retires_after_its_reads_and_one_killed_mid_read_is_replaced() {
         browsers: 1,
         retire_after: 2,
         reserve: 0,
-        ..unblocked()
+        ..Settings::default()
     });
     let read = |path: &str| Read {
         url: format!("{site}{path}"),
@@ -69,7 +67,7 @@ fn a_browser_retires_after_its_reads_and_one_killed_mid_read_is_replaced() {
     thread::scope(|scope| {
         let slow = scope.spawn(|| pool.read(&read("/slow")));
         thread::sleep(Duration::from_secs(1));
-        for pid in marked_browsers_of_this_process() {
+        for pid in marked_browsers_of_this_process(MARK) {
             kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL).ok();
         }
         assert!(slow.join().unwrap().is_err());
@@ -90,7 +88,7 @@ fn one_browser_runs_many_reads_at_once_and_retires_once_it_grows_too_big() {
         browsers: 1,
         contexts: 3,
         reserve: 0,
-        ..unblocked()
+        ..Settings::default()
     });
     thread::scope(|scope| {
         let slow: Vec<_> = (0..3)
@@ -108,7 +106,7 @@ fn one_browser_runs_many_reads_at_once_and_retires_once_it_grows_too_big() {
     let small = Pool::new(Settings {
         retire_above: Some(1),
         reserve: 0,
-        ..unblocked()
+        ..Settings::default()
     });
     for _ in 0..2 {
         assert!(small.read(&read("/")).is_ok());
@@ -127,4 +125,138 @@ fn reads_past_the_cpu_slots_wait_and_time_out_saying_why() {
     drop(first);
     assert!(room.enter(soon()).is_ok());
     assert_eq!(room.reading(), 1);
+}
+
+#[test]
+fn a_finished_read_gives_its_memory_reservation_back_at_once() {
+    let room = Admission::with_slots(4, 1 << 20, 0);
+    let soon = || Instant::now() + Duration::from_millis(300);
+    let kept = room.enter(soon()).unwrap();
+    drop(room.enter(soon()).unwrap());
+    drop(room.enter(soon()).unwrap());
+    assert_eq!(room.warming(), 1);
+    drop(kept);
+    assert_eq!(room.warming(), 0);
+}
+
+#[test]
+fn a_hung_browser_fails_its_read_by_the_deadline_and_retires() {
+    let site = format!("http://127.0.0.1:{}", testing::serve(pages));
+    let pool = Pool::new(Settings {
+        launch: Launch {
+            args: vec![HANG.to_owned()],
+            ..Launch::default()
+        },
+        browsers: 1,
+        reserve: 0,
+        ..Settings::default()
+    });
+    let read = |deadline: u64| Read {
+        url: format!("{site}/"),
+        deadline: Duration::from_secs(deadline),
+        ..Read::default()
+    };
+    assert!(pool.read(&read(20)).is_ok());
+    let hung: Vec<Pid> = marked_browsers_of_this_process(HANG)
+        .into_iter()
+        .filter_map(Pid::from_raw)
+        .collect();
+    for pid in &hung {
+        kill_process(*pid, Signal::STOP).unwrap();
+    }
+    let started = Instant::now();
+    assert!(pool.read(&read(3)).is_err());
+    let took = started.elapsed();
+    for pid in &hung {
+        kill_process(*pid, Signal::CONT).ok();
+    }
+    assert!(took < Duration::from_secs(9), "{took:?}");
+    assert!(pool.read(&read(20)).is_ok());
+    assert_eq!(pool.status().started, 2);
+}
+
+/// Marks the browser whose renderers one test kills.
+const CRASH: &str = "--stophium-pool-test-crashes-this";
+
+#[test]
+fn a_crashed_renderer_fails_its_read_at_once_and_keeps_the_browser() {
+    let site = format!("http://127.0.0.1:{}", testing::serve(pages));
+    let pool = Pool::new(Settings {
+        launch: Launch {
+            args: vec![CRASH.to_owned()],
+            ..Launch::default()
+        },
+        browsers: 1,
+        reserve: 0,
+        ..Settings::default()
+    });
+    let read = |path: &str| Read {
+        url: format!("{site}{path}"),
+        deadline: Duration::from_secs(20),
+        ..Read::default()
+    };
+    assert!(pool.read(&read("/")).is_ok());
+    let browser = marked_browsers_of_this_process(CRASH)[0].to_string();
+    let started = Instant::now();
+    let failed = thread::scope(|scope| {
+        let slow = scope.spawn(|| pool.read(&read("/hangs")));
+        thread::sleep(Duration::from_millis(1500));
+        let pids = fs::read_dir("/proc").unwrap().flatten();
+        let pids = pids.filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok());
+        let in_group = |pid: &i32| crate::browser::launch::stat(*pid, 2) == Some(browser.clone());
+        let renderers = pids
+            .filter(in_group)
+            .filter(|pid| crate::browser::launch::runs_with(*pid, "--type=renderer"));
+        for pid in renderers.filter_map(Pid::from_raw) {
+            kill_process(pid, Signal::KILL).ok();
+        }
+        slow.join().unwrap()
+    });
+    let failure = failed.err().unwrap();
+    assert_eq!(failure.code, crate::failure::Code::Crashed, "{failure}");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(pool.read(&read("/")).is_ok());
+    assert_eq!(pool.status().started, 1);
+}
+
+#[test]
+fn a_browser_that_cannot_start_fails_the_read_fast_with_launch() {
+    let pool = Pool::new(Settings {
+        launch: Launch {
+            chrome: Some("/bin/false".into()),
+            block: Vec::new(),
+            ..Launch::default()
+        },
+        reserve: 0,
+        ..Settings::default()
+    });
+    let started = Instant::now();
+    let read = Read {
+        url: "http://127.0.0.1:9/".to_owned(),
+        deadline: Duration::from_secs(20),
+        ..Read::default()
+    };
+    let failure = pool.read(&read).err().unwrap();
+    assert_eq!(failure.code, crate::failure::Code::Launch, "{failure}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_deadline_too_far_off_to_name_fails_as_usage_instead_of_panicking() {
+    let pool = Pool::new(Settings::default());
+    let read = Read {
+        url: "http://127.0.0.1:9/".to_owned(),
+        deadline: Duration::MAX,
+        ..Read::default()
+    };
+    let failure = pool.read(&read).err().unwrap();
+    assert_eq!(failure.code, crate::failure::Code::Usage, "{failure}");
 }

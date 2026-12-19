@@ -20,6 +20,9 @@ use crate::state::{self, State};
 /// How long [`BrowserContext::close`] waits for the proxy's connections to end.
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
+/// How long closing a context waits for the browser to answer.
+const DISPOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// How to make a browser context. `Context::default()` has no proxy, and the browser's time
 /// zone and language.
 #[derive(Debug, Clone, Default)]
@@ -73,7 +76,7 @@ impl Browser {
         let relay = upstream.as_ref().map(Local::start).transpose();
         let relay = relay.map_err(|error| Failure::new(Code::Proxy, error))?;
         let server = relay.as_ref().map(|relay| relay.upstream().server());
-        let id = create(&mut self.connection.clone(), server.as_deref())?;
+        let id = create(&mut self.connection.clone(), server.as_deref(), true)?;
         Ok(BrowserContext {
             browser: self,
             id,
@@ -131,9 +134,15 @@ impl Drop for BrowserContext<'_> {
 }
 
 /// Makes a browser context whose requests go through `proxy`, a server address without a
-/// login, and returns its id.
-pub(crate) fn create(connection: &mut Connection, proxy: Option<&str>) -> Result<String> {
-    let mut params = json!({"disposeOnDetach": false});
+/// login, and returns its id. With `for_this_connection`, the browser disposes it once this
+/// connection closes, so a read that fails or a process that dies leaves none behind; a
+/// named context that later commands use again must not.
+pub(crate) fn create(
+    connection: &mut Connection,
+    proxy: Option<&str>,
+    for_this_connection: bool,
+) -> Result<String> {
+    let mut params = json!({"disposeOnDetach": for_this_connection});
     if let (Some(proxy), Some(fields)) = (proxy, params.as_object_mut()) {
         fields.insert("proxyServer".to_owned(), proxy.into());
     }
@@ -141,9 +150,12 @@ pub(crate) fn create(connection: &mut Connection, proxy: Option<&str>) -> Result
     field(&created, "/browserContextId", "Target.createBrowserContext")
 }
 
-/// Closes every tab of the browser context `id` and forgets it.
+/// Closes every tab of the browser context `id` and forgets it, waiting at most
+/// [`DISPOSE_TIMEOUT`] for the browser to say so: a hung browser must not hold the read that
+/// ends, and a context made for this connection goes with it anyway.
 pub(crate) fn dispose(connection: &mut Connection, id: &str) -> Result<()> {
-    let params = json!({"browserContextId": id});
-    connection.call("Target.disposeBrowserContext", params, None)?;
+    let method = "Target.disposeBrowserContext";
+    let sent = connection.send(method, json!({"browserContextId": id}), None)?;
+    connection.reply(sent, method, DISPOSE_TIMEOUT)?;
     Ok(())
 }

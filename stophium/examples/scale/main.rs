@@ -12,11 +12,12 @@
 //! `--label`, `--browsers` (per device), `--contexts` (reads or sessions to a browser),
 //! `--per-core` (reads at once per core), `--retire-above` (MB of PSS past which a browser
 //! takes no new reads; half the machine's memory if left out), `--per-read` and `--reserve`
-//! (MB), `--block images,fonts,media` (a comma list of [`stophium::Blocked`] names, the
-//! default; `none` loads everything), `--args` (Chromium
-//! switches, space separated), `--countries DE,US` (one per read, in turn), `--mix
-//! light,heavy,challenge,cleared` (pages, in turn), `--real example.com,...` (read these real
-//! sites over https instead), `--kill browser|renderer` (once half the reads are done),
+//! (MB), `--block fonts,ads` (a comma list of [`stophium::Blocked`] names on top of the
+//! images, fonts and media the pool blocks when the browser can; `none` loads everything),
+//! `--args` (Chromium switches, space separated), `--countries DE,US` (one per read, in
+//! turn), `--mix light,heavy,challenge,cleared` (pages, in turn), `--real example.com,...`
+//! (read these real sites over https instead), `--kill browser|renderer` (once half the
+//! reads are done),
 //! `--idle` (seconds the sessions sit) and `--park` (seconds a session sits before it parks;
 //! never if left out).
 //!
@@ -58,6 +59,8 @@ pub(crate) struct Bench {
     per_core: u32,
     park: Option<u64>,
     block: Vec<Blocked>,
+    /// Whether the pool blocks images, fonts and media when the browser can.
+    heavy: bool,
     args: Vec<String>,
     countries: Vec<String>,
     mix: Vec<String>,
@@ -87,7 +90,8 @@ impl Bench {
             retire_above: None,
             per_core: 3,
             park: None,
-            block: blocks("images,fonts,media").unwrap_or_default(),
+            block: Vec::new(),
+            heavy: true,
             args: Vec::new(),
             countries: list("DE,US,FR,JP"),
             mix: list("light,heavy,light,heavy,light,heavy,light,heavy,challenge,cleared"),
@@ -120,7 +124,10 @@ impl Bench {
             "--retire-above" => self.retire_above = Some(value.parse()?),
             "--per-core" => self.per_core = value.parse()?,
             "--park" => self.park = Some(value.parse()?),
-            "--block" => self.block = blocks(&value)?,
+            "--block" => {
+                self.heavy = value != "none";
+                self.block = blocks(&value)?;
+            }
             "--args" => self.args = value.split_whitespace().map(str::to_owned).collect(),
             "--countries" => self.countries = list(&value),
             "--mix" => self.mix = list(&value),
