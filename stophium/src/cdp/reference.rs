@@ -59,10 +59,15 @@ impl Tag {
     }
 }
 
+impl fmt::Display for Tag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&String::from_utf8_lossy(self.letters()))
+    }
+}
+
 impl fmt::Display for Ref {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let letters = String::from_utf8_lossy(self.document.letters());
-        write!(f, "@{}{letters}", self.node)
+        write!(f, "@{}{}", self.node, self.document)
     }
 }
 

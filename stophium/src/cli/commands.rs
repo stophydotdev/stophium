@@ -15,8 +15,10 @@ use crate::browser::launch::Options;
 use crate::browser::limit::Budget;
 use crate::browser::tab::{self, Attached, Tab};
 use crate::cdp::Connection;
+use crate::cdp::frame::Frame;
 use crate::cli::allow::Capability;
 use crate::cli::held::Held;
+use crate::cli::observe;
 use crate::cli::session::{Closed, Record, Store};
 use crate::failure::{Code, Failure, Result};
 use crate::{
@@ -55,6 +57,9 @@ pub(crate) struct Context {
     /// The capabilities `mcp --allow` named, which alone decide what an MCP client may do,
     /// whatever the session allows; `None` on the command line.
     pub(crate) granted: Option<Vec<Capability>>,
+    /// Whether a command that changes the page prints what changed on it. A `batch` prints it
+    /// once, after its last command.
+    pub(crate) observe: bool,
 }
 
 impl Context {
@@ -70,6 +75,7 @@ impl Context {
             capture: Vec::new(),
             budget: Rc::default(),
             granted: None,
+            observe: true,
         }
     }
 
@@ -155,7 +161,7 @@ pub(crate) fn travel(context: &Context, way: Move, wait: Duration) -> Result<Out
 }
 
 /// Loads a page in the command's tab with `go`, waits up to `wait` for a bot challenge on it
-/// to clear by itself, and describes the tab.
+/// to clear by itself, and describes the tab and the page it shows.
 fn land(
     context: &Context,
     wait: Duration,
@@ -166,7 +172,9 @@ fn land(
     let response = go(&mut connection, &attached)?;
     let landed = challenge::landed(&mut connection, &attached, response, wait);
     let output = remember(context, &mut record, &mut connection, &chosen.id)?;
-    challenge::mention(output, landed)
+    let output = challenge::mention(output, landed)?;
+    let mut frame = Frame::main(connection, attached);
+    Ok(observe::after(context, &mut frame, &chosen.id, output))
 }
 
 /// The tab's address or title, read from Chromium's tab list without touching the page.

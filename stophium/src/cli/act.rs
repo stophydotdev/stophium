@@ -21,6 +21,7 @@ use crate::cdp::input::{Button, Hand};
 use crate::cdp::target::{self, Target};
 use crate::cli::carried::Pointer;
 use crate::cli::commands::{Context, Output};
+use crate::cli::observe;
 use crate::cli::scope::Scope;
 use crate::failure::{Failure, Ran, Result};
 use find::{By, Wanted};
@@ -254,7 +255,13 @@ fn with_hand(
     scope
         .frame
         .top_send("Page.setInterceptFileChooserDialog", intercept)?;
+    let start = scope.frame.place.clone();
+    observe::before(&mut scope.frame);
     let outcome = act(&mut scope.frame, &mut hand);
+    let outcome = outcome.map(|output| {
+        scope.frame.go(start);
+        observe::after(context, &mut scope.frame, &tab, output)
+    });
     let (at, held, keys) = (hand.mouse, hand.held, hand.keys);
     scope.record.carried.mouse = Some(Pointer {
         tab,

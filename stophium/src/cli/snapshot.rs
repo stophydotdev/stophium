@@ -4,6 +4,7 @@
 //! runs script, in the page or anywhere else.
 
 mod ax;
+pub(crate) mod diff;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tree;
@@ -61,6 +62,7 @@ impl Labelled {
 ///   @14kqv checked checkbox Remember me
 ///   @15kqv button Continue
 /// ```
+#[derive(Clone)]
 struct Line {
     /// How many sections, such as `form` or `navigation`, and elements this one is inside.
     depth: usize,
@@ -130,10 +132,33 @@ pub(crate) fn unmistakable(text: &str) -> String {
 /// With `interactive`, only elements with a ref, one per line without nesting. Lines past
 /// `max_chars` characters are cut and counted. The frame is where it was after.
 pub(crate) fn take(frame: &mut Frame, interactive: bool, max_chars: usize) -> Result<Rendered> {
+    Ok(page(frame)?.render(interactive, max_chars))
+}
+
+/// A snapshot read but not yet printed: its `page` line, every line of the page, and the tag
+/// of the document it read, which changes on every navigation.
+pub(crate) struct Page {
+    head: String,
+    lines: Vec<Line>,
+    pub(crate) document: Tag,
+}
+
+/// Reads the frame's accessibility tree, and those of the iframes in it. The frame is where
+/// it was after.
+pub(crate) fn page(frame: &mut Frame) -> Result<Page> {
     let start = frame.place.clone();
     let document = read(frame, FRAME_LEVELS);
     frame.go(start);
-    Ok(render(&document?, interactive, max_chars))
+    let document = document?;
+    let root = document.tree.nodes.first();
+    let title = root.map_or_default(|root| clip(&root.name(), NAME_CHARS));
+    let url = root.and_then(|root| root.property("url")?.as_str());
+    let url = clip(url.unwrap_or_default(), URL_CHARS);
+    Ok(Page {
+        head: format!("page {title:?} {url}"),
+        lines: tree::lines(&document, 0),
+        document: document.tag,
+    })
 }
 
 /// The words of every text node in the frame's document, a space apart.
@@ -193,43 +218,42 @@ fn read(frame: &mut Frame, levels: usize) -> Result<Document> {
     Ok(Document { tree, tag, frames })
 }
 
-/// The one step from Chromium's trees to text. Replace this to change how pages read.
-fn render(document: &Document, interactive: bool, max_chars: usize) -> Rendered {
-    let root = document.tree.nodes.first();
-    let title = root.map_or_default(|root| clip(&root.name(), NAME_CHARS));
-    let url = root.and_then(|root| root.property("url")?.as_str());
-    let mut text = vec![format!(
-        "page {title:?} {}",
-        clip(url.unwrap_or_default(), URL_CHARS)
-    )];
-    let mut lines = tree::lines(document, 0);
-    if interactive {
-        lines.retain(|line| line.reference.is_some());
-        for line in &mut lines {
-            line.depth = 0;
+impl Page {
+    /// The one step from Chromium's trees to text. Replace this to change how pages read.
+    pub(crate) fn render(&self, interactive: bool, max_chars: usize) -> Rendered {
+        let mut text = vec![self.head.clone()];
+        let flat = |line: &Line| Line {
+            depth: 0,
+            ..line.clone()
+        };
+        let mut lines: Vec<Line> = if interactive {
+            let refs = self.lines.iter().filter(|line| line.reference.is_some());
+            refs.map(flat).collect()
+        } else {
+            self.lines.clone()
+        };
+        let mut used = 0;
+        let kept = lines.iter().map(Line::to_string).take_while(|line| {
+            used += line.chars().count() + 1;
+            used <= max_chars
+        });
+        text.extend(kept);
+        let cut = lines.split_off(text.len() - 1);
+        if !cut.is_empty() {
+            let refs = cut.iter().filter(|line| line.reference.is_some()).count();
+            text.push(format!("… {} more lines cut ({refs} with refs)", cut.len()));
         }
-    }
-    let mut used = 0;
-    let kept = lines.iter().map(Line::to_string).take_while(|line| {
-        used += line.chars().count() + 1;
-        used <= max_chars
-    });
-    text.extend(kept);
-    let cut = lines.split_off(text.len() - 1);
-    if !cut.is_empty() {
-        let refs = cut.iter().filter(|line| line.reference.is_some()).count();
-        text.push(format!("… {} more lines cut ({refs} with refs)", cut.len()));
-    }
-    let refs = lines.into_iter().filter_map(|line| {
-        let (role, name) = (line.role, line.name);
-        Some(Labelled {
-            reference: line.reference?,
-            role,
-            name,
-        })
-    });
-    Rendered {
-        text: text.join("\n").trim_end().to_owned(),
-        refs: refs.collect(),
+        let refs = lines.into_iter().filter_map(|line| {
+            let (role, name) = (line.role, line.name);
+            Some(Labelled {
+                reference: line.reference?,
+                role,
+                name,
+            })
+        });
+        Rendered {
+            text: text.join("\n").trim_end().to_owned(),
+            refs: refs.collect(),
+        }
     }
 }

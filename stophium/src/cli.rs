@@ -23,6 +23,7 @@ pub(crate) mod held;
 pub(crate) mod login_site;
 pub(crate) mod mcp;
 pub(crate) mod network;
+pub(crate) mod observe;
 pub(crate) mod overrides;
 pub(crate) mod parse;
 pub(crate) mod read;

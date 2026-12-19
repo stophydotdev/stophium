@@ -132,6 +132,7 @@ mod tests {
             ["screenshot", {"full": true}, "screenshot --full"],
             ["snapshot", {}, "snapshot --interactive"],
             ["snapshot", {"interactive": false}, "snapshot"],
+            ["snapshot", {"diff": true}, "snapshot --diff --interactive"],
             ["tabs", {"action": "window", "url": "https://a"}, "window new -- https://a"],
             ["get", {"what": "styles", "ref": "#a", "properties": ["color"], "name": "x"},
                 "get styles -- #a color"],
