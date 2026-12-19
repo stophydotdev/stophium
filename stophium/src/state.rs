@@ -13,25 +13,35 @@ use crate::failure::Result;
 use cookies::Cookie;
 use storage::{Area, Place, at_origin, origin_of};
 
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(crate) struct State {
-    pub(crate) cookies: Vec<Cookie>,
+/// A browser context's cookies and each origin's localStorage, as Playwright's
+/// `storageState` writes them: serialize it to JSON for Playwright, or hand the cookies to an
+/// HTTP client.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct State {
+    /// Every cookie of the context.
+    pub cookies: Vec<Cookie>,
+    /// The localStorage of each origin a tab of the context shows.
     #[serde(default)]
-    pub(crate) origins: Vec<Origin>,
+    pub origins: Vec<Origin>,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Origin {
-    pub(crate) origin: String,
+/// One origin's localStorage.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Origin {
+    /// `scheme://host[:port]`.
+    pub origin: String,
+    /// Its items.
     #[serde(rename = "localStorage")]
-    pub(crate) items: Vec<Item>,
+    pub items: Vec<Item>,
 }
 
 /// One storage item. DevTools lists items as `[name, value]` pairs, which read as this too.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Item {
-    pub(crate) name: String,
-    pub(crate) value: String,
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Item {
+    /// The item's key.
+    pub name: String,
+    /// Its value.
+    pub value: String,
 }
 
 /// The cookies of the browser context `within`, and the localStorage of each web origin a tab

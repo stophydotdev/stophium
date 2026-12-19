@@ -105,7 +105,7 @@ pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream, user: u32) {
     }
 }
 
-fn relay(mut client: TcpStream, upstream: &Resolved, user: u32) -> io::Result<()> {
+pub(super) fn relay(mut client: TcpStream, upstream: &Resolved, user: u32) -> io::Result<()> {
     if !opened_by(&client, user) {
         let other = "another user's connection";
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, other));

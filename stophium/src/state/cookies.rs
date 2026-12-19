@@ -9,26 +9,35 @@ use crate::failure::{Code, Failure, Result};
 /// A cookie as DevTools reports and accepts it, and as state files keep it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Cookie {
-    pub(crate) name: String,
-    pub(crate) value: String,
+pub struct Cookie {
+    /// The cookie's name.
+    pub name: String,
+    /// Its value.
+    pub value: String,
+    /// The address it was set for, when setting one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) url: Option<String>,
+    pub url: Option<String>,
+    /// The domain it belongs to, such as `.example.com` for every subdomain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) domain: Option<String>,
+    pub domain: Option<String>,
+    /// The path it applies under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) path: Option<String>,
+    pub path: Option<String>,
     /// Seconds since 1970; -1 or absent for a cookie that ends with the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) expires: Option<f64>,
+    pub expires: Option<f64>,
+    /// Whether scripts cannot read it.
     #[serde(default)]
-    pub(crate) http_only: bool,
+    pub http_only: bool,
+    /// Whether it goes over HTTPS only.
     #[serde(default)]
-    pub(crate) secure: bool,
+    pub secure: bool,
+    /// `Strict`, `Lax` or `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) same_site: Option<String>,
+    pub same_site: Option<String>,
+    /// The top-level site a partitioned cookie belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) partition_key: Option<Value>,
+    pub partition_key: Option<Value>,
 }
 
 impl Cookie {

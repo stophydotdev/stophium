@@ -17,6 +17,28 @@ fn main() -> Result<(), stophium::Error> {
 }
 ```
 
+For scraping, give each job a context of its own: its own cookies, and its own proxy,
+which may carry a login. The context's time zone follows the proxy's exit unless you set one.
+A read reports a bot challenge instead of failing on it, and `state()` returns the cookies in
+Playwright's `storageState` format for an HTTP client to reuse.
+
+```no_run
+use std::time::Duration;
+
+fn main() -> Result<(), stophium::Error> {
+    let browser = stophium::Browser::launch(&stophium::Launch::default())?;
+    let context = browser.context(stophium::Context {
+        proxy: Some("http://user:pass@proxy.example:7000".to_owned()),
+        ..stophium::Context::default()
+    })?;
+    let page = context.read("https://example.com/", Duration::from_secs(30))?;
+    println!("{} {} {:?}", page.status, page.url, page.challenge);
+    let cookies = context.state()?.cookies;
+    println!("{} cookies", cookies.len());
+    Ok(())
+}
+```
+
 The bundled browser download supports Linux x64. To use a local Chromium
 executable, skip installation and use `Browser::launch_with_path(path)`
 or set `STOPHIUM_CHROME` before calling `launch()`. Installation reuses

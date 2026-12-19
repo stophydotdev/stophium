@@ -2,6 +2,7 @@
 //! the proxy's exit; and the relay that lets Chromium use a proxy that needs a login.
 
 mod exit;
+mod local;
 mod owner;
 mod pipe;
 mod relay;
@@ -18,6 +19,7 @@ use ureq::config::AutoHeaderValue;
 use ureq::{Agent, Proxy};
 
 pub(crate) use exit::Lookup;
+pub(crate) use local::Local;
 #[cfg(test)]
 pub(crate) use pipe::pipe;
 pub(crate) use relay::{Relay, run as relay};
