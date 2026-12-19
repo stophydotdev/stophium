@@ -48,7 +48,7 @@ mod tests {
 
     #[test]
     fn lockfiles_patches_and_binaries_do_not_count_toward_the_limit() {
-        let numstat = "10\t5\tcli/src/main.rs\n900\t0\tCargo.lock\n-\t-\tassets/icon.png\n400\t0\tchromium/patches/0101-screen.patch\n2\t1\tREADME.md\n9\t9\tLICENSE\n";
+        let numstat = "10\t5\tstophium/src/main.rs\n900\t0\tCargo.lock\n-\t-\tassets/icon.png\n400\t0\tchromium/patches/0101-screen.patch\n2\t1\tREADME.md\n9\t9\tLICENSE\n";
         assert_eq!(changed_lines(numstat), 18);
         assert!(over_limit(1_500, "main").is_none());
         assert!(over_limit(1_501, "main").is_some());

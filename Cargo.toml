@@ -1,5 +1,5 @@
 [workspace]
-members = ["chromium/src/block", "cli", "xtask"]
+members = ["chromium/src/block", "stophium", "xtask"]
 resolver = "3"
 
 [workspace.package]

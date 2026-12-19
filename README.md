@@ -77,7 +77,7 @@ See the [Python guide](packages/python/README.md) for async examples.
 ### Rust
 
 Use Rust 1.100 or newer on Linux or macOS. Add `stophium = "0.1.0"` to
-your dependencies. The [native API](cli/README.md) is synchronous. Dropping
+your dependencies. The [native API](stophium/README.md) is synchronous. Dropping
 each handle closes its page or browser.
 
 ```rust

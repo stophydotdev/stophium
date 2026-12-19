@@ -1,5 +1,5 @@
 <!--
-Title: type(scope): what changed, in lowercase. Example: fix(cli): serve exits when chromium crashes
+Title: type(scope): what changed, in lowercase. Example: fix(stophium): serve exits when chromium crashes
 One problem per pull request. Read CONTRIBUTING.md first.
 -->
 
