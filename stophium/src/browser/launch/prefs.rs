@@ -19,8 +19,9 @@ const MARKER: &str = "stophium";
 const PREVIOUS: &str = "download_restrictions_previous";
 
 /// Blocks every download in `profile` when `deny` holds, and otherwise restores exactly what
-/// an earlier block replaced. A profile that already blocks every download keeps its own
-/// setting, which allowing later leaves in place.
+/// an earlier block replaced, while the profile still holds that block. A profile that already
+/// blocks every download keeps its own setting, which allowing later leaves in place, and a
+/// restriction the user changed since the block is theirs to keep.
 ///
 /// Fails, changing nothing, when the preferences file is not a JSON object.
 pub(super) fn restrict_downloads(profile: &Path, deny: bool) -> io::Result<()> {
@@ -60,9 +61,7 @@ fn block(prefs: &mut Map<String, Value>) -> io::Result<bool> {
         let message = format!("the preferences hold a `{MARKER}` that is not an object");
         return Err(io::Error::new(ErrorKind::InvalidData, message));
     };
-    marker
-        .entry(PREVIOUS)
-        .or_insert(current.unwrap_or(Value::Null));
+    marker.insert(PREVIOUS.to_owned(), current.unwrap_or(Value::Null));
     prefs.insert(KEY.to_owned(), Value::from(BLOCK_ALL));
     Ok(true)
 }
@@ -76,6 +75,9 @@ fn restore(prefs: &mut Map<String, Value>) -> bool {
     };
     if marker.is_empty() {
         prefs.remove(MARKER);
+    }
+    if prefs.get(KEY).and_then(Value::as_u64) != Some(BLOCK_ALL) {
+        return true;
     }
     if previous.is_null() {
         prefs.remove(KEY);

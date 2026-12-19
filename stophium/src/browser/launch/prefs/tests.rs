@@ -101,6 +101,25 @@ fn a_restriction_the_user_set_is_kept_and_restored_exactly() {
 }
 
 #[test]
+fn a_restriction_the_user_changes_between_launches_survives() {
+    let profile = Profile::new();
+    restrict_downloads(&profile.dir, true).unwrap();
+    let mut changed = profile.read();
+    changed["download_restrictions"] = json!(1);
+    profile.write(changed.to_string().as_bytes());
+    restrict_downloads(&profile.dir, false).unwrap();
+    assert_eq!(profile.read(), json!({"download_restrictions": 1}));
+
+    restrict_downloads(&profile.dir, true).unwrap();
+    let mut changed_again = profile.read();
+    changed_again["download_restrictions"] = json!(2);
+    profile.write(changed_again.to_string().as_bytes());
+    restrict_downloads(&profile.dir, true).unwrap();
+    restrict_downloads(&profile.dir, false).unwrap();
+    assert_eq!(profile.read(), json!({"download_restrictions": 2}));
+}
+
+#[test]
 fn only_the_marker_decides_what_allowing_removes() {
     let profile = Profile::new();
     restrict_downloads(&profile.dir, true).unwrap();
