@@ -14,6 +14,7 @@ pub(crate) mod contexts;
 pub(crate) mod cookies;
 pub(crate) mod dialog;
 pub(crate) mod dispatch;
+pub(crate) mod downloads;
 pub(crate) mod eval;
 pub(crate) mod flags;
 pub(crate) mod flow;

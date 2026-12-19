@@ -88,14 +88,19 @@ impl Context {
     }
 
     /// The session's running browser and record, through the connection [`Held`] kept when
-    /// there is one, once the watches the command runs beside are ready.
+    /// there is one, once the watches the command runs beside are ready, with downloads denied
+    /// as the session's `--allow` says.
     pub(crate) fn session_browser(&self) -> Result<Option<(Record, Connection)>> {
         let running = match &self.held {
             Some(held) => held.running(&self.store, &self.session),
             None => dialog::running(&self.store, &self.session),
         };
         crate::cli::watch::ready();
-        running
+        let Some((record, mut connection)) = running? else {
+            return Ok(None);
+        };
+        crate::cli::downloads::settle(&mut connection, &record.allowed)?;
+        Ok(Some((record, connection)))
     }
 }
 
