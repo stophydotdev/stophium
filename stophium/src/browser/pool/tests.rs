@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -14,6 +15,9 @@ fn pages(path: &str, _: u16) -> String {
     "<title>Shop</title><script>document.cookie = 'sid=1'</script>".to_owned()
 }
 
+/// Held by each test here, as one kills every browser this process started.
+static ALONE: Mutex<()> = Mutex::new(());
+
 fn browsers_of_this_process() -> Vec<i32> {
     let me = getpid().as_raw_nonzero().get().to_string();
     let pids = fs::read_dir("/proc").unwrap().flatten();
@@ -24,6 +28,7 @@ fn browsers_of_this_process() -> Vec<i32> {
 
 #[test]
 fn a_browser_retires_after_its_reads_and_one_killed_mid_read_is_replaced() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let site = format!("http://127.0.0.1:{}", testing::serve(pages));
     let pool = Pool::new(Settings {
         browsers: 1,
@@ -53,4 +58,43 @@ fn a_browser_retires_after_its_reads_and_one_killed_mid_read_is_replaced() {
     });
     assert!(pool.read(&read("/")).is_ok());
     assert_eq!((pool.status().started, pool.status().reading), (3, 0));
+}
+
+#[test]
+fn one_browser_runs_many_reads_at_once_and_retires_once_it_grows_too_big() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let site = format!("http://127.0.0.1:{}", testing::serve(pages));
+    let read = |path: &str| Read {
+        url: format!("{site}{path}"),
+        deadline: Duration::from_secs(20),
+        ..Read::default()
+    };
+    let shared = Pool::new(Settings {
+        browsers: 1,
+        contexts: 3,
+        reserve: 0,
+        ..Settings::default()
+    });
+    thread::scope(|scope| {
+        let slow: Vec<_> = (0..3)
+            .map(|_| scope.spawn(|| shared.read(&read("/slow"))))
+            .collect();
+        thread::sleep(Duration::from_secs(2));
+        assert_eq!(shared.status().reading, 3);
+        for running in slow {
+            let outcome = running.join().unwrap();
+            assert!(outcome.is_ok(), "{:?}", outcome.err());
+        }
+    });
+    assert_eq!((shared.status().started, shared.status().open), (1, 1));
+
+    let small = Pool::new(Settings {
+        retire_above: 1,
+        reserve: 0,
+        ..Settings::default()
+    });
+    for _ in 0..2 {
+        assert!(small.read(&read("/")).is_ok());
+    }
+    assert_eq!((small.status().started, small.status().open), (2, 0));
 }

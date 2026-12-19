@@ -1,14 +1,16 @@
-//! A pool of browsers for many reads at once: each read gets a fresh context on a browser the
-//! pool lends it, and the pool retires a browser after enough reads or once it crashed.
+//! A pool of browsers for many reads at once: each read gets a fresh context on a browser
+//! that runs several reads at once, and the pool retires a browser after enough reads, once
+//! it grew too big, or once it crashed.
 
 mod manager;
+mod memory;
 mod room;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -23,13 +25,18 @@ use crate::state::State;
 /// How a pool starts and keeps its browsers.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    /// How each browser starts. A read's `device` and `country` replace its `device` and
-    /// `locale`.
+    /// How each browser starts. A read's `device` replaces its `device`.
     pub launch: Launch,
-    /// The most browsers for one device and country. Each serves one read at a time.
+    /// The most browsers for one device.
     pub browsers: u32,
+    /// The most reads one browser runs at once, each in a context of its own. A browser that
+    /// crashes fails every read it runs, so this bounds what one crash takes down.
+    pub contexts: u32,
     /// How many reads a browser serves before the pool replaces it.
     pub retire_after: u64,
+    /// The PSS in bytes past which a browser takes no new reads, and goes once its last read
+    /// finished.
+    pub retire_above: u64,
     /// The memory one read is counted to need while it starts.
     pub per_read: u64,
     /// The memory left free for the rest of the machine: reads wait while less is free.
@@ -41,9 +48,11 @@ impl Default for Settings {
         Self {
             launch: Launch::default(),
             browsers: 4,
+            contexts: 10,
             retire_after: 150,
-            per_read: 512 << 20,
-            reserve: 1 << 30,
+            retire_above: 1 << 30,
+            per_read: 128 << 20,
+            reserve: 256 << 20,
         }
     }
 }
@@ -55,7 +64,7 @@ pub struct Read {
     pub url: String,
     /// The proxy, login optional, as [`Context::proxy`] takes it.
     pub proxy: Option<String>,
-    /// The ISO country of the proxy's exit, such as `DE`, which picks the browser's language.
+    /// The ISO country of the proxy's exit, such as `DE`, which picks the context's language.
     pub country: Option<String>,
     /// A device record to look like.
     pub device: Option<PathBuf>,
@@ -101,14 +110,18 @@ pub struct Status {
     pub reading: u64,
 }
 
-type Key = (Option<PathBuf>, Option<String>);
+type Key = Option<PathBuf>;
 
-/// Browsers for many reads at once, kept per device and language.
+/// Browsers for many reads at once, kept per device. Each browser runs up to
+/// [`Settings::contexts`] reads at once, each in a context of its own with its own cookies,
+/// cache, storage, proxy, language and time zone, so one browser serves reads from any
+/// country.
 pub struct Pool {
     settings: Settings,
     room: Room,
     browsers: Mutex<HashMap<Key, r2d2::Pool<Manager>>>,
     started: Arc<AtomicU64>,
+    running: Arc<AtomicU32>,
 }
 
 impl Pool {
@@ -121,12 +134,13 @@ impl Pool {
             room,
             browsers: Mutex::new(HashMap::new()),
             started: Arc::default(),
+            running: Arc::default(),
         }
     }
 
     /// Reads a page in a fresh context on a pooled browser, then closes the context. The read
-    /// waits for memory and for a free browser within its deadline. A browser that dies during
-    /// the read fails only that read; the pool starts another for the next.
+    /// waits for memory and for room on a browser within its deadline. A browser that dies
+    /// during the read fails the reads it runs; the pool starts another for the next.
     ///
     /// # Errors
     /// Returns an error if the deadline passes before memory or a browser is free, a browser
@@ -142,12 +156,11 @@ impl Pool {
                 format!("no browser free before the deadline: {error}"),
             )
         })?;
-        pooled.reads += 1;
+        pooled.browser.served.fetch_add(1, Ordering::SeqCst);
         let remaining = until.saturating_duration_since(Instant::now());
         let outcome = self.read_in(&pooled, read, remaining);
         if let Err(failure) = &outcome {
-            pooled.lost =
-                matches!(failure.code, Code::Connection | Code::Limit) || !pooled.process.running();
+            pooled.lost = matches!(failure.code, Code::Connection | Code::Limit);
         }
         outcome
     }
@@ -155,19 +168,24 @@ impl Pool {
     /// How many browsers the pool started and runs, and how many reads it serves now.
     #[must_use]
     pub fn status(&self) -> Status {
-        let browsers = self.browsers.lock().unwrap_or_else(PoisonError::into_inner);
         Status {
             started: self.started.load(Ordering::SeqCst),
-            open: browsers.values().map(|pool| pool.state().connections).sum(),
+            open: self.running.load(Ordering::SeqCst),
             reading: self.room.reading(),
         }
     }
 
     fn read_in(&self, pooled: &Pooled, read: &Read, left: Duration) -> Result<Outcome> {
-        let browser = Browser::connect(&pooled.process, self.settings.launch.memory)?;
+        let running = &pooled.browser;
+        let memory = self.settings.launch.memory;
+        let browser = Browser::connect(&running.ws_url, running.group, memory)?;
         let context = browser.context(Context {
             proxy: read.proxy.clone(),
             timezone: read.timezone.clone(),
+            locale: read
+                .country
+                .as_deref()
+                .map(|country| locale(&country.to_ascii_uppercase())),
             ..Context::default()
         })?;
         let page = context.read(&read.url, left)?;
@@ -176,35 +194,29 @@ impl Pool {
         Ok(Outcome { page, state, bytes })
     }
 
-    /// The browsers for the read's device and country, made the first time they are needed.
+    /// The browsers for the read's device, made the first time they are needed.
     fn browsers(&self, read: &Read) -> Result<r2d2::Pool<Manager>> {
-        let language = read
-            .country
-            .as_deref()
-            .map(|country| locale(&country.to_ascii_uppercase()));
-        let key = (read.device.clone(), language);
+        let key = read.device.clone();
         let mut browsers = self.browsers.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(pool) = browsers.get(&key) {
             return Ok(pool.clone());
         }
         let launch = Launch {
-            device: key
-                .0
-                .clone()
-                .or_else(|| self.settings.launch.device.clone()),
-            locale: key
-                .1
-                .clone()
-                .or_else(|| self.settings.launch.locale.clone()),
+            device: key.clone().or_else(|| self.settings.launch.device.clone()),
             ..self.settings.launch.clone()
         };
+        let contexts = self.settings.contexts.max(1);
         let manager = Manager {
             options: launch.options()?,
+            contexts,
             retire_after: self.settings.retire_after,
+            retire_above: self.settings.retire_above,
             started: Arc::clone(&self.started),
+            running: Arc::clone(&self.running),
+            taking: Mutex::default(),
         };
         let pool = r2d2::Pool::builder()
-            .max_size(self.settings.browsers.max(1))
+            .max_size(self.settings.browsers.max(1).saturating_mul(contexts))
             .min_idle(Some(0))
             .test_on_check_out(true)
             .build_unchecked(manager);

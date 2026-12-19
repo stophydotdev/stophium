@@ -199,6 +199,8 @@ impl Bench {
         Settings {
             launch: self.launch(),
             browsers: self.browsers,
+            contexts: u32::try_from(self.contexts).unwrap_or(u32::MAX),
+            retire_above: self.retire_above << 20,
             per_read: self.per_read << 20,
             reserve: self.reserve << 20,
             ..Settings::default()

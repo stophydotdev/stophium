@@ -10,17 +10,18 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::browser::Browser;
+use crate::browser::emulate::Emulation;
 use crate::browser::tab::Tab;
 use crate::cdp::{Connection, field};
 use crate::failure::{Code, Failure, Result};
-use crate::net::proxy::{Bytes, Local, Lookup, Upstream};
+use crate::net::proxy::{self, Bytes, Local, Lookup, Upstream};
 use crate::state::{self, State};
 
 /// How long [`BrowserContext::close`] waits for the proxy's connections to end.
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
-/// How to make a browser context. `Context::default()` has no proxy and the browser's time
-/// zone.
+/// How to make a browser context. `Context::default()` has no proxy, and the browser's time
+/// zone and language.
 #[derive(Debug, Clone, Default)]
 pub struct Context {
     /// The proxy for this context only: `http://user:pass@host:port` or
@@ -29,7 +30,12 @@ pub struct Context {
     /// The IANA time zone the context's pages report, such as `America/New_York`. With a proxy
     /// and none given, the proxy's exit picks it.
     pub timezone: Option<String>,
-    /// Skips the exit lookup that matches the time zone to the proxy.
+    /// The language the context's pages report, such as `de-DE`: `navigator.language` and
+    /// `navigator.languages`, Intl formats and `Accept-Language`, in every frame and worker.
+    /// With a proxy and neither this nor `timezone` given, the country of the proxy's exit
+    /// picks it; with `timezone` given, the browser's own language stays.
+    pub locale: Option<String>,
+    /// Skips the exit lookup that matches the time zone and language to the proxy.
     pub no_geo: bool,
     /// How long a read waits for a bot challenge to clear by itself, within its deadline.
     /// 15 seconds when `None`.
@@ -40,7 +46,7 @@ pub struct Context {
 pub struct BrowserContext<'browser> {
     pub(crate) browser: &'browser Browser,
     pub(crate) id: String,
-    pub(crate) timezone: Option<String>,
+    pub(crate) emulation: Emulation,
     pub(crate) challenge_wait: Duration,
     /// The tab of the last read, kept so [`BrowserContext::state`] reads its localStorage.
     pub(crate) last: RefCell<Option<Tab>>,
@@ -57,13 +63,13 @@ impl Browser {
         let usage = |error| Failure::new(Code::Usage, error);
         let upstream = context.proxy.as_deref().map(Upstream::parse).transpose();
         let upstream = upstream.map_err(usage)?;
-        let timezone = match (context.timezone, &upstream) {
-            (Some(timezone), _) => Some(timezone),
-            (None, Some(upstream)) if !context.no_geo => {
-                Some(Lookup::geojs().exit(upstream)?.timezone)
-            }
-            (None, _) => None,
-        };
+        let (mut timezone, mut locale) = (context.timezone, context.locale);
+        let unknown = timezone.is_none() && !context.no_geo;
+        if let Some(upstream) = upstream.as_ref().filter(|_| unknown) {
+            let exit = Lookup::geojs().exit(upstream)?;
+            timezone = Some(exit.timezone);
+            locale = locale.or_else(|| Some(proxy::locale(&exit.country_code)));
+        }
         let relay = upstream.as_ref().map(Local::start).transpose();
         let relay = relay.map_err(|error| Failure::new(Code::Proxy, error))?;
         let server = relay.as_ref().map(|relay| relay.upstream().server());
@@ -71,7 +77,7 @@ impl Browser {
         Ok(BrowserContext {
             browser: self,
             id,
-            timezone,
+            emulation: Emulation::new(locale.as_deref(), timezone.as_deref()),
             challenge_wait: context.challenge_wait.unwrap_or(Duration::from_secs(15)),
             last: RefCell::new(None),
             relay,

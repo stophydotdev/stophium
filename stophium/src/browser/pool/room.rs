@@ -1,9 +1,9 @@
 //! Admission: a read starts only once the machine has the memory for it.
 
-use std::fs;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::memory::available;
 use crate::failure::{Code, Failure, Result};
 
 /// How often a waiting read looks at free memory again.
@@ -85,14 +85,4 @@ impl Drop for Admitted<'_> {
         reads.reading = reads.reading.saturating_sub(1);
         self.0.finished.notify_one();
     }
-}
-
-/// `MemAvailable` from `/proc/meminfo`, in bytes.
-pub(crate) fn available() -> Option<u64> {
-    let info = fs::read_to_string("/proc/meminfo").ok()?;
-    let line = info
-        .lines()
-        .find_map(|line| line.strip_prefix("MemAvailable:"))?;
-    let kb: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
-    kb.checked_mul(1024)
 }
