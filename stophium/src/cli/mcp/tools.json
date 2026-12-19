@@ -1,7 +1,7 @@
 [
   {
     "name": "open",
-    "description": "Load a url, starting the browser if needed. The result starts with the tab id other tools take as `tab`.",
+    "description": "Load a url, starting the browser if needed. The result starts with the tab id other tools take as `tab`, then the page as a snapshot, or what changed since the tab's last one.",
     "args": {
       "url": {"type": "string"},
       "tab": {"type": "string", "description": "Default: the last used."},
@@ -12,7 +12,7 @@
   {
     "name": "snapshot",
     "argv": ["snapshot"],
-    "description": "The elements you can act on, iframes included, each with a ref such as @12kqv; interactive false adds the page's text. A navigation makes refs stale: snapshot again after anything that changes the page.",
+    "description": "The elements you can act on, iframes included, each with a ref such as @12kqv; interactive false adds the page's text. Actions print what changed, so snapshot only for refs you have not seen; scope or within read less, and later actions keep to it.",
     "args": {
       "interactive": {"type": "boolean", "default": true, "argv": "--interactive"},
       "max_chars": {"type": "integer", "description": "Default 20000.", "argv": "--max-chars"},
@@ -34,7 +34,7 @@
   {
     "name": "act",
     "argv": ["{action}"],
-    "description": "Act with real mouse and keyboard input.",
+    "description": "Act with real mouse and keyboard input. Prints what the action did (navigated, a dialog opened, an error shown) and what changed on the page since the last snapshot: + added, - removed, ~ changed, refs kept.",
     "args": {
       "action": {"type": "string", "enum": ["click", "dblclick", "fill", "type", "press", "keydown", "keyup", "hover", "focus", "select", "check", "uncheck", "scroll", "scrollintoview", "drag", "upload"]},
       "ref": {"type": "string", "description": "A ref or CSS selector. Not for press, keydown, keyup, scroll.", "argv": 1, "not": ["press", "keydown", "keyup", "scroll"]},
@@ -68,14 +68,6 @@
       "properties": {"type": "array", "items": {"type": "string"}, "description": "styles: default all.", "argv": 3, "for": ["styles"]}
     },
     "required": ["what"]
-  },
-  {
-    "name": "content",
-    "argv": ["content"],
-    "description": "The page's HTML, or Markdown.",
-    "args": {
-      "markdown": {"type": "boolean", "argv": "--markdown"}
-    }
   },
   {
     "name": "eval",
@@ -211,7 +203,7 @@
   },
   {
     "name": "batch",
-    "description": "Run commands in order, stopping at the first failure; returns each result, the failure last.",
+    "description": "Run commands in order, stopping at the first failure; returns each result, the failure last. Only the last prints what changed on the page, so fill a form and submit it in one batch.",
     "args": {
       "commands": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "Each a command line's argv, such as [\"click\", \"@12kqv\"], on `tab` unless it gives --tab. Open pages with open."}
     },

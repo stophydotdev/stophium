@@ -90,7 +90,7 @@ mod tests {
         let calls = json!([
             ["snapshot", {}], ["act", {"action": "click", "ref": "@e1"}], ["next_page", {}],
             ["get", {"what": "visible", "ref": "#a"}], ["get", {"what": "title"}],
-            ["content", {"markdown": true}], ["eval", {"script": "1"}], ["wait", {"ms": 5}],
+            ["read", {}], ["eval", {"script": "1"}], ["wait", {"ms": 5}],
             ["tabs", {"action": "window"}], ["tabs", {"action": "list"}],
             ["dialog", {"action": "accept"}], ["challenge", {}], ["close", {}],
             ["network_requests", {}], ["network_responses", {}], ["console", {}],
