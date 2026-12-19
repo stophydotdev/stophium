@@ -205,7 +205,7 @@ impl Bench {
         Settings {
             launch: self.launch(),
             browsers: self.browsers,
-            contexts: u32::try_from(self.contexts).unwrap_or(u32::MAX),
+            contexts: u32::try_from(self.reads_per_browser()).unwrap_or(u32::MAX),
             per_core: self.per_core,
             block_heavy: self.heavy,
             retire_above: self.retire_above.map(|megabytes| megabytes << 20),

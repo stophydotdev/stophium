@@ -40,7 +40,7 @@ struct Hold<'run> {
 /// Opens `bench.sessions` sessions, waits `bench.idle` seconds, wakes them, and writes one
 /// table row.
 pub(crate) fn run(bench: &Bench, run: &Run, out: &mut impl Write) -> Result<(), Error> {
-    let per_browser = bench.contexts.max(1);
+    let per_browser = bench.sessions_per_browser();
     let browsers = bench.sessions.div_ceil(per_browser);
     let hold = Hold {
         bench,
@@ -181,7 +181,7 @@ struct Measured {
 }
 
 fn row(bench: &Bench, held: &Measured, out: &mut impl Write) -> Result<(), Error> {
-    let browsers = bench.sessions.div_ceil(bench.contexts.max(1));
+    let browsers = bench.sessions.div_ceil(bench.sessions_per_browser());
     let last = held.last;
     let open = last.busy.max(1);
     let wake = held.wake.map_or_else(
@@ -193,7 +193,7 @@ fn row(bench: &Bench, held: &Measured, out: &mut impl Write) -> Result<(), Error
         "| {} | {} | {} | {browsers} | {} | {} | {:.1} | {} | {} | {} | {wake} | {} | {} |",
         bench.label,
         bench.sessions,
-        bench.contexts,
+        bench.sessions_per_browser(),
         last.busy,
         held.parked,
         held.took.as_secs_f64(),
