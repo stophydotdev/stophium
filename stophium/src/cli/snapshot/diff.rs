@@ -33,6 +33,10 @@ struct Shown {
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     reference: Option<String>,
     text: String,
+    #[serde(default)]
+    role: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    states: Vec<String>,
 }
 
 /// One line that changed: `+` added, `-` removed or `~` changed, with the line it sits in.
@@ -42,6 +46,9 @@ pub(crate) struct Change {
     pub(crate) reference: Option<String>,
     pub(crate) text: String,
     pub(crate) parent: String,
+    /// Chromium's role, `text` for a block of text, and the states the line shows.
+    pub(crate) role: String,
+    pub(crate) states: Vec<String>,
 }
 
 impl Kept {
@@ -53,6 +60,8 @@ impl Kept {
                 depth: line.depth,
                 reference: line.reference.map(|reference| reference.to_string()),
                 text: unfocused.to_string().trim_start().to_owned(),
+                role: unfocused.role.clone(),
+                states: unfocused.states,
             }
         };
         Self {
@@ -60,6 +69,14 @@ impl Kept {
             mode,
             lines: page.lines.iter().map(line).collect(),
         }
+    }
+
+    /// Every line, each as a [`Change`] marked `=`.
+    pub(crate) fn all(&self) -> Vec<Change> {
+        let placed = self.placed().into_iter();
+        placed
+            .map(|(line, parent)| line.change('=', parent))
+            .collect()
     }
 
     /// Each line with the text of the line it sits in, or `page` at the top.
@@ -85,6 +102,8 @@ impl Shown {
             reference: self.reference.clone(),
             text: self.text.clone(),
             parent,
+            role: self.role.clone(),
+            states: self.states.clone(),
         }
     }
 }
@@ -170,6 +189,8 @@ mod tests {
             depth,
             reference: reference.map(str::to_owned),
             text: text.to_owned(),
+            role: String::new(),
+            states: Vec::new(),
         };
         Kept {
             document: "kqv".to_owned(),

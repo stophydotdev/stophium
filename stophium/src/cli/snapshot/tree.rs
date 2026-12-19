@@ -12,7 +12,7 @@ const CONTROLS: &str = "Iframe button checkbox combobox link listbox menuitem me
     menuitemradio option radio searchbox slider spinbutton switch tab textbox treeitem";
 
 /// Roles shown as their own line, with the lines inside them nested one level deeper.
-const SECTIONS: &str = "Iframe alertdialog banner complementary contentinfo dialog form main \
+const SECTIONS: &str = "Iframe alert alertdialog banner complementary contentinfo dialog form main \
     menu menubar navigation region search tablist tabpanel toolbar tree";
 
 /// Inline roles: their text runs on with the text around them.

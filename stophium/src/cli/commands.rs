@@ -174,7 +174,8 @@ fn land(
     let output = remember(context, &mut record, &mut connection, &chosen.id)?;
     let output = challenge::mention(output, landed)?;
     let mut frame = Frame::main(connection, attached);
-    Ok(observe::after(context, &mut frame, &chosen.id, output))
+    let before = observe::Before::loading(&chosen.id);
+    Ok(observe::after(context, &mut frame, &before, output))
 }
 
 /// The tab's address or title, read from Chromium's tab list without touching the page.
