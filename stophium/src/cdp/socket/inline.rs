@@ -34,6 +34,11 @@ pub(crate) trait Inline {
 
     /// Whether it needs the domain `method` turns on to stay on in the tabs.
     fn keeps(&self, method: &str) -> bool;
+
+    /// The handler it wraps, if any, to take its place once it goes.
+    fn release(&mut self) -> Option<Box<dyn Inline>> {
+        None
+    }
 }
 
 impl Outbox for Link {

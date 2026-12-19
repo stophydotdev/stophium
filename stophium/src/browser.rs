@@ -3,6 +3,7 @@
 
 pub(crate) mod context;
 mod devices;
+pub(crate) mod emulate;
 pub(crate) mod identity;
 pub(crate) mod install;
 pub(crate) mod launch;

@@ -64,11 +64,10 @@ impl BrowserContext<'_> {
     fn load(&self, tab: &Tab, url: &str, ends: Instant) -> Result<Loaded> {
         let connection = &mut self.browser.connection.clone();
         let attached = tab::attach(connection, tab)?;
-        if let Some(timezone) = &self.timezone {
-            let zone = json!({"timezoneId": timezone});
-            let session = Some(attached.session.as_str());
-            connection.call("Emulation.setTimezoneOverride", zone, session)?;
-        }
+        self.emulation.apply(connection, &attached.session)?;
+        let _watching = self
+            .emulation
+            .watch(connection, &self.id, &attached.session);
         let response = page::goto(connection, &attached, url)?;
         let status = response
             .as_ref()

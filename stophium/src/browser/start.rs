@@ -7,6 +7,12 @@ use crate::browser::launch::Options;
 use crate::failure::Result;
 use crate::net::block::{self, Blocked, Flags};
 
+/// Keeps WebRTC off every route but a proxy, which carries no UDP, so a page gathers no
+/// address at all: neither the machine's own, which would give it away, nor one that could
+/// disagree with the exit of a context's proxy. One browser serves contexts on many proxies,
+/// so no single address could match them all.
+const WEBRTC_PROXY_ONLY: &str = "--webrtc-ip-handling-policy=disable_non_proxied_udp";
+
 /// How to start a browser. `Launch::default()` starts the installed build, headless, looking
 /// like the host's own OS.
 #[derive(Debug, Clone, Default)]
@@ -44,7 +50,10 @@ impl Launch {
             os: self.os,
             seed: self.seed,
             locale: self.locale.clone(),
-            extra: self.args.clone(),
+            extra: [WEBRTC_PROXY_ONLY.to_owned()]
+                .into_iter()
+                .chain(self.args.iter().cloned())
+                .collect(),
             ..Identity::default()
         };
         let flags = Flags {
