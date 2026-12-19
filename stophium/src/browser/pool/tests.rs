@@ -14,7 +14,7 @@ fn pages(path: &str, _: u16) -> String {
         thread::sleep(Duration::from_secs(4));
     }
     if path == "/hangs" {
-        return "<title>Wait</title><img src=/slow>".to_owned();
+        return "<title>Wait</title><script>fetch('/slow')</script>".to_owned();
     }
     "<title>Shop</title><script>document.cookie = 'sid=1'</script>".to_owned()
 }
@@ -39,6 +39,7 @@ fn marked_browsers_of_this_process(mark: &str) -> Vec<i32> {
 fn a_browser_retires_after_its_reads_and_one_killed_mid_read_is_replaced() {
     let site = format!("http://127.0.0.1:{}", testing::serve(pages));
     let pool = Pool::new(Settings {
+        warm: false,
         launch: Launch {
             args: vec![MARK.to_owned()],
             ..Launch::default()
@@ -85,6 +86,7 @@ fn one_browser_runs_many_reads_at_once_and_retires_once_it_grows_too_big() {
         ..Read::default()
     };
     let shared = Pool::new(Settings {
+        warm: false,
         browsers: 1,
         contexts: 3,
         reserve: 0,
@@ -104,6 +106,7 @@ fn one_browser_runs_many_reads_at_once_and_retires_once_it_grows_too_big() {
     assert_eq!((shared.status().started, shared.status().open), (1, 1));
 
     let small = Pool::new(Settings {
+        warm: false,
         retire_above: Some(1),
         reserve: 0,
         ..Settings::default()
@@ -143,6 +146,7 @@ fn a_finished_read_gives_its_memory_reservation_back_at_once() {
 fn a_hung_browser_fails_its_read_by_the_deadline_and_retires() {
     let site = format!("http://127.0.0.1:{}", testing::serve(pages));
     let pool = Pool::new(Settings {
+        warm: false,
         launch: Launch {
             args: vec![HANG.to_owned()],
             ..Launch::default()
@@ -182,6 +186,7 @@ const CRASH: &str = "--stophium-pool-test-crashes-this";
 fn a_crashed_renderer_fails_its_read_at_once_and_keeps_the_browser() {
     let site = format!("http://127.0.0.1:{}", testing::serve(pages));
     let pool = Pool::new(Settings {
+        warm: false,
         launch: Launch {
             args: vec![CRASH.to_owned()],
             ..Launch::default()
@@ -226,6 +231,7 @@ fn a_crashed_renderer_fails_its_read_at_once_and_keeps_the_browser() {
 #[test]
 fn a_browser_that_cannot_start_fails_the_read_fast_with_launch() {
     let pool = Pool::new(Settings {
+        warm: false,
         launch: Launch {
             chrome: Some("/bin/false".into()),
             block: Vec::new(),
@@ -251,7 +257,10 @@ fn a_browser_that_cannot_start_fails_the_read_fast_with_launch() {
 
 #[test]
 fn a_deadline_too_far_off_to_name_fails_as_usage_instead_of_panicking() {
-    let pool = Pool::new(Settings::default());
+    let pool = Pool::new(Settings {
+        warm: false,
+        ..Settings::default()
+    });
     let read = Read {
         url: "http://127.0.0.1:9/".to_owned(),
         deadline: Duration::MAX,
@@ -279,4 +288,18 @@ fn work_whose_memory_outlasts_it_waits_for_room_even_alone() {
         started.elapsed()
     );
     assert_eq!(full.reading(), 0);
+}
+
+#[test]
+fn a_warm_pool_launches_its_browser_before_the_first_read() {
+    let pool = Pool::new(Settings {
+        browsers: 1,
+        reserve: 0,
+        ..Settings::default()
+    });
+    let started = Instant::now();
+    while pool.status().open == 0 && started.elapsed() < Duration::from_secs(20) {
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!((pool.status().started, pool.status().reading), (1, 0));
 }
