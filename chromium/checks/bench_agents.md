@@ -35,17 +35,33 @@ What this shows:
 
 ## Results with the model (`bench_agents.py`)
 
-Not run yet. The task's credential helper, `with-secrets anthropic`, does not exist in the sandbox this was built in. The only Anthropic credentials there belong to the agent harness itself, so they were not used. The harness was checked end to end with a scripted stand-in for the SDK, on stophium and on agent-browser. browser-use 1.0.12 is installed and its doctor passes, but it has not run a task.
+Run on 2026-12-20: 3 runs of all 20 tasks per tool, 240 runs, `claude-sonnet-5-5`. stophium is this stack, stophium-before is `origin/main` (fff84de), agent-browser is 0.45.1, browser-use is 1.0.12. Every tool drove the same system Chromium 159 headless. Cost is computed from the token counts at the prices above and comes to $4.23 with a $0.16 pilot, far under the $40 plan, so nothing was cut.
 
-To run it, first measure one task and check the cost, then size the runs to stay near $40:
+| tool | success | input tokens | output tokens | model turns | cost | wall time | median time / task |
+|---|---|---|---|---|---|---|---|
+| stophium | 60/60 | 1,083,958 | 24,688 | 313 | $1.21 | 1,119 s | 14.7 s |
+| stophium-before | 60/60 | 925,049 | 28,940 | 395 | $1.10 | 1,113 s | 16.9 s |
+| agent-browser | 60/60 | 2,652,346 | 37,804 | 378 | $1.32 | 842 s | 12.6 s |
+| browser-use | 60/60 | 650,101 | 26,046 | 173 | $0.45 | 1,038 s | 16.1 s |
 
-    export STOPHIUM_CHROME=...   # and ANTHROPIC_API_KEY, never printed
-    uv run --with anthropic chromium/checks/bench_agents.py run --tool stophium \
-        --binary target/release/stophium --tasks checkout --out one.jsonl
-    python3 chromium/checks/bench_agents.py report one.jsonl
-    # then, per tool, --runs 3 over all 20 tasks; the before build with --label stophium-before
+Input tokens add uncached, cache-write and cache-read tokens. No run failed, so there are no failures by cause: all 240 answers held the expected words, none hit the 30-turn limit (most turns in one run: 23) and none crashed.
+
+What this shows:
+
+- Against agent-browser, stophium reads 59% fewer input tokens and takes 17% fewer turns, but costs only 8% less, because most of agent-browser's extra input is cache reads at $0.10 per million. Success is equal.
+- agent-browser finishes sooner: 25% less total wall time, with a median of 12.6 s a task against 14.7 s. Per model turn it is quicker (2.2 s against 3.6 s), and stophium's fewer turns do not make up the difference. The gap is biggest on `checkout` (27 s against 61 s over a similar number of turns). The scripted comparison above predicted this tool-time cost.
+- Against stophium-before, the stack cuts turns 21% (395 to 313) and output tokens 15%, but reads 17% more input tokens, costs 10% more and takes the same time. The turn saving is real on the flows (`pizza order` 11.7 to 8.0, `todos` 15.7 to 10.0, `docs` 5.3 to 2.7). It is lost where `open` and `read` now print more: `article` (13k to 44k tokens), `login` (9k to 16k) and `wikipedia` (30k to 41k).
+- browser-use is the cheapest and the fewest turns: $0.45, 173 steps, 7k median input. Each step takes several actions and its own prompt is short. Its per-step time is high (6.0 s), so its wall time is close to stophium's.
+- Each task ran 3 times, so a gap of a few cents or seconds on one task is noise. The four tools ran at the same time on one 8-CPU machine that other work was also using, so wall times are comparable between tools but not exact.
+
+## How it was run
+
+- The credential came from `with-secrets anthropic`. The agent harness's own `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` were unset for the run, which first made every call fail with a 401 before any tokens were used.
+- Chromium came from `STOPHIUM_CHROME` and `AGENT_BROWSER_EXECUTABLE_PATH`, both the system Chromium, so no tool downloaded a browser.
+- `bench_browser_use.py` now uses a local headless `Browser("chromium")` and `judge=False`. Without a browser argument browser-use 1.0 opens a Browser Use Cloud browser, which a local benchmark cannot use. The judge was turned off because it adds one more model request per task; its tokens are not in the browser-use row.
 
 ## Known gaps
 
 - `snapshot --scope main` finds the main content in the accessibility tree: the `main` landmark, else the largest article. `read` uses stophy-parser's detection on the HTML. They usually pick the same region, but they are not one detector: stophy-parser does not expose the element it picks.
-- browser-use's default `Agent` also calls a judge model after each task. Its tokens count toward browser-use, because that is its default setup.
+- browser-use's default `Agent` also calls a judge model after each task. It is off here, so browser-use's figures are lower than its default setup would give.
+- All 240 runs passed, so the tasks cannot separate the tools on accuracy; harder tasks would be needed for that.
