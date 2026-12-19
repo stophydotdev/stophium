@@ -19,6 +19,24 @@ Install the browser once per machine or container image. Each SDK checks
 the archive against the release checksum and reuses the same versioned
 cache. Set `STOPHIUM_HOME` to choose a writable cache directory.
 
+### Browser packages
+
+On Debian, Ubuntu, Fedora and other Linux systems, install the browser
+system-wide instead. `install()` in every library finds it and skips the
+download.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/stophydotdev/stophium/main/chromium/install.sh | sh
+```
+
+The script picks the `.deb` or `.rpm` for your architecture, checks it
+against the release's `SHA256SUMS`, and installs it with apt, dnf, yum or
+zypper. That pulls in the shared libraries Chromium needs. The browser lands
+in `/opt/stophium/<version>/`, with `stophium-chrome` on `PATH`. The packages
+also sit on each `chromium-<version>` release, for
+`sudo apt install ./stophium-browser_*.deb` or
+`sudo dnf install ./stophium-browser-*.rpm`.
+
 ### Node.js and TypeScript
 
 Use Node.js 20 or newer. npm adds the CLI for your platform.
