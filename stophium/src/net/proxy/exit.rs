@@ -134,7 +134,7 @@ impl Lookup {
 }
 
 /// The browser locale for a country, such as `de-AT`.
-fn locale(country: &str) -> String {
+pub(crate) fn locale(country: &str) -> String {
     let language = LANGUAGES
         .split_whitespace()
         .find_map(|pair| pair.strip_prefix(country)?.strip_prefix(':'));

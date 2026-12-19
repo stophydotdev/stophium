@@ -8,6 +8,7 @@ pub(crate) mod launch;
 pub(crate) mod limit;
 mod loaded;
 pub(crate) mod page;
+mod pool;
 mod start;
 pub(crate) mod tab;
 
@@ -23,6 +24,7 @@ use crate::cdp::frame::Frame;
 use crate::failure::{Code, Failure, Result};
 pub use context::{BrowserContext, Context};
 pub use loaded::Loaded;
+pub use pool::{Outcome, Pool, Read, Settings, Status};
 pub use start::Launch;
 
 /// Installs the pinned browser into the shared cache and returns its executable.
@@ -49,7 +51,8 @@ pub fn launch() -> Result<Browser> {
 /// A local Chromium process. Dropping this handle terminates it and removes its profile.
 pub struct Browser {
     connection: Connection,
-    process: launch::Browser,
+    group: i32,
+    process: Option<launch::Browser>,
     memory: Option<u64>,
 }
 
@@ -83,11 +86,19 @@ impl Browser {
     fn start(options: &launch::Options) -> Result<Self> {
         let process = launch::start(options, true, &AtomicBool::new(false))
             .map_err(|message| Failure::new(Code::Launch, message))?;
-        let connection = Connection::open(&process.ws_url)?;
+        let mut browser = Self::connect(&process, None)?;
+        browser.process = Some(process);
+        Ok(browser)
+    }
+
+    /// A handle on a browser this process started and still owns elsewhere. Dropping it only
+    /// closes its connection.
+    pub(crate) fn connect(process: &launch::Browser, memory: Option<u64>) -> Result<Self> {
         Ok(Self {
-            connection,
-            process,
-            memory: None,
+            connection: Connection::open(&process.ws_url)?,
+            group: process.pid().as_raw_nonzero().get(),
+            process: None,
+            memory,
         })
     }
 
@@ -111,12 +122,15 @@ impl Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
+        let Some(process) = &self.process else {
+            return;
+        };
         if self
             .connection
             .send("Browser.close", serde_json::json!({}), None)
             .is_ok()
         {
-            launch::wait_for_exit(self.process.pid());
+            launch::wait_for_exit(process.pid());
         }
     }
 }

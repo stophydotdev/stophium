@@ -21,7 +21,10 @@ mod poll;
 mod state;
 
 pub use browser::identity::Os;
-pub use browser::{Browser, BrowserContext, Context, Launch, Loaded, Page, install, launch};
+pub use browser::{
+    Browser, BrowserContext, Context, Launch, Loaded, Outcome, Page, Pool, Read, Settings, Status,
+    install, launch,
+};
 #[cfg(feature = "cli")]
 pub use cli::run_cli;
 pub use failure::Failure as Error;

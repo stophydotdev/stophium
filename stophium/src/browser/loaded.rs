@@ -48,7 +48,7 @@ impl BrowserContext<'_> {
             memory: self.browser.memory,
             bytes: None,
         };
-        budget.begin(limits, self.browser.process.pid().as_raw_nonzero().get());
+        budget.begin(limits, self.browser.group);
         connection.spend(Rc::clone(&budget));
         let tab = tab::create(&mut connection, "about:blank", Some(&self.id), false);
         let loaded = tab.and_then(|tab| {
