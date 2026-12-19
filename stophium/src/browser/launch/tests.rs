@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use super::{Options, arguments, can_block, endpoint_from, fresh_profile};
+use super::{Options, arguments, can_block, endpoint_from, fresh_profile, launch_detached};
 use crate::browser::identity::Identity;
 use crate::net::proxy::Upstream;
 
@@ -99,4 +99,35 @@ fn a_fresh_profile_is_private_to_its_user() {
     let mode = fs::metadata(&profile).unwrap().permissions().mode();
     fs::remove_dir(&profile).unwrap();
     assert_eq!(mode & 0o777, 0o700);
+}
+
+#[test]
+fn a_detached_browser_that_exits_early_reports_its_last_stderr_lines() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::env::temp_dir().join(format!("stophium-stderr-test-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let chrome = dir.join("chrome");
+    let script = "#!/bin/sh\necho starting >&2\necho 'No usable sandbox!' >&2\nexit 1\n";
+    fs::write(&chrome, script).unwrap();
+    fs::set_permissions(&chrome, fs::Permissions::from_mode(0o755)).unwrap();
+    let options = Options {
+        identity: Identity {
+            chrome: Some(chrome),
+            ..Identity::default()
+        },
+        user_data_dir: Some(dir.join("profile")),
+        ..Options::default()
+    };
+    fs::create_dir_all(dir.join("profile")).unwrap();
+    let error = launch_detached(&options).unwrap_err();
+    assert!(
+        error.starts_with("chromium exited before it was ready"),
+        "{error}"
+    );
+    assert!(
+        error.ends_with("chromium stderr:\nstarting\nNo usable sandbox!"),
+        "{error}"
+    );
+    fs::remove_dir_all(dir).unwrap();
 }
