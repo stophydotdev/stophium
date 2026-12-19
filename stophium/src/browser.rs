@@ -50,6 +50,11 @@ pub fn launch() -> Result<Browser> {
 }
 
 /// A local Chromium process. Dropping this handle terminates it and removes its profile.
+///
+/// The browser runs in its own process group and does not die with this process: if this
+/// process is killed with `SIGKILL`, nothing drops the handle and the browser keeps running.
+/// Run an embedding service under a supervisor that ends the whole process tree, such as a
+/// container or a cgroup.
 pub struct Browser {
     connection: Connection,
     group: i32,
