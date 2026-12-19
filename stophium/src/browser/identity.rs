@@ -95,7 +95,9 @@ impl Identity {
             (None, Some(os)) => {
                 let home = crate::home::cache().map_err(|failure| failure.to_string())?;
                 let seed = self.seed.unwrap_or_else(random_seed);
-                pick(&home.join("devices"), os, seed).map(Some)
+                let dir = home.join("devices");
+                crate::browser::devices::unpack(&dir)?;
+                pick(&dir, os, seed).map(Some)
             }
             (None, None) => Ok(None),
         }
