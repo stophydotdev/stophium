@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use ureq::config::AutoHeaderValue;
 use ureq::{Agent, Proxy};
 
-pub(crate) use exit::Lookup;
+pub(crate) use exit::{Lookup, locale};
 pub(crate) use local::Local;
 #[cfg(test)]
 pub(crate) use pipe::pipe;
