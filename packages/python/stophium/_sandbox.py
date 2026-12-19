@@ -66,16 +66,32 @@ def sandbox_blocker(host: Host) -> str | None:
 
 
 class SandboxError(RuntimeError):
-    """Chromium could not start because the host stops its sandbox."""
+    """Chromium reported that its sandbox could not start."""
 
 
-def sandbox_error(host: Host) -> SandboxError | None:
-    """Name the cause and the opt-out in a ``SandboxError`` when ``host`` stops the sandbox."""
-    blocker = sandbox_blocker(host)
-    if blocker is None:
+_SANDBOX_FAILURES = (
+    "Running as root without --no-sandbox is not supported",
+    "No usable sandbox!",
+    "The SUID sandbox helper binary was found, but is not configured correctly",
+    "The SUID sandbox helper binary is missing",
+    "Failed to move to new namespace",
+)
+"""What Chromium prints when its sandbox cannot start: as root, with no user namespaces and no
+usable SUID helper, with a misconfigured or missing SUID helper, or when a namespace is refused."""
+
+
+def sandbox_error(error: BaseException, host: Host) -> SandboxError | None:
+    """Explain ``error`` when it carries Chromium's own sandbox failure, else return ``None``.
+
+    The ``SandboxError`` names the opt-out, and what on ``host`` stops the sandbox when known.
+    """
+    text = str(error)
+    if not any(failure in text for failure in _SANDBOX_FAILURES):
         return None
+    blocker = sandbox_blocker(host)
+    cause = "" if blocker is None else f": {blocker}"
     message = (
-        f"Chromium could not start its sandbox: {blocker}. Run as a non-root user with user"
+        f"Chromium could not start its sandbox{cause}. Run as a non-root user with user"
         " namespaces enabled, or pass sandbox=False to launch without the sandbox."
     )
     return SandboxError(message)

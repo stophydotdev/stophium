@@ -133,10 +133,10 @@ def launch(playwright: Playwright, **options: Unpack[Options]) -> Browser:
     """Start stophium with Playwright's own ``chromium.launch()``.
 
     The identity options, including ``block``, ``rules`` and ``rules_file``, are those of
-    ``launch_args``. Chromium's sandbox is on unless ``sandbox=False``; when a sandboxed launch
-    fails because the host runs as root or has user namespaces off, ``SandboxError`` names that
-    cause. Other keyword arguments, such as ``headless`` or ``proxy``, go to Playwright
-    unchanged.
+    ``launch_args``. Chromium's sandbox is on unless ``sandbox=False``; when Chromium reports
+    that its sandbox could not start, ``SandboxError`` names the opt-out and what on this host
+    stops the sandbox, such as running as root or user namespaces being off. Other keyword
+    arguments, such as ``headless`` or ``proxy``, go to Playwright unchanged.
     """
     sandbox = options.pop("sandbox", True)
     stophium = launch_args(sandbox=sandbox, **_identity(options))
@@ -160,8 +160,8 @@ async def launch_async(playwright: AsyncPlaywright, **options: Unpack[Options]) 
 
 
 def _raise_sandbox_error(error: Exception, *, sandbox: bool) -> None:
-    """Raise a ``SandboxError`` from ``error`` when the host stops a sandboxed launch."""
-    explained = _sandbox.sandbox_error(_sandbox.real_host()) if sandbox else None
+    """Raise a ``SandboxError`` from ``error`` when Chromium says its sandbox could not start."""
+    explained = _sandbox.sandbox_error(error, _sandbox.real_host()) if sandbox else None
     if explained is not None:
         raise explained from error
 

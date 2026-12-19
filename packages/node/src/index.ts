@@ -92,9 +92,9 @@ export async function launchArgs(identity: Identity & Sandbox = {}): Promise<Lau
 }
 
 /**
- * Starts stophium through Playwright and returns a normal Playwright `Browser`. When a
- * sandboxed launch fails because the host runs as root or has user namespaces off, the error
- * names that cause and the `sandbox: false` opt-out.
+ * Starts stophium through Playwright and returns a normal Playwright `Browser`. When Chromium
+ * reports that its sandbox could not start, the error names the `sandbox: false` opt-out and
+ * what on this host stops the sandbox, such as running as root or user namespaces being off.
  */
 export async function launch(options: LaunchOptions = {}): Promise<Browser> {
   const stophium = await launchArgs(options);

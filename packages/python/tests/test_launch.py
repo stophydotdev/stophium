@@ -114,11 +114,15 @@ def test_launch_and_launch_async_turn_the_sandbox_off_only_when_asked(
     assert all("sandbox" not in options for options in launched)
 
 
-def test_a_sandboxed_launch_the_host_blocks_names_the_cause_and_the_opt_out(
+def test_only_chromiums_sandbox_failure_names_the_cause_and_the_opt_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def fail(**_options: object) -> None:
-        message = "Target page, context or browser has been closed"
+        message = "Target page, context or browser has been closed\nNo usable sandbox!"
+        raise RuntimeError(message)
+
+    def missing(**_options: object) -> None:
+        message = "Executable doesn't exist at /opt/stophium/chrome"
         raise RuntimeError(message)
 
     root = _sandbox.Host(platform="linux", uid=0, read=lambda _path: None)
@@ -130,6 +134,10 @@ def test_a_sandboxed_launch_the_host_blocks_names_the_cause_and_the_opt_out(
         assert isinstance(raised.value.__cause__, RuntimeError)
         with pytest.raises(RuntimeError, match="has been closed"):
             _ = launch(playwright, chrome="/opt/stophium/chrome", sandbox=False)
+        monkeypatch.setattr(playwright.chromium, "launch", missing)
+        with pytest.raises(RuntimeError, match="doesn't exist") as unrelated:
+            _ = launch(playwright, chrome="/opt/stophium/chrome")
+        assert not isinstance(unrelated.value, SandboxError)
 
 
 def test_cli_failures_and_unexpected_output_are_errors(

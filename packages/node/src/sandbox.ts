@@ -36,12 +36,30 @@ export function sandboxBlocker(host: Host = realHost()): string | undefined {
   return undefined;
 }
 
-/** Explains a failed sandboxed launch when the host stops the sandbox, else returns `error` unchanged. */
+/**
+ * What Chromium prints when its sandbox cannot start: as root, with no user namespaces and no
+ * usable SUID helper, with a misconfigured or missing SUID helper, or when a namespace is refused.
+ */
+const SANDBOX_FAILURES = [
+  /Running as root without --no-sandbox is not supported/,
+  /No usable sandbox!/,
+  /The SUID sandbox helper binary (was found, but is not configured correctly|is missing)/,
+  /Failed to move to new namespace/,
+];
+
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Explains a failed sandboxed launch when Chromium says its sandbox could not start, naming what
+ * on this host stops it when that is known. Any other failure is returned unchanged.
+ */
 export function explainLaunchFailure(error: unknown, host: Host = realHost()): unknown {
+  const text = message(error);
+  if (!SANDBOX_FAILURES.some((failure) => failure.test(text))) return error;
   const blocker = sandboxBlocker(host);
-  if (blocker === undefined) return error;
+  const cause = blocker === undefined ? "" : `: ${blocker}`;
   return new Error(
-    `Chromium could not start its sandbox: ${blocker}. Run as a non-root user with user namespaces ` +
+    `Chromium could not start its sandbox${cause}. Run as a non-root user with user namespaces ` +
       "enabled, or pass `sandbox: false` to launch without the sandbox.",
     { cause: error },
   );
