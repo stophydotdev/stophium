@@ -1,10 +1,11 @@
 # Stophium for Python
 
-Stophium 0.1.0 supports Python 3.11 or later. The bundled browser is available
-for Linux x64. Install the package in your virtual environment.
+Stophium supports Python 3.11 or later on Linux x64, Linux arm64 and Apple
+Silicon. Each wheel includes the CLI for its platform. The browser download
+is available for Linux x64. Install the package in your virtual environment.
 
 ```sh
-python -m pip install stophium==0.1.0
+pip install stophium
 ```
 
 ## Load a page

@@ -1,9 +1,11 @@
 # Stophium for Node.js
 
-Use Node.js 20 or later. The 0.1.0 browser download supports Linux x64.
+Use Node.js 20 or later on Linux x64, Linux arm64 or Apple Silicon. npm
+installs the CLI for your platform with the package. The browser download
+supports Linux x64.
 
 ```sh
-npm install stophium@0.1.0 playwright-core
+npm install stophium playwright-core
 ```
 
 Save this example as `example.mjs` and run `node example.mjs`. The first

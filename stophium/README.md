@@ -1,6 +1,6 @@
 # Stophium for Rust
 
-Add `stophium = "0.1.0"` to your dependencies. The synchronous Rust API
+Run `cargo add stophium`. The synchronous Rust API
 controls Chromium directly. It does not run a CLI subprocess or require Node
 or Python. Each browser owns a temporary profile. Pages share that profile
 and close on drop.

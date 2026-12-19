@@ -9,11 +9,10 @@ library controls Chromium directly. The Node and Python libraries return
 Playwright browser objects, so you can use locators, interact with pages,
 take screenshots and reuse an open browser.
 
-## Version 0.1.0
+## Install
 
-The [release downloads](https://github.com/stophydotdev/stophium/releases)
-include a Chromium build for **Linux x64**. The CLI and Playwright packages
-also target Linux arm64 and Apple Silicon. On those systems, provide an
+The packages target Linux x64, Linux arm64 and Apple Silicon. `install()`
+downloads the Chromium build for **Linux x64**. On other systems, provide an
 existing Chromium executable with `STOPHIUM_CHROME` and skip `install()`.
 
 Install the browser once per machine or container image. Each SDK checks
@@ -22,13 +21,10 @@ cache. Set `STOPHIUM_HOME` to choose a writable cache directory.
 
 ### Node.js and TypeScript
 
-Use Node.js 20 or newer. On Linux x64, install both packages from GitHub.
-For Linux arm64 or Apple Silicon, replace `linux-x64` with `linux-arm64` or
-`macos-arm64`.
+Use Node.js 20 or newer. npm adds the CLI for your platform.
 
 ```sh
-base=https://github.com/stophydotdev/stophium/releases/download/v0.1.0
-npm install "$base/stophium-0.1.0.tgz" "$base/stophium-cli-linux-x64-0.1.0.tgz" playwright-core
+npm install stophium playwright-core
 ```
 
 ```js
@@ -49,12 +45,11 @@ See the [Node guide](packages/node/README.md) for static document extraction.
 
 ### Python
 
-Use Python 3.11 or newer in a virtual environment. Install the wheel for
-your platform from the release. On Linux x64, run
+Use Python 3.11 or newer in a virtual environment. The wheel for your
+platform includes the CLI.
 
 ```sh
-base=https://github.com/stophydotdev/stophium/releases/download/v0.1.0
-python -m pip install "$base/stophium-0.1.0-py3-none-manylinux_2_17_x86_64.musllinux_1_2_x86_64.whl"
+pip install stophium
 ```
 
 ```python
@@ -76,8 +71,13 @@ See the [Python guide](packages/python/README.md) for async examples.
 
 ### Rust
 
-Use Rust 1.100 or newer on Linux or macOS. Add `stophium = "0.1.0"` to
-your dependencies. The [native API](stophium/README.md) is synchronous. Dropping
+Use Rust 1.100 or newer on Linux or macOS.
+
+```sh
+cargo add stophium
+```
+
+The [native API](stophium/README.md) is synchronous. Dropping
 each handle closes its page or browser.
 
 ```rust
@@ -93,8 +93,8 @@ fn main() -> Result<(), stophium::Error> {
 
 ### Terminal
 
-The CLI comes with the Node and Python packages. You can also download the
-standalone executable or use `cargo install stophium --version 0.1.0 --locked`.
+The CLI comes with the Node and Python packages, or install it alone with
+`cargo install stophium --locked`.
 
 ```sh
 stophium install
