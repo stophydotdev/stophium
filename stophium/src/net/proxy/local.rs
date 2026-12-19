@@ -5,12 +5,15 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+use std::time::Duration;
 
 use rustix::process::geteuid;
 
 use super::relay::relay;
+use super::traffic::Bytes;
 use super::tunnel::Resolved;
 use super::{Scheme, Upstream};
+use crate::poll;
 
 /// A SOCKS5 listener on 127.0.0.1 without a login, opening each connection through the
 /// upstream with its login. Dropping it stops taking connections; open ones end with the
@@ -18,6 +21,7 @@ use super::{Scheme, Upstream};
 pub(crate) struct Local {
     port: u16,
     stop: Arc<AtomicBool>,
+    upstream: Arc<Resolved>,
 }
 
 impl Local {
@@ -29,8 +33,27 @@ impl Local {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let upstream = Arc::new(Resolved::new(upstream.clone()));
-        thread::spawn(move || serve(&listener, &upstream, &stopped));
-        Ok(Self { port, stop })
+        let serving = Arc::clone(&upstream);
+        thread::spawn(move || serve(&listener, &serving, &stopped));
+        Ok(Self {
+            port,
+            stop,
+            upstream,
+        })
+    }
+
+    /// What the upstream carried for this relay so far.
+    pub(crate) fn bytes(&self) -> Bytes {
+        self.upstream.traffic.bytes()
+    }
+
+    /// What the upstream carried once every connection ended, or once `grace` passed.
+    pub(crate) fn finish(&self, grace: Duration) -> Bytes {
+        let traffic = &self.upstream.traffic;
+        poll::until(grace, Duration::from_millis(10), || {
+            (traffic.open() == 0).then_some(())
+        });
+        traffic.bytes()
     }
 
     /// Where the context finds the relay: SOCKS5 on 127.0.0.1, with no login.

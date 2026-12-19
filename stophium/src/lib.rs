@@ -30,5 +30,6 @@ pub use cli::run_cli;
 pub use failure::Failure as Error;
 pub use net::block::Blocked;
 pub use net::challenge::Challenge;
+pub use net::proxy::Bytes;
 pub use state::cookies::Cookie;
 pub use state::{Item, Origin, State};

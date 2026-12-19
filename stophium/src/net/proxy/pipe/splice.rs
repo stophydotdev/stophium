@@ -9,6 +9,8 @@ use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
 use rustix::pipe::{PipeFlags, SpliceFlags, pipe_with, splice};
 
+use super::super::traffic::Traffic;
+
 /// The most one splice moves: a pipe's default capacity.
 const SPLICED: usize = 64 * 1024;
 
@@ -20,6 +22,7 @@ type Wait<'a> = Option<(&'a TcpStream, PollFlags)>;
 
 /// One way of a tunnel: what `from` sent, `held` bytes of which wait in the pipe for `to`.
 struct Way<'a> {
+    count: &'a dyn Fn(usize),
     from: &'a TcpStream,
     to: &'a TcpStream,
     out: OwnedFd,
@@ -30,10 +33,11 @@ struct Way<'a> {
 }
 
 impl<'a> Way<'a> {
-    fn new(from: &'a TcpStream, to: &'a TcpStream) -> io::Result<Self> {
+    fn new(from: &'a TcpStream, to: &'a TcpStream, count: &'a dyn Fn(usize)) -> io::Result<Self> {
         let (out, into) = pipe_with(PipeFlags::CLOEXEC)?;
         let (held, ended, done) = (0, false, false);
         Ok(Self {
+            count,
             from,
             to,
             out,
@@ -62,7 +66,10 @@ impl<'a> Way<'a> {
     fn fill(&mut self) -> rustix::io::Result<Wait<'a>> {
         match splice(self.from, None, &self.into, None, SPLICED, FLAGS) {
             Ok(0) => self.ended = true,
-            Ok(moved) => self.held = moved,
+            Ok(moved) => {
+                (self.count)(moved);
+                self.held = moved;
+            }
             Err(Errno::AGAIN) => return Ok(Some((self.from, PollFlags::IN))),
             Err(Errno::INTR) => (),
             Err(error) => return Err(error),
@@ -91,14 +98,18 @@ impl<'a> Way<'a> {
 
 /// Moves both ways until each is done, passing each end-of-stream along. `Ok(false)` when
 /// this kernel cannot splice these sockets, before anything moved; they are blocking again.
-pub(super) fn both(client: &TcpStream, site: &TcpStream) -> io::Result<bool> {
+pub(super) fn both(client: &TcpStream, site: &TcpStream, traffic: &Traffic) -> io::Result<bool> {
     let blocking = |on: bool| {
         [client, site]
             .iter()
             .try_for_each(|s| s.set_nonblocking(!on))
     };
     blocking(false)?;
-    let mut ways = [Way::new(client, site)?, Way::new(site, client)?];
+    let (sent, received) = (|bytes| traffic.sent(bytes), |bytes| traffic.received(bytes));
+    let mut ways = [
+        Way::new(client, site, &sent)?,
+        Way::new(site, client, &received)?,
+    ];
     let Some(mut waits) = advance(&mut ways, true) else {
         return blocking(true).map(|()| false);
     };

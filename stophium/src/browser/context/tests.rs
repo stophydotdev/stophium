@@ -44,11 +44,15 @@ fn a_context_reads_through_its_own_logged_in_proxy_in_its_own_time_zone() {
             .any(|target| target == "shop.test:80")
     );
     assert!(page.challenge.is_none());
+    let bytes = proxied.bytes();
+    let html = u64::try_from(page.html.len()).unwrap();
+    assert!(bytes.sent > 0 && bytes.received > html, "{bytes:?}");
 
     let refused = browser.context(through("wrong")).unwrap();
     assert!(refused.read("http://shop.test/", SECONDS).is_err());
     let direct = browser.context(Context::default()).unwrap();
     assert!(direct.read("http://shop.test/", SECONDS).is_err());
+    assert_eq!(direct.bytes().total(), 0);
 }
 
 #[test]

@@ -17,7 +17,7 @@ use room::Room;
 
 use crate::browser::{Browser, Context, Launch, Loaded};
 use crate::failure::{Code, Failure, Result};
-use crate::net::proxy::locale;
+use crate::net::proxy::{Bytes, locale};
 use crate::state::State;
 
 /// How a pool starts and keeps its browsers.
@@ -85,6 +85,9 @@ pub struct Outcome {
     pub page: Loaded,
     /// The context's cookies and localStorage once the page loaded, for an HTTP client to reuse.
     pub state: State,
+    /// What the read's proxy carried until its context closed, as [`crate::BrowserContext::close`]
+    /// counts it.
+    pub bytes: Bytes,
 }
 
 /// How busy a pool is.
@@ -169,7 +172,8 @@ impl Pool {
         })?;
         let page = context.read(&read.url, left)?;
         let state = context.state()?;
-        Ok(Outcome { page, state })
+        let bytes = context.close();
+        Ok(Outcome { page, state, bytes })
     }
 
     /// The browsers for the read's device and country, made the first time they are needed.
