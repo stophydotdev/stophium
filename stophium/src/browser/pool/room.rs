@@ -10,6 +10,9 @@ use crate::failure::{Code, Failure, Result};
 /// How often a waiting read looks at free memory again.
 const RECHECK: Duration = Duration::from_millis(100);
 
+/// The longest a waking session waits for room before it answers `busy`.
+const BUSY_WAIT: Duration = Duration::from_secs(1);
+
 /// How long a new read is counted at `per_read` before free memory is trusted to show it.
 const WARM_UP: Duration = Duration::from_secs(5);
 
@@ -67,12 +70,14 @@ impl Admission {
         self.enter_as(until, false)
     }
 
-    /// [`Admission::enter`] for work whose memory outlasts it, as a session's context does
-    /// once it woke: it waits for room in memory even when nothing else runs, as one that
-    /// went anyway would stay, and a burst of them could fill the machine until the kernel
-    /// kills a browser.
-    pub(crate) fn enter_lasting(&self, until: Instant) -> Result<Admitted<'_>> {
-        self.enter_as(until, true)
+    /// [`Admission::enter`] for a session that wakes. Its context stays once it woke, so it
+    /// waits for room in memory even when nothing else runs, lest a burst of wakes fill the
+    /// machine until the kernel kills a browser; and it waits at most [`BUSY_WAIT`], so a
+    /// full machine answers `busy` at once, which a service maps to HTTP 503 for its load
+    /// balancer to try another machine, rather than queueing the wake.
+    pub(crate) fn enter_or_busy(&self, until: Instant) -> Result<Admitted<'_>> {
+        let soon = until.min(Instant::now() + BUSY_WAIT);
+        self.enter_as(soon, true).map_err(busy)
     }
 
     fn enter_as(&self, until: Instant, lasting: bool) -> Result<Admitted<'_>> {
@@ -156,6 +161,14 @@ impl Drop for Admitted<'_> {
         }
         admission.finished.notify_one();
     }
+}
+
+/// A wait for room that ran out, as `busy`.
+fn busy(failure: Failure) -> Failure {
+    if failure.code == Code::Timeout {
+        return Failure::new(Code::Busy, failure.message);
+    }
+    failure
 }
 
 fn late(full: bool) -> Failure {

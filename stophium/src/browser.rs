@@ -29,7 +29,7 @@ use crate::failure::{Code, Failure, Result};
 pub use context::{BrowserContext, Context};
 pub use loaded::Loaded;
 pub use pool::{Admission, Admitted, Outcome, Pool, Read, Settings, Sizing, Status};
-pub use session::Session;
+pub use session::{Parked, Session};
 pub use start::Launch;
 
 /// Installs the pinned browser into the shared cache and returns its executable.

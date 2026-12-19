@@ -3,9 +3,11 @@
 //! it grew too big, or once it crashed.
 
 mod blocking;
+mod lending;
 mod manager;
 mod memory;
 mod reaper;
+mod resume;
 mod room;
 mod sizing;
 #[cfg(test)]
@@ -13,21 +15,17 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::rc::Rc;
 
-/// How long a read waits on r2d2 for a browser before it looks for a failed launch.
-const LEND_STEP: Duration = Duration::from_secs(1);
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use manager::{Manager, Pooled};
+use manager::Manager;
 pub use room::{Admission, Admitted};
 pub use sizing::Sizing;
 
-use crate::browser::limit::{Budget, Limits, deadline_after};
 use crate::browser::{Browser, Context, Launch, Loaded};
-use crate::failure::{Code, Failure, Result};
+use crate::failure::Result;
 use crate::net::proxy::{Bytes, locale, timezone};
 use crate::state::State;
 
@@ -172,53 +170,9 @@ impl Pool {
     /// Returns an error if the deadline passes before memory or a browser is free, a browser
     /// cannot start, or the read itself fails.
     pub fn read(&self, read: &Read) -> Result<Outcome> {
-        let until = deadline_after(read.deadline)?;
-        let _admitted = self.room.enter(until)?;
-        let browsers = self.browsers(read)?;
-        let mut pooled = self.lend(&browsers, until)?;
-        pooled.browser.served.fetch_add(1, Ordering::SeqCst);
-        let outcome = self.read_in(&pooled, read, until);
-        if let Err(failure) = &outcome {
-            pooled.lost = matches!(failure.code, Code::Connection | Code::Limit)
-                || (failure.code == Code::Timeout && !manager::answers(&pooled.browser.ws_url));
-        }
-        outcome
-    }
-
-    /// A slot on one of `browsers` before `until`. Fails with `launch` as soon as a browser
-    /// failed to start during the wait, rather than at the deadline: r2d2 keeps retrying with
-    /// its own backoff, and a read that waits on it would only report a timeout.
-    fn lend(
-        &self,
-        browsers: &r2d2::Pool<Manager>,
-        until: Instant,
-    ) -> Result<r2d2::PooledConnection<Manager>> {
-        let asked = Instant::now();
-        let step = || {
-            until
-                .saturating_duration_since(Instant::now())
-                .min(LEND_STEP)
-        };
-        loop {
-            match browsers.get_timeout(step()) {
-                Ok(pooled) => return Ok(pooled),
-                Err(error) => self.give_up(asked, until, &error)?,
-            }
-        }
-    }
-
-    /// Fails a read waiting since `asked` for a browser once one failed to start since, or
-    /// once `until` is too near for another wait.
-    fn give_up(&self, asked: Instant, until: Instant, error: &r2d2::Error) -> Result<()> {
-        let failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, why)) = failed.as_ref().filter(|(at, _)| *at >= asked) {
-            return Err(Failure::new(Code::Launch, why.clone()));
-        }
-        if until.saturating_duration_since(Instant::now()).is_zero() {
-            let message = format!("no browser free before the deadline: {error}");
-            return Err(Failure::new(Code::Timeout, message));
-        }
-        Ok(())
+        self.on_browser(read, false, |browser, until| {
+            Self::read_in(browser, read, until)
+        })
     }
 
     /// The most reads the pool runs at once, cores times [`Settings::per_core`].
@@ -243,20 +197,10 @@ impl Pool {
         }
     }
 
-    /// Connects, makes the context and reads, all before `until`; then closes the context,
-    /// which waits at most a couple of seconds for a hung browser.
-    fn read_in(&self, pooled: &Pooled, read: &Read, until: Instant) -> Result<Outcome> {
-        let running = &pooled.browser;
-        let memory = self.settings.launch.memory;
-        let browser = Browser::connect(&running.ws_url, running.group, memory, until)?;
+    /// Makes the context and reads, all before `until`; then closes the context, which waits
+    /// at most a couple of seconds for a hung browser.
+    fn read_in(browser: &Browser, read: &Read, until: Instant) -> Result<Outcome> {
         let left = || until.saturating_duration_since(Instant::now());
-        let budget = Rc::new(Budget::default());
-        let limits = Limits {
-            time: Some(left()),
-            ..Limits::default()
-        };
-        budget.begin(limits, running.group);
-        browser.connection.clone().spend(budget);
         let country = read.country.as_deref().map(str::to_ascii_uppercase);
         let zone = country.as_deref().and_then(timezone).map(str::to_owned);
         let context = browser.context(Context {

@@ -2,8 +2,11 @@
 //! keeps, so an idle session holds no context and almost no memory. The next command opens a
 //! fresh context with that state and loads the page again.
 
+mod parked;
 #[cfg(test)]
 mod tests;
+
+pub use parked::Parked;
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -33,13 +36,20 @@ impl Browser {
     /// context until its first command.
     #[must_use]
     pub fn session(&self, context: Context, park_after: Duration) -> Session<'_> {
+        self.resume(Parked::new(context), park_after)
+    }
+
+    /// A session parked anywhere, as [`Session::into_parked`] gave it, parked here until its
+    /// next command wakes it on this browser.
+    #[must_use]
+    pub fn resume(&self, parked: Parked, park_after: Duration) -> Session<'_> {
         Session {
             browser: self,
-            context,
+            context: parked.context,
             park_after,
             live: None,
-            saved: State::default(),
-            url: None,
+            saved: parked.state,
+            url: parked.url,
             used: Instant::now(),
             admission: None,
         }
@@ -50,7 +60,8 @@ impl<'browser> Session<'browser> {
     /// Has each read and wake wait for a slot of `admission` first, within its deadline, as
     /// opening a context and loading a page take the CPU a pool's reads take. It waits for
     /// room in memory too, even when nothing else runs: a woken context stays, and a burst of
-    /// wakes must not fill the machine. One that finds none in time fails with `no memory`.
+    /// wakes must not fill the machine. One that finds no room within a second fails with
+    /// `busy`, for its caller to retry on another machine.
     #[must_use]
     pub fn admitted_by(mut self, admission: &'browser Admission) -> Self {
         self.admission = Some(admission);
@@ -115,6 +126,20 @@ impl<'browser> Session<'browser> {
         Ok(())
     }
 
+    /// Parks the session and gives it up as a [`Parked`], for [`Parked::to_bytes`] and a
+    /// [`Browser::resume`] on any machine.
+    ///
+    /// # Errors
+    /// Returns an error if the context's state cannot be read.
+    pub fn into_parked(mut self) -> Result<Parked> {
+        self.park()?;
+        Ok(Parked {
+            context: self.context.clone(),
+            state: std::mem::take(&mut self.saved),
+            url: self.url.take(),
+        })
+    }
+
     /// Whether the session holds no context now.
     #[must_use]
     pub fn parked(&self) -> bool {
@@ -152,7 +177,7 @@ impl<'browser> Session<'browser> {
     /// A slot of the session's admission, if it has one, before `until`.
     fn admit(&self, until: Instant) -> Result<Option<Admitted<'browser>>> {
         self.admission
-            .map(|admission| admission.enter_lasting(until))
+            .map(|admission| admission.enter_or_busy(until))
             .transpose()
     }
 
