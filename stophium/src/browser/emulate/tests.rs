@@ -78,7 +78,21 @@ fn contexts_of_one_browser_each_show_their_own_language_and_zone_in_every_frame_
             "{seen}"
         );
         assert_eq!(seen["ice"], json!([]), "WebRTC gathered an address");
+        assert!(out_of_process_frames(&browser, &context.id) > 0);
     }
+}
+
+/// The iframes of the context that run in a process of their own, which only the overrides
+/// set on their own target reach.
+fn out_of_process_frames(browser: &Browser, context: &str) -> usize {
+    let mut connection = browser.connection.clone();
+    let targets = connection
+        .call("Target.getTargets", json!({}), None)
+        .unwrap();
+    let targets = targets["targetInfos"].as_array().unwrap();
+    let frame =
+        |target: &&Value| target["type"] == "iframe" && target["browserContextId"] == context;
+    targets.iter().filter(frame).count()
 }
 
 #[test]

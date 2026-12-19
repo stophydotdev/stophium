@@ -1,19 +1,24 @@
 //! Reading one page in a browser context: its status, document, final address and any bot
-//! challenge on it.
+//! challenge on it, and the context's cookies and localStorage when asked.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 use crate::browser::context::BrowserContext;
 use crate::browser::limit::{Budget, Limits};
 use crate::browser::page;
 use crate::browser::tab::{self, Attached, Tab};
-use crate::cdp::frame::Frame;
-use crate::cdp::{Connection, eval, text};
+use crate::cdp::Connection;
 use crate::failure::{Code, Failure, Result};
 use crate::net::challenge::{self, Challenge};
+use crate::state::{Item, Origin, State, cookies};
+
+/// How long a read waits for the load event once the document is parsed.
+const LOAD_AFTER_PARSED: Duration = Duration::from_secs(1);
 
 /// A page a read loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +33,37 @@ pub struct Loaded {
     pub challenge: Option<Challenge>,
 }
 
+/// What one `Runtime.evaluate` reads off the page: its HTML, title and address, and with
+/// `state` its origin and localStorage.
+#[derive(Deserialize)]
+struct Shot(
+    String,
+    String,
+    String,
+    Option<(String, Vec<(String, String)>)>,
+);
+
+#[derive(Deserialize)]
+struct Evaluated {
+    result: Option<Remote>,
+    #[serde(rename = "exceptionDetails")]
+    thrown: Option<IgnoredAny>,
+}
+
+impl Evaluated {
+    /// What the page gave back, unless the expression threw or the page has no document.
+    fn shot(self) -> Result<Shot> {
+        let value = self.result.and_then(|result| result.value);
+        let value = value.filter(|_| self.thrown.is_none());
+        value.ok_or_else(|| Failure::new(Code::Protocol, "the page has no document"))
+    }
+}
+
+#[derive(Deserialize)]
+struct Remote {
+    value: Option<Shot>,
+}
+
 impl BrowserContext<'_> {
     /// Loads `url` in a new tab of this context and reads it, all within `deadline`. A bot
     /// challenge is waited on for the context's challenge wait, then reported, never failed on.
@@ -37,6 +73,18 @@ impl BrowserContext<'_> {
     /// Returns an error if the page fails to load in time, its renderer passes the memory cap,
     /// or the browser is gone.
     pub fn read(&self, url: &str, deadline: Duration) -> Result<Loaded> {
+        self.read_with(url, deadline, false)
+            .map(|(loaded, _)| loaded)
+    }
+
+    /// [`BrowserContext::read`], with the context's cookies and the page's localStorage when
+    /// `state`, read in the same round trip as the page.
+    pub(crate) fn read_with(
+        &self,
+        url: &str,
+        deadline: Duration,
+        state: bool,
+    ) -> Result<(Loaded, Option<State>)> {
         let started = Instant::now();
         let mut connection = self.browser.connection.clone();
         if let Some(last) = self.last.take() {
@@ -52,7 +100,7 @@ impl BrowserContext<'_> {
         connection.spend(Rc::clone(&budget));
         let tab = tab::create(&mut connection, "about:blank", Some(&self.id), false);
         let loaded = tab.and_then(|tab| {
-            let loaded = self.load(&tab, url, started + deadline);
+            let loaded = self.load(&tab, url, (started + deadline, state));
             self.last.replace(Some(tab));
             loaded
         });
@@ -61,42 +109,97 @@ impl BrowserContext<'_> {
         stopped.and(loaded)
     }
 
-    fn load(&self, tab: &Tab, url: &str, ends: Instant) -> Result<Loaded> {
+    /// Sets the tab up in one batch, loads `url`, and reads the page in one more round trip,
+    /// all before `ends`, with the context's state when `state`.
+    fn load(
+        &self,
+        tab: &Tab,
+        url: &str,
+        (ends, state): (Instant, bool),
+    ) -> Result<(Loaded, Option<State>)> {
         let connection = &mut self.browser.connection.clone();
-        let attached = tab::attach(connection, tab)?;
-        self.emulation.apply(connection, &attached.session)?;
-        let _watching = self
-            .emulation
-            .watch(connection, &self.id, &attached.session);
-        let response = page::goto(connection, &attached, url)?;
+        let attached = Attached {
+            session: connection.attach(&tab.id)?,
+            id: tab.id.clone(),
+        };
+        let _watching = self.emulation.watch(connection, &attached.session);
+        let mut setup = vec![("Page.enable", json!({}))];
+        setup.extend(self.emulation.calls());
+        setup.push(("Page.setLifecycleEventsEnabled", json!({"enabled": true})));
+        setup.push(("Network.enable", json!({})));
+        connection.pipeline(setup, Some(&attached.session))?;
+        let response = page::navigate(connection, &attached, url, Some(LOAD_AFTER_PARSED))?;
         let status = response
             .as_ref()
             .and_then(|response| response.get("status"));
-        let status = status
-            .and_then(Value::as_u64)
-            .and_then(|status| u16::try_from(status).ok());
+        let status = status.and_then(Value::as_u64);
+        let status = status.and_then(|status| u16::try_from(status).ok());
+        let (mut shot, mut cookies) = self.shoot(connection, &attached, state)?;
         let wait = ends
             .saturating_duration_since(Instant::now())
             .min(self.challenge_wait);
-        let challenge = challenge::landed(connection, &attached, response, wait)?;
-        let html = outer_html(connection, &attached)?;
-        let info = json!({"targetId": tab.id});
-        let info = connection.call("Target.getTargetInfo", info, None)?;
-        Ok(Loaded {
+        let shows = response
+            .as_ref()
+            .is_none_or(|response| challenge::may_show(&shot.1, response));
+        let challenge = if shows {
+            challenge::landed_shown(connection, &attached, response, wait)?
+        } else {
+            None
+        };
+        if challenge.is_some() {
+            (shot, cookies) = self.shoot(connection, &attached, state)?;
+        }
+        let Shot(html, _, address, stored) = shot;
+        let saved = cookies.map(|cookies| State {
+            cookies,
+            origins: stored.and_then(origin).into_iter().collect(),
+        });
+        let loaded = Loaded {
             status: status.unwrap_or(0),
-            url: text(&info, "/targetInfo/url")
-                .unwrap_or_default()
-                .to_owned(),
+            url: address,
             html,
             challenge: challenge.map(|(shown, _)| shown),
-        })
+        };
+        Ok((loaded, saved))
+    }
+
+    /// The page's HTML, title and address in one `Runtime.evaluate` in its main world, and
+    /// with `state` its localStorage and the context's cookies, asked for at the same time.
+    fn shoot(
+        &self,
+        connection: &mut Connection,
+        tab: &Attached,
+        state: bool,
+    ) -> Result<(Shot, Option<Vec<cookies::Cookie>>)> {
+        let expression = format!(
+            "(() => {{ let stored = null; if ({state}) {{ try {{ stored = [location.origin, \
+             Object.entries(localStorage)]; }} catch (_) {{}} }} const root = \
+             document.documentElement; return [root ? root.outerHTML : '', document.title, \
+             location.href, stored]; }})()"
+        );
+        let evaluate = json!({"expression": expression, "returnByValue": true});
+        let session = Some(tab.session.as_str());
+        if !state {
+            let evaluated: Evaluated = connection.call_as("Runtime.evaluate", evaluate, session)?;
+            return Ok((evaluated.shot()?, None));
+        }
+        let cookies = json!({"browserContextId": self.id});
+        let [evaluated, cookies] = connection.together_at([
+            ("Runtime.evaluate", evaluate, session),
+            ("Storage.getCookies", cookies, None),
+        ])?;
+        let evaluated: Evaluated = serde_json::from_value(evaluated?)
+            .map_err(|error| Failure::new(Code::Protocol, format!("Runtime.evaluate: {error}")))?;
+        Ok((evaluated.shot()?, Some(cookies::parse(cookies?)?)))
     }
 }
 
-fn outer_html(connection: &Connection, tab: &Attached) -> Result<String> {
-    let mut frame = Frame::main(connection.clone(), tab.clone());
-    let result = eval::evaluate(&mut frame, "document.documentElement.outerHTML")?;
-    let html = eval::value(&result);
-    let missing = || Failure::new(Code::Protocol, "the page has no document");
-    html.as_str().map(str::to_owned).ok_or_else(missing)
+/// The localStorage of a web origin, if it has any.
+fn origin((origin, items): (String, Vec<(String, String)>)) -> Option<Origin> {
+    let web = origin.starts_with("http://") || origin.starts_with("https://");
+    let items: Vec<Item> = items
+        .into_iter()
+        .map(|(name, value)| Item { name, value })
+        .collect();
+    (web && !items.is_empty()).then_some(Origin { origin, items })
 }

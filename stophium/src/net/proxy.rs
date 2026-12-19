@@ -5,6 +5,7 @@ mod exit;
 mod local;
 mod owner;
 mod pipe;
+mod reach;
 mod relay;
 mod traffic;
 mod tunnel;
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use ureq::config::AutoHeaderValue;
 use ureq::{Agent, Proxy};
 
-pub(crate) use exit::{Lookup, locale};
+pub(crate) use exit::{Lookup, locale, timezone};
 pub(crate) use local::Local;
 #[cfg(test)]
 pub(crate) use pipe::pipe;

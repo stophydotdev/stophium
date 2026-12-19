@@ -20,7 +20,7 @@ pub use room::{Admission, Admitted};
 use crate::browser::{Browser, Context, Launch, Loaded};
 use crate::failure::{Code, Failure, Result};
 use crate::net::block::Blocked;
-use crate::net::proxy::{Bytes, locale};
+use crate::net::proxy::{Bytes, locale, timezone};
 use crate::state::State;
 
 /// How a pool starts and keeps its browsers. By default every page blocks images, fonts and
@@ -77,10 +77,13 @@ pub struct Read {
     pub country: Option<String>,
     /// A device record to look like.
     pub device: Option<PathBuf>,
-    /// The time zone; the proxy's exit picks it when `None`.
+    /// The time zone. `None` takes the zone of the capital of `country`, or, with no
+    /// country either, the one the proxy's exit reports, looked up through the proxy.
     pub timezone: Option<String>,
     /// How long the whole read may take, the wait for a browser and for memory included.
     pub deadline: Duration,
+    /// Whether the outcome carries the context's cookies and localStorage, read with the page.
+    pub state: bool,
 }
 
 impl Default for Read {
@@ -92,6 +95,7 @@ impl Default for Read {
             device: None,
             timezone: None,
             deadline: Duration::from_secs(60),
+            state: false,
         }
     }
 }
@@ -101,8 +105,9 @@ impl Default for Read {
 pub struct Outcome {
     /// The page, with any bot challenge on it.
     pub page: Loaded,
-    /// The context's cookies and localStorage once the page loaded, for an HTTP client to reuse.
-    pub state: State,
+    /// The context's cookies and localStorage once the page loaded, for an HTTP client to
+    /// reuse, when [`Read::state`] asked for them.
+    pub state: Option<State>,
     /// What the read's proxy carried until its context closed, as [`crate::BrowserContext::close`]
     /// counts it.
     pub bytes: Bytes,
@@ -200,17 +205,15 @@ impl Pool {
         let running = &pooled.browser;
         let memory = self.settings.launch.memory;
         let browser = Browser::connect(&running.ws_url, running.group, memory)?;
+        let country = read.country.as_deref().map(str::to_ascii_uppercase);
+        let zone = country.as_deref().and_then(timezone).map(str::to_owned);
         let context = browser.context(Context {
             proxy: read.proxy.clone(),
-            timezone: read.timezone.clone(),
-            locale: read
-                .country
-                .as_deref()
-                .map(|country| locale(&country.to_ascii_uppercase())),
+            timezone: read.timezone.clone().or(zone),
+            locale: country.as_deref().map(locale),
             ..Context::default()
         })?;
-        let page = context.read(&read.url, left)?;
-        let state = context.state()?;
+        let (page, state) = context.read_with(&read.url, left, read.state)?;
         let bytes = context.close();
         Ok(Outcome { page, state, bytes })
     }

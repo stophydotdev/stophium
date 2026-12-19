@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use rustix::process::geteuid;
 
+use super::reach;
 use super::relay::relay;
 use super::traffic::Bytes;
 use super::tunnel::Resolved;
@@ -33,6 +34,8 @@ impl Local {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let upstream = Arc::new(Resolved::new(upstream.clone()));
+        let ahead = Arc::clone(&upstream);
+        thread::spawn(move || open_ahead(&ahead));
         let serving = Arc::clone(&upstream);
         thread::spawn(move || serve(&listener, &serving, &stopped));
         Ok(Self {
@@ -47,8 +50,11 @@ impl Local {
         self.upstream.traffic.bytes()
     }
 
-    /// What the upstream carried once every connection ended, or once `grace` passed.
+    /// Ends every tunnel still open, then returns what the upstream carried once each
+    /// counted its last bytes, or once `grace` passed. Call it once the context closed:
+    /// nothing it sends after counts.
     pub(crate) fn finish(&self, grace: Duration) -> Bytes {
+        self.upstream.tunnels.cut();
         let traffic = &self.upstream.traffic;
         poll::until(grace, Duration::from_millis(10), || {
             (traffic.open() == 0).then_some(())
@@ -71,6 +77,15 @@ impl Drop for Local {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).ok();
+    }
+}
+
+/// Opens a socket to the upstream for the context's first tunnel, while the browser still
+/// makes the context.
+fn open_ahead(resolved: &Resolved) {
+    let upstream = &resolved.upstream;
+    if let Ok(stream) = reach::connect(&upstream.host, upstream.port) {
+        resolved.ahead.keep(stream);
     }
 }
 

@@ -56,9 +56,13 @@ fn a_browser_retires_after_its_reads_and_one_killed_mid_read_is_replaced() {
         ..Read::default()
     };
     for _ in 0..3 {
-        let outcome = pool.read(&read("/")).unwrap();
+        let asked = Read {
+            state: true,
+            ..read("/")
+        };
+        let outcome = pool.read(&asked).unwrap();
         assert!(outcome.page.html.contains("<title>Shop</title>"));
-        assert_eq!(outcome.state.cookies[0].name, "sid");
+        assert_eq!(outcome.state.unwrap().cookies[0].name, "sid");
     }
     assert_eq!(pool.status().started, 2);
 

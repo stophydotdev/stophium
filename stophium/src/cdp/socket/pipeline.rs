@@ -60,9 +60,17 @@ impl Connection {
         calls: [(&str, Value); N],
         at: Option<&str>,
     ) -> Result<[Result<Value>; N]> {
+        self.together_at(calls.map(|(method, params)| (method, params, at)))
+    }
+
+    /// [`Connection::together`] with each call's own session, or the browser for `None`.
+    pub(crate) fn together_at<const N: usize>(
+        &mut self,
+        calls: [(&str, Value, Option<&str>); N],
+    ) -> Result<[Result<Value>; N]> {
         let link = &mut *self.link.borrow_mut();
         let mut sent = [(0, ""); N];
-        for (slot, (method, params)) in sent.iter_mut().zip(calls) {
+        for (slot, (method, params, at)) in sent.iter_mut().zip(calls) {
             *slot = (link.send(method, params, at)?, method);
         }
         let mut results = std::array::from_fn(|_| None);

@@ -149,12 +149,24 @@ pub(crate) fn landed(
     response: Option<Value>,
     wait: Duration,
 ) -> Result<Option<(Challenge, String)>> {
-    let started = Instant::now();
-    if let Some(response) = &response
-        && !may_show(connection, tab, response)?
-    {
-        return Ok(None);
+    if let Some(response) = &response {
+        let info = connection.call("Target.getTargetInfo", json!({}), Some(&tab.session))?;
+        let title = crate::cdp::text(&info, "/targetInfo/title").unwrap_or_default();
+        if !may_show(title, response) {
+            return Ok(None);
+        }
     }
+    landed_shown(connection, tab, response, wait)
+}
+
+/// [`landed`] once [`may_show`] said a marker may show, or no response came to judge by.
+pub(crate) fn landed_shown(
+    connection: &mut Connection,
+    tab: &Attached,
+    response: Option<Value>,
+    wait: Duration,
+) -> Result<Option<(Challenge, String)>> {
+    let started = Instant::now();
     let mut headers = response.and_then(|response| response.get("headers").cloned());
     let first = match read(connection, tab, headers.as_ref()) {
         Err(failure) if failure.code == Code::Protocol => return Ok(None),
@@ -205,12 +217,10 @@ pub(crate) fn shown(
 
 /// Whether some marker may show once the document is read, judged from the response it came
 /// in and the tab's title alone.
-fn may_show(connection: &mut Connection, tab: &Attached, response: &Value) -> Result<bool> {
-    let info = connection.call("Target.getTargetInfo", json!({}), Some(&tab.session))?;
-    let title = crate::cdp::text(&info, "/targetInfo/title");
+pub(crate) fn may_show(title: &str, response: &Value) -> bool {
     let mut outside = Page::deserialize(response).unwrap_or_default();
-    title.unwrap_or_default().clone_into(&mut outside.title);
-    Ok(outside.marker().is_some())
+    title.clone_into(&mut outside.title);
+    outside.marker().is_some()
 }
 
 fn read(connection: &mut Connection, tab: &Attached, headers: Option<&Value>) -> Result<Page> {

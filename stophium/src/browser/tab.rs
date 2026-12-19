@@ -153,8 +153,13 @@ pub(crate) fn create(
     }
     let created = connection.call("Target.createTarget", params, None)?;
     let id = field(&created, "/targetId", "Target.createTarget")?;
-    let tab = list(connection, None)?.into_iter().find(|tab| tab.id == id);
-    tab.ok_or_else(|| Failure::maybe_ran(Code::NoTab, "the new tab closed at once"))
+    Ok(Tab {
+        id,
+        url: url.to_owned(),
+        title: String::new(),
+        kind: "page".to_owned(),
+        context: within.map(str::to_owned),
+    })
 }
 
 /// Closes the tab and returns once Chromium no longer lists it: `Target.closeTarget` answers
