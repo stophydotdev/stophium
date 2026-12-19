@@ -72,6 +72,8 @@ struct Link {
     /// Methods this browser does not know, such as stophium's own in another Chromium: a
     /// call to one fails at once.
     unknown: Vec<String>,
+    /// The session whose crash or detach fails every wait at once, set by [`Connection::guard`].
+    guarded: Option<String>,
 }
 
 /// An event Chromium sent, with the session it belongs to.

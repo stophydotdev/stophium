@@ -37,6 +37,7 @@ codes! {
     Protocol "protocol" "Check the tab with `stophium tab list`, then retry once."
     Navigation "navigation" "Check the address, the network and the proxy."
     Timeout "timeout" "It may still finish: check the page before you repeat it."
+    Crashed "crashed" "The page's renderer crashed or its tab closed; open the page again."
     NoSession "no_session" "Start one with `stophium open <url>`."
     NoTab "no_tab" "Pick a tab from `stophium tab list`."
     NoContext "no_context"

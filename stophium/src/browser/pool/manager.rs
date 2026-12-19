@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::memory;
+use super::{memory, reaper};
 use crate::browser::launch::{self, Options};
 use crate::cdp::Connection;
 use crate::failure::{Code, Failure};
@@ -32,14 +32,19 @@ pub(crate) struct Manager {
     pub(crate) started: Arc<AtomicU64>,
     /// Counts the browsers running now, across the pool.
     pub(crate) running: Arc<AtomicU32>,
-    /// The browsers that may still take new slots. Held while a slot is placed, browser
-    /// start included, so reads that arrive together share the browser one of them started.
+    /// The browsers that may still take new slots.
     pub(crate) taking: Mutex<Vec<Weak<Running>>>,
+    /// Held while a browser starts, so reads that arrive together share the browser one of
+    /// them started, while reads that fit on a running browser need not wait for it.
+    pub(crate) launching: Mutex<()>,
+    /// When a browser last failed to start, and why, for the reads waiting on one.
+    pub(crate) failed: Arc<Mutex<Option<(Instant, String)>>>,
 }
 
 /// A running browser and the slots on it.
 pub(crate) struct Running {
-    process: Mutex<launch::Browser>,
+    /// Taken when it stops, for [`reaper::reap`].
+    process: Mutex<Option<launch::Browser>>,
     pub(crate) ws_url: String,
     pub(crate) group: i32,
     slots: AtomicU32,
@@ -63,7 +68,7 @@ pub(crate) struct Pooled {
 impl Running {
     fn alive(&self) -> bool {
         let mut process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
-        process.running()
+        process.as_mut().is_some_and(launch::Browser::running)
     }
 
     /// PSS of every process of the browser, read at most every [`MEMORY_FOR`].
@@ -87,6 +92,13 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         self.open.fetch_sub(1, Ordering::SeqCst);
+        let process = self
+            .process
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(process) = process.take() {
+            reaper::reap(process);
+        }
     }
 }
 
@@ -116,21 +128,29 @@ impl Manager {
         })
     }
 
-    fn start(&self, taking: &mut Vec<Weak<Running>>) -> Result<Pooled, Failure> {
-        let process = launch::start(&self.options, true, &AtomicBool::new(false))
-            .map_err(|message| Failure::new(Code::Launch, message))?;
+    /// Starts a browser with one slot taken. A failure is kept in [`Manager::failed`].
+    fn start(&self) -> Result<Pooled, Failure> {
+        let started = launch::start(&self.options, true, &AtomicBool::new(false));
+        let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        *failed = started
+            .as_ref()
+            .err()
+            .map(|why| (Instant::now(), why.clone()));
+        drop(failed);
+        let process = started.map_err(|message| Failure::new(Code::Launch, message))?;
         self.started.fetch_add(1, Ordering::SeqCst);
         self.running.fetch_add(1, Ordering::SeqCst);
         let browser = Arc::new(Running {
             ws_url: process.ws_url.clone(),
             group: process.pid().as_raw_nonzero().get(),
-            process: Mutex::new(process),
+            process: Mutex::new(Some(process)),
             slots: AtomicU32::new(1),
             served: AtomicU64::new(0),
             retiring: AtomicBool::new(false),
             memory: Mutex::new(None),
             open: Arc::clone(&self.running),
         });
+        let mut taking = self.taking.lock().unwrap_or_else(PoisonError::into_inner);
         taking.push(Arc::downgrade(&browser));
         Ok(Pooled {
             browser,
@@ -176,11 +196,18 @@ impl r2d2::ManageConnection for Manager {
     type Error = Failure;
 
     fn connect(&self) -> Result<Pooled, Failure> {
-        let mut taking = self.taking.lock().unwrap_or_else(PoisonError::into_inner);
-        match self.place(&mut taking) {
-            Some(pooled) => Ok(pooled),
-            None => self.start(&mut taking),
+        let place = || {
+            let mut taking = self.taking.lock().unwrap_or_else(PoisonError::into_inner);
+            self.place(&mut taking)
+        };
+        if let Some(pooled) = place() {
+            return Ok(pooled);
         }
+        let _launching = self
+            .launching
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        place().map_or_else(|| self.start(), Ok)
     }
 
     fn is_valid(&self, pooled: &mut Pooled) -> Result<(), Failure> {

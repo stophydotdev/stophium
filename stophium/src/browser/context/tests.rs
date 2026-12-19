@@ -14,6 +14,9 @@ fn pages(path: &str, _: u16) -> String {
             <title>Just a moment...</title><div class=cf-turnstile></div>"
                 .to_owned()
         }
+        "/fills" => "<title>App</title><div id=app></div><script>setTimeout(() => \
+            { app.textContent = 'Filled in '.repeat(40); }, 1500)</script>"
+            .to_owned(),
         "/clears" => "<title>Just a moment...</title><script>setTimeout(() => \
             { document.title = 'Shop'; }, 400)</script>"
             .to_owned(),
@@ -94,6 +97,8 @@ fn contexts_keep_their_own_cookies_and_report_challenges_instead_of_failing() {
         ("cloudflare", "turnstile")
     );
     assert!(!challenge.cleared && challenge.waited >= Duration::from_millis(600));
+    let app = a.read(&format!("{site}/fills"), SECONDS).unwrap();
+    assert!(app.html.contains("Filled in Filled in"), "{}", app.html);
     let passed = a.read(&format!("{site}/passes"), SECONDS).unwrap();
     assert!(passed.challenge.is_some_and(|shown| shown.cleared));
     assert_eq!(

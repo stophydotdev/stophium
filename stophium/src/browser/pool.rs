@@ -4,6 +4,7 @@
 
 mod manager;
 mod memory;
+mod reaper;
 mod room;
 #[cfg(test)]
 mod tests;
@@ -11,12 +12,12 @@ mod tests;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+
+/// How long a read waits on r2d2 for a browser before it looks for a failed launch.
+const LEND_STEP: Duration = Duration::from_secs(1);
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-
-/// The least time a read's context gets to close in, past the read's deadline.
-const CLOSE_FOR: Duration = Duration::from_secs(2);
 
 use manager::{Manager, Pooled};
 pub use room::{Admission, Admitted};
@@ -141,6 +142,8 @@ pub struct Pool {
     browsers: Mutex<HashMap<Key, r2d2::Pool<Manager>>>,
     started: Arc<AtomicU64>,
     running: Arc<AtomicU32>,
+    /// When a browser last failed to start, and why.
+    failed: Arc<Mutex<Option<(Instant, String)>>>,
 }
 
 impl Pool {
@@ -154,6 +157,7 @@ impl Pool {
             browsers: Mutex::new(HashMap::new()),
             started: Arc::default(),
             running: Arc::default(),
+            failed: Arc::default(),
         }
     }
 
@@ -168,13 +172,7 @@ impl Pool {
         let until = Instant::now() + read.deadline;
         let _admitted = self.room.enter(until)?;
         let browsers = self.browsers(read)?;
-        let left = until.saturating_duration_since(Instant::now());
-        let mut pooled = browsers.get_timeout(left).map_err(|error| {
-            Failure::new(
-                Code::Timeout,
-                format!("no browser free before the deadline: {error}"),
-            )
-        })?;
+        let mut pooled = self.lend(&browsers, until)?;
         pooled.browser.served.fetch_add(1, Ordering::SeqCst);
         let outcome = self.read_in(&pooled, read, until);
         if let Err(failure) = &outcome {
@@ -182,6 +180,42 @@ impl Pool {
                 || (failure.code == Code::Timeout && !manager::answers(&pooled.browser.ws_url));
         }
         outcome
+    }
+
+    /// A slot on one of `browsers` before `until`. Fails with `launch` as soon as a browser
+    /// failed to start during the wait, rather than at the deadline: r2d2 keeps retrying with
+    /// its own backoff, and a read that waits on it would only report a timeout.
+    fn lend(
+        &self,
+        browsers: &r2d2::Pool<Manager>,
+        until: Instant,
+    ) -> Result<r2d2::PooledConnection<Manager>> {
+        let asked = Instant::now();
+        let step = || {
+            until
+                .saturating_duration_since(Instant::now())
+                .min(LEND_STEP)
+        };
+        loop {
+            match browsers.get_timeout(step()) {
+                Ok(pooled) => return Ok(pooled),
+                Err(error) => self.give_up(asked, until, &error)?,
+            }
+        }
+    }
+
+    /// Fails a read waiting since `asked` for a browser once one failed to start since, or
+    /// once `until` is too near for another wait.
+    fn give_up(&self, asked: Instant, until: Instant, error: &r2d2::Error) -> Result<()> {
+        let failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, why)) = failed.as_ref().filter(|(at, _)| *at >= asked) {
+            return Err(Failure::new(Code::Launch, why.clone()));
+        }
+        if until.saturating_duration_since(Instant::now()).is_zero() {
+            let message = format!("no browser free before the deadline: {error}");
+            return Err(Failure::new(Code::Timeout, message));
+        }
+        Ok(())
     }
 
     /// The most reads the pool runs at once, cores times [`Settings::per_core`].
@@ -206,23 +240,20 @@ impl Pool {
         }
     }
 
-    /// Connects, makes the context and reads, all before `until`; then closes the context in
-    /// what is left of it, and at least [`CLOSE_FOR`], so a context is not left behind.
+    /// Connects, makes the context and reads, all before `until`; then closes the context,
+    /// which waits at most a couple of seconds for a hung browser.
     fn read_in(&self, pooled: &Pooled, read: &Read, until: Instant) -> Result<Outcome> {
         let running = &pooled.browser;
         let memory = self.settings.launch.memory;
         let browser = Browser::connect(&running.ws_url, running.group, memory, until)?;
         let left = || until.saturating_duration_since(Instant::now());
-        let spend = |time: Duration| {
-            let budget = Rc::new(Budget::default());
-            let limits = Limits {
-                time: Some(time),
-                ..Limits::default()
-            };
-            budget.begin(limits, running.group);
-            browser.connection.clone().spend(budget);
+        let budget = Rc::new(Budget::default());
+        let limits = Limits {
+            time: Some(left()),
+            ..Limits::default()
         };
-        spend(left());
+        budget.begin(limits, running.group);
+        browser.connection.clone().spend(budget);
         let country = read.country.as_deref().map(str::to_ascii_uppercase);
         let zone = country.as_deref().and_then(timezone).map(str::to_owned);
         let context = browser.context(Context {
@@ -231,9 +262,7 @@ impl Pool {
             locale: country.as_deref().map(locale),
             ..Context::default()
         })?;
-        let read = context.read_with(&read.url, left(), read.state);
-        spend(left().max(CLOSE_FOR));
-        let (page, state) = read?;
+        let (page, state) = context.read_with(&read.url, left(), read.state)?;
         let bytes = context.close();
         Ok(Outcome { page, state, bytes })
     }
@@ -261,6 +290,8 @@ impl Pool {
             started: Arc::clone(&self.started),
             running: Arc::clone(&self.running),
             taking: Mutex::default(),
+            launching: Mutex::default(),
+            failed: Arc::clone(&self.failed),
         };
         let pool = r2d2::Pool::builder()
             .max_size(self.settings.browsers.max(1).saturating_mul(contexts))

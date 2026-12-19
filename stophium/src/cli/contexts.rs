@@ -52,7 +52,7 @@ fn new(context: &Context, name: &str, proxy: Option<&str>) -> Result<Output> {
         let taken = format!("context `{name}` exists: close it or pick another name");
         return Err(Failure::new(Code::Usage, taken));
     }
-    let id = crate::browser::context::create(&mut connection, proxy)?;
+    let id = crate::browser::context::create(&mut connection, proxy, false)?;
     let blank =
         tab::create(&mut connection, "about:blank", Some(&id), false).inspect_err(|_| {
             dispose(&mut connection.clone(), &id).ok();

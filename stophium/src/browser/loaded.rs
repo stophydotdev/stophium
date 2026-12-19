@@ -17,6 +17,11 @@ use crate::failure::{Code, Failure, Result};
 use crate::net::challenge::{self, Challenge};
 use crate::state::{Item, Origin, State, cookies};
 
+mod settle;
+
+/// A read of the page, and the context's cookies when the read asked for state.
+type Shoot = (Shot, Option<Vec<cookies::Cookie>>);
+
 /// How long a read waits for the load event once the document is parsed.
 const LOAD_AFTER_PARSED: Duration = Duration::from_secs(1);
 
@@ -34,8 +39,8 @@ pub struct Loaded {
 }
 
 /// What one `Runtime.evaluate` reads off the page: its HTML, title and address, with
-/// `state` its origin and localStorage, and the status its document came with, 0 when
-/// unknown.
+/// `state` its origin and localStorage, the status its document came with, 0 when
+/// unknown, and how many characters of text its body holds.
 #[derive(Deserialize)]
 struct Shot(
     String,
@@ -43,6 +48,7 @@ struct Shot(
     String,
     Option<(String, Vec<(String, String)>)>,
     u16,
+    u64,
 );
 
 #[derive(Deserialize)]
@@ -103,6 +109,7 @@ impl BrowserContext<'_> {
         let tab = tab::create(&mut connection, "about:blank", Some(&self.id), false);
         let loaded = tab.and_then(|tab| {
             let loaded = self.load(&tab, url, (started + deadline, state));
+            connection.guard(None);
             self.last.replace(Some(tab));
             loaded
         });
@@ -125,7 +132,8 @@ impl BrowserContext<'_> {
             id: tab.id.clone(),
         };
         let _watching = self.emulation.watch(connection, &attached.session);
-        let mut setup = vec![("Page.enable", json!({}))];
+        connection.guard(Some(&attached.session));
+        let mut setup = vec![("Page.enable", json!({})), ("Inspector.enable", json!({}))];
         setup.extend(self.emulation.calls());
         setup.push(("Page.setLifecycleEventsEnabled", json!({"enabled": true})));
         setup.push(("Network.enable", json!({})));
@@ -137,12 +145,19 @@ impl BrowserContext<'_> {
         let status = status.and_then(Value::as_u64);
         let status = status.and_then(|status| u16::try_from(status).ok());
         let (mut shot, mut cookies) = self.shoot(connection, &attached, state)?;
+        let shows = |read: &Shot| {
+            let title = &read.1;
+            response
+                .as_ref()
+                .is_none_or(|response| challenge::may_show(title, response))
+        };
+        if settle::hollow(&shot) && !shows(&shot) {
+            (shot, cookies) = self.settle(connection, &attached, (ends, state))?;
+        }
         let wait = ends
             .saturating_duration_since(Instant::now())
             .min(self.challenge_wait);
-        let shows = response
-            .as_ref()
-            .is_none_or(|response| challenge::may_show(&shot.1, response));
+        let shows = shows(&shot);
         let challenge = if shows {
             challenge::landed_shown(connection, &attached, response, wait)?
         } else {
@@ -151,7 +166,7 @@ impl BrowserContext<'_> {
         if challenge.is_some() {
             (shot, cookies) = self.shoot(connection, &attached, state)?;
         }
-        let Shot(html, _, address, stored, last) = shot;
+        let Shot(html, _, address, stored, last, _) = shot;
         let status = match challenge {
             Some(_) if last != 0 => Some(last),
             _ => status,
@@ -171,18 +186,14 @@ impl BrowserContext<'_> {
 
     /// The page's HTML, title and address in one `Runtime.evaluate` in its main world, and
     /// with `state` its localStorage and the context's cookies, asked for at the same time.
-    fn shoot(
-        &self,
-        connection: &mut Connection,
-        tab: &Attached,
-        state: bool,
-    ) -> Result<(Shot, Option<Vec<cookies::Cookie>>)> {
+    fn shoot(&self, connection: &mut Connection, tab: &Attached, state: bool) -> Result<Shoot> {
         let expression = format!(
             "(() => {{ let stored = null; if ({state}) {{ try {{ stored = [location.origin, \
              Object.entries(localStorage)]; }} catch (_) {{}} }} const root = \
              document.documentElement; const loaded = performance.getEntriesByType('navigation')[0]; \
              return [root ? root.outerHTML : '', document.title, location.href, stored, \
-             (loaded && loaded.responseStatus) || 0]; }})()"
+             (loaded && loaded.responseStatus) || 0, \
+             document.body ? document.body.textContent.length : 0]; }})()"
         );
         let evaluate = json!({"expression": expression, "returnByValue": true});
         let session = Some(tab.session.as_str());

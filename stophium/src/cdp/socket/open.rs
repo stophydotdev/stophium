@@ -72,6 +72,7 @@ impl Connection {
             early: Vec::new(),
             armed: None,
             unknown: Vec::new(),
+            guarded: None,
         };
         Ok(Self {
             link: Rc::new(RefCell::new(link)),
