@@ -1,0 +1,78 @@
+name: browser packages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Browser release to package, such as chromium-159.0.8154.58
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ inputs.tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
+  NFPM_VERSION: 2.49.2
+  NFPM_SHA256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
+
+jobs:
+  packages:
+    if: startsWith(inputs.tag || github.event.release.tag_name, 'chromium-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Install nfpm
+        run: |
+          archive=nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz
+          curl -fsSLO "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/$archive"
+          echo "$NFPM_SHA256  $archive" | sha256sum --check --strict
+          sudo tar -xzf "$archive" -C /usr/local/bin nfpm
+      - name: Download and verify the browser builds
+        run: |
+          test "$TAG" = "chromium-$(cat chromium/VERSION)"
+          mkdir dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern SHA256SUMS --pattern 'stophium-chromium-*.tar.gz'
+          (cd dist && sha256sum --check --strict --ignore-missing SHA256SUMS)
+      - name: Build the packages
+        run: |
+          for archive in dist/stophium-chromium-*-linux-*.tar.gz; do
+            case $archive in
+              *-linux-x64.tar.gz) arch=amd64 ;;
+              *-linux-arm64.tar.gz) arch=arm64 ;;
+            esac
+            mkdir "unpacked-$arch"
+            tar -xzf "$archive" -C "unpacked-$arch"
+            chromium/package.sh "unpacked-$arch" "$arch" dist
+          done
+      - name: Install each x64 package in a clean container
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" debian:bookworm sh -c \
+            'apt-get update -qq && apt-get install -y -qq /dist/stophium-browser_*_amd64.deb > /dev/null && stophium-chrome --version'
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -c \
+            'dnf install -y -q /dist/stophium-browser-*.x86_64.rpm && stophium-chrome --version'
+      - name: Attach the packages and their checksums
+        working-directory: dist
+        run: |
+          { grep -v ' stophium-browser' SHA256SUMS || true; sha256sum stophium-browser*; } > sums
+          mv sums SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber stophium-browser* SHA256SUMS
