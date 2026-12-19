@@ -14,17 +14,16 @@ use crate::browser::page;
 use crate::cdp::frame::Frame;
 use crate::cli::commands::{Context, Output};
 use crate::cli::snapshot::diff::{self, Change, Kept, Mode};
-use crate::cli::snapshot::{self, Labelled, MAX_CHARS};
+use crate::cli::snapshot::{self, Labelled, MAX_CHARS, Region};
 use crate::failure::Result;
 use kept::{kept_path, load, save};
 pub(crate) use settle::{settle, signature};
 
-/// The mode of a tab the agent has not snapshot yet: the whole page, as `snapshot` prints it.
-const FIRST_MODE: Mode = Mode {
-    max_chars: MAX_CHARS,
-    scope: Vec::new(),
-    within: None,
-};
+/// The mode of a tab the agent has not snapshot yet: the elements it can act on, as an agent
+/// first asks for; `read` gives what the page says. The changes after it keep their text.
+fn first_mode() -> Mode {
+    Mode::whole(true, MAX_CHARS)
+}
 
 /// A diff longer than this percentage of the page's own snapshot prints the snapshot instead.
 /// `chromium/checks/diff_share.py` measured diffs after changes in place at 7 to 57% of the
@@ -56,7 +55,7 @@ fn compare(
     let last = load(&path);
     let given = mode.is_some();
     let mode = mode.or_else(|| last.as_ref().map(|last| last.mode.clone()));
-    let mode = mode.unwrap_or(FIRST_MODE);
+    let mode = mode.unwrap_or_else(first_mode);
     let page = match snapshot::page(frame, &mode) {
         Err(_) if !given && mode.within.is_some() => {
             let whole = Mode {
@@ -82,8 +81,12 @@ fn compare(
         )),
         Some(changes) => {
             let text = diff::text(&changes);
+            let whole = Mode {
+                scope: mode_without_refs_only(&now.mode),
+                ..now.mode.clone()
+            };
             let short = text.chars().count() * 100;
-            if short <= FRESH_PERCENT * fresh.text.chars().count() {
+            if short <= FRESH_PERCENT * page.render(&whole).text.chars().count() {
                 let listed: Vec<Value> = changes.iter().map(change_json).collect();
                 let json = json!({"kind": "diff", "diff": text, "changes": listed});
                 return Ok((Output::new(text, json), changes));
@@ -94,28 +97,47 @@ fn compare(
     }
 }
 
-/// The tab an action runs in, and the page's address before it.
+/// The tab an action runs in, the page's address before it, and whether to wait for what it
+/// started to settle.
 pub(crate) struct Before {
     tab: String,
     address: Option<String>,
+    settle: bool,
+    signature: Option<(String, u64)>,
 }
 
 impl Before {
-    /// A tab whose page a command loads itself, so it does not say it navigated.
-    pub(crate) fn loading(tab: &str) -> Self {
+    /// A tab whose page a command has loaded and waited for itself, so it neither says it
+    /// navigated nor waits again.
+    pub(crate) fn loaded(tab: &str) -> Self {
         let tab = tab.to_owned();
-        Self { tab, address: None }
+        Self {
+            tab,
+            address: None,
+            settle: false,
+            signature: None,
+        }
     }
 }
 
-/// The tab and the page's address before an action, after forgetting the frame's earlier
-/// loads, so [`settle`] waits only for one the action starts.
-pub(crate) fn before(frame: &mut Frame, tab: &str) -> Before {
+fn forget_loads(frame: &mut Frame) {
     let place = (frame.place.session.as_str(), frame.place.id.as_str());
     page::forget_loads(&mut frame.connection, place);
+}
+
+/// The tab, the page's address and its signature before an action, after forgetting the
+/// frame's earlier loads, so [`settle`] waits only for one the action starts.
+pub(crate) fn before(frame: &mut Frame, tab: &str) -> Before {
+    forget_loads(frame);
     let tab = tab.to_owned();
     let address = address(frame);
-    Before { tab, address }
+    let signature = signature(frame).ok();
+    Before {
+        tab,
+        address,
+        settle: true,
+        signature,
+    }
 }
 
 /// Waits for what an action started to settle, then adds to the action's output what it did,
@@ -132,7 +154,9 @@ pub(crate) fn after(
     if !context.observe || context.budget.refused().is_some() {
         return output;
     }
-    settle(frame);
+    if before.settle {
+        settle(frame, before.signature.as_ref());
+    }
     let moved = |url: &String| before.address.as_ref().is_some_and(|was| was != url);
     let navigated = address(frame).filter(moved);
     let compared = compare(context, frame, &before.tab, None);
@@ -159,6 +183,14 @@ fn address(frame: &mut Frame) -> Option<String> {
     let url = info.get("url").and_then(Value::as_str)?;
     let fragment = info.get("urlFragment").and_then(Value::as_str);
     Some(format!("{url}{}", fragment.unwrap_or_default()))
+}
+
+/// The scope without `interactive`, so a page is measured with its text, as its diffs are.
+fn mode_without_refs_only(mode: &Mode) -> Vec<Region> {
+    let scope = mode.scope.iter().copied();
+    scope
+        .filter(|region| *region != Region::Interactive)
+        .collect()
 }
 
 /// Reads the page in `frame` as `snapshot` prints it in `mode`, and keeps it as the last

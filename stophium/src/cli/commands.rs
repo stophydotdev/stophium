@@ -174,7 +174,7 @@ fn land(
     let output = remember(context, &mut record, &mut connection, &chosen.id)?;
     let output = challenge::mention(output, landed)?;
     let mut frame = Frame::main(connection, attached);
-    let before = observe::Before::loading(&chosen.id);
+    let before = observe::Before::loaded(&chosen.id);
     Ok(observe::after(context, &mut frame, &before, output))
 }
 

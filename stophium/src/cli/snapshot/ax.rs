@@ -88,6 +88,22 @@ impl AxNode {
         description.map_or_default(|description| squash(&text(&description.value)))
     }
 
+    /// Its value and the states it shows but focus, which moves with every action: what an
+    /// action changes in a field, a checkbox or a select without changing its text.
+    pub(crate) fn set_to(&self) -> String {
+        let value = self
+            .value
+            .as_ref()
+            .map_or_default(|value| text(&value.value));
+        let states = self.properties.iter().filter_map(state);
+        let states = states.filter(|state| state != "focused");
+        [value]
+            .into_iter()
+            .chain(states)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     pub(super) fn has_value(&self) -> bool {
         self.value.is_some()
     }
