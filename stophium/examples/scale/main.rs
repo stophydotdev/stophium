@@ -9,12 +9,14 @@
 //! ```
 //!
 //! Each run writes one Markdown table row; `--header` writes the table's header first. Flags:
-//! `--label`, `--browsers` (per device and country), `--per-read` and `--reserve` (MB),
+//! `--label`, `--browsers` (per device), `--contexts` (reads or sessions to a browser),
+//! `--retire-above` (MB of PSS past which a browser takes no new reads), `--per-read` and
+//! `--reserve` (MB),
 //! `--block fast,images` (a comma list of [`stophium::Blocked`] names), `--args` (Chromium
 //! switches, space separated), `--countries DE,US` (one per read, in turn), `--mix
 //! light,heavy,challenge,cleared` (pages, in turn), `--real example.com,...` (read these real
-//! sites over https instead), `--kill browser|renderer` (once half the reads are done),
-//! `--contexts` (sessions to a browser) and `--idle` (seconds the sessions sit).
+//! sites over https instead), `--kill browser|renderer` (once half the reads are done) and
+//! `--idle` (seconds the sessions sit).
 //!
 //! Run it as a user that is not root, so Chromium keeps its sandbox.
 
@@ -45,6 +47,7 @@ pub(crate) struct Bench {
     browsers: u32,
     per_read: u64,
     reserve: u64,
+    retire_above: u64,
     block: Vec<Blocked>,
     args: Vec<String>,
     countries: Vec<String>,
@@ -70,8 +73,9 @@ impl Bench {
             reads: 200,
             concurrency: 50,
             browsers: 4,
-            per_read: 512,
-            reserve: 1024,
+            per_read: 128,
+            reserve: 256,
+            retire_above: 1024,
             block: Vec::new(),
             args: Vec::new(),
             countries: list("DE,US,FR,JP"),
@@ -79,7 +83,7 @@ impl Bench {
             real: Vec::new(),
             kill: None,
             sessions: 100,
-            contexts: 1,
+            contexts: 10,
             idle: 10,
         };
         while let Some(flag) = words.next() {
@@ -102,6 +106,7 @@ impl Bench {
             "--browsers" => self.browsers = value.parse()?,
             "--per-read" => self.per_read = value.parse()?,
             "--reserve" => self.reserve = value.parse()?,
+            "--retire-above" => self.retire_above = value.parse()?,
             "--block" => self.block = blocks(&value)?,
             "--args" => self.args = value.split_whitespace().map(str::to_owned).collect(),
             "--countries" => self.countries = list(&value),
