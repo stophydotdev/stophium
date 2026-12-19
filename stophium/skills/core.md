@@ -4,12 +4,12 @@ stophium drives a stealth Chromium one command at a time. Each command connects 
 
 ## The loop
 
-1. `stophium open <url>` starts the session's browser if needed, loads the page and prints it as a snapshot: a line per element you can act on, such as `@12kqv required textbox Email = ada@example.com`: the ref, any states, the role, the name and ` = ` the value.
-2. To learn what a page says, `stophium read` prints its main content as Markdown with links, far shorter than a snapshot. `read --links` prints only the links; `read --within <ref>` one part.
-3. Act on a ref: `stophium click @12kqv`, `stophium fill @3abc "text"`, `stophium press Enter`. Each action waits for the page to settle and prints `ok`, what it did (`navigated to <url>`, `opened: dialog "Cart"`, `alert: …`, `error shown: …`, `invalid: <field>`), then only what changed since the last snapshot: `+` added, `-` removed, `~` changed lines with their refs, under the line they sit in. A new page, or one that mostly changed, prints whole. Do not snapshot to check an action.
-4. Refs stay the same until their element goes or the page navigates; act on any ref you have seen since.
+1. `stophium open <url>` loads the page and prints its elements with refs, such as `@12kqv required textbox Email = ada@example.com` (ref, states, role, name, ` = ` value), after the start of its text.
+2. `stophium read` prints the main content as plain text, 4,000 characters at most. `read --match <words>` keeps only the parts that mention them: use it to find one fact. `--links` lists links with addresses; `--within <ref>` reads one part; `--max-chars` reads more.
+3. Act on a ref: `click @12kqv`, `fill @3abc "text"`, `press Enter`. Each action waits for the page to settle and prints `ok`, what it did (`navigated to <url>`, `opened: dialog "Cart"`, `alert: …`, `error shown: …`, `invalid: <field>`), then only what changed: `+` added, `-` removed, `~` changed lines with refs. A new page prints whole. Do not snapshot to check an action.
+4. Batch every step you already know: `stophium batch '[["fill","@3abc","ada"],["fill","@4abc","secret"],["click","@5abc"]]'` or `batch '[["open","<url>"],["read","--match","price"]]'`. Only the last command prints what changed. Stop a batch only where the next step needs something you have not seen.
 
-To read less, `snapshot --scope main|viewport|interactive` (combine with commas) or `--within <ref>`; later actions print changes in that scope. `snapshot --diff` prints what changed since the last one. A stale ref fails with `stophium.stale_ref` instead of reaching the wrong element.
+Refs stay the same until their element goes or the page navigates. `snapshot --scope main|viewport|interactive` or `--within <ref>` reads less; `snapshot --diff` prints what changed. A stale ref fails with `stophium.stale_ref`.
 
 ## Errors
 
@@ -45,7 +45,7 @@ A context is an isolated job inside one session's browser, with its own cookies,
 
 A CSS selector works wherever a ref does.
 
-- `read` prints the main content as Markdown, `snapshot` the page as text with refs. `-i` keeps only elements with refs.
+- `snapshot` prints the page as text with refs. `-i` keeps only elements with refs.
 - Iframes show in the snapshot, three levels deep, indented under their `Iframe` line. Their refs carry five letters, such as `@7kqvab`, and work like any other: no `frame` needed. `frame <ref>` reads and selects inside one iframe from then on; `frame main` goes back.
 - `get text|html|value <ref>`, `get attr <ref> <name>`, `get url`, `get title`. `is visible|enabled|checked <ref>` prints true or false.
 - `get count <selector>`, `get box <ref>` in CSS pixels, `get styles <ref> [property...]`.
@@ -108,9 +108,7 @@ Alerts are accepted. A confirm or prompt is dismissed unless you plan its answer
 
 ## Batch
 
-`stophium batch` reads a JSON array of commands, each an argv array, from stdin or `--file`. It runs them in order on one session and stops at the first failure. Only its last command prints what changed, since the snapshot before the batch: fill a whole form in one. With `--json` it prints one result per command that ran, the failure last.
-
-    echo '[["fill","@3abc","ada"],["fill","@4abc","secret"],["click","@5abc"]]' | stophium batch
+`batch` takes the JSON array of argv arrays as its argument, on stdin, or from `--file`, runs them in order and stops at the first failure. With `--json` it prints one result per command that ran, the failure last.
 
 ## Capabilities
 

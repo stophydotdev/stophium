@@ -24,9 +24,10 @@
   {
     "name": "read",
     "argv": ["read"],
-    "description": "The page's main content as Markdown with its links, without menus, headers, footers or ads. Read this way when you only need what the page says; snapshot when you need refs to act on.",
+    "description": "The page's main content as plain text, 4000 characters unless max_chars says more, without menus, headers, footers or ads. Read this way when you only need what the page says; snapshot when you need refs to act on.",
     "args": {
-      "links": {"type": "boolean", "description": "Only the links, each once.", "argv": "--links"},
+      "links": {"type": "boolean", "description": "Only the links, with their addresses.", "argv": "--links"},
+      "match": {"type": "string", "description": "Only the parts that mention this; use it to find one fact.", "argv": "--match"},
       "within": {"type": "string", "description": "Only inside this ref or CSS selector.", "argv": "--within"},
       "max_chars": {"type": "integer", "description": "Default 20000.", "argv": "--max-chars"}
     }
@@ -203,7 +204,7 @@
   },
   {
     "name": "batch",
-    "description": "Run commands in order, stopping at the first failure; returns each result, the failure last. Only the last prints what changed on the page, so fill a form and submit it in one batch.",
+    "description": "Run commands in order, stopping at the first failure; returns each result, the failure last. Only the last prints what changed on the page. Batch every step you already know, such as filling and submitting a form; stop only where the next step needs something you have not seen.",
     "args": {
       "commands": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "Each a command line's argv, such as [\"click\", \"@12kqv\"], on `tab` unless it gives --tab. Open pages with open."}
     },

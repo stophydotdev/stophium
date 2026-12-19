@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 
@@ -140,10 +140,18 @@ pub(crate) fn run(context: &Context, lines: Vec<Line>) -> Ran {
     ran
 }
 
-/// `stophium batch`: runs the commands in `file`, or on stdin, and prints each result: their
-/// texts, or with `--json` one array.
-pub(crate) fn main(file: Option<&Path>, context: Result<Context>, json: bool) -> ExitCode {
-    let lines = context.and_then(|session| Ok((parse(&read(file)?)?, session)));
+/// `stophium batch`: runs the commands given, and prints each result: their texts, or with
+/// `--json` one array.
+/// Where `batch` takes its commands from.
+pub(crate) enum Given {
+    /// The JSON on the command line.
+    Text(String),
+    /// This file's JSON, or stdin's without one.
+    File(Option<PathBuf>),
+}
+
+pub(crate) fn main(given: Given, context: Result<Context>, json: bool) -> ExitCode {
+    let lines = context.and_then(|session| Ok((parse(&read(given)?)?, session)));
     let ran = lines.map_or_else(Ran::refused, |(lines, session)| run(&session, lines));
     let mut stdout = io::stdout().lock();
     let printed = if json {
@@ -166,10 +174,13 @@ pub(crate) fn main(file: Option<&Path>, context: Result<Context>, json: bool) ->
     }
 }
 
-fn read(file: Option<&Path>) -> Result<Vec<Vec<String>>> {
-    let text = match file {
-        Some(path) => fs::read_to_string(path).map_err(|error| Failure::io(path, error)),
-        None => {
+fn read(given: Given) -> Result<Vec<Vec<String>>> {
+    let text = match given {
+        Given::Text(text) => Ok(text),
+        Given::File(Some(path)) => {
+            fs::read_to_string(&path).map_err(|error| Failure::io(&path, error))
+        }
+        Given::File(None) => {
             io::read_to_string(io::stdin()).map_err(|error| Failure::io("stdin".as_ref(), error))
         }
     }?;
@@ -183,7 +194,7 @@ fn read(file: Option<&Path>) -> Result<Vec<Vec<String>>> {
 mod tests {
     use std::rc::Rc;
 
-    use super::{Context, parse, run};
+    use super::{Context, Given, parse, read, run};
     use crate::cli::held::Held;
     use crate::cli::testing::{self, Session};
     use crate::failure::Code;
@@ -191,6 +202,17 @@ mod tests {
     fn commands(lines: &[&[&str]]) -> Vec<Vec<String>> {
         let line = |argv: &&[&str]| argv.iter().map(|word| (*word).to_owned()).collect();
         lines.iter().map(line).collect()
+    }
+
+    #[test]
+    fn commands_come_as_an_argument_too() {
+        let given = Given::Text(r#"[["fill","@3abc","ada"],["click","@5abc"]]"#.to_owned());
+        assert_eq!(
+            read(given).unwrap(),
+            commands(&[&["fill", "@3abc", "ada"], &["click", "@5abc"]])
+        );
+        let wrong = read(Given::Text("[\"click\"]".to_owned())).unwrap_err();
+        assert_eq!(wrong.code, Code::Usage);
     }
 
     #[test]
