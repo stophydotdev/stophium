@@ -30,6 +30,17 @@ If you install during deployment, `launch()` can use the same cache at
 runtime. To use an existing browser, pass its path to `launch({ chrome })`
 and skip `install()`.
 
+## Sandbox
+
+`launch()` runs Chromium with its sandbox on, though Playwright turns it off
+by default. The sandbox needs a non-root user and, on Linux, unprivileged user
+namespaces. When those are missing, `launch()` fails with an error naming the
+cause. Fix the host, or pass `launch({ sandbox: false })` to run without the
+sandbox, for example as root in a throwaway container. Without it, a page that
+exploits the browser runs with your process's rights. `launchArgs()` returns
+`chromiumSandbox` for your own `chromium.launch()` and takes the same
+`sandbox` option.
+
 ## Reading a static document
 
 Use `readDocument` for permitted public pages whose HTML already contains the text.

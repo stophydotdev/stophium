@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { chromium } from "playwright-core";
+
 import { launch, launchArgs, type Identity } from "../src/index.ts";
 
 process.env["STOPHIUM_BIN"] ??= new URL("../../../target/debug/stophium", import.meta.url).pathname;
@@ -13,6 +15,22 @@ test("launchArgs turns an identity into stophium switches", async () => {
   assert.equal(args.executablePath, "/opt/stophium/chrome");
   assert.deepEqual(args.args, ["--stophium-seed=7"]);
   assert.deepEqual(args.env, { TZ: "Asia/Tokyo" });
+  assert.equal(args.chromiumSandbox, true);
+  assert.equal((await launchArgs({ chrome: "/opt/stophium/chrome", sandbox: false })).chromiumSandbox, false);
+});
+
+test("launch keeps Chromium's sandbox on unless sandbox is false", async (t) => {
+  const launched = t.mock.method(chromium, "launch", async () => Promise.reject(new Error("stub")));
+  await assert.rejects(launch({ chrome: "/opt/stophium/chrome", chromiumSandbox: false } as never));
+  await assert.rejects(launch({ chrome: "/opt/stophium/chrome", sandbox: false }), /^Error: stub$/);
+  const options = launched.mock.calls.map((call) => Object(call.arguments[0]));
+  assert.deepEqual(
+    options.map((option) => [option.chromiumSandbox, "sandbox" in option]),
+    [
+      [true, false],
+      [false, false],
+    ],
+  );
 });
 
 test("launchArgs turns block and rules into one blocklist switch", async (t) => {

@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from os import environ
 from typing import TYPE_CHECKING, Literal, TypedDict, TypeGuard, Unpack, cast
 
-from stophium import _cli
+from stophium import _cli, _sandbox
+from stophium._sandbox import SandboxError
 
 if TYPE_CHECKING:
     from playwright.async_api import Browser as AsyncBrowser
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
 __all__ = [
     "LaunchArgs",
     "LaunchOptions",
+    "SandboxError",
     "install",
     "install_async",
     "launch",
@@ -62,11 +64,20 @@ class LaunchOptions(TypedDict, total=False):
 
 
 class Options(Identity, LaunchOptions, total=False):
-    """The keyword arguments of ``launch`` and ``launch_async``."""
+    """The keyword arguments of ``launch`` and ``launch_async``.
+
+    ``sandbox`` defaults to ``True``: Playwright turns Chromium's sandbox off unless asked, so
+    stophium asks. The sandbox needs a non-root user and, on Linux, unprivileged user
+    namespaces. ``sandbox=False`` runs without it, so a compromised page runs with this
+    process's rights.
+    """
+
+    sandbox: bool
 
 
 class _PlaywrightLaunch(LaunchOptions, total=False):
     executable_path: str
+    chromium_sandbox: bool
 
 
 @dataclass(frozen=True)
@@ -77,6 +88,8 @@ class LaunchArgs:
     args: list[str]
     env: dict[str, str]
     ignore_default_args: list[str]
+    chromium_sandbox: bool = True
+    """Playwright's switch for Chromium's sandbox, from ``sandbox``."""
 
 
 def install() -> str:
@@ -97,7 +110,7 @@ def _installed_path(stdout: str) -> str:
     return path
 
 
-def launch_args(**identity: Unpack[Identity]) -> LaunchArgs:
+def launch_args(*, sandbox: bool = True, **identity: Unpack[Identity]) -> LaunchArgs:
     """Ask the ``stophium`` CLI for the binary, switches and environment of an identity.
 
     ``chrome`` defaults to ``STOPHIUM_CHROME``, else the build ``stophium install`` downloaded.
@@ -111,26 +124,46 @@ def launch_args(**identity: Unpack[Identity]) -> LaunchArgs:
     ``stophium args --help`` lists them all. ``stylesheets`` and ``scripts`` change what pages
     show, and a site can detect that. ``rules`` adds filter lines in Adblock Plus syntax, such
     as ``||ads.example^``, and ``rules_file`` is a file of such lines. Blocking happens inside
-    the stophium browser: stock Chromium ignores it.
+    the stophium browser: stock Chromium ignores it. ``sandbox`` is that of ``launch``.
     """
-    return _parse(_cli.run("args", *_flags(identity)))
+    return _parse(_cli.run("args", *_flags(identity)), sandbox=sandbox)
 
 
 def launch(playwright: Playwright, **options: Unpack[Options]) -> Browser:
     """Start stophium with Playwright's own ``chromium.launch()``.
 
     The identity options, including ``block``, ``rules`` and ``rules_file``, are those of
-    ``launch_args``. Other keyword arguments, such as ``headless`` or ``proxy``, go to
-    Playwright unchanged.
+    ``launch_args``. Chromium's sandbox is on unless ``sandbox=False``; when a sandboxed launch
+    fails because the host runs as root or has user namespaces off, ``SandboxError`` names that
+    cause. Other keyword arguments, such as ``headless`` or ``proxy``, go to Playwright
+    unchanged.
     """
-    stophium = launch_args(**_identity(options))
-    return playwright.chromium.launch(**_merge(stophium, options))
+    sandbox = options.pop("sandbox", True)
+    stophium = launch_args(sandbox=sandbox, **_identity(options))
+    try:
+        return playwright.chromium.launch(**_merge(stophium, options))
+    except Exception as error:
+        _raise_sandbox_error(error, sandbox=sandbox)
+        raise
 
 
 async def launch_async(playwright: AsyncPlaywright, **options: Unpack[Options]) -> AsyncBrowser:
     """``launch`` for ``playwright.async_api``."""
-    stophium = _parse(await _cli.run_async("args", *_flags(_identity(options))))
-    return await playwright.chromium.launch(**_merge(stophium, options))
+    sandbox = options.pop("sandbox", True)
+    stdout = await _cli.run_async("args", *_flags(_identity(options)))
+    stophium = _parse(stdout, sandbox=sandbox)
+    try:
+        return await playwright.chromium.launch(**_merge(stophium, options))
+    except Exception as error:
+        _raise_sandbox_error(error, sandbox=sandbox)
+        raise
+
+
+def _raise_sandbox_error(error: Exception, *, sandbox: bool) -> None:
+    """Raise a ``SandboxError`` from ``error`` when the host stops a sandboxed launch."""
+    explained = _sandbox.sandbox_error(_sandbox.real_host()) if sandbox else None
+    if explained is not None:
+        raise explained from error
 
 
 def _identity(options: Options) -> Identity:
@@ -159,14 +192,20 @@ def _flags(identity: Identity) -> list[str]:
     return flags
 
 
-def _parse(stdout: str) -> LaunchArgs:
+def _parse(stdout: str, *, sandbox: bool) -> LaunchArgs:
     """Read the JSON ``stophium args`` prints."""
     data = cast("object", json.loads(stdout))
     fields = cast("dict[str, object]", data) if isinstance(data, dict) else {}
     path, args, env = fields.get("executablePath"), fields.get("args"), fields.get("env")
     ignored = fields.get("ignoreDefaultArgs")
     if isinstance(path, str) and _strings(args) and _strings(ignored) and _env(env):
-        return LaunchArgs(executable_path=path, args=args, env=env, ignore_default_args=ignored)
+        return LaunchArgs(
+            executable_path=path,
+            args=args,
+            env=env,
+            ignore_default_args=ignored,
+            chromium_sandbox=sandbox,
+        )
     message = f"stophium args printed unexpected output: {stdout[:200]}"
     raise ValueError(message)
 
@@ -194,4 +233,5 @@ def _merge(stophium: LaunchArgs, options: LaunchOptions) -> _PlaywrightLaunch:
         "args": [*stophium.args, *options.get("args", [])],
         "env": {**environ, **options.get("env", {}), **stophium.env},
         "ignore_default_args": ignored is True or [*stophium.ignore_default_args, *(ignored or [])],
+        "chromium_sandbox": stophium.chromium_sandbox,
     }
