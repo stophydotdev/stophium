@@ -143,40 +143,70 @@ fn a_finished_read_gives_its_memory_reservation_back_at_once() {
 }
 
 #[test]
-fn a_hung_browser_fails_its_read_by_the_deadline_and_retires() {
+fn a_hung_idle_browser_is_replaced_before_a_read_takes_it() {
+    let (pool, read) = marked_pool(HANG);
+    assert!(pool.read(&read).is_ok());
+    let hung = stop(HANG);
+    let started = Instant::now();
+    let replaced = pool.read(&read);
+    let took = started.elapsed();
+    resume(&hung);
+    assert!(replaced.is_ok(), "{:?}", replaced.err());
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert_eq!(pool.status().started, 2);
+}
+
+/// Marks the browser one test suspends and resumes, as Fly suspends an idle machine.
+const SUSPEND: &str = "--stophium-pool-test-suspends-this";
+
+#[test]
+fn a_browser_suspended_and_resumed_serves_the_next_read() {
+    let (pool, read) = marked_pool(SUSPEND);
+    assert!(pool.read(&read).is_ok());
+    let suspended = stop(SUSPEND);
+    thread::sleep(Duration::from_secs(3));
+    resume(&suspended);
+    assert!(pool.read(&read).is_ok());
+    assert_eq!((pool.status().started, pool.status().open), (1, 1));
+}
+
+/// A pool of one browser launched with `mark`, and a read of a small page.
+fn marked_pool(mark: &str) -> (Pool, Read) {
     let site = format!("http://127.0.0.1:{}", testing::serve(pages));
     let pool = Pool::new(Settings {
         warm: false,
         launch: Launch {
-            args: vec![HANG.to_owned()],
+            args: vec![mark.to_owned()],
             ..Launch::default()
         },
         browsers: 1,
         reserve: 0,
         ..Settings::default()
     });
-    let read = |deadline: u64| Read {
+    let read = Read {
         url: format!("{site}/"),
-        deadline: Duration::from_secs(deadline),
+        deadline: Duration::from_secs(20),
         ..Read::default()
     };
-    assert!(pool.read(&read(20)).is_ok());
-    let hung: Vec<Pid> = marked_browsers_of_this_process(HANG)
+    (pool, read)
+}
+
+/// Stops every browser marked `mark` with SIGSTOP, and returns them.
+fn stop(mark: &str) -> Vec<Pid> {
+    let stopped: Vec<Pid> = marked_browsers_of_this_process(mark)
         .into_iter()
         .filter_map(Pid::from_raw)
         .collect();
-    for pid in &hung {
+    for pid in &stopped {
         kill_process(*pid, Signal::STOP).unwrap();
     }
-    let started = Instant::now();
-    assert!(pool.read(&read(3)).is_err());
-    let took = started.elapsed();
-    for pid in &hung {
+    stopped
+}
+
+fn resume(stopped: &[Pid]) {
+    for pid in stopped {
         kill_process(*pid, Signal::CONT).ok();
     }
-    assert!(took < Duration::from_secs(9), "{took:?}");
-    assert!(pool.read(&read(20)).is_ok());
-    assert_eq!(pool.status().started, 2);
 }
 
 /// Marks the browser whose renderers one test kills.
