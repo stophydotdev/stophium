@@ -21,8 +21,7 @@ cache. Set `STOPHIUM_HOME` to choose a writable cache directory.
 
 ### Browser packages
 
-On Debian, Ubuntu, Fedora and other Linux systems, install the browser
-system-wide instead. `install()` in every library finds it and skips the
+On x86_64 Linux with glibc, install the browser system-wide instead. `install()` in every library finds it and skips the
 download.
 
 ```sh
@@ -36,6 +35,10 @@ in `/opt/stophium/<version>/`, with `stophium-chrome` on `PATH`. The packages
 also sit on each `chromium-<version>` release, for
 `sudo apt install ./stophium-browser_*.deb` or
 `sudo dnf install ./stophium-browser-*.rpm`.
+
+CI installs and launches the x86_64 packages on Debian 12, Ubuntu 24.04 and
+current Fedora. Other glibc distributions, yum, zypper and arm64 are not
+tested yet.
 
 ### Node.js and TypeScript
 

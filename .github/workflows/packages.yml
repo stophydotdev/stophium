@@ -37,7 +37,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
       - name: Install nfpm
         run: |
@@ -47,25 +46,35 @@ jobs:
           sudo tar -xzf "$archive" -C /usr/local/bin nfpm
       - name: Download and verify the browser builds
         run: |
-          test "$TAG" = "chromium-$(cat chromium/VERSION)"
           mkdir dist
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
-            --pattern SHA256SUMS --pattern 'stophium-chromium-*.tar.gz'
-          (cd dist && sha256sum --check --strict --ignore-missing SHA256SUMS)
+            --pattern SHA256SUMS --pattern 'stophium-chromium-*-linux-*.tar.gz'
+          cd dist
+          test -f "stophium-$TAG-linux-x64.tar.gz"
+          for archive in stophium-chromium-*-linux-*.tar.gz; do
+            awk -v file="$archive" '$2 == file || $2 == "*" file {print $1 "  " file}' SHA256SUMS > expected
+            test -s expected || { echo "::error::SHA256SUMS lists no $archive"; exit 1; }
+            sha256sum --check --strict expected
+          done
+          rm expected
       - name: Build the packages
         run: |
+          version=${TAG#chromium-}
           for archive in dist/stophium-chromium-*-linux-*.tar.gz; do
             case $archive in
               *-linux-x64.tar.gz) arch=amd64 ;;
               *-linux-arm64.tar.gz) arch=arm64 ;;
+              *) echo "::error::no package architecture for $archive"; exit 1 ;;
             esac
             mkdir "unpacked-$arch"
             tar -xzf "$archive" -C "unpacked-$arch"
-            chromium/package.sh "unpacked-$arch" "$arch" dist
+            chromium/package.sh "unpacked-$arch" "$version" "$arch" dist
           done
       - name: Install each x64 package in a clean container
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" debian:bookworm sh -c \
+            'apt-get update -qq && apt-get install -y -qq /dist/stophium-browser_*_amd64.deb > /dev/null && stophium-chrome --version'
+          docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 sh -c \
             'apt-get update -qq && apt-get install -y -qq /dist/stophium-browser_*_amd64.deb > /dev/null && stophium-chrome --version'
           docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -c \
             'dnf install -y -q /dist/stophium-browser-*.x86_64.rpm && stophium-chrome --version'
