@@ -4,11 +4,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use super::{Server, results, serve};
-use crate::cli::allow::Allow;
+use super::{Server, private_session, results, serve};
+use crate::cli::allow::{Allow, Capability};
 use crate::cli::batch::Ran;
 use crate::cli::commands::Output;
 use crate::cli::flags::Launch;
+use crate::cli::session::Record;
 use crate::cli::testing::{Session, data_url, options};
 
 /// An MCP server on a test session, which the session closes when dropped.
@@ -190,4 +191,62 @@ fn an_agent_opens_reads_acts_and_closes_through_tools() {
 
     let closed = client.content("close", &json!({"tab": tab}));
     assert_eq!(closed, "closed session `test`");
+}
+
+#[test]
+fn tools_get_the_servers_grants_never_the_sessions() {
+    let client = Client::start(Launch::default());
+    let granted = Record {
+        pid: i32::MAX,
+        allowed: vec![Capability::Eval, Capability::Route, Capability::State],
+        ..Record::default()
+    };
+    client.server.store.save("test", &granted).unwrap();
+    let route = json!({"tab": "A", "action": "route", "pattern": "*", "abort": true});
+    let eval = json!({"tab": "A", "script": "1"});
+    for (tool, args) in [("network_route", route), ("eval", eval)] {
+        let (failed, text) = client.call(tool, &args);
+        assert!(
+            failed && text.starts_with("stophium.denied: "),
+            "{tool}: {text}"
+        );
+        assert!(
+            text.contains("`stophium mcp` was started without"),
+            "{text}"
+        );
+    }
+    let batches = [
+        json!(["state", "save", "s.json"]),
+        json!(["auth", "list"]),
+        json!(["cookies"]),
+        json!([
+            "state",
+            "import",
+            "--from-chrome",
+            "--browser=/bin/sh",
+            "s.json"
+        ]),
+    ];
+    for command in batches {
+        let (failed, text) = client.call("batch", &json!({"tab": "A", "commands": [command]}));
+        assert!(
+            failed && text.starts_with("stophium.denied: command 1: "),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_server_without_a_session_makes_its_own() {
+    let names = [private_session(), private_session()];
+    assert_ne!(names[0], names[1]);
+    let session = Session::new();
+    for name in &names {
+        assert!(name.starts_with("mcp-") && name != "default");
+        session
+            .context
+            .store
+            .save(name, &Record::default())
+            .unwrap();
+    }
 }

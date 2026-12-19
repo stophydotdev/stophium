@@ -3,6 +3,7 @@
 //! line would, so a tool and its command never differ.
 
 mod argv;
+mod permitted;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -18,7 +19,7 @@ use serde_json::{Value, json};
 use crate::browser::identity::random_seed;
 use crate::cli::allow::{self, Allow};
 use crate::cli::batch::{self, Line, Ran};
-use crate::cli::commands::Context;
+use crate::cli::commands::{self, Context};
 use crate::cli::held::Held;
 use crate::cli::session::Store;
 use crate::failure::{Code, Failure, Result};
@@ -36,7 +37,8 @@ replies. For isolated jobs in one browser, make a context with `contexts` and pa
 `context` to every tool; leave it out for the session's own.";
 
 /// The session the tools drive, and the launch flags and capabilities it starts with. A tool
-/// cannot change either. Every tool call shares one connection and one dialog guard.
+/// cannot change either, and a session the command line started grants the tools nothing.
+/// Every tool call shares one connection and one dialog guard.
 pub(crate) struct Server {
     store: Store,
     session: String,
@@ -48,13 +50,16 @@ pub(crate) struct Server {
 /// A JSON-RPC result, or an error's code and message.
 type Reply = std::result::Result<Value, (i64, String)>;
 
-/// Serves MCP on stdin and stdout until stdin closes.
+/// Serves MCP on stdin and stdout until stdin closes, on `session`, or else on a session of
+/// its own that it closes then.
 pub(crate) fn main(
     launch: Launch,
     allow: Allow,
-    session: String,
+    session: Option<String>,
 ) -> std::result::Result<(), String> {
     let store = Store::from_env().map_err(|failure| failure.to_string())?;
+    let own = session.is_none();
+    let session = session.unwrap_or_else(private_session);
     let held = Rc::default();
     let server = Server {
         store,
@@ -64,7 +69,15 @@ pub(crate) fn main(
         held,
     };
     let (input, output) = (io::stdin().lock(), io::stdout().lock());
-    serve(&server, input, output).map_err(|error| format!("stdio: {error}"))
+    let outcome = serve(&server, input, output).map_err(|error| format!("stdio: {error}"));
+    if own {
+        commands::close(&Context::new(server.store.clone(), &server.session)).ok();
+    }
+    outcome
+}
+
+fn private_session() -> String {
+    format!("mcp-{:016x}", random_seed())
 }
 
 /// Answers each request on `input` with one line on `output`, in order.
@@ -158,19 +171,18 @@ impl Server {
         Ok(vec![text(&output.text)])
     }
 
-    /// Runs the batch's commands, each on `tab` unless it names its own. Pages open only
-    /// through the `open` tool, which keeps the server's launch flags and capabilities.
+    /// Runs the batch's commands, each on `tab` unless it names its own, once each is one the
+    /// tools could run: see [`permitted::check`].
     fn batch(&self, args: &Value) -> Result<Ran> {
         let context = self.context(Some(argv::required(args, "tab")?), args, Vec::new())?;
         let commands = args.get("commands").cloned().unwrap_or_default();
         let usage = |_| Failure::new(Code::Usage, "`commands` must be an array of argv arrays");
         let lines = batch::parse(&serde_json::from_value::<Vec<_>>(commands).map_err(usage)?)?;
-        if lines
-            .iter()
-            .any(|line| matches!(line.command, SessionCommand::Open { .. }))
-        {
-            let opens = "open pages with the open tool, not in a batch";
-            return Err(Failure::new(Code::Usage, opens));
+        for (line, number) in lines.iter().zip(1..) {
+            permitted::check(&line.command).map_err(|failure| Failure {
+                message: format!("command {number}: {}", failure.message),
+                ..failure
+            })?;
         }
         Ok(batch::run(&context, lines))
     }
@@ -181,6 +193,7 @@ impl Server {
             tab,
             held: Some(Rc::clone(&self.held)),
             capture,
+            granted: Some(self.allow.allow.clone()),
             ..Context::new(self.store.clone(), &self.session)
         })
     }

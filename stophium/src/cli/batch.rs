@@ -58,13 +58,14 @@ impl Line {
     }
 
     /// Runs the command in its own `--context` and `--tab`, or else the context's, adding its
-    /// `--capture` patterns to the context's and keeping what `held` keeps.
+    /// `--capture` patterns to the context's, keeping what `held` keeps and its grants.
     pub(crate) fn run(self, context: &Context, held: Option<Rc<Held>>) -> Result<Output> {
         let context = Context {
             within: self.context.or_else(|| context.within.clone()),
             tab: self.tab.or_else(|| context.tab.clone()),
             held,
             capture: [context.capture.clone(), self.capture].concat(),
+            granted: context.granted.clone(),
             ..Context::new(context.store.clone(), &context.session)
         };
         allow::run(self.command, &context)

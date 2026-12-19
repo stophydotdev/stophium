@@ -15,6 +15,7 @@ use crate::browser::launch::Options;
 use crate::browser::limit::Budget;
 use crate::browser::tab::{self, Attached, Tab};
 use crate::cdp::Connection;
+use crate::cli::allow::Capability;
 use crate::cli::held::Held;
 use crate::cli::session::{Record, Store};
 use crate::failure::{Code, Failure, Result};
@@ -50,6 +51,9 @@ pub(crate) struct Context {
     pub(crate) capture: Vec<String>,
     /// What this command spent against the session's `--limit`.
     pub(crate) budget: Rc<Budget>,
+    /// The capabilities `mcp --allow` named, which alone decide what an MCP client may do,
+    /// whatever the session allows; `None` on the command line.
+    pub(crate) granted: Option<Vec<Capability>>,
 }
 
 impl Context {
@@ -64,6 +68,7 @@ impl Context {
             held: None,
             capture: Vec::new(),
             budget: Rc::default(),
+            granted: None,
         }
     }
 

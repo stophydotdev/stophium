@@ -74,14 +74,10 @@ pub(crate) struct Cli {
 
 #[derive(clap::Args)]
 pub(crate) struct Globals {
-    /// The session: each is its own browser.
-    #[arg(
-        long,
-        global = true,
-        env = "STOPHIUM_SESSION",
-        default_value = "default"
-    )]
-    session: String,
+    /// The session: each is its own browser. `default` when left out, but `mcp` starts one of
+    /// its own.
+    #[arg(long, global = true, env = "STOPHIUM_SESSION")]
+    session: Option<String>,
     /// A context `context new` made; default the session's own.
     #[arg(long, global = true, env = "STOPHIUM_CONTEXT")]
     context: Option<String>,
@@ -164,7 +160,7 @@ pub fn run_cli() -> ExitCode {
             within,
             tab,
             capture,
-            ..Context::new(Store::from_env()?, &session)
+            ..Context::new(Store::from_env()?, session.as_deref().unwrap_or("default"))
         })
     };
     let result = match command {
