@@ -20,7 +20,12 @@ mod net;
 mod poll;
 mod state;
 
-pub use browser::{Browser, Page, install, launch};
+pub use browser::identity::Os;
+pub use browser::{Browser, BrowserContext, Context, Launch, Loaded, Page, install, launch};
 #[cfg(feature = "cli")]
 pub use cli::run_cli;
 pub use failure::Failure as Error;
+pub use net::block::Blocked;
+pub use net::challenge::Challenge;
+pub use state::cookies::Cookie;
+pub use state::{Item, Origin, State};

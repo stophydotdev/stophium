@@ -31,7 +31,7 @@ pub(crate) const ADBLOCK_VERSION: &str = "0.13.6";
 /// What `--block` takes: presets backed by filter lists, and resource types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
-pub(crate) enum Blocked {
+pub enum Blocked {
     /// Ads, with `EasyList`.
     Ads,
     /// Trackers, with `EasyPrivacy`.

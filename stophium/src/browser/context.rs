@@ -1,0 +1,114 @@
+//! Browser contexts: isolated jobs in one browser, each with its own cookies, storage, cache
+//! and proxy.
+
+#[cfg(test)]
+mod tests;
+
+use std::cell::RefCell;
+use std::time::Duration;
+
+use serde_json::json;
+
+use crate::browser::Browser;
+use crate::browser::tab::Tab;
+use crate::cdp::{Connection, field};
+use crate::failure::{Code, Failure, Result};
+use crate::net::proxy::{Local, Lookup, Upstream};
+use crate::state::{self, State};
+
+/// How to make a browser context. `Context::default()` has no proxy and the browser's time
+/// zone.
+#[derive(Debug, Clone, Default)]
+pub struct Context {
+    /// The proxy for this context only: `http://user:pass@host:port` or
+    /// `socks5://user:pass@host:port`, login optional. It runs through a relay in this process.
+    pub proxy: Option<String>,
+    /// The IANA time zone the context's pages report, such as `America/New_York`. With a proxy
+    /// and none given, the proxy's exit picks it.
+    pub timezone: Option<String>,
+    /// Skips the exit lookup that matches the time zone to the proxy.
+    pub no_geo: bool,
+    /// How long a read waits for a bot challenge to clear by itself, within its deadline.
+    /// 15 seconds when `None`.
+    pub challenge_wait: Option<Duration>,
+}
+
+/// A browser context. Dropping it closes its tabs and forgets its cookies.
+pub struct BrowserContext<'browser> {
+    pub(crate) browser: &'browser Browser,
+    pub(crate) id: String,
+    pub(crate) timezone: Option<String>,
+    pub(crate) challenge_wait: Duration,
+    /// The tab of the last read, kept so [`BrowserContext::state`] reads its localStorage.
+    pub(crate) last: RefCell<Option<Tab>>,
+    relay: Option<Local>,
+}
+
+impl Browser {
+    /// Makes an isolated context with its own cookies and proxy.
+    ///
+    /// # Errors
+    /// Returns an error if the proxy address is invalid, its exit lookup fails, or the browser
+    /// cannot make the context.
+    pub fn context(&self, context: Context) -> Result<BrowserContext<'_>> {
+        let usage = |error| Failure::new(Code::Usage, error);
+        let upstream = context.proxy.as_deref().map(Upstream::parse).transpose();
+        let upstream = upstream.map_err(usage)?;
+        let timezone = match (context.timezone, &upstream) {
+            (Some(timezone), _) => Some(timezone),
+            (None, Some(upstream)) if !context.no_geo => {
+                Some(Lookup::geojs().exit(upstream)?.timezone)
+            }
+            (None, _) => None,
+        };
+        let relay = upstream.as_ref().map(Local::start).transpose();
+        let relay = relay.map_err(|error| Failure::new(Code::Proxy, error))?;
+        let server = relay.as_ref().map(|relay| relay.upstream().server());
+        let id = create(&mut self.connection.clone(), server.as_deref())?;
+        Ok(BrowserContext {
+            browser: self,
+            id,
+            timezone,
+            challenge_wait: context.challenge_wait.unwrap_or(Duration::from_secs(15)),
+            last: RefCell::new(None),
+            relay,
+        })
+    }
+}
+
+impl BrowserContext<'_> {
+    /// The context's cookies, and the localStorage of the page its last read shows, in
+    /// Playwright's `storageState` format.
+    ///
+    /// # Errors
+    /// Returns an error if the browser cannot list them.
+    pub fn state(&self) -> Result<State> {
+        let mut connection = self.browser.connection.clone();
+        state::capture(&mut connection, Some(&self.id), Some(&self.id))
+    }
+}
+
+impl Drop for BrowserContext<'_> {
+    fn drop(&mut self) {
+        dispose(&mut self.browser.connection.clone(), &self.id).ok();
+        self.relay.take();
+    }
+}
+
+/// Makes a browser context whose requests go through `proxy`, a server address without a
+/// login, and returns its id.
+pub(crate) fn create(connection: &mut Connection, proxy: Option<&str>) -> Result<String> {
+    let mut params = json!({"disposeOnDetach": false});
+    if let (Some(proxy), Some(fields)) = (proxy, params.as_object_mut()) {
+        fields.insert("proxyServer".to_owned(), proxy.into());
+    }
+    let created = connection.call("Target.createBrowserContext", params, None)?;
+    field(&created, "/browserContextId", "Target.createBrowserContext")
+}
+
+/// Closes every tab of the browser context `id` and forgets it.
+pub(crate) fn dispose(connection: &mut Connection, id: &str) -> Result<()> {
+    let params = json!({"browserContextId": id});
+    connection.call("Target.disposeBrowserContext", params, None)?;
+    Ok(())
+}

@@ -1,11 +1,14 @@
 //! Native browser and page handles, and what they are built on: installing and starting
 //! Chromium, the identity it presents, its tabs and pages, and the limits on what they spend.
 
+pub(crate) mod context;
 pub(crate) mod identity;
 pub(crate) mod install;
 pub(crate) mod launch;
 pub(crate) mod limit;
+mod loaded;
 pub(crate) mod page;
+mod start;
 pub(crate) mod tab;
 
 use std::path::{Path, PathBuf};
@@ -18,6 +21,9 @@ use crate::cdp::Connection;
 use crate::cdp::eval;
 use crate::cdp::frame::Frame;
 use crate::failure::{Code, Failure, Result};
+pub use context::{BrowserContext, Context};
+pub use loaded::Loaded;
+pub use start::Launch;
 
 /// Installs the pinned browser into the shared cache and returns its executable.
 ///
@@ -44,9 +50,21 @@ pub fn launch() -> Result<Browser> {
 pub struct Browser {
     connection: Connection,
     process: launch::Browser,
+    memory: Option<u64>,
 }
 
 impl Browser {
+    /// Starts a headless browser as `launch` asks.
+    ///
+    /// # Errors
+    /// Returns an error if Chromium is missing, cannot start, or its `block` lists cannot be
+    /// fetched.
+    pub fn launch(launch: &Launch) -> Result<Self> {
+        let mut browser = Self::start(&launch.options()?)?;
+        browser.memory = launch.memory;
+        Ok(browser)
+    }
+
     /// Starts a headless browser from an explicit Chromium executable.
     ///
     /// # Errors
@@ -59,12 +77,17 @@ impl Browser {
             },
             ..launch::Options::default()
         };
-        let process = launch::start(&options, true, &AtomicBool::new(false))
+        Self::start(&options)
+    }
+
+    fn start(options: &launch::Options) -> Result<Self> {
+        let process = launch::start(options, true, &AtomicBool::new(false))
             .map_err(|message| Failure::new(Code::Launch, message))?;
         let connection = Connection::open(&process.ws_url)?;
         Ok(Self {
             connection,
             process,
+            memory: None,
         })
     }
 

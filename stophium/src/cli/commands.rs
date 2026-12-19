@@ -19,7 +19,7 @@ use crate::cli::held::Held;
 use crate::cli::session::{Record, Store};
 use crate::failure::{Code, Failure, Result};
 use crate::{
-    browser::page, cli::contexts, cli::dialog, cli::network, cli::overrides, net::challenge,
+    browser::page, cli::challenge, cli::contexts, cli::dialog, cli::network, cli::overrides,
 };
 pub(crate) use tabs::{close_tab, new_tab, select_tab, tabs};
 
