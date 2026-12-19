@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -18,6 +18,9 @@ pub(crate) struct Sample {
     pub(crate) busy: u64,
 }
 
+/// Counts the reads or sessions running now.
+pub(crate) type Busy = Box<dyn Fn() -> u64 + Send>;
+
 /// Samples memory every `every` until dropped.
 pub(crate) struct Sampler {
     samples: Arc<Mutex<Vec<Sample>>>,
@@ -26,7 +29,8 @@ pub(crate) struct Sampler {
 }
 
 impl Sampler {
-    pub(crate) fn start(busy: Arc<AtomicU64>, every: Duration) -> Self {
+    /// Samples every `every`, with `busy` telling how many reads or sessions run.
+    pub(crate) fn start(busy: Busy, every: Duration) -> Self {
         let samples = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let (kept, stopped) = (Arc::clone(&samples), Arc::clone(&stop));
@@ -49,11 +53,11 @@ impl Sampler {
     }
 }
 
-fn keep_sampling(busy: &AtomicU64, kept: &Mutex<Vec<Sample>>, stop: &AtomicBool, every: Duration) {
+fn keep_sampling(busy: &Busy, kept: &Mutex<Vec<Sample>>, stop: &AtomicBool, every: Duration) {
     while !stop.load(Ordering::SeqCst) {
         let next = Instant::now() + every;
         let mut sample = now();
-        sample.busy = busy.load(Ordering::SeqCst);
+        sample.busy = busy();
         kept.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(sample);

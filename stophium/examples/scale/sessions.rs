@@ -45,7 +45,9 @@ pub(crate) fn run(bench: &Bench, run: &Run, out: &mut impl Write) -> Result<(), 
         }
         hold.loaded.wait();
         let took = started.elapsed();
-        let sampler = Sampler::start(Arc::clone(&hold.opened), Duration::from_secs(1));
+        let opened = Arc::clone(&hold.opened);
+        let busy = Box::new(move || opened.load(Ordering::SeqCst));
+        let sampler = Sampler::start(busy, Duration::from_secs(1));
         thread::sleep(Duration::from_secs(bench.idle));
         let idle = sampler.finish();
         hold.release.wait();
