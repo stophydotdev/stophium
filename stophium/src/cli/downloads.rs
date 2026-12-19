@@ -5,7 +5,28 @@ use serde_json::{Value, json};
 
 use crate::cdp::Connection;
 use crate::cli::allow::Capability;
-use crate::failure::Result;
+use crate::failure::{Code, Failure, Result};
+
+/// The capabilities that decide downloads on a session's browser: the `mcp --allow` grants
+/// when there are any, else the session's own.
+///
+/// Fails with `denied` when an MCP client without downloads shares a browser the session
+/// launched with them allowed: that launch left the profile preference that blocks them unset,
+/// and a running browser does not read it again.
+pub(crate) fn effective<'a>(
+    granted: Option<&'a [Capability]>,
+    session: &'a [Capability],
+) -> Result<&'a [Capability]> {
+    let Some(granted) = granted else {
+        return Ok(session);
+    };
+    if session.contains(&Capability::Downloads) && !granted.contains(&Capability::Downloads) {
+        let message = "this session's browser was opened with `--allow downloads`, which \
+            `stophium mcp` was started without; open another session for MCP";
+        return Err(Failure::new(Code::Denied, message));
+    }
+    Ok(granted)
+}
 
 /// Denies downloads in the default context and in each context the browser lists, unless
 /// `allowed` holds [`Capability::Downloads`].
@@ -45,8 +66,9 @@ fn denials(allowed: &[Capability], contexts: &[&str]) -> Vec<Value> {
 mod tests {
     use serde_json::json;
 
-    use super::denials;
+    use super::{denials, effective};
     use crate::cli::allow::Capability;
+    use crate::cli::commands::Context;
     use crate::cli::testing::{Session, data_url};
 
     #[test]
@@ -61,6 +83,37 @@ mod tests {
         ];
         assert_eq!(denials(&[Capability::Eval], &contexts), denied);
         assert_eq!(denials(&[], &[]), [json!({"behavior": "deny"})]);
+    }
+
+    #[test]
+    fn mcp_grants_decide_downloads_and_a_shared_session_that_allows_them_is_refused() {
+        let downloads = [Capability::Downloads];
+        assert_eq!(effective(None, &downloads).unwrap(), downloads);
+        assert_eq!(effective(Some(&[]), &[]).unwrap(), []);
+        assert_eq!(effective(Some(&downloads), &[]).unwrap(), downloads);
+        let refused = effective(Some(&[Capability::Eval]), &downloads).unwrap_err();
+        assert!(
+            refused.to_string().starts_with("stophium.denied: "),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn an_mcp_client_without_downloads_is_refused_a_session_that_allows_them() {
+        let session = Session::allowing(&[Capability::Downloads], &data_url("<p>x</p>"));
+        let shared = |granted: Vec<Capability>| Context {
+            granted: Some(granted),
+            ..session.command()
+        };
+        let Err(refused) = shared(vec![Capability::Eval]).session_browser() else {
+            panic!("an mcp client without downloads got the browser");
+        };
+        assert!(
+            refused.to_string().starts_with("stophium.denied: "),
+            "{refused}"
+        );
+        let granted = shared(vec![Capability::Downloads]).session_browser();
+        assert!(granted.unwrap().is_some());
     }
 
     #[test]

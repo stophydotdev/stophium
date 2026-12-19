@@ -1,5 +1,9 @@
-use std::fs;
-use std::io::{self, ErrorKind};
+#[cfg(test)]
+mod tests;
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -9,61 +13,101 @@ use serde_json::{Map, Value};
 /// which Chromium drops when the DevTools connection that set it closes.
 const BLOCK_ALL: u64 = 3;
 const KEY: &str = "download_restrictions";
+/// Where the profile records the restriction stophium replaced, `null` when there was none.
+/// Chromium keeps keys it does not know when it writes the file back.
+const MARKER: &str = "stophium";
+const PREVIOUS: &str = "download_restrictions_previous";
 
+/// Blocks every download in `profile` when `deny` holds, and otherwise restores exactly what
+/// an earlier block replaced. A profile that already blocks every download keeps its own
+/// setting, which allowing later leaves in place.
+///
+/// Fails, changing nothing, when the preferences file is not a JSON object.
 pub(super) fn restrict_downloads(profile: &Path, deny: bool) -> io::Result<()> {
-    let path = profile.join("Default").join("Preferences");
+    let dir = profile.join("Default");
+    let path = dir.join("Preferences");
     let mut prefs = match fs::read(&path) {
-        Ok(text) => serde_json::from_slice::<Map<String, Value>>(&text).unwrap_or_default(),
+        Ok(text) => serde_json::from_slice::<Map<String, Value>>(&text).map_err(|error| {
+            let shown = path.display();
+            let message = format!("{shown} is not a JSON object, left as it is: {error}");
+            io::Error::new(ErrorKind::InvalidData, message)
+        })?,
         Err(error) if error.kind() == ErrorKind::NotFound && !deny => return Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Map::new(),
         Err(error) => return Err(error),
     };
-    let ours = prefs.get(KEY).and_then(Value::as_u64) == Some(BLOCK_ALL);
-    if deny == ours {
+    let changed = if deny {
+        block(&mut prefs)?
+    } else {
+        restore(&mut prefs)
+    };
+    if !changed {
         return Ok(());
     }
-    if deny {
-        prefs.insert(KEY.to_owned(), Value::from(BLOCK_ALL));
-    } else {
-        prefs.remove(KEY);
-    }
-    fs::create_dir_all(profile.join("Default"))?;
-    fs::write(&path, serde_json::to_vec(&prefs)?)
+    fs::create_dir_all(&dir)?;
+    write_atomically(&dir, &path, &serde_json::to_vec(&prefs)?)
 }
 
-#[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use serde_json::{Value, json};
-
-    use super::restrict_downloads;
-
-    #[test]
-    fn a_denied_profile_blocks_downloads_and_an_allowed_one_drops_the_block_only() {
-        let seed = crate::browser::identity::random_seed();
-        let profile = std::env::temp_dir().join(format!("stophium-prefs-{seed:016x}"));
-        let prefs = profile.join("Default").join("Preferences");
-        let read = || serde_json::from_slice::<Value>(&fs::read(&prefs).unwrap()).unwrap();
-
-        restrict_downloads(&profile, false).unwrap();
-        assert!(
-            !prefs.exists(),
-            "an allowed fresh profile gets no preferences file"
-        );
-
-        fs::create_dir_all(profile.join("Default")).unwrap();
-        fs::write(
-            &prefs,
-            json!({"intl": {"accept_languages": "de"}}).to_string(),
-        )
-        .unwrap();
-        restrict_downloads(&profile, true).unwrap();
-        assert_eq!(read()["download_restrictions"], 3);
-        assert_eq!(read()["intl"]["accept_languages"], "de");
-
-        restrict_downloads(&profile, false).unwrap();
-        assert_eq!(read(), json!({"intl": {"accept_languages": "de"}}));
-        fs::remove_dir_all(profile).unwrap();
+fn block(prefs: &mut Map<String, Value>) -> io::Result<bool> {
+    let current = prefs.get(KEY).cloned();
+    if current.as_ref().and_then(Value::as_u64) == Some(BLOCK_ALL) {
+        return Ok(false);
     }
+    let marker = prefs
+        .entry(MARKER)
+        .or_insert_with(|| Value::Object(Map::new()));
+    let Some(marker) = marker.as_object_mut() else {
+        let message = format!("the preferences hold a `{MARKER}` that is not an object");
+        return Err(io::Error::new(ErrorKind::InvalidData, message));
+    };
+    marker
+        .entry(PREVIOUS)
+        .or_insert(current.unwrap_or(Value::Null));
+    prefs.insert(KEY.to_owned(), Value::from(BLOCK_ALL));
+    Ok(true)
+}
+
+fn restore(prefs: &mut Map<String, Value>) -> bool {
+    let Some(marker) = prefs.get_mut(MARKER).and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let Some(previous) = marker.remove(PREVIOUS) else {
+        return false;
+    };
+    if marker.is_empty() {
+        prefs.remove(MARKER);
+    }
+    if previous.is_null() {
+        prefs.remove(KEY);
+    } else {
+        prefs.insert(KEY.to_owned(), previous);
+    }
+    true
+}
+
+fn write_atomically(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    for _ in 0..16 {
+        let seed = crate::browser::identity::random_seed();
+        let temp = dir.join(format!(".Preferences.{seed:016x}.stophium"));
+        let opened = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp);
+        let mut file = match opened {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        let written = file
+            .write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .and_then(|()| fs::rename(&temp, path));
+        if written.is_err() {
+            fs::remove_file(&temp).ok();
+        }
+        return written;
+    }
+    let message = "no free temporary name beside the preferences";
+    Err(io::Error::new(ErrorKind::AlreadyExists, message))
 }
