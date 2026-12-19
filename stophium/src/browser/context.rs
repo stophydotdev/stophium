@@ -13,8 +13,11 @@ use crate::browser::Browser;
 use crate::browser::tab::Tab;
 use crate::cdp::{Connection, field};
 use crate::failure::{Code, Failure, Result};
-use crate::net::proxy::{Local, Lookup, Upstream};
+use crate::net::proxy::{Bytes, Local, Lookup, Upstream};
 use crate::state::{self, State};
+
+/// How long [`BrowserContext::close`] waits for the proxy's connections to end.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 /// How to make a browser context. `Context::default()` has no proxy and the browser's time
 /// zone.
@@ -77,6 +80,24 @@ impl Browser {
 }
 
 impl BrowserContext<'_> {
+    /// The bytes the context's proxy carried so far, TLS and the proxy handshake included, as
+    /// a proxy that bills by the gigabyte counts them. Zero without a proxy.
+    #[must_use]
+    pub fn bytes(&self) -> Bytes {
+        self.relay.as_ref().map_or_default(Local::bytes)
+    }
+
+    /// Closes the context and returns every byte its proxy carried, counted once its
+    /// connections ended: a page keeps loading and sending after a read returns, and the
+    /// proxy bills that too.
+    #[must_use]
+    pub fn close(mut self) -> Bytes {
+        dispose(&mut self.browser.connection.clone(), &self.id).ok();
+        self.id.clear();
+        let relay = self.relay.take();
+        relay.map_or_default(|relay| relay.finish(CLOSE_GRACE))
+    }
+
     /// The context's cookies, and the localStorage of the page its last read shows, in
     /// Playwright's `storageState` format.
     ///
@@ -90,7 +111,9 @@ impl BrowserContext<'_> {
 
 impl Drop for BrowserContext<'_> {
     fn drop(&mut self) {
-        dispose(&mut self.browser.connection.clone(), &self.id).ok();
+        if !self.id.is_empty() {
+            dispose(&mut self.browser.connection.clone(), &self.id).ok();
+        }
         self.relay.take();
     }
 }

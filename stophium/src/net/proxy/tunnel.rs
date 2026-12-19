@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
+use super::traffic::{Counted, Traffic};
 use super::{Login, Scheme, Upstream, authority};
 
 /// How long reaching the upstream and its handshake may take.
@@ -25,12 +26,19 @@ const ADDRESSES_KEPT: Duration = Duration::from_secs(30);
 pub(crate) struct Resolved {
     pub(crate) upstream: Upstream,
     kept: Mutex<Option<(Instant, Vec<SocketAddr>)>>,
+    /// What every connection through the upstream carried.
+    pub(crate) traffic: Traffic,
 }
 
 impl Resolved {
     pub(crate) fn new(upstream: Upstream) -> Self {
         let kept = Mutex::new(None);
-        Self { upstream, kept }
+        let traffic = Traffic::default();
+        Self {
+            upstream,
+            kept,
+            traffic,
+        }
     }
 
     /// The kept addresses, or new ones. Connections that come during a lookup wait for it.
@@ -67,9 +75,13 @@ pub(crate) fn open(resolved: &Resolved, host: &str, port: u16) -> io::Result<Tcp
     stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let login = upstream.login.as_ref();
+    let mut counted = Counted {
+        stream: &mut stream,
+        traffic: &resolved.traffic,
+    };
     match upstream.scheme {
-        Scheme::Http => http_connect(&mut stream, login, &authority(host, port))?,
-        Scheme::Socks5 => socks5_connect(&mut stream, login, host, port)?,
+        Scheme::Http => http_connect(&mut counted, login, &authority(host, port))?,
+        Scheme::Socks5 => socks5_connect(&mut counted, login, host, port)?,
     }
     stream.set_read_timeout(None)?;
     stream.set_write_timeout(None)?;
@@ -79,7 +91,11 @@ pub(crate) fn open(resolved: &Resolved, host: &str, port: u16) -> io::Result<Tcp
 
 /// Asks for the tunnel, then reads the reply up to its blank line one byte at a time, so no
 /// byte of the tunnel is consumed.
-fn http_connect(stream: &mut TcpStream, login: Option<&Login>, target: &str) -> io::Result<()> {
+fn http_connect(
+    stream: &mut (impl Read + Write),
+    login: Option<&Login>,
+    target: &str,
+) -> io::Result<()> {
     let token = login.map(|login| STANDARD.encode(format!("{}:{}", login.user, login.password)));
     let authorization = token.map_or_else(String::new, |token| {
         format!("Proxy-Authorization: Basic {token}\r\n")
@@ -107,7 +123,7 @@ fn http_connect(stream: &mut TcpStream, login: Option<&Login>, target: &str) -> 
 /// RFC 1928, with the RFC 1929 user name and password for a login. An IP address goes as
 /// itself, a name for the proxy to resolve.
 fn socks5_connect(
-    stream: &mut TcpStream,
+    stream: &mut (impl Read + Write),
     login: Option<&Login>,
     host: &str,
     port: u16,
@@ -146,7 +162,7 @@ fn socks5_connect(
         3 => u64::from(u8::from_be_bytes(read_array(stream)?)),
         _ => return Err(io::Error::other("the SOCKS5 proxy sent an unknown address")),
     };
-    io::copy(&mut stream.take(bound + 2), &mut io::sink())?;
+    io::copy(&mut Read::by_ref(stream).take(bound + 2), &mut io::sink())?;
     Ok(())
 }
 
