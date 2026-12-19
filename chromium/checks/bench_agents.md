@@ -8,7 +8,7 @@ Goal: an agent driving stophium finishes web tasks with fewer tokens, in less ti
 - `bench_agents.py`: one model, `claude-sonnet-5-5`, at its default sampling and effort, at most 30 turns.
   - stophium and agent-browser are each one `browser` tool that takes an argv array, taught by the tool's own `skills get core`.
   - browser-use runs its default `Agent`, browser and prompts (`bench_browser_use.py`).
-  - Each run records success, input tokens (uncached, cache writes and cache reads), output tokens, wall time and model cost at $2 / $2.50 / $0.10 / $10 per million. `report` prints the tables.
+  - Each run records the answer, the route checks, turns, actions, input tokens (uncached, cache writes and cache reads), output tokens, seconds by part and model cost at $2 / $2.50 / $0.10 / $10 per million. `report` prints the tables.
 - `bench_scripted.py`: no model. Six of the tasks run as a fixed script, each tool the way its own guide teaches. It counts what the agent would read (tiktoken o200k), the commands, which stand for model turns, and the time. It repeats exactly and costs nothing.
 
 ## Results without a model (`bench_scripted.py`)
@@ -57,33 +57,96 @@ The model runs below found browser-use cheapest and agent-browser fastest. The s
 
 ## Results with the model (`bench_agents.py`)
 
-Run on 2026-12-20: 3 runs of all 20 tasks per tool, 240 runs, `claude-sonnet-5-5`. stophium is this stack, stophium-before is `origin/main` (fff84de), agent-browser is 0.45.1, browser-use is 1.0.12. Every tool drove the same system Chromium 159 headless. Cost is computed from the token counts at the prices above and comes to $4.23 with a $0.16 pilot, far under the $40 plan, so nothing was cut.
+An earlier run of this harness is withdrawn. It counted a turn as a CLI call for stophium and as a model request for browser-use, ran the four tools at once on a busy machine, gave agent-browser a browser the harness never closed, and passed any answer that held the right words, including browser-use runs that went straight to the target URL. None of its numbers are comparable.
 
-| tool | success | input tokens | output tokens | model turns | cost | wall time | median time / task |
-|---|---|---|---|---|---|---|---|
-| stophium | 60/60 | 1,083,958 | 24,688 | 313 | $1.21 | 1,119 s | 14.7 s |
-| stophium-before | 60/60 | 925,049 | 28,940 | 395 | $1.10 | 1,113 s | 16.9 s |
-| agent-browser | 60/60 | 2,652,346 | 37,804 | 378 | $1.32 | 842 s | 12.6 s |
-| browser-use | 60/60 | 650,101 | 26,046 | 173 | $0.45 | 1,038 s | 16.1 s |
+What the harness measures now:
 
-Input tokens add uncached, cache-write and cache-read tokens. No run failed, so there are no failures by cause: all 240 answers held the expected words, none hit the 30-turn limit (most turns in one run: 23) and none crashed.
+- **Turns** are model requests, the final answer included, for every tool. **Actions** are the commands the model asked for: CLI calls, or tool calls in browser-use.
+- Uncached input, cache writes and cache reads are counted and priced apart, per tool and per task.
+- Each task has a route, checked on the browser itself (`bench_trace.py`): the one page the agent may load by address, the URLs it must reach by clicking or submitting, and for pages that change in place, an end state the page must show. A run that loads another page by address fails as a shortcut, whatever it answers. The browser each tool starts is `bench_chrome.sh`, which notes where to attach; every tool is checked the same way.
+- Seconds are split into model requests, commands, startup (a first `open about:blank` for the CLIs) and close.
+- Every run saves its full transcript, with the pages loaded and the timings, to `<out>.transcripts/`.
+- Tools take turns task by task in one process.
+
+Baseline: stophium-main (`origin/main`, fff84de) and browser-use 1.0.12, 1 run of each of the 20 tasks, `claude-sonnet-5-5`, one headless system Chromium 159, run 2026-12-20 and costing $0.49. The stack, agent-browser and a full 3-run comparison are not rerun here.
+
+| tool | runs | passed | wrong answer | shortcut | no answer | error | turns / run | actions / run | cost / run | total cost |
+|---|---|---|---|---|---|---|---|---|---|---|
+| stophium-main | 20 | 19/20 | 0 | 1 | 0 | 0 | 5.5 | 6.7 | $0.018 | $0.36 |
+| browser-use | 20 | 17/20 | 0 | 3 | 0 | 0 | 2.2 | 1.4 | $0.006 | $0.13 |
+
+Tokens per run and what each kind costs per run:
+
+| tool | uncached input | cache writes | cache reads | output | input $ | write $ | read $ | output $ |
+|---|---|---|---|---|---|---|---|---|
+| stophium-main | 13 | 4,813 | 10,847 | 490 | $0.0000 | $0.0120 | $0.0011 | $0.0049 |
+| browser-use | 6 | 807 | 7,515 | 356 | $0.0000 | $0.0020 | $0.0008 | $0.0036 |
+
+Seconds per run: the model's requests, the browser commands, starting the browser (a first `open about:blank` for the command-line tools), closing it, and the whole run. browser-use runs its actions inside its own steps, so its model time includes no commands and its other time is the rest.
+
+| tool | model requests | commands | startup | close | whole run | median run |
+|---|---|---|---|---|---|---|
+| stophium-main | 8.7 | 3.9 | 0.6 | 0.1 | 13.5 | 12.8 |
+| browser-use | 4.5 | 0.0 | 1.1 | 0.2 | 10.0 | 8.3 |
+
+Passed by kind of task:
+
+| tool | read | search | form | paginate | table | flow |
+|---|---|---|---|---|---|---|
+| stophium-main | 4/4 | 3/4 | 3/3 | 3/3 | 2/2 | 4/4 |
+| browser-use | 4/4 | 1/4 | 3/3 | 3/3 | 2/2 | 4/4 |
+
+Per task, per run: passed, turns, actions, then uncached input / cache writes / cache reads in thousands of tokens:
+
+| task | stophium-main | browser-use |
+|---|---|---|
+| docs | 1/1, 6.0t, 5.0a, 0.0/1.0/9.5k | 1/1, 2.0t, 1.0a, 0.0/0.6/6.4k |
+| product | 1/1, 3.0t, 2.0a, 0.0/0.6/4.3k | 1/1, 2.0t, 2.0a, 0.0/0.5/6.5k |
+| article | 1/1, 4.0t, 3.0a, 0.0/8.7/5.9k | 1/1, 2.0t, 1.0a, 0.0/0.7/6.5k |
+| reference | 1/1, 4.0t, 3.0a, 0.0/4.6/6.0k | 1/1, 2.0t, 1.0a, 0.0/1.2/6.5k |
+| wikipedia | 1/1, 5.0t, 5.0a, 0.0/14.2/14.5k | 1/1, 2.0t, 1.0a, 0.0/0.5/6.5k |
+| quotes tag | 0/1, 4.0t, 4.0a, 0.0/1.2/6.4k | 0/1, 2.0t, 1.0a, 0.0/0.5/6.5k |
+| book category | 1/1, 6.0t, 7.0a, 0.0/5.1/16.5k | 0/1, 2.0t, 1.0a, 0.0/0.4/6.4k |
+| docs search | 1/1, 7.0t, 8.0a, 0.0/13.0/18.9k | 0/1, 3.0t, 2.0a, 0.0/0.7/10.1k |
+| pizza order | 1/1, 7.0t, 11.0a, 0.0/3.5/13.1k | 1/1, 3.0t, 2.0a, 0.0/1.5/10.2k |
+| login | 1/1, 5.0t, 6.0a, 0.0/2.2/6.9k | 1/1, 2.0t, 1.0a, 0.0/0.4/6.5k |
+| bad login | 1/1, 6.0t, 6.0a, 0.0/2.1/8.0k | 1/1, 2.0t, 2.0a, 0.0/0.5/6.4k |
+| quotes page 2 | 1/1, 4.0t, 4.0a, 0.0/3.6/4.9k | 1/1, 2.0t, 1.0a, 0.0/0.8/6.4k |
+| books page 3 | 1/1, 6.0t, 6.0a, 0.0/6.5/14.3k | 1/1, 2.0t, 1.0a, 0.0/0.4/6.4k |
+| infinite scroll | 1/1, 5.0t, 4.0a, 0.0/4.6/6.1k | 1/1, 2.0t, 1.0a, 0.0/0.9/6.5k |
+| largest due | 1/1, 3.0t, 2.0a, 0.0/2.2/2.8k | 1/1, 2.0t, 1.0a, 0.0/0.5/6.4k |
+| w3schools | 1/1, 3.0t, 2.0a, 0.0/7.8/2.8k | 1/1, 2.0t, 1.0a, 0.0/0.5/6.5k |
+| checkout | 1/1, 14.0t, 20.0a, 0.0/5.3/42.3k | 1/1, 3.0t, 2.0a, 0.0/1.6/10.6k |
+| add and remove | 1/1, 4.0t, 9.0a, 0.0/2.6/5.3k | 1/1, 2.0t, 1.0a, 0.0/0.4/6.5k |
+| todos | 1/1, 5.0t, 13.0a, 0.0/3.4/8.4k | 1/1, 2.0t, 1.0a, 0.0/0.6/6.5k |
+| cart | 1/1, 9.0t, 13.0a, 0.0/4.1/19.9k | 1/1, 4.0t, 4.0a, 0.0/3.0/16.1k |
+
+Failed runs:
+
+| tool | task | cause | what the route check saw | runs |
+|---|---|---|---|---|
+| browser-use | book category | shortcut | loaded https://books.toscrape.com/catalogue/category/books/travel_2/index.html directly | 1 |
+| browser-use | docs search | shortcut | loaded https://docs.python.org/3/search.html?q=pathlib directly; loaded https://docs.pytho | 1 |
+| browser-use | quotes tag | shortcut | loaded https://quotes.toscrape.com/tag/love/ directly; loaded https://quotes.toscrape.com/ | 1 |
+| stophium-main | quotes tag | shortcut | loaded https://quotes.toscrape.com/tag/love/ directly | 1 |
+
 
 What this shows:
 
-- Against agent-browser, stophium reads 59% fewer input tokens and takes 17% fewer turns, but costs only 8% less, because most of agent-browser's extra input is cache reads at $0.10 per million. Success is equal.
-- agent-browser finishes sooner: 25% less total wall time, with a median of 12.6 s a task against 14.7 s. Per model turn it is quicker (2.2 s against 3.6 s), and stophium's fewer turns do not make up the difference. The gap is biggest on `checkout` (27 s against 61 s over a similar number of turns). The scripted comparison above predicted this tool-time cost.
-- Against stophium-before, the stack cuts turns 21% (395 to 313) and output tokens 15%, but reads 17% more input tokens, costs 10% more and takes the same time. The turn saving is real on the flows (`pizza order` 11.7 to 8.0, `todos` 15.7 to 10.0, `docs` 5.3 to 2.7). It is lost where `open` and `read` now print more: `article` (13k to 44k tokens), `login` (9k to 16k) and `wikipedia` (30k to 41k).
-- browser-use is the cheapest and the fewest turns: $0.45, 173 steps, 7k median input. Each step takes several actions and its own prompt is short. Its per-step time is high (6.0 s), so its wall time is close to stophium's.
-- Each task ran 3 times, so a gap of a few cents or seconds on one task is noise. The four tools ran at the same time on one 8-CPU machine that other work was also using, so wall times are comparable between tools but not exact.
+- stophium-main needs 5.5 turns and 6.7 actions a run against 2.2 and 1.4 for browser-use, and costs $0.018 a run against $0.006. Cache writes are most of the gap: 4,813 tokens a run against 807, which is $0.012 against $0.002 of the cost. Uncached input is a dozen tokens for both.
+- A run takes 13.5 s against 10.0 s. stophium-main spends 3.9 s of it in commands and 8.7 s in model requests, against 4.5 s of model requests for browser-use, so the turns are what cost the time.
+- browser-use fails 3 of the 4 search tasks as shortcuts: it loads the category, search results or tag page by address, where the task says to click or use the search box. stophium-main fails one the same way (`quotes tag`). Its low action count is partly that.
+- With one run per task, a pass or fail on one task is not a rate. Treat the totals as a baseline to repeat with more runs.
 
 ## How it was run
 
 - The credential came from `with-secrets anthropic`. The agent harness's own `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` were unset for the run, which first made every call fail with a 401 before any tokens were used.
-- Chromium came from `STOPHIUM_CHROME` and `AGENT_BROWSER_EXECUTABLE_PATH`, both the system Chromium, so no tool downloaded a browser.
-- `bench_browser_use.py` now uses a local headless `Browser("chromium")` and `judge=False`. Without a browser argument browser-use 1.0 opens a Browser Use Cloud browser, which a local benchmark cannot use. The judge was turned off because it adds one more model request per task; its tokens are not in the browser-use row.
+- The venv for `bench_agents.py` holds anthropic, websockets and browser-use. `BENCH_REAL_CHROME` names the Chromium that `bench_chrome.sh` starts.
+- browser-use runs on a local headless `Browser("chromium")` with its judge call off. Without a browser argument it opens a Browser Use Cloud browser. The judge's tokens are not in its row.
+- The model cannot choose the session: `--session` in its argv is dropped, because agent-browser's guide has it make its own, which left the run's browser unwatched.
 
 ## Known gaps
 
 - `snapshot --scope main` finds the main content in the accessibility tree: the `main` landmark, else the largest article. `read` uses stophy-parser's detection on the HTML. They usually pick the same region, but they are not one detector: stophy-parser does not expose the element it picks.
 - browser-use's default `Agent` also calls a judge model after each task. It is off here, so browser-use's figures are lower than its default setup would give.
-- All 240 runs passed, so the tasks cannot separate the tools on accuracy; harder tasks would be needed for that.
+- The route checks see pages loaded and the state a page ends in. A change made and undone inside one script call, such as sorting the products, is not seen, so `checkout` does not check the sort. A shortcut by script, such as setting `location.href`, looks like a click.
