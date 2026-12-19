@@ -1,18 +1,20 @@
 //! The last snapshot of each tab, kept in a file in the session's folder, which goes with the
 //! session, as the CLI keeps no process between commands.
 
-use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::browser::identity::random_seed;
 use crate::cli::commands::Context;
 use crate::cli::session;
 use crate::cli::snapshot::diff::Kept;
 use crate::failure::{Failure, Result};
 
 const KEPT_TABS: usize = 32;
+const PARTIAL_TRIES: usize = 16;
 
 pub(super) fn kept_path(context: &Context, tab: &str) -> Result<PathBuf> {
     let folder = context.store.folder(&context.session)?;
@@ -32,23 +34,58 @@ pub(super) fn load(path: &Path) -> Option<Kept> {
 pub(super) fn save(path: &Path, kept: &Kept) -> Result<()> {
     let text = serde_json::to_vec(kept).map_err(|error| Failure::io(path, error))?;
     let dir = path.parent().unwrap_or(Path::new("."));
+    private_dir(dir)?;
+    let (partial, mut file) = create_partial(path)?;
+    if let Err(error) = file.write_all(&text) {
+        fs::remove_file(&partial).ok();
+        return Err(Failure::io(&partial, error));
+    }
+    drop(file);
+    if let Err(error) = fs::rename(&partial, path) {
+        fs::remove_file(&partial).ok();
+        return Err(Failure::io(path, error));
+    }
+    prune(dir, KEPT_TABS);
+    Ok(())
+}
+
+fn private_dir(dir: &Path) -> Result<()> {
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
         .map_err(|error| Failure::io(dir, error))?;
-    let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
-    OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&partial)
-        .and_then(|mut file| file.write_all(&text))
-        .map_err(|error| Failure::io(&partial, error))?;
-    fs::rename(&partial, path).map_err(|error| Failure::io(path, error))?;
-    prune(dir, KEPT_TABS);
+    let meta = fs::symlink_metadata(dir).map_err(|error| Failure::io(dir, error))?;
+    if !meta.file_type().is_dir() {
+        return Err(Failure::io(dir, "is not a folder"));
+    }
+    if meta.uid() != rustix::process::geteuid().as_raw() {
+        return Err(Failure::io(dir, "belongs to another user"));
+    }
+    if meta.mode() & 0o077 != 0 {
+        fs::set_permissions(dir, Permissions::from_mode(0o700))
+            .map_err(|error| Failure::io(dir, error))?;
+    }
     Ok(())
+}
+
+fn create_partial(path: &Path) -> Result<(PathBuf, File)> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut partial = path.to_path_buf();
+    for _ in 0..PARTIAL_TRIES {
+        partial = path.with_file_name(format!("{name}.{:016x}.partial", random_seed()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&partial)
+        {
+            Ok(file) => return Ok((partial, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(Failure::io(&partial, error)),
+        }
+    }
+    Err(Failure::io(&partial, ErrorKind::AlreadyExists))
 }
 
 fn prune(dir: &Path, keep: usize) {
@@ -57,6 +94,8 @@ fn prune(dir: &Path, keep: usize) {
     };
     let mut kept: Vec<(SystemTime, PathBuf)> = entries
         .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".json"))
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();
     kept.sort_by_key(|entry| std::cmp::Reverse(entry.0));
@@ -66,43 +105,4 @@ fn prune(dir: &Path, keep: usize) {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::Path;
-    use std::time::Duration;
-
-    use serde_json::json;
-
-    use super::{prune, save};
-    use crate::cli::snapshot::diff::{Kept, Mode};
-
-    #[test]
-    fn a_kept_snapshot_is_private_and_only_the_newest_tabs_stay() {
-        let seed = crate::browser::identity::random_seed();
-        let snapshots = std::env::temp_dir()
-            .join(format!("stophium-kept-{seed:016x}"))
-            .join("snapshots");
-        let mode = serde_json::to_value(Mode::whole(false, 100)).unwrap();
-        let kept: Kept =
-            serde_json::from_value(json!({"document": "d", "mode": mode, "lines": []})).unwrap();
-        let path = snapshots.join("tab-a.json");
-        save(&path, &kept).unwrap();
-        let bits = |at: &Path| fs::metadata(at).unwrap().permissions().mode() & 0o777;
-        assert_eq!(bits(&snapshots), 0o700);
-        assert_eq!(bits(&path), 0o600);
-
-        for tab in 0..5 {
-            std::thread::sleep(Duration::from_millis(20));
-            fs::write(snapshots.join(format!("tab-{tab}.json")), b"{}").unwrap();
-        }
-        prune(&snapshots, 3);
-        let mut left: Vec<String> = fs::read_dir(&snapshots)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["tab-2.json", "tab-3.json", "tab-4.json"]);
-        fs::remove_dir_all(snapshots.parent().unwrap()).unwrap();
-    }
-}
+mod tests;
