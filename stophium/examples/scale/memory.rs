@@ -126,6 +126,22 @@ pub(crate) fn main_processes() -> Vec<u32> {
         .collect()
 }
 
+/// `MemAvailable` from `/proc/meminfo`, in bytes.
+pub(crate) fn available() -> u64 {
+    let info = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let line = info
+        .lines()
+        .find_map(|line| line.strip_prefix("MemAvailable:"));
+    let kb = line.and_then(|line| {
+        line.trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse::<u64>()
+            .ok()
+    });
+    kb.unwrap_or(0) * 1024
+}
+
 /// Megabytes, rounded.
 pub(crate) fn megabytes(bytes: u64) -> u64 {
     (bytes + (1 << 19)) >> 20

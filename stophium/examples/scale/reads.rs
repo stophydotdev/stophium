@@ -199,8 +199,14 @@ impl Bench {
         Settings {
             launch: self.launch(),
             browsers: self.browsers,
+            contexts: u32::try_from(self.contexts).unwrap_or(u32::MAX),
+            reads: self
+                .cap
+                .unwrap_or_else(|| u32::try_from(self.concurrency).unwrap_or(u32::MAX)),
             per_read: self.per_read << 20,
-            reserve: self.reserve << 20,
+            reserve: self.memory.map_or(self.reserve << 20, |limit| {
+                memory::available().saturating_sub(limit << 20)
+            }),
             ..Settings::default()
         }
     }

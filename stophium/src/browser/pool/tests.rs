@@ -65,3 +65,40 @@ fn a_browser_retires_after_its_reads_and_one_killed_mid_read_is_replaced() {
     assert!(pool.read(&read("/")).is_ok());
     assert_eq!((pool.status().started, pool.status().reading), (3, 0));
 }
+
+#[test]
+fn one_browser_runs_many_reads_at_once_and_retires_once_it_grows_too_big() {
+    let site = format!("http://127.0.0.1:{}", testing::serve(pages));
+    let read = |path: &str| Read {
+        url: format!("{site}{path}"),
+        deadline: Duration::from_secs(20),
+        ..Read::default()
+    };
+    let pool = Pool::new(Settings {
+        browsers: 1,
+        contexts: 3,
+        reserve: 0,
+        ..Settings::default()
+    });
+    thread::scope(|scope| {
+        let slow: Vec<_> = (0..3)
+            .map(|_| scope.spawn(|| pool.read(&read("/slow"))))
+            .collect();
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(pool.status().reading, 3);
+        for reading in slow {
+            assert!(reading.join().unwrap().is_ok());
+        }
+    });
+    assert_eq!((pool.status().started, pool.status().open), (1, 1));
+
+    let small = Pool::new(Settings {
+        retire_above: 1,
+        reserve: 0,
+        ..Settings::default()
+    });
+    for _ in 0..2 {
+        assert!(small.read(&read("/")).is_ok());
+    }
+    assert_eq!(small.status().started, 2);
+}

@@ -1,7 +1,6 @@
 //! Many open sessions that sit idle: each a context with its page loaded, `contexts` to a
 //! browser, held while memory is sampled.
 
-use std::fs;
 use std::io::Write;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,27 +10,11 @@ use std::time::{Duration, Instant};
 
 use stophium::{Browser, BrowserContext, Context};
 
-use crate::memory::{Sample, Sampler, megabytes};
+use crate::memory::{self, Sample, Sampler, megabytes};
 use crate::{Bench, Error, Run};
 
 /// Free memory below which no more sessions open, so the machine stays up.
 const FLOOR: u64 = 1 << 30;
-
-/// `MemAvailable` from `/proc/meminfo`, in bytes.
-fn available() -> u64 {
-    let info = fs::read_to_string("/proc/meminfo").unwrap_or_default();
-    let line = info
-        .lines()
-        .find_map(|line| line.strip_prefix("MemAvailable:"));
-    let kb = line.and_then(|line| {
-        line.trim()
-            .trim_end_matches("kB")
-            .trim()
-            .parse::<u64>()
-            .ok()
-    });
-    kb.unwrap_or(0) * 1024
-}
 
 /// What the threads holding sessions share: how many are open, and when to let go.
 struct Hold<'run> {
@@ -93,7 +76,7 @@ impl Hold<'_> {
         browser: &'browser Browser,
         index: usize,
     ) -> Option<BrowserContext<'browser>> {
-        if available() < FLOOR {
+        if memory::available() < FLOOR {
             return None;
         }
         let read = self.bench.read(self.run, index);

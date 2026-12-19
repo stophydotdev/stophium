@@ -14,7 +14,9 @@
 //! switches, space separated), `--countries DE,US` (one per read, in turn), `--mix
 //! light,heavy,challenge,cleared` (pages, in turn), `--real example.com,...` (read these real
 //! sites over https instead), `--kill browser|renderer` (once half the reads are done),
-//! `--contexts` (sessions to a browser) and `--idle` (seconds the sessions sit).
+//! `--contexts` (reads or sessions to a browser at once), `--cap` (the pool's reads at once,
+//! `--concurrency` when left out), `--memory` (MB the pool may take of what is free now, for
+//! a machine of that size: it sets `--reserve` to the rest) and `--idle` (seconds the sessions sit).
 //!
 //! Run it as a user that is not root, so Chromium keeps its sandbox.
 
@@ -53,6 +55,8 @@ pub(crate) struct Bench {
     kill: Option<String>,
     sessions: usize,
     contexts: usize,
+    cap: Option<u32>,
+    memory: Option<u64>,
     idle: u64,
 }
 
@@ -80,6 +84,8 @@ impl Bench {
             kill: None,
             sessions: 100,
             contexts: 1,
+            cap: None,
+            memory: None,
             idle: 10,
         };
         while let Some(flag) = words.next() {
@@ -110,6 +116,8 @@ impl Bench {
             "--kill" => self.kill = Some(value),
             "--sessions" => self.sessions = value.parse()?,
             "--contexts" => self.contexts = value.parse()?,
+            "--cap" => self.cap = Some(value.parse()?),
+            "--memory" => self.memory = Some(value.parse()?),
             "--idle" => self.idle = value.parse()?,
             _ => return Err(format!("unknown flag {flag}").into()),
         }

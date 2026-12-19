@@ -1,9 +1,9 @@
 //! Admission: a read starts only once the machine has the memory for it.
 
-use std::fs;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::memory;
 use crate::failure::{Code, Failure, Result};
 
 /// How often a waiting read looks at free memory again.
@@ -16,6 +16,8 @@ const WARM_UP: Duration = Duration::from_secs(5);
 pub(crate) struct Room {
     /// What one read is counted to need until its browser shows it.
     per_read: u64,
+    /// The most reads at once.
+    most: u64,
     /// What stays free for the rest of the machine.
     reserve: u64,
     reads: Mutex<Reads>,
@@ -33,17 +35,18 @@ struct Reads {
 pub(crate) struct Admitted<'room>(&'room Room);
 
 impl Room {
-    pub(crate) fn new(per_read: u64, reserve: u64) -> Self {
+    pub(crate) fn new(per_read: u64, reserve: u64, most: u64) -> Self {
         Self {
             per_read,
+            most: most.max(1),
             reserve,
             reads: Mutex::new(Reads::default()),
             finished: Condvar::new(),
         }
     }
 
-    /// Waits until free memory, less what warming reads will take, leaves `per_read` beyond the
-    /// reserve, or fails at `until`. With no read running one always goes, so a pool on a full
+    /// Waits until fewer than `most` reads run and free memory, less what warming reads will
+    /// take, leaves `per_read` beyond the reserve, or fails at `until`. With no read running one always goes, so a pool on a full
     /// machine still makes progress.
     pub(crate) fn enter(&self, until: Instant) -> Result<Admitted<'_>> {
         let mut reads = self.reads.lock().unwrap_or_else(PoisonError::into_inner);
@@ -61,8 +64,9 @@ impl Room {
         reads.warming.retain(|started| started.elapsed() < WARM_UP);
         let warming = u64::try_from(reads.warming.len()).unwrap_or(u64::MAX);
         let needed = self.per_read.saturating_mul(warming + 1);
-        let free = available().unwrap_or(u64::MAX);
-        let room = reads.reading == 0 || free >= self.reserve.saturating_add(needed);
+        let free = memory::available().unwrap_or(u64::MAX);
+        let fits = free >= self.reserve.saturating_add(needed) && reads.reading < self.most;
+        let room = reads.reading == 0 || fits;
         if room {
             reads.reading += 1;
             reads.warming.push(Instant::now());
@@ -85,14 +89,4 @@ impl Drop for Admitted<'_> {
         reads.reading = reads.reading.saturating_sub(1);
         self.0.finished.notify_one();
     }
-}
-
-/// `MemAvailable` from `/proc/meminfo`, in bytes.
-pub(crate) fn available() -> Option<u64> {
-    let info = fs::read_to_string("/proc/meminfo").ok()?;
-    let line = info
-        .lines()
-        .find_map(|line| line.strip_prefix("MemAvailable:"))?;
-    let kb: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
-    kb.checked_mul(1024)
 }
