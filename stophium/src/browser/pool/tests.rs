@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, getpid, kill_process};
 
-use super::room::Room;
+use super::Admission;
 use super::{Pool, Read, Settings};
 use crate::Launch;
 use crate::cli::testing;
@@ -106,7 +106,7 @@ fn one_browser_runs_many_reads_at_once_and_retires_once_it_grows_too_big() {
 
 #[test]
 fn reads_past_the_cpu_slots_wait_and_time_out_saying_why() {
-    let room = Room::with_slots(2, 0, 0);
+    let room = Admission::with_slots(2, 0, 0);
     let soon = || Instant::now() + Duration::from_millis(300);
     let first = room.enter(soon()).unwrap();
     let _second = room.enter(soon()).unwrap();

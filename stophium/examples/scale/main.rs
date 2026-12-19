@@ -20,10 +20,13 @@
 //! `--idle` (seconds the sessions sit) and `--park` (seconds a session sits before it parks;
 //! never if left out).
 //!
-//! A reads row ends with its failures counted by cause; stderr gets each failure in full.
+//! A reads or sessions row ends with its failures counted by cause; stderr gets each failure
+//! in full. Reads and session commands wait for an [`stophium::Admission`] slot, `--per-core`
+//! per core, as a pool's reads do.
 //!
 //! Run it as a user that is not root, so Chromium keeps its sandbox.
 
+mod failures;
 mod memory;
 mod pages;
 mod reads;
@@ -209,8 +212,8 @@ const READS: &str = "| config | reads | at once | ok | failed | challenged | pag
     proxy KB per read | failed by cause |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|";
 
 const SESSIONS: &str = "| config | sessions | per browser | browsers | open | parked | load s | \
-    PSS MB | processes | PSS MB per session | wake p50 s | relay PSS MB |\n\
-    |---|---|---|---|---|---|---|---|---|---|---|---|";
+    PSS MB | processes | PSS MB per session | wake p50 s | relay PSS MB | failed by cause |\n\
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|";
 
 /// Serves the site and its proxy, and writes the proxy's address once they listen.
 fn serve_site(bench: &Bench, out: &mut impl Write) -> Result<(), Error> {

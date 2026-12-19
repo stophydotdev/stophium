@@ -1,9 +1,7 @@
 //! Many one-off reads at once through a [`Pool`]: throughput, read times, memory, and what a
 //! browser or renderer killed halfway through takes down.
 
-use std::cmp::Reverse;
-use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -13,6 +11,7 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process};
 use stophium::{Pool, Read, Settings};
 
+use crate::failures;
 use crate::memory::{self, Sample, Sampler, megabytes};
 use crate::{Bench, Error, Run};
 
@@ -97,13 +96,7 @@ fn read_once(pool: &Pool, read: &Read) -> Done {
     let outcome = pool.read(read);
     let took = started.elapsed();
     let ok = outcome.is_ok();
-    let failure = outcome.as_ref().err().map(|failure| {
-        let text = failure.to_string();
-        writeln!(io::stderr().lock(), "failed: {text}").ok();
-        let first = text.lines().next().unwrap_or_default();
-        let message = first.split_once(": ").map_or(first, |(_, message)| message);
-        cause(message, failure.code())
-    });
+    let failure = outcome.as_ref().err().map(failures::cause);
     let challenged = outcome
         .as_ref()
         .is_ok_and(|outcome| outcome.page.challenge.is_some());
@@ -115,17 +108,6 @@ fn read_once(pool: &Pool, read: &Read) -> Done {
         bytes,
         failure,
     }
-}
-
-/// A failure's kind: its code and its message up to the first detail that differs between
-/// reads, such as an address or a count.
-fn cause(message: &str, code: &str) -> String {
-    let words: Vec<&str> = message
-        .split_whitespace()
-        .take_while(|word| !word.contains(|c: char| c.is_ascii_digit() || c == '/'))
-        .take(8)
-        .collect();
-    format!("{code}: {}", words.join(" ").trim_end_matches(':'))
 }
 
 /// Once half the reads finished, kills one browser, or one renderer, with SIGKILL.
@@ -154,21 +136,6 @@ fn percentile(sorted: &[Duration], share: usize) -> f64 {
 }
 
 impl Tally {
-    /// Failures counted by cause, the commonest first.
-    fn causes(&self) -> String {
-        let mut counted: BTreeMap<&str, usize> = BTreeMap::new();
-        for failure in self.done.iter().filter_map(|read| read.failure.as_deref()) {
-            *counted.entry(failure).or_default() += 1;
-        }
-        let mut causes: Vec<(&str, usize)> = counted.into_iter().collect();
-        causes.sort_by_key(|(_, count)| Reverse(*count));
-        let causes: Vec<String> = causes
-            .iter()
-            .map(|(cause, count)| format!("{count}× {cause}"))
-            .collect();
-        causes.join("; ")
-    }
-
     /// PSS per read in flight, the median over the samples taken while the most ran.
     fn per_read(&self) -> u64 {
         let busiest = self
@@ -226,7 +193,7 @@ impl Tally {
             megabytes(self.per_read()),
             megabytes(peak.own),
             per_read_bytes >> 10,
-            self.causes(),
+            failures::counted(self.done.iter().filter_map(|read| read.failure.as_deref())),
         )?;
         Ok(())
     }

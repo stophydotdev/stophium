@@ -7,7 +7,7 @@ mod tests;
 
 use std::time::{Duration, Instant};
 
-use crate::browser::{Browser, BrowserContext, Context, Loaded};
+use crate::browser::{Admission, Browser, BrowserContext, Context, Loaded};
 use crate::failure::Result;
 use crate::net::proxy::Bytes;
 use crate::state::State;
@@ -22,6 +22,8 @@ pub struct Session<'browser> {
     /// The page the last read ended on, loaded again when the session wakes.
     url: Option<String>,
     used: Instant,
+    /// The CPU slots and memory each command waits for, if any.
+    admission: Option<&'browser Admission>,
 }
 
 impl Browser {
@@ -37,18 +39,34 @@ impl Browser {
             saved: State::default(),
             url: None,
             used: Instant::now(),
+            admission: None,
         }
     }
 }
 
 impl<'browser> Session<'browser> {
-    /// Reads `url` within `deadline`, in the live context, or in a fresh one with the parked
-    /// state.
+    /// Has each read and wake wait for a slot of `admission` first, within its deadline, as
+    /// opening a context and loading a page take the CPU a pool's reads take.
+    #[must_use]
+    pub fn admitted_by(mut self, admission: &'browser Admission) -> Self {
+        self.admission = Some(admission);
+        self
+    }
+
+    /// Reads `url` within `deadline`, the wait for a slot included, in the live context, or
+    /// in a fresh one with the parked state.
     ///
     /// # Errors
-    /// Returns an error if the context cannot open, its state cannot load, or the read fails.
+    /// Returns an error if no slot frees up in time, the context cannot open, its state
+    /// cannot load, or the read fails.
     pub fn read(&mut self, url: &str, deadline: Duration) -> Result<Loaded> {
-        let loaded = self.context()?.read(url, deadline)?;
+        let until = Instant::now() + deadline;
+        let _slot = self
+            .admission
+            .map(|admission| admission.enter(until))
+            .transpose()?;
+        let left = until.saturating_duration_since(Instant::now());
+        let loaded = self.context()?.read(url, left)?;
         self.url = Some(loaded.url.clone());
         self.used = Instant::now();
         Ok(loaded)

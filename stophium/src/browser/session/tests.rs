@@ -1,9 +1,9 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::cli::testing;
-use crate::{Browser, Context, Launch};
+use crate::{Admission, Browser, Context, Launch};
 
 const SECONDS: Duration = Duration::from_secs(20);
 
@@ -55,4 +55,24 @@ fn a_parked_session_holds_no_context_and_wakes_with_its_cookies_storage_and_page
     let again = idle.read(&page, SECONDS).unwrap();
     assert_eq!(title(&again.html), "sid=1 v");
     assert_eq!(Value::from(idle.parked()), json!(false));
+}
+
+#[test]
+fn a_session_waits_for_an_admission_slot_and_opens_nothing_without_one() {
+    let page = format!("http://127.0.0.1:{}/app", testing::serve(pages));
+    let browser = Browser::launch(&Launch::default()).unwrap();
+    let before = contexts(&browser);
+    let admission = Admission::with_slots(1, 0, 0);
+    let _taken = admission
+        .enter(Instant::now() + Duration::from_secs(1))
+        .unwrap();
+    let mut session = browser
+        .session(Context::default(), Duration::from_secs(600))
+        .admitted_by(&admission);
+    let refused = session
+        .read(&page, Duration::from_millis(300))
+        .err()
+        .unwrap();
+    assert!(refused.to_string().contains("no CPU slot"), "{refused}");
+    assert_eq!(contexts(&browser), before);
 }

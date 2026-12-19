@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use manager::{Manager, Pooled};
-use room::Room;
+pub use room::{Admission, Admitted};
 
 use crate::browser::{Browser, Context, Launch, Loaded};
 use crate::failure::{Code, Failure, Result};
@@ -127,7 +127,7 @@ type Key = Option<PathBuf>;
 /// country.
 pub struct Pool {
     settings: Settings,
-    room: Room,
+    room: Admission,
     browsers: Mutex<HashMap<Key, r2d2::Pool<Manager>>>,
     started: Arc<AtomicU64>,
     running: Arc<AtomicU32>,
@@ -137,7 +137,7 @@ impl Pool {
     /// A pool that starts no browser until a read needs one.
     #[must_use]
     pub fn new(settings: Settings) -> Self {
-        let room = Room::new(settings.per_core, settings.per_read, settings.reserve);
+        let room = Admission::new(settings.per_core, settings.per_read, settings.reserve);
         Self {
             settings,
             room,
@@ -172,6 +172,18 @@ impl Pool {
             pooled.lost = matches!(failure.code, Code::Connection | Code::Limit);
         }
         outcome
+    }
+
+    /// The most reads the pool runs at once, cores times [`Settings::per_core`].
+    #[must_use]
+    pub fn capacity(&self) -> u64 {
+        self.room.capacity()
+    }
+
+    /// The pool's admission, for sessions on this machine to share with its reads.
+    #[must_use]
+    pub fn admission(&self) -> &Admission {
+        &self.room
     }
 
     /// How many browsers the pool started and runs, and how many reads it serves now.

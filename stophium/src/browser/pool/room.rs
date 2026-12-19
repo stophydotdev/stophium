@@ -13,8 +13,10 @@ const RECHECK: Duration = Duration::from_millis(100);
 /// How long a new read is counted at `per_read` before free memory is trusted to show it.
 const WARM_UP: Duration = Duration::from_secs(5);
 
-/// The CPU slots and memory reads take, and the memory left free for everything else.
-pub(crate) struct Room {
+/// How many reads and session commands may run at once on this machine: a few per core, as
+/// a page renders on the CPU, and only while memory is free beyond a reserve. A pool has one;
+/// sessions on the same machine share it with [`Session::admitted_by`](crate::Session).
+pub struct Admission {
     /// The most reads at once.
     slots: u64,
     /// What one read is counted to need until its browser shows it.
@@ -33,15 +35,17 @@ struct Reads {
 }
 
 /// A read's place, given back when it drops.
-pub(crate) struct Admitted<'room>(&'room Room);
+pub struct Admitted<'admission>(&'admission Admission);
 
-impl Room {
-    /// Room for `per_core` reads on each core this process may use.
-    pub(crate) fn new(per_core: u32, per_read: u64, reserve: u64) -> Self {
+impl Admission {
+    /// Admission for `per_core` reads on each core this process may use, each counted to need
+    /// `per_read` bytes while it starts, with `reserve` bytes kept free.
+    #[must_use]
+    pub fn new(per_core: u32, per_read: u64, reserve: u64) -> Self {
         Self::with_slots(u64::from(per_core.max(1)) * cores(), per_read, reserve)
     }
 
-    /// Room for `slots` reads at once.
+    /// Admission for `slots` reads at once.
     pub(crate) fn with_slots(slots: u64, per_read: u64, reserve: u64) -> Self {
         Self {
             slots: slots.max(1),
@@ -82,6 +86,13 @@ impl Room {
             reads.warming.push(Instant::now());
         }
         room
+    }
+
+    /// The most reads at once: cores times `per_core`. An edge that caps a machine's
+    /// requests at this sheds the rest at once instead of letting them wait here.
+    #[must_use]
+    pub fn capacity(&self) -> u64 {
+        self.slots
     }
 
     /// Reads admitted and not yet finished.

@@ -27,7 +27,7 @@ use crate::cdp::frame::Frame;
 use crate::failure::{Code, Failure, Result};
 pub use context::{BrowserContext, Context};
 pub use loaded::Loaded;
-pub use pool::{Outcome, Pool, Read, Settings, Status};
+pub use pool::{Admission, Admitted, Outcome, Pool, Read, Settings, Status};
 pub use session::Session;
 pub use start::Launch;
 
