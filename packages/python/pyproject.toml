@@ -1,6 +1,6 @@
 [project]
 name = "stophium"
-version = "0.1.0"
+version = "0.2.0"
 description = "Chromium automation for browser testing and document extraction."
 license = "MIT"
 readme = "README.md"
