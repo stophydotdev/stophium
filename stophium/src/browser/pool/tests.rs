@@ -9,14 +9,6 @@ use super::{Pool, Read, Settings};
 use crate::Launch;
 use crate::cli::testing;
 
-/// Pool settings that block nothing: CI runs stock Chromium, which cannot block.
-fn unblocked() -> Settings {
-    Settings {
-        launch: Launch::default(),
-        ..Settings::default()
-    }
-}
-
 fn pages(path: &str, _: u16) -> String {
     if path == "/slow" {
         thread::sleep(Duration::from_secs(4));
@@ -54,7 +46,7 @@ fn a_browser_retires_after_its_reads_and_one_killed_mid_read_is_replaced() {
         browsers: 1,
         retire_after: 2,
         reserve: 0,
-        ..unblocked()
+        ..Settings::default()
     });
     let read = |path: &str| Read {
         url: format!("{site}{path}"),
@@ -96,7 +88,7 @@ fn one_browser_runs_many_reads_at_once_and_retires_once_it_grows_too_big() {
         browsers: 1,
         contexts: 3,
         reserve: 0,
-        ..unblocked()
+        ..Settings::default()
     });
     thread::scope(|scope| {
         let slow: Vec<_> = (0..3)
@@ -114,7 +106,7 @@ fn one_browser_runs_many_reads_at_once_and_retires_once_it_grows_too_big() {
     let small = Pool::new(Settings {
         retire_above: Some(1),
         reserve: 0,
-        ..unblocked()
+        ..Settings::default()
     });
     for _ in 0..2 {
         assert!(small.read(&read("/")).is_ok());
@@ -157,7 +149,7 @@ fn a_hung_browser_fails_its_read_by_the_deadline_and_retires() {
         },
         browsers: 1,
         reserve: 0,
-        ..unblocked()
+        ..Settings::default()
     });
     let read = |deadline: u64| Read {
         url: format!("{site}/"),
@@ -196,7 +188,7 @@ fn a_crashed_renderer_fails_its_read_at_once_and_keeps_the_browser() {
         },
         browsers: 1,
         reserve: 0,
-        ..unblocked()
+        ..Settings::default()
     });
     let read = |path: &str| Read {
         url: format!("{site}{path}"),
@@ -240,7 +232,7 @@ fn a_browser_that_cannot_start_fails_the_read_fast_with_launch() {
             ..Launch::default()
         },
         reserve: 0,
-        ..unblocked()
+        ..Settings::default()
     });
     let started = Instant::now();
     let read = Read {
@@ -255,4 +247,16 @@ fn a_browser_that_cannot_start_fails_the_read_fast_with_launch() {
         "{:?}",
         started.elapsed()
     );
+}
+
+#[test]
+fn a_deadline_too_far_off_to_name_fails_as_usage_instead_of_panicking() {
+    let pool = Pool::new(Settings::default());
+    let read = Read {
+        url: "http://127.0.0.1:9/".to_owned(),
+        deadline: Duration::MAX,
+        ..Read::default()
+    };
+    let failure = pool.read(&read).err().unwrap();
+    assert_eq!(failure.code, crate::failure::Code::Usage, "{failure}");
 }

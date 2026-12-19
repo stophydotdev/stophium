@@ -9,7 +9,7 @@ use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 use crate::browser::context::BrowserContext;
-use crate::browser::limit::{Budget, Limits};
+use crate::browser::limit::{Budget, Limits, deadline_after};
 use crate::browser::page;
 use crate::browser::tab::{self, Attached, Tab};
 use crate::cdp::Connection;
@@ -93,7 +93,7 @@ impl BrowserContext<'_> {
         deadline: Duration,
         state: bool,
     ) -> Result<(Loaded, Option<State>)> {
-        let started = Instant::now();
+        let ends = deadline_after(deadline)?;
         let mut connection = self.browser.connection.clone();
         if let Some(last) = self.last.take() {
             tab::close(&mut connection, &last).ok();
@@ -108,7 +108,7 @@ impl BrowserContext<'_> {
         connection.spend(Rc::clone(&budget));
         let tab = tab::create(&mut connection, "about:blank", Some(&self.id), false);
         let loaded = tab.and_then(|tab| {
-            let loaded = self.load(&tab, url, (started + deadline, state));
+            let loaded = self.load(&tab, url, (ends, state));
             connection.guard(None);
             self.last.replace(Some(tab));
             loaded

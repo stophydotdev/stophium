@@ -2,6 +2,7 @@
 //! that runs several reads at once, and the pool retires a browser after enough reads, once
 //! it grew too big, or once it crashed.
 
+mod blocking;
 mod manager;
 mod memory;
 mod reaper;
@@ -22,19 +23,22 @@ use std::time::{Duration, Instant};
 use manager::{Manager, Pooled};
 pub use room::{Admission, Admitted};
 
-use crate::browser::limit::{Budget, Limits};
+use crate::browser::limit::{Budget, Limits, deadline_after};
 use crate::browser::{Browser, Context, Launch, Loaded};
 use crate::failure::{Code, Failure, Result};
-use crate::net::block::Blocked;
 use crate::net::proxy::{Bytes, locale, timezone};
 use crate::state::State;
 
 /// How a pool starts and keeps its browsers. By default every page blocks images, fonts and
-/// media, which a read rarely needs; set `launch.block` to load them.
+/// media when the browser can, which stophium's Chromium can and stock Chromium cannot.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    /// How each browser starts. A read's `device` replaces its `device`.
+    /// How each browser starts. A read's `device` replaces its `device`. A `block` the
+    /// browser cannot carry out fails the first read with `usage`.
     pub launch: Launch,
+    /// Whether pages block images, fonts and media, which a read rarely needs, when the
+    /// browser can. Stock Chromium cannot, and then loads them.
+    pub block_heavy: bool,
     /// The most browsers for one device.
     pub browsers: u32,
     /// The most reads one browser runs at once, each in a context of its own. A browser that
@@ -57,10 +61,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            launch: Launch {
-                block: vec![Blocked::Images, Blocked::Fonts, Blocked::Media],
-                ..Launch::default()
-            },
+            launch: Launch::default(),
+            block_heavy: true,
             browsers: 4,
             contexts: 3,
             per_core: 3,
@@ -169,7 +171,7 @@ impl Pool {
     /// Returns an error if the deadline passes before memory or a browser is free, a browser
     /// cannot start, or the read itself fails.
     pub fn read(&self, read: &Read) -> Result<Outcome> {
-        let until = Instant::now() + read.deadline;
+        let until = deadline_after(read.deadline)?;
         let _admitted = self.room.enter(until)?;
         let browsers = self.browsers(read)?;
         let mut pooled = self.lend(&browsers, until)?;
@@ -278,6 +280,7 @@ impl Pool {
             device: key.clone().or_else(|| self.settings.launch.device.clone()),
             ..self.settings.launch.clone()
         };
+        let launch = blocking::with_blocking(launch, self.settings.block_heavy)?;
         let contexts = self.settings.contexts.max(1);
         let manager = Manager {
             options: launch.options()?,
