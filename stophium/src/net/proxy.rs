@@ -6,6 +6,7 @@ mod local;
 mod owner;
 mod pipe;
 mod relay;
+mod traffic;
 mod tunnel;
 
 use std::borrow::Cow;
@@ -25,6 +26,9 @@ pub(crate) use pipe::pipe;
 pub(crate) use relay::{Relay, run as relay};
 #[cfg(test)]
 pub(crate) use relay::{read_target, serve};
+pub use traffic::Bytes;
+#[cfg(test)]
+pub(crate) use traffic::Traffic;
 #[cfg(test)]
 pub(crate) use tunnel::read_array;
 

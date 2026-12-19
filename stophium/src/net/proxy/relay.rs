@@ -106,6 +106,7 @@ pub(crate) fn serve(listener: &TcpListener, upstream: &Upstream, user: u32) {
 }
 
 pub(super) fn relay(mut client: TcpStream, upstream: &Resolved, user: u32) -> io::Result<()> {
+    let _open = upstream.traffic.opened();
     if !opened_by(&client, user) {
         let other = "another user's connection";
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, other));
@@ -122,7 +123,7 @@ pub(super) fn relay(mut client: TcpStream, upstream: &Resolved, user: u32) -> io
     let (host, port) = read_target(&mut client)?;
     let site = tunnel::open(upstream, &host, port);
     client.write_all(&[5, u8::from(site.is_err()), 0, 1, 0, 0, 0, 0, 0, 0])?;
-    pipe(&client, &site?)
+    pipe(&client, &site?, &upstream.traffic)
 }
 
 /// Reads an RFC 1928 CONNECT request and returns its host and port.
