@@ -4,7 +4,8 @@ Open-source stealth Chromium for scraping and AI agents: fingerprints patched in
 
 ## Gates
 
-- `cargo xtask ci` runs every gate CI runs. Done means it exits 0.
+- `cargo xtask ci` runs the Rust gates CI runs: fmt, clippy, nextest and typos. Done means it exits 0.
+- `packages/node`, `packages/python` and `chromium/checks` have their own commands; CI runs them when their folder changes. `cargo deny` and `cargo-machete` run daily.
 - `cargo xtask repo` runs the fast ones: file size and plain comments.
 - Enable the hook once per clone: `git config core.hooksPath .githooks`.
 

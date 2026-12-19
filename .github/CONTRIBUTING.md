@@ -24,7 +24,7 @@ Open an issue first. Each patch changes one fingerprint surface and has to earn 
 
 1. Enable the hooks once: `git config core.hooksPath .githooks`.
 2. Make your change. [AGENTS.md](../AGENTS.md) has the code rules; they apply to people and coding agents alike.
-3. Run `cargo xtask ci`. It runs every gate CI runs, and it must exit 0.
+3. Run `cargo xtask ci`. It runs the Rust gates CI runs, and it must exit 0. A change to `packages/` or `chromium/checks` also runs that folder's tests, as `node.yml`, `python.yml` and `chromium-checks.yml` in `.github/workflows` do.
 4. Title the PR `type(scope): what changed`, in lowercase, and fill in the template, including proof that it works.
 
 If an agent wrote the change, say which model and harness at the end of the PR. That is welcome here.
