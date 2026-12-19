@@ -108,6 +108,24 @@ fn session_folders_are_private_to_their_owner() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn saving_an_unchanged_record_still_tightens_an_exposed_folder_and_file() {
+    use std::fs::{Permissions, metadata, set_permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let (store, dir) = store();
+    store.save("exposed", &Record::default()).unwrap();
+    let file = dir.join("exposed.json");
+    set_permissions(&dir, Permissions::from_mode(0o755)).unwrap();
+    set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
+    store.save("exposed", &Record::default()).unwrap();
+    for (path, private) in [(&dir, 0o700), (&file, 0o600)] {
+        let mode = metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, private, "{}", path.display());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[cfg(target_os = "linux")]
 fn sleeper_at_a_gone_address(
     store: &Store,

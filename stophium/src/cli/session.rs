@@ -248,15 +248,20 @@ pub(crate) fn read(path: &Path) -> Result<Option<Record>> {
     }
 }
 
-/// Writes the record through a temporary file, so a reader never sees half of it. A record the
-/// file holds already is left as it is, as most commands change nothing in it.
+/// Writes the record through a temporary file, so a reader never sees half of it. Its folder is
+/// checked and kept private on every save. A record the file holds already, in a file only this
+/// user can read, is left as it is, as most commands change nothing in it.
 pub(crate) fn write(path: &Path, record: &Record) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
     let text = serde_json::to_string(record).map_err(|error| Failure::io(path, error))?;
-    if fs::read(path).is_ok_and(|held| held == text.as_bytes()) {
-        return Ok(());
-    }
     if let Some(dir) = path.parent() {
         private::dir(dir)?;
+    }
+    let private = fs::symlink_metadata(path)
+        .is_ok_and(|held| held.is_file() && held.permissions().mode() & 0o777 == 0o600);
+    if private && fs::read(path).is_ok_and(|held| held == text.as_bytes()) {
+        return Ok(());
     }
     let (partial, mut file) = private::partial(path)?;
     let written = file.write_all(text.as_bytes());
