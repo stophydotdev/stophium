@@ -22,8 +22,23 @@ ln -sfnT "$package" "$dir/current"
 "$dir/current/chrome" --version
 fetch .tools/include/nlohmann/json.hpp aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63 \
   https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp
-file=chrome/browser/chrome_content_browser_client.cc
-fetch ".tools/patch-check/$file" 1c687c30ace1b495f6aa103d2693c1e73e50829ddd61fc0ba59aa66495ef912a \
-  "https://raw.githubusercontent.com/chromium/chromium/${version%-*}/$file"
+chromium_url="https://raw.githubusercontent.com/chromium/chromium/${version%-*}"
+for spec in \
+  "chrome/browser/chrome_content_browser_client.cc:1c687c30ace1b495f6aa103d2693c1e73e50829ddd61fc0ba59aa66495ef912a" \
+  "third_party/blink/renderer/core/frame/navigator.cc:ef3503300560c2e74bd850789507e5c4b47f23468c449a3912c4aae14b2f236e" \
+  "components/embedder_support/user_agent_utils.cc:b3eb390912deec66b1f56117e3164f25365938fc8b8748972b73403ecd5b1365" \
+  "headless/lib/browser/headless_browser_impl.cc:89acd5ae3bd3b31d32f4402cd7af0e75ef10f25d3a6db3a1c528a73e6b7c9aaf" \
+  "components/permissions/permission_request_manager.cc:73fa886d21fb47527eef3c3e06cb2ac6e794e5b39c474afa4aea36777371f7fa" \
+  "ui/base/pointer/pointer_device_linux.cc:c7f9f6ea954b46479cf10d8f48244191d96844eaf49750cf38ef9da3f96c22ad" \
+  "gpu/command_buffer/client/gles2_implementation.cc:40f84935012ccafe0eb85ecd3fe25e0310c13f413cace0bbeceb2a3e050dec44"
+do
+  file=${spec%%:*}
+  digest=${spec##*:}
+  fetch ".tools/patch-check/$file" "$digest" "$chromium_url/$file"
+done
+v8_rev=ac27cdef9f6b34eb0df0842974001cc4fcca4dbc
+fetch .tools/patch-check/v8/src/inspector/value-mirror.cc \
+  e0b036c0abb6042be4b8b63a1a45bdfdad942c65ca072707a737eff1d6b93395 \
+  "https://raw.githubusercontent.com/v8/v8/$v8_rev/src/inspector/value-mirror.cc"
 scripts/filters
 git config --local core.hooksPath .githooks

@@ -1,0 +1,12 @@
+diff --git a/components/permissions/permission_request_manager.cc b/components/permissions/permission_request_manager.cc
+--- a/components/permissions/permission_request_manager.cc
++++ b/components/permissions/permission_request_manager.cc
+@@ -231,7 +231,7 @@
+   }
+ 
+   if (display::Screen::Get()->IsHeadless()) {
+-    request->PermissionDenied();
++    request->Cancelled();
+     return;
+   }
+ 

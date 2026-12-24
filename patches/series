@@ -1,0 +1,8 @@
+network/0001-block-requests.patch
+stealth/0001-hide-webdriver.patch
+stealth/0002-strip-headless-ua.patch
+stealth/0003-notifications-permission.patch
+stealth/0004-v8-cdp-runtime-leak.patch
+stealth/0005-chrome-brand-client-hints.patch
+stealth/0006-headless-pointer-hover.patch
+stealth/0007-mask-swiftshader-webgl.patch
