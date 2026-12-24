@@ -178,10 +178,7 @@ int Render(const std::string& url) {
     if (dup2(pipe[1], 3) < 0 || dup2(3, 4) < 0) {
       _exit(1);
     }
-    execl(STOPHIUM_BROWSER, STOPHIUM_BROWSER, "--headless", "--remote-debugging-pipe",
-          "--disable-background-networking", "--no-first-run", "about:blank",
-          static_cast<char*>(nullptr));
-    _exit(1);
+    Launch("about:blank");
   }
   close(pipe[1]);
   if (child < 0) {

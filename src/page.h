@@ -3,6 +3,7 @@
 
 #include <string>
 
+[[noreturn]] void Launch(const char* target);
 int Render(const std::string& url);
 
 #endif

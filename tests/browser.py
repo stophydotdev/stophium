@@ -8,10 +8,15 @@ blocked = {"/adserver.js", "/analytics/analytics.js", "/tracker.gif?id=1", "/ads
 page = b"""<!doctype html><main></main>
 <img src="/photo"><img src="/tracker.gif?id=1"><img src="/ads/banners/banner.png">
 <script src="/adserver.js"></script><script src="/analytics/analytics.js"></script>
-<script src="/app.js"></script>"""
+<iframe name="result"></iframe><a href="/next" target="result" ping="/audit">Continue</a>
+<script src="/app.js"></script>
+<script>document.querySelector("a").click()</script>"""
 
 
 class Site(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.do_GET()
+
     def do_GET(self):
         requests.add(self.path)
         mime, body = {
@@ -30,7 +35,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site:
     threading.Thread(target=site.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{site.server_port}/"
     dom = subprocess.check_output([sys.argv[1], url], text=True, timeout=20)
-    if "<main>rendered</main>" not in dom or not {"/app.js", "/photo"} <= requests or blocked & requests:
+    if "<main>rendered</main>" not in dom or not {"/app.js", "/photo", "/next"} <= requests or blocked & requests:
         raise RuntimeError((requests, dom))
+    if "/audit" in requests:
+        raise RuntimeError("Hyperlink audit ping reached the server")
     print("Rendered page. Server received", sorted(requests))
     site.shutdown()

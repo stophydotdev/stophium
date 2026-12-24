@@ -1,12 +1,24 @@
+#include "page.h"
+
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 
+[[noreturn]] void Launch(const char* target) {
+  execl(STOPHIUM, STOPHIUM, "--headless", "--no-first-run", "--disable-background-networking",
+        "--disable-component-update", "--disable-sync",
+        "--disable-component-extensions-with-background-pages",
 #ifdef STOPHIUM_NATIVE
-#include <unistd.h>
+        "--dump-dom", "--stophium-block",
 #else
-#include "page.h"
+        "--remote-debugging-pipe",
 #endif
+        "--", target, static_cast<char*>(nullptr));
+  std::perror("Cannot launch Stophium");
+  _exit(EXIT_FAILURE);
+}
 
 int main(int argc, char** argv) {
   const std::string url = argc == 2 ? argv[1] : "";
@@ -15,11 +27,7 @@ int main(int argc, char** argv) {
     return EXIT_FAILURE;
   }
 #ifdef STOPHIUM_NATIVE
-  execl(STOPHIUM_BROWSER, STOPHIUM_BROWSER, "--headless", "--dump-dom", "--stophium-block",
-        "--disable-background-networking", "--no-first-run", "--", url.c_str(),
-        static_cast<char*>(nullptr));
-  std::perror("Cannot launch Stophium");
-  return EXIT_FAILURE;
+  Launch(url.c_str());
 #else
   return Render(url);
 #endif

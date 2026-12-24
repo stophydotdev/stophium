@@ -37,7 +37,7 @@ jobs:
           sudo apparmor_parser -r <<EOF
           abi <abi/4.0>,
           include <tunables/global>
-          profile stophium-browser "$(realpath .tools/browser/current/chrome)" flags=(unconfined) {
+          profile stophium "$(realpath .tools/browser/current/chrome)" flags=(unconfined) {
             userns,
           }
           EOF

@@ -17,7 +17,7 @@ fi
 git -C "$repo" diff --quiet HEAD -- || { echo 'Local changes in .tools/source' >&2; exit 1; }
 export CXX="${CXX:-clang++}"
 out=$repo/build/src/out/Default
-cmake -S . -B build/native -G Ninja -DSTOPHIUM_NATIVE="$out/chrome" -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/native -G Ninja -DSTOPHIUM="$out/chrome" -DCMAKE_BUILD_TYPE=Release
 cmake --build build/native
 image="stophium-builder:$version"
 docker buildx build --load -t "$image" -f "$repo/docker/build.Dockerfile" "$repo/docker"
