@@ -30,7 +30,11 @@ for spec in \
   "headless/lib/browser/headless_browser_impl.cc:89acd5ae3bd3b31d32f4402cd7af0e75ef10f25d3a6db3a1c528a73e6b7c9aaf" \
   "components/permissions/permission_request_manager.cc:73fa886d21fb47527eef3c3e06cb2ac6e794e5b39c474afa4aea36777371f7fa" \
   "ui/base/pointer/pointer_device_linux.cc:c7f9f6ea954b46479cf10d8f48244191d96844eaf49750cf38ef9da3f96c22ad" \
-  "gpu/command_buffer/client/gles2_implementation.cc:40f84935012ccafe0eb85ecd3fe25e0310c13f413cace0bbeceb2a3e050dec44"
+  "third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc:8e765f8d55920bd30a83bb9c6b322dc5d87b5208327440b3608ba00f9dc64d9a" \
+  "chrome/browser/headless/headless_mode_init.cc:1bc9696b5f50593213877068d465d121ffb4e131fe8bcd2e05f32975cf547507" \
+  "third_party/blink/common/features.cc:3935ab86e04e839bbec091ffcc5abf0c2e5920452b1898827eb65b983ed00a04" \
+  "third_party/blink/renderer/platform/runtime_enabled_features.json5:07559f6e893761e267b31e51a8b9dff3683cd30397a4484f188c2ec744734b9c" \
+  "chrome/app/chrome_main_delegate.cc:4945db3fa7510bd60f8f1239735fb793a3f07735114600ef0993ae4092595047"
 do
   file=${spec%%:*}
   digest=${spec##*:}

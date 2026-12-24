@@ -43,6 +43,12 @@ The native launcher enables `--stophium-block`. Chromium loads
 subresource requests in its URL loader factory. Top-level documents, later
 redirect hops and WebSockets are outside this hook.
 
+The native browser hides its automation signs by itself. Any CDP client can launch
+`chrome --headless` without extra switches or overrides, and `tests/stealth.py`
+checks what a page then sees. Switches for the screen, GPU and user agent still win.
+`--version` answers `Stophium`, so clients that disguise stock Chromium leave it alone.
+The prebuilt browser for local development has none of these patches.
+
 ## Network rules
 
 Both paths use Brave's [adblock-rust](https://github.com/brave/adblock-rust)

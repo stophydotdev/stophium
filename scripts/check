@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 export PATH="$PWD/.tools/venv/bin:$PATH"
 export CXX="${CXX:-clang++}"
 scripts/format --check
+mkdir -p build/check
 cp -r .tools/patch-check/. build/check/
 patches/apply.sh build/check
 ( cd filter

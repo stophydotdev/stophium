@@ -6,3 +6,6 @@ stealth/0004-v8-cdp-runtime-leak.patch
 stealth/0005-chrome-brand-client-hints.patch
 stealth/0006-headless-pointer-hover.patch
 stealth/0007-mask-swiftshader-webgl.patch
+stealth/0008-headless-desktop-defaults.patch
+stealth/0009-match-chrome-web-features.patch
+stealth/0010-name-stophium-in-version.patch

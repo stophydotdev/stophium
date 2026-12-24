@@ -1,21 +1,31 @@
-diff --git a/gpu/command_buffer/client/gles2_implementation.cc b/gpu/command_buffer/client/gles2_implementation.cc
---- a/gpu/command_buffer/client/gles2_implementation.cc
-+++ b/gpu/command_buffer/client/gles2_implementation.cc
-@@ -4254,6 +4254,17 @@
-                      << GLES2Util::GetStringStringType(name) << ")");
-   TRACE_EVENT0("gpu", "GLES2::GetString");
-   const GLubyte* result = GetStringHelper(name);
-+  if (result) {
-+    const std::string value(reinterpret_cast<const char*>(result));
-+    if (name == GL_RENDERER && value.find("SwiftShader") != std::string::npos) {
-+      result = reinterpret_cast<const GLubyte*>(
-+          "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)");
-+    } else if (name == GL_VENDOR &&
-+               (value == "Google Inc." ||
-+                value.find("Google Inc. (Google)") != std::string::npos)) {
-+      result = reinterpret_cast<const GLubyte*>("Google Inc. (Intel)");
-+    }
-+  }
-   GPU_CLIENT_LOG("  returned " << reinterpret_cast<const char*>(result));
-   CheckGLError();
-   return result;
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -4144,2 +4144,13 @@
+ 
++namespace {
++
++String WithoutSwiftShader(gpu::gles2::GLES2Interface* gl,
++                          GLenum name,
++                          const char* replacement) {
++  const bool software = String(gl->GetString(GL_RENDERER)).contains("SwiftShader");
++  return software ? String(replacement) : String(gl->GetString(name));
++}
++
++}  // namespace
++
+ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+@@ -4358,3 +4369,6 @@
+         return WebGLAny(script_state,
+-                        String(ContextGL()->GetString(GL_RENDERER)));
++                        WithoutSwiftShader(
++                            ContextGL(), GL_RENDERER,
++                            "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 "
++                            "(CFL GT2), OpenGL 4.6)"));
+       }
+@@ -4367,3 +4381,4 @@
+         return WebGLAny(script_state,
+-                        String(ContextGL()->GetString(GL_VENDOR)));
++                        WithoutSwiftShader(ContextGL(), GL_VENDOR,
++                                           "Google Inc. (Intel)"));
+       }
