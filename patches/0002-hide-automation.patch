@@ -43,6 +43,15 @@
 -    request->PermissionDenied();
 +    request->Cancelled();
      return;
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -4233,6 +4233,2 @@
+ 
+-  if (command_line.HasSwitch(switches::kHideScrollbars)) {
+-    prefs.hide_scrollbars = true;
+-  }
+-
+   prefs.payment_request_enabled =
 --- a/third_party/blink/common/features.cc
 +++ b/third_party/blink/common/features.cc
 @@ -681,3 +681,3 @@
@@ -118,3 +127,47 @@
 -  if (hasGet.IsNothing()) {
 +  if (hasGet.FromMaybe(true)) {
      return v8::MaybeLocal<v8::Value>();
+@@ -370,2 +370,24 @@
+ 
++// The `stack` getter would run or skip `Error.prepareStackTrace`, and a page can
++// see either.
++String16 framesOfError(v8::Isolate* isolate, v8::Local<v8::Object> error) {
++  String16Builder frames;
++  v8::Local<v8::StackTrace> trace = v8::Exception::GetStackTrace(error);
++  for (int i = 0; !trace.IsEmpty() && i < trace->GetFrameCount(); ++i) {
++    v8::Local<v8::StackFrame> frame = trace->GetFrame(isolate, i);
++    String16 name =
++        toProtocolStringWithTypeCheck(isolate, frame->GetFunctionName());
++    String16 url = toProtocolStringWithTypeCheck(
++        isolate, frame->GetScriptNameOrSourceURL());
++    String16 place = String16::concat(
++        url.isEmpty() ? String16("<anonymous>") : url, ':',
++        String16::fromInteger(frame->GetLineNumber()), ':',
++        String16::fromInteger(frame->GetColumn()));
++    frames.append(String16::concat(
++        "\n    at ",
++        name.isEmpty() ? place : String16::concat(name, " (", place, ')')));
++  }
++  return frames.toString();
++}
++
+ // Build a description from an exception using the following pattern:
+@@ -396,17 +418,3 @@
+ 
+-  std::optional<String16> stack;
+-  {
+-    v8::Local<v8::Value> stackValue;
+-    if (getErrorProperty(context, object, toV8String(isolate, "stack"))
+-            .ToLocal(&stackValue) &&
+-        stackValue->IsString()) {
+-      String16 stackString =
+-          toProtocolString(isolate, stackValue.As<v8::String>());
+-      size_t pos = stackString.find("\n    at ");
+-      if (pos != String16::kNotFound) {
+-        stack = stackString.substring(pos);
+-      }
+-    }
+-    if (tryCatch.HasTerminated()) return String16();
+-  }
++  std::optional<String16> stack = framesOfError(isolate, object);
+ 
