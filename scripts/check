@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$PWD/.tools/venv/bin:$PATH"
+export CXX="${CXX:-clang++}"
+scripts/format --check
+cmake -S . -B build/check -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSTOPHIUM_SANITIZE=ON
+cmake --build build/check
+find src tests -name '*.cc' -exec "${CLANG_TIDY:-clang-tidy}" -p build/check {} +
+ctest --test-dir build/check --verbose

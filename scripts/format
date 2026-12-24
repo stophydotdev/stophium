@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$PWD/.tools/venv/bin:$PATH"
+case "${1:-}" in
+  --check) flags=(--dry-run --Werror) ;;
+  '') flags=(-i) ;;
+  *) echo 'Usage: scripts/format [--check]' >&2; exit 2 ;;
+esac
+find src tests -type f \( -name '*.cc' -o -name '*.h' \) -exec "${CLANG_FORMAT:-clang-format}" "${flags[@]}" {} +

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$PWD/.tools/venv/bin:$PATH"
+
+if ! command -v ninja >/dev/null || ! command -v "${CLANG_FORMAT:-clang-format}" >/dev/null; then
+  command -v uv >/dev/null || { echo 'Install Ninja and clang-format or install uv.' >&2; exit 1; }
+  test -d .tools/venv || uv venv .tools/venv
+  uv pip install --python .tools/venv/bin/python ninja==1.13.0 clang-format==18.1.8
+fi
+
+if [[ -z "${STOPHIUM_CHROME:-}" ]]; then
+  [[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'Set STOPHIUM_CHROME to Chrome Headless Shell.' >&2; exit 1; }
+  version=159.0.8154.112
+  digest=698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802
+  dir=.tools/browser
+  mkdir -p "$dir"
+  archive="$dir/$version.zip"
+  if [[ ! -f "$archive" ]]; then
+    curl -fsSL --retry 2 "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-headless-shell-linux64.zip" -o "$archive.part"
+    echo "$digest  $archive.part" | sha256sum -c -
+    mv "$archive.part" "$archive"
+  fi
+  echo "$digest  $archive" | sha256sum -c -
+  unzip -qo "$archive" -d "$dir"
+  STOPHIUM_CHROME="$dir/chrome-headless-shell-linux64/chrome-headless-shell"
+fi
+"$STOPHIUM_CHROME" --version
+git config --local core.hooksPath .githooks
