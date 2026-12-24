@@ -4,6 +4,15 @@ cd "$(dirname "$0")/.."
 export PATH="$PWD/.tools/venv/bin:$PATH"
 export CXX="${CXX:-clang++}"
 scripts/format --check
+mkdir -p build/check/chrome/browser
+cp .tools/patch-check/chrome/browser/chrome_content_browser_client.cc build/check/chrome/browser/
+patches/apply.sh build/check
+( cd filter
+  cargo fmt --check
+  cargo clippy --release --locked --all-targets -- -D warnings
+  cargo test --release --locked
+  cargo build --release --locked
+)
 cmake -S . -B build/check -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSTOPHIUM_SANITIZE=ON
 cmake --build build/check
 find src tests -name '*.cc' -exec "${CLANG_TIDY:-clang-tidy}" -p build/check {} +

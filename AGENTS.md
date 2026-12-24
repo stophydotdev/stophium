@@ -1,6 +1,7 @@
 # Stophium
 
-Build the browser in C++20. Use ungoogled-chromium with its sandbox enabled. Never run untrusted
+Build the browser in C++20. Keep Rust limited to the adblock-rust bridge.
+Use ungoogled-chromium with its sandbox enabled. Never run untrusted
 customer requests through the local launcher.
 
 - Run `scripts/setup` once per clone. Run `scripts/format` before committing.

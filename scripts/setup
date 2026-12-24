@@ -10,18 +10,20 @@ if ! command -v ninja >/dev/null || ! command -v "${CLANG_FORMAT:-clang-format}"
 fi
 
 [[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'Setup requires Linux x86-64.' >&2; exit 1; }
-version=159.0.8154.112-1
-digest=d80a20197637712e6d93d28803e7dc24fff72e567571284d6c6c5a5f3bceff1c
+source scripts/common.sh
 dir=.tools/browser
-mkdir -p "$dir"
-archive="$dir/$version.tar.xz"
 package="ungoogled-chromium-$version-x86_64_linux"
-if ! echo "$digest  $archive" | sha256sum --check --status 2>/dev/null; then
-  curl -fsSL --retry 2 "https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/download/$version/$package.tar.xz" -o "$archive.part"
-  echo "$digest  $archive.part" | sha256sum -c -
-  mv "$archive.part" "$archive"
+fetch "$dir/$version.tar.xz" d80a20197637712e6d93d28803e7dc24fff72e567571284d6c6c5a5f3bceff1c \
+  "https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/download/$version/$package.tar.xz"
+if [[ ! -x "$dir/$package/chrome" ]]; then
+  tar -xJf "$dir/$version.tar.xz" -C "$dir"
 fi
-tar -xJf "$archive" -C "$dir"
 ln -sfnT "$package" "$dir/current"
 "$dir/current/chrome" --version
+fetch .tools/include/nlohmann/json.hpp aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63 \
+  https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp
+file=chrome/browser/chrome_content_browser_client.cc
+fetch ".tools/patch-check/$file" 1c687c30ace1b495f6aa103d2693c1e73e50829ddd61fc0ba59aa66495ef912a \
+  "https://raw.githubusercontent.com/chromium/chromium/${version%-*}/$file"
+scripts/filters
 git config --local core.hooksPath .githooks

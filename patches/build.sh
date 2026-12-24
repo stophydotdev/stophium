@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+source /repo/scripts/shared.sh
+setup_paths
+fetch_sources false false ""
+apply_patches
+apply_domsub
+/stophium/apply.sh "$_src_dir"
+if [[ ! -f "$_out_dir/build.ninja" ]]; then
+  install_rustup
+  write_gn_args
+  sed -i 's/^is_official_build=true/is_official_build=false/' "$_out_dir/args.gn"
+  fix_tool_downloading
+  setup_toolchain
+  gn_gen
+fi
+export RUSTC_BOOTSTRAP=1
+export RUSTFLAGS='-Clink-args=-Wl,-z,origin -Clink-args=-Wl,-rpath,$ORIGIN/../lib'
+ninja -C "$_out_dir" -j "$JOBS" chrome

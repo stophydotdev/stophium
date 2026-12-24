@@ -1,0 +1,17 @@
+[package]
+name = "stophium-filter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+adblock = { version = "=0.13.11", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+
+[build-dependencies]
+adblock = { version = "=0.13.11", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+
+[lints.rust]
+unsafe_code = "deny"

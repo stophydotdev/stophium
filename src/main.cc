@@ -1,33 +1,26 @@
-#include <unistd.h>
-
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <string_view>
+
+#ifdef STOPHIUM_NATIVE
+#include <unistd.h>
+#else
+#include "page.h"
+#endif
 
 int main(int argc, char** argv) {
-  const bool full = argc == 3 && std::string_view(argv[1]) == "--full";
-  if (argc != 2 && !full) {
-    std::fputs("Usage: stophium [--full] URL\n", stderr);
-    return EXIT_FAILURE;
-  }
-
-  const std::string url(argv[argc - 1]);
+  const std::string url = argc == 2 ? argv[1] : "";
   if (!url.starts_with("https://") && !url.starts_with("http://")) {
-    std::fputs("Expected an HTTP or HTTPS URL\n", stderr);
+    std::fputs("Usage: stophium HTTP(S)-URL\n", stderr);
     return EXIT_FAILURE;
   }
-
-  constexpr char kBlockedHosts[] =
-      "--host-resolver-rules="
-      "MAP doubleclick.net ~NOTFOUND,MAP *.doubleclick.net ~NOTFOUND,"
-      "MAP googlesyndication.com ~NOTFOUND,MAP *.googlesyndication.com ~NOTFOUND,"
-      "MAP googleadservices.com ~NOTFOUND,MAP *.googleadservices.com ~NOTFOUND,"
-      "MAP google-analytics.com ~NOTFOUND,MAP *.google-analytics.com ~NOTFOUND";
-  execl(STOPHIUM_BROWSER, STOPHIUM_BROWSER, "--headless", "--dump-dom",
-        "--disable-background-networking", "--no-first-run", kBlockedHosts,
-        full ? "--blink-settings=imagesEnabled=true" : "--blink-settings=imagesEnabled=false", "--",
-        url.c_str(), static_cast<char*>(nullptr));
-  std::perror("Cannot launch ungoogled-chromium");
+#ifdef STOPHIUM_NATIVE
+  execl(STOPHIUM_BROWSER, STOPHIUM_BROWSER, "--headless", "--dump-dom", "--stophium-block",
+        "--disable-background-networking", "--no-first-run", "--", url.c_str(),
+        static_cast<char*>(nullptr));
+  std::perror("Cannot launch Stophium");
   return EXIT_FAILURE;
+#else
+  return Render(url);
+#endif
 }
