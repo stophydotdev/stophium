@@ -6,17 +6,10 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-PROBE = """(async () => {
-  const look = () => {
-    const gl = new OffscreenCanvas(1, 1).getContext("webgl");
-    const info = gl?.getExtension("WEBGL_debug_renderer_info");
-    return [navigator.userAgent, gl?.getParameter(info.UNMASKED_VENDOR_WEBGL),
-      gl?.getParameter(info.UNMASKED_RENDERER_WEBGL)].join();
-  };
-  const page = look();
-  const worker = await new Promise((resolve) => {
-    new Worker(URL.createObjectURL(new Blob([`postMessage((${look})())`]))).onmessage = (event) => resolve(event.data);
-  });
+LOOK = """() => {
+  const gl = new OffscreenCanvas(1, 1).getContext("webgl");
+  const info = gl?.getExtension("WEBGL_debug_renderer_info");
+  const gpu = [gl?.getParameter(info.UNMASKED_VENDOR_WEBGL), gl?.getParameter(info.UNMASKED_RENDERER_WEBGL)].join();
   const logged = new Error();
   console.debug(logged);
   let formatted = 0;
@@ -24,14 +17,39 @@ PROBE = """(async () => {
   console.debug(new Error());
   const early = formatted;
   logged.stack;
-  document.body.style.height = "9999px";
+  delete Error.prepareStackTrace;
+  const cost = (depth) => {
+    if (depth) return cost(depth - 1);
+    const start = performance.now();
+    for (let i = 0; i < 3000; i++) new Error();
+    return performance.now() - start;
+  };
+  cost(10);
   return {
-    webdriver: !navigator.webdriver,
+    agent: !navigator.userAgent.includes("Headless"),
+    webgl: gpu.includes("(Intel)") && !gpu.includes("SwiftShader"),
     devtools: early === 0 && formatted === 1,
-    agent: !page.includes("Headless"),
-    webgl: page.includes("(Intel)") && !page.includes("SwiftShader"),
-    worker: page === worker,
-    brand: navigator.userAgentData.brands.some(({ brand }) => brand === "Google Chrome"),
+    depth: cost(150) < 3 * cost(10),
+  };
+}"""
+
+WORKER = f"""new Promise((resolve) => {{
+  worker = new Worker(URL.createObjectURL(new Blob([`onmessage = () => postMessage(({LOOK})()); postMessage(0)`])));
+  worker.onmessage = resolve;
+}})"""
+
+PROBE = f"""(async () => {{
+  const page = ({LOOK})();
+  const inWorker = await new Promise((resolve) => {{
+    worker.onmessage = (event) => resolve(event.data);
+    worker.postMessage(0);
+  }});
+  document.body.style.height = "9999px";
+  return {{
+    ...page,
+    ...Object.fromEntries(Object.entries(inWorker).map(([name, ok]) => ["worker " + name, ok])),
+    webdriver: !navigator.webdriver,
+    brand: navigator.userAgentData.brands.some(({{ brand }}) => brand === "Google Chrome"),
     screen: screen.width === 1920 && screen.availHeight === 1032,
     scrollbar: innerWidth > document.documentElement.clientWidth,
     mouse: matchMedia("(hover: hover) and (pointer: fine)").matches,
@@ -39,13 +57,14 @@ PROBE = """(async () => {
     fence: !("Fence" in window),
     privacy: "globalPrivacyControl" in navigator,
     translate: "hrefTranslate" in HTMLAnchorElement.prototype,
-  };
-})()"""
+  }};
+}})()"""
 
 chrome = sys.argv[1]
 ours, theirs = socket.socketpair()
 ours.settimeout(20)
 replies = ours.makefile("rb")
+attached = []
 
 
 def call(id, method, session=None, **params):
@@ -54,6 +73,8 @@ def call(id, method, session=None, **params):
     reply = {}
     while reply.get("id") != id:
         reply = json.loads(b"".join(iter(lambda: replies.read(1), b"\0")))
+        if reply.get("method") == "Target.attachedToTarget":
+            attached.append(reply["params"]["sessionId"])
     return reply["result"]
 
 
@@ -68,9 +89,12 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
     session = call(2, "Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
     call(3, "Runtime.enable", session)
     call(4, "Page.navigate", session, url=f"http://127.0.0.1:{site.server_port}/")
-    seen = call(5, "Runtime.evaluate", session, expression=PROBE, awaitPromise=True, returnByValue=True)
-    thrown = call(6, "Runtime.evaluate", session, expression="delete Error.prepareStackTrace; throw new Error()")
-    call(7, "Browser.close")
+    call(5, "Runtime.evaluate", session, expression=WORKER, awaitPromise=True)
+    call(6, "Target.setAutoAttach", session, autoAttach=True, waitForDebuggerOnStart=False, flatten=True)
+    call(7, "Runtime.enable", attached[-1])
+    seen = call(8, "Runtime.evaluate", session, expression=PROBE, awaitPromise=True, returnByValue=True)
+    thrown = call(9, "Runtime.evaluate", session, expression="throw new Error()")
+    call(10, "Browser.close")
     site.shutdown()
 
 hidden = seen["result"]["value"]

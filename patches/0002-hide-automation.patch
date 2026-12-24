@@ -115,6 +115,13 @@
 -  if (IsMouseOrTouchpadPresent()) {
 +  if (!pointer_types || IsMouseOrTouchpadPresent()) {
      pointer_types |= POINTER_TYPE_FINE;
+--- a/v8/src/inspector/v8-stack-trace-impl.h
++++ b/v8/src/inspector/v8-stack-trace-impl.h
+@@ -56,3 +56,3 @@
+  public:
+-  static constexpr int kDefaultMaxCallStackSizeToCapture = 200;
++  static constexpr int kDefaultMaxCallStackSizeToCapture = 10;
+ 
 --- a/v8/src/inspector/value-mirror.cc
 +++ b/v8/src/inspector/value-mirror.cc
 @@ -342,3 +342,3 @@
