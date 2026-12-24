@@ -1,0 +1,11 @@
+--- a/ui/accessibility/accessibility_features.cc
++++ b/ui/accessibility/accessibility_features.cc
+@@ -68,7 +68,7 @@
+   return base::FeatureList::IsEnabled(::features::kAccessibilityLabeledBy);
+ }
+ 
+-BASE_FEATURE(kAccessibilityTreeForViews, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kAccessibilityTreeForViews, base::FEATURE_ENABLED_BY_DEFAULT);
+ bool IsAccessibilityTreeForViewsEnabled() {
+   return base::FeatureList::IsEnabled(::features::kAccessibilityTreeForViews);
+ }

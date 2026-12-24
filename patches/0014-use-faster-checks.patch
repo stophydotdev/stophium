@@ -1,0 +1,33 @@
+--- a/chrome/browser/lookalikes/lookalike_url_navigation_throttle.cc
++++ b/chrome/browser/lookalikes/lookalike_url_navigation_throttle.cc
+@@ -49,7 +49,7 @@
+ using lookalikes::LookalikeUrlMatchType;
+ 
+ BASE_FEATURE(kOptimizeLookalikeUrlNavigationThrottle,
+-             base::FEATURE_DISABLED_BY_DEFAULT);
++             base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ namespace {
+ 
+--- a/chrome/browser/themes/theme_service.cc
++++ b/chrome/browser/themes/theme_service.cc
+@@ -101,7 +101,7 @@
+ 
+ using TP = ThemeProperties;
+ 
+-BASE_FEATURE(kCacheThemePrefs, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kCacheThemePrefs, base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ // Helpers --------------------------------------------------------------------
+ 
+--- a/ui/views/views_features.cc
++++ b/ui/views/views_features.cc
+@@ -54,7 +54,7 @@
+ // should be shown, when the answer is known without it (empty or obscured
+ // text, or zero content width, typically because the label hasn't been laid
+ // out yet).
+-BASE_FEATURE(kLabelDefaultTooltipFastPath, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kLabelDefaultTooltipFastPath, base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ // When enabled, `Widget::SetNativeTheme()` skips triggering a redundant
+ // `ThemeChanged()` pass if the widget's effective `NativeTheme` did not change.

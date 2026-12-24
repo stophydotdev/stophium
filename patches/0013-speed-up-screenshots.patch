@@ -1,0 +1,11 @@
+--- a/content/common/features.cc
++++ b/content/common/features.cc
+@@ -158,7 +158,7 @@
+ // When enabled, CDP method Page.captureScreenshot will increment
+ // the LocalSurfaceId instead of waiting for ForceRedraw to complete.
+ // This should avoid a possible stall due to frames not being presented.
+-BASE_FEATURE(kCDPScreenshotNewSurface, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kCDPScreenshotNewSurface, base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ // Killswitch for treating a visually non-empty CompositorFrame in an initial
+ // empty document as an access to that document, which stops the omnibox from
