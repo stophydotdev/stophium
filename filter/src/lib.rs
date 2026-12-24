@@ -65,4 +65,21 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn allows_antibot_challenge_scripts() {
+        let source = "https://example.com";
+        for url in [
+            "https://challenges.cloudflare.com/turnstile/v0/api.js",
+            "https://example.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1",
+            "https://js.datadome.co/tags.js",
+            "https://geo.captcha-delivery.com/captcha/?initialCid=1",
+            "https://client.px-cdn.net/PX123/main.min.js",
+            "https://js.hcaptcha.com/1/api.js",
+            "https://www.recaptcha.net/recaptcha/api.js",
+            "https://client-api.arkoselabs.com/v2/api.js",
+        ] {
+            assert!(!blocks(url, source, "script"), "blocked {url}");
+        }
+    }
 }

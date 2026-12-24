@@ -7,7 +7,9 @@
 #include <string>
 
 [[noreturn]] void Launch(const char* target) {
-  execl(STOPHIUM, STOPHIUM, "--headless", "--no-first-run", "--disable-background-networking",
+  execl(STOPHIUM, STOPHIUM, "--headless", "--no-first-run", "--screen-info={1920x1080}",
+        "--window-size=1920,1080", "--lang=en-US", "--enable-unsafe-swiftshader",
+        "--enable-features=IncreaseIncognitoStorageQuota", "--disable-background-networking",
         "--disable-component-update", "--disable-sync",
         "--disable-component-extensions-with-background-pages",
 #ifdef STOPHIUM_NATIVE

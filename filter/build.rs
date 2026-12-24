@@ -37,6 +37,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let text = fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
         set.add_filter_list(network_rules(&text), options);
     }
+    let allowlist = "allowlist.txt";
+    println!("cargo::rerun-if-changed={allowlist}");
+    let text = fs::read_to_string(allowlist).map_err(|error| format!("{allowlist}: {error}"))?;
+    set.add_filter_list(network_rules(&text), options);
     let output = PathBuf::from(env::var("OUT_DIR")?).join("rules.bin");
     fs::write(output, Engine::new_with_filter_set(set).serialize())?;
     Ok(())
