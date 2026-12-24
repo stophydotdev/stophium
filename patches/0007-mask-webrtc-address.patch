@@ -35,6 +35,13 @@
 +                         std::make_unique<base::SupportsUserData::Data>());
      contexts_with_overridden_proxy_[context->UniqueId()] =
          std::move(*pending_proxy_config_);
+@@ -1708,4 +1710,6 @@
+   // the browser context. Account for this use case.
+   if (pending_proxy_config_) {
++    browser_context->SetUserData(
++        kDevToolsProxyKey, std::make_unique<base::SupportsUserData::Data>());
+     context_params->initial_proxy_config =
+         net::ProxyConfigWithAnnotation(std::move(*pending_proxy_config_),
 --- a/content/public/browser/devtools_manager_delegate.h
 +++ b/content/public/browser/devtools_manager_delegate.h
 @@ -26,4 +26,7 @@

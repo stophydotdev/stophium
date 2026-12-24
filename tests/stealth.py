@@ -73,7 +73,7 @@ PROBE = f"""(async () => {{
     cores: navigator.hardwareConcurrency <= 16,
     mouse: matchMedia("(hover: hover) and (pointer: fine)").matches,
     notifications: await Notification.requestPermission() !== "denied",
-    voices: voices.filter(({{ name }}) => name.startsWith("Google ")).length === 19,
+    voices: voices.filter(({{ name }}) => /^Google\\s/.test(name)).length === 19,
     fence: !("Fence" in window),
     privacy: "globalPrivacyControl" in navigator,
     translate: "hrefTranslate" in HTMLAnchorElement.prototype,
@@ -122,7 +122,7 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
     cookie = call(11, "Runtime.evaluate", attached[-1], expression="document.cookie = 'a=b; SameSite=None; Secure'; document.cookie")
     addresses = call(12, "Runtime.evaluate", session, expression=ADDRESSES, awaitPromise=True, returnByValue=True)
     call(13, "Runtime.evaluate", session, expression=PRESS)
-    call(14, "Input.dispatchMouseEvent", session, type="mousePressed", x=300, y=300, button="left", clickCount=1)
+    call(14, "Input.dispatchMouseEvent", session, type="mousePressed", x=600, y=300, button="left", clickCount=1)
     pressed = call(15, "Runtime.evaluate", session, expression="pressed")
     context = call(16, "Target.createBrowserContext", proxyServer="127.0.0.1:9")["browserContextId"]
     target = call(17, "Target.createTarget", url="about:blank", browserContextId=context)["targetId"]

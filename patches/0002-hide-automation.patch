@@ -280,3 +280,12 @@
 -  }
 +  std::optional<String16> stack = framesOfError(isolate, object);
  
+@@ -1497,4 +1505,8 @@
+   // side-effect free, and call all getters which do not produce side effects.
++  if (object->IsNativeError()) return true;
+   if (!name->IsString()) return false;
+   v8::Isolate* isolate = v8::Isolate::GetCurrent();
++  if (name.As<v8::String>()->StringEquals(toV8String(isolate, "stack"))) {
++    return true;
++  }
+   if (!name.As<v8::String>()->StringEquals(toV8String(isolate, "body"))) {
