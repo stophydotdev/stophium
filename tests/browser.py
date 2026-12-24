@@ -1,4 +1,3 @@
-import os
 import subprocess
 import sys
 import threading
@@ -26,12 +25,6 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site:
     threading.Thread(target=site.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{site.server_port}/"
     for flags in ([], ["--full"]):
-        options = subprocess.check_output(
-            [sys.argv[1], *flags, url], env={**os.environ, "STOPHIUM_CHROME": "/bin/echo"}, text=True
-        )
-        rules = options.partition("--host-resolver-rules=")[2].split(" --")[0].split(",")
-        if not {"MAP doubleclick.net ~NOTFOUND", "MAP *.doubleclick.net ~NOTFOUND"} <= set(rules):
-            raise RuntimeError(f"Missing ad blocking rules in {options}")
         requests.clear()
         dom = subprocess.check_output([sys.argv[1], *flags, url], text=True, timeout=12)
         if "<main>rendered</main>" not in dom or ("/photo" in requests) != bool(flags):

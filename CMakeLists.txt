@@ -12,7 +12,7 @@ target_compile_options(stophium PRIVATE
   -Wshadow -Wformat=2 -Wundef -Wnull-dereference
 )
 target_compile_definitions(stophium PRIVATE
-  STOPHIUM_SHELL="${CMAKE_SOURCE_DIR}/.tools/browser/chrome-headless-shell-linux64/chrome-headless-shell"
+  STOPHIUM_BROWSER="${CMAKE_SOURCE_DIR}/.tools/browser/current/chrome"
 )
 if(STOPHIUM_SANITIZE)
   target_compile_options(stophium PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)

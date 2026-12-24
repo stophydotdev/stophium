@@ -1,6 +1,6 @@
 # Stophium
 
-Build the browser in C++20. Keep the Chrome sandbox enabled. Never run untrusted
+Build the browser in C++20. Use ungoogled-chromium with its sandbox enabled. Never run untrusted
 customer requests through the local launcher.
 
 - Run `scripts/setup` once per clone. Run `scripts/format` before committing.

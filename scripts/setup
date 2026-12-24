@@ -9,21 +9,19 @@ if ! command -v ninja >/dev/null || ! command -v "${CLANG_FORMAT:-clang-format}"
   uv pip install --python .tools/venv/bin/python ninja==1.13.0 clang-format==18.1.8
 fi
 
-if [[ -z "${STOPHIUM_CHROME:-}" ]]; then
-  [[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'Set STOPHIUM_CHROME to Chrome Headless Shell.' >&2; exit 1; }
-  version=159.0.8154.112
-  digest=698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802
-  dir=.tools/browser
-  mkdir -p "$dir"
-  archive="$dir/$version.zip"
-  if [[ ! -f "$archive" ]]; then
-    curl -fsSL --retry 2 "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-headless-shell-linux64.zip" -o "$archive.part"
-    echo "$digest  $archive.part" | sha256sum -c -
-    mv "$archive.part" "$archive"
-  fi
-  echo "$digest  $archive" | sha256sum -c -
-  unzip -qo "$archive" -d "$dir"
-  STOPHIUM_CHROME="$dir/chrome-headless-shell-linux64/chrome-headless-shell"
+[[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'Setup requires Linux x86-64.' >&2; exit 1; }
+version=159.0.8154.112-1
+digest=d80a20197637712e6d93d28803e7dc24fff72e567571284d6c6c5a5f3bceff1c
+dir=.tools/browser
+mkdir -p "$dir"
+archive="$dir/$version.tar.xz"
+package="ungoogled-chromium-$version-x86_64_linux"
+if ! echo "$digest  $archive" | sha256sum --check --status 2>/dev/null; then
+  curl -fsSL --retry 2 "https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/download/$version/$package.tar.xz" -o "$archive.part"
+  echo "$digest  $archive.part" | sha256sum -c -
+  mv "$archive.part" "$archive"
 fi
-"$STOPHIUM_CHROME" --version
+tar -xJf "$archive" -C "$dir"
+ln -sfnT "$package" "$dir/current"
+"$dir/current/chrome" --version
 git config --local core.hooksPath .githooks

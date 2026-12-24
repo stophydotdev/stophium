@@ -30,14 +30,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-18 clang-format-18 clang-tidy-18 libclang-rt-18-dev \
-            cmake ninja-build python3 curl unzip apparmor
+            cmake ninja-build python3 curl xz-utils apparmor
       - run: scripts/setup
-      - name: Allow user namespaces for the Chrome sandbox
+      - name: Allow user namespaces for the Chromium sandbox
         run: |
           sudo apparmor_parser -r <<EOF
           abi <abi/4.0>,
           include <tunables/global>
-          profile stophium-shell "$GITHUB_WORKSPACE/.tools/browser/chrome-headless-shell-linux64/chrome-headless-shell" flags=(unconfined) {
+          profile stophium-browser "$(realpath .tools/browser/current/chrome)" flags=(unconfined) {
             userns,
           }
           EOF
