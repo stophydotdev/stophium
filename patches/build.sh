@@ -14,6 +14,6 @@ if [[ ! -f "$_out_dir/build.ninja" ]]; then
 fi
 export RUSTC_BOOTSTRAP=1
 export RUSTFLAGS='-Clink-args=-Wl,-z,origin -Clink-args=-Wl,-rpath,$ORIGIN/../lib'
-mapfile -t patched < <(sed -n 's|^+++ b/\(.*\)|../../\1^|p' /stophium/*.patch)
+mapfile -t patched < <(sed -n '/\.h$/!s|^+++ b/\(.*\)|../../\1^|p' /stophium/*.patch)
 ninja -C "$_out_dir" -j "$JOBS" -k 0 "${patched[@]}"
 ninja -C "$_out_dir" -j "$JOBS" chrome
