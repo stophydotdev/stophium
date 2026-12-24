@@ -27,7 +27,8 @@ LOOK = """() => {
   cost(10);
   return {
     agent: !navigator.userAgent.includes("Headless"),
-    webgl: gpu.includes("(Intel)") && !gpu.includes("SwiftShader"),
+    webgl: gpu.includes("ANGLE") && !gpu.includes("SwiftShader"),
+    limits: gl?.getParameter(gl.MAX_TEXTURE_SIZE) >= 16384 && gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.LOW_FLOAT).precision === 23,
     devtools: early === 0 && formatted === 1,
     depth: cost(150) < 3 * cost(10),
   };
@@ -38,6 +39,17 @@ WORKER = f"""new Promise((resolve) => {{
   worker.onmessage = resolve;
 }})"""
 
+ADDRESSES = """new Promise((resolve) => {
+  const found = [];
+  const peer = new RTCPeerConnection();
+  peer.createDataChannel("");
+  peer.onicecandidate = ({ candidate }) => candidate?.candidate ? found.push(candidate.address) : resolve(found);
+  setTimeout(resolve, 5000, found);
+  peer.createOffer().then((offer) => peer.setLocalDescription(offer));
+})"""
+
+PRESS = "moves = 0; onpointermove = () => { moves++; }; onpointerdown = ({ pressure }) => { pressed = pressure === 0.5 && moves > 2; }; 0"
+
 PROBE = f"""(async () => {{
   const page = ({LOOK})();
   const inWorker = await new Promise((resolve) => {{
@@ -45,6 +57,12 @@ PROBE = f"""(async () => {{
     worker.postMessage(0);
   }});
   document.body.style.height = "9999px";
+  const voices = await new Promise((resolve) => {{
+    const check = () => speechSynthesis.getVoices().length && resolve(speechSynthesis.getVoices());
+    speechSynthesis.onvoiceschanged = check;
+    setTimeout(resolve, 3000, []);
+    check();
+  }});
   return {{
     ...page,
     ...Object.fromEntries(Object.entries(inWorker).map(([name, ok]) => ["worker " + name, ok])),
@@ -52,8 +70,10 @@ PROBE = f"""(async () => {{
     brand: navigator.userAgentData.brands.some(({{ brand }}) => brand === "Google Chrome"),
     screen: screen.width === 1920 && screen.availHeight === 1032,
     scrollbar: innerWidth > document.documentElement.clientWidth,
+    cores: navigator.hardwareConcurrency <= 16,
     mouse: matchMedia("(hover: hover) and (pointer: fine)").matches,
     notifications: await Notification.requestPermission() !== "denied",
+    voices: voices.filter(({{ name }}) => name.startsWith("Google ")).length === 19,
     fence: !("Fence" in window),
     privacy: "globalPrivacyControl" in navigator,
     translate: "hrefTranslate" in HTMLAnchorElement.prototype,
@@ -82,8 +102,8 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
     threading.Thread(target=site.serve_forever, daemon=True).start()
     pipe = theirs.fileno()
     subprocess.Popen(
-        ["sh", "-c", f'exec "$@" 3<&{pipe} 4>&{pipe}', "sh", chrome, "--headless", "--hide-scrollbars", "--remote-debugging-pipe",
-         f"--user-data-dir={profile}"], pass_fds=[pipe])
+        ["sh", "-c", f'exec "$@" 3<&{pipe} 4>&{pipe}', "sh", chrome, "--headless", "--hide-scrollbars", "--disable-gpu",
+         "--disable-component-extensions-with-background-pages", "--remote-debugging-pipe", f"--user-data-dir={profile}"], pass_fds=[pipe])
     theirs.close()
     target = call(1, "Target.createTarget", url="about:blank")["targetId"]
     session = call(2, "Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
@@ -100,11 +120,22 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
       frame.src = "http://localhost:{site.server_port}/";
     }})""")
     cookie = call(11, "Runtime.evaluate", attached[-1], expression="document.cookie = 'a=b; SameSite=None; Secure'; document.cookie")
-    call(12, "Browser.close")
+    addresses = call(12, "Runtime.evaluate", session, expression=ADDRESSES, awaitPromise=True, returnByValue=True)
+    call(13, "Runtime.evaluate", session, expression=PRESS)
+    call(14, "Input.dispatchMouseEvent", session, type="mousePressed", x=300, y=300, button="left", clickCount=1)
+    pressed = call(15, "Runtime.evaluate", session, expression="pressed")
+    context = call(16, "Target.createBrowserContext", proxyServer="127.0.0.1:9")["browserContextId"]
+    target = call(17, "Target.createTarget", url="about:blank", browserContextId=context)["targetId"]
+    session = call(18, "Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+    proxied = call(19, "Runtime.evaluate", session, expression=ADDRESSES, awaitPromise=True, returnByValue=True)
+    call(20, "Browser.close")
     site.shutdown()
 
 hidden = seen["result"]["value"]
 hidden["embedded cookies"] = cookie["result"]["value"] == "a=b"
+hidden["webrtc"] = bool(addresses["result"]["value"]) and all(a.endswith(".local") for a in addresses["result"]["value"])
+hidden["webrtc behind proxy"] = proxied["result"]["value"] == []
+hidden["press"] = pressed["result"].get("value") is True
 hidden["version"] = subprocess.check_output([chrome, "--version"]).startswith(b"Stophium ")
 if "\n    at " not in thrown["exceptionDetails"]["exception"]["description"]:
     sys.exit("Errors reach the client without their stack")

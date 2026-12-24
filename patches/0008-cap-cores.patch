@@ -1,0 +1,17 @@
+--- a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
++++ b/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
+@@ -5,4 +5,6 @@
+ #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
+ 
++#include <algorithm>
++
+ #include "base/system/sys_info.h"
+ 
+@@ -10,5 +12,6 @@
+ 
+ unsigned NavigatorConcurrentHardware::hardwareConcurrency() const {
+-  return static_cast<unsigned>(base::SysInfo::NumberOfProcessors());
++  return static_cast<unsigned>(
++      std::min(base::SysInfo::NumberOfProcessors(), 16));
+ }
+ 

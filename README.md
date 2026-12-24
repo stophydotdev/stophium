@@ -45,6 +45,9 @@ redirect hops and WebSockets are outside this hook.
 
 The native browser hides automation by itself, for any CDP client that runs
 `chrome --headless`. `tests/stealth.py` checks what a page sees.
+Give it a GPU at `/dev/dri/renderD128` when you can. Without one, software
+rendering draws pixels the GPU it names would not. For Widevine, put Chrome's
+`WidevineCdm` folder beside `chrome`. Google's license does not let you ship it.
 
 ## Network rules
 

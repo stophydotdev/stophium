@@ -1,0 +1,151 @@
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -7,7 +7,9 @@
+ #include <stddef.h>
+ 
++#include <algorithm>
+ #include <cmath>
+ #include <limits>
+ #include <memory>
++#include <numbers>
+ #include <tuple>
+ #include <utility>
+@@ -20,4 +22,5 @@
+ #include "base/functional/callback_helpers.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/rand_util.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/stringprintf.h"
+@@ -56,5 +59,7 @@
+ #include "ui/events/gesture_detection/gesture_provider_config_helper.h"
+ #include "ui/events/keycodes/dom/keycode_converter.h"
++#include "ui/gfx/geometry/point_conversions.h"
+ #include "ui/gfx/geometry/point_f.h"
++#include "ui/gfx/geometry/vector2d_f.h"
+ #include "ui/gfx/range/range.h"
+ 
+@@ -507,5 +512,7 @@
+   mouse_event->click_count = click_count.value_or(0);
+   mouse_event->pointer_type = GetPointerType(pointer_type.value_or(""));
+-  mouse_event->force = force.value_or(0);
++  if (force) {
++    mouse_event->force = *force;
++  }
+   mouse_event->tangential_pressure = tangential_pressure.value_or(0);
+   mouse_event->tilt_x = tilt_x.value_or(0);
+@@ -646,4 +653,12 @@
+ }
+ 
++class IgnoreMouseEventCallback
++    : public Input::Backend::DispatchMouseEventCallback {
++ public:
++  void sendSuccess() override {}
++  void sendFailure(const DispatchResponse&) override {}
++  void fallThrough() override {}
++};
++
+ }  // namespace
+ 
+@@ -1404,5 +1419,80 @@
+   }
+ 
+-  HandleMouseEvent(std::move(maybe_event).value(), std::move(callback));
++  MoveMouse(std::move(maybe_event).value(), std::move(callback));
++}
++
++void InputHandler::MoveMouse(
++    std::unique_ptr<blink::WebMouseEvent> event,
++    std::unique_ptr<DispatchMouseEventCallback> callback) {
++  const bool is_press =
++      event->GetType() == blink::WebInputEvent::Type::kMouseDown;
++  const bool is_move =
++      event->GetType() == blink::WebInputEvent::Type::kMouseMove;
++  const gfx::PointF end = event->PositionInWidget();
++  const gfx::PointF start =
++      mouse_position_.value_or(gfx::PointF(base::RandFloat() * 600, 0));
++  const gfx::Vector2dF path = end - start;
++  const float distance = path.Length();
++  mouse_position_ = end;
++
++  if (event->pointer_type ==
++          blink::WebPointerProperties::PointerType::kMouse &&
++      (is_press || (is_move && distance > 100))) {
++    const int steps = static_cast<int>(std::ceil(distance / 40));
++    const int moves = is_press ? steps : steps - 1;
++    const float bow = (base::RandFloat() - 0.5f) * 0.2f;
++    for (int i = 1; i <= moves; ++i) {
++      const float t = static_cast<float>(i) / steps;
++      const float along = t * t * (3 - 2 * t);
++      const float aside = bow * std::sin(std::numbers::pi_v<float> * t);
++      auto move = std::make_unique<blink::WebMouseEvent>(*event);
++      move->SetType(blink::WebInputEvent::Type::kMouseMove);
++      move->click_count = 0;
++      if (is_press) {
++        move->button = blink::WebPointerProperties::Button::kNoButton;
++        move->SetModifiers(move->GetModifiers() &
++                           ~(blink::WebInputEvent::kLeftButtonDown |
++                             blink::WebInputEvent::kMiddleButtonDown |
++                             blink::WebInputEvent::kRightButtonDown |
++                             blink::WebInputEvent::kBackButtonDown |
++                             blink::WebInputEvent::kForwardButtonDown));
++      }
++      move->SetPositionInWidget(gfx::PointF(gfx::ToRoundedPoint(
++          gfx::PointF(start.x() + path.x() * along - path.y() * aside,
++                      start.y() + path.y() * along + path.x() * aside))));
++      mouse_time_ = std::max(mouse_time_, base::TimeTicks::Now()) +
++                    base::Milliseconds(8 + base::RandFloat() * 8);
++      QueueMouseEvent(std::move(move),
++                      std::make_unique<IgnoreMouseEventCallback>());
++    }
++  }
++
++  if (queued_mouse_events_ == 0) {
++    HandleMouseEvent(std::move(event), std::move(callback));
++    return;
++  }
++  mouse_time_ = std::max(mouse_time_, base::TimeTicks::Now()) +
++                base::Milliseconds(1);
++  QueueMouseEvent(std::move(event), std::move(callback));
++}
++
++void InputHandler::QueueMouseEvent(
++    std::unique_ptr<blink::WebMouseEvent> event,
++    std::unique_ptr<DispatchMouseEventCallback> callback) {
++  event->SetTimeStamp(mouse_time_);
++  ++queued_mouse_events_;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(
++          [](base::WeakPtr<InputHandler> self,
++             std::unique_ptr<blink::WebMouseEvent> event,
++             std::unique_ptr<DispatchMouseEventCallback> callback) {
++            if (self) {
++              --self->queued_mouse_events_;
++              self->HandleMouseEvent(std::move(event), std::move(callback));
++            }
++          },
++          weak_factory_.GetWeakPtr(), std::move(event), std::move(callback)),
++      mouse_time_ - base::TimeTicks::Now());
+ }
+ 
+--- a/content/browser/devtools/protocol/input_handler.h
++++ b/content/browser/devtools/protocol/input_handler.h
+@@ -338,4 +338,10 @@
+       SyntheticGesture::Result result);
+ 
++  void MoveMouse(std::unique_ptr<blink::WebMouseEvent> event,
++                 std::unique_ptr<DispatchMouseEventCallback> callback);
++
++  void QueueMouseEvent(std::unique_ptr<blink::WebMouseEvent> event,
++                       std::unique_ptr<DispatchMouseEventCallback> callback);
++
+   void HandleMouseEvent(std::unique_ptr<blink::WebMouseEvent> event,
+                         std::unique_ptr<DispatchMouseEventCallback> callback);
+@@ -356,4 +362,7 @@
+       injectors_;
+   int last_id_ = 0;
++  std::optional<gfx::PointF> mouse_position_;
++  base::TimeTicks mouse_time_;
++  int queued_mouse_events_ = 0;
+   bool ignore_input_events_ = false;
+   std::optional<content::WebContents::ScopedIgnoreInputEvents>
