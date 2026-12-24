@@ -8,6 +8,7 @@ apply_domsub
 if [[ ! -f "$_out_dir/build.ninja" ]]; then
   install_rustup
   write_gn_args
+  sed -i "s/^chrome_pgo_phase=0$/chrome_pgo_phase=2/" "$_out_dir/args.gn"
   fix_tool_downloading
   setup_toolchain
   gn_gen
