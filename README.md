@@ -57,3 +57,9 @@ before distributing compiled lists.
 
 Use trusted URLs only. This launcher can reach private networks and has no
 tenant isolation. Dynamic content arriving after load may be missing.
+
+## License
+
+Stophium's own code is available under the [MIT License](LICENSE). Chromium,
+adblock-rust and the filter lists keep their own licenses. The built filter
+library embeds the filter lists, so review their terms before distributing it.
