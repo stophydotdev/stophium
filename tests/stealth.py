@@ -94,10 +94,17 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
     call(7, "Runtime.enable", attached[-1])
     seen = call(8, "Runtime.evaluate", session, expression=PROBE, awaitPromise=True, returnByValue=True)
     thrown = call(9, "Runtime.evaluate", session, expression="throw new Error()")
-    call(10, "Browser.close")
+    call(10, "Runtime.evaluate", session, awaitPromise=True, expression=f"""new Promise((resolve) => {{
+      const frame = document.body.appendChild(document.createElement("iframe"));
+      frame.onload = resolve;
+      frame.src = "http://localhost:{site.server_port}/";
+    }})""")
+    cookie = call(11, "Runtime.evaluate", attached[-1], expression="document.cookie = 'a=b; SameSite=None; Secure'; document.cookie")
+    call(12, "Browser.close")
     site.shutdown()
 
 hidden = seen["result"]["value"]
+hidden["embedded cookies"] = cookie["result"]["value"] == "a=b"
 hidden["version"] = subprocess.check_output([chrome, "--version"]).startswith(b"Stophium ")
 if "\n    at " not in thrown["exceptionDetails"]["exception"]["description"]:
     sys.exit("Errors reach the client without their stack")
