@@ -8,11 +8,12 @@ apply_domsub
 if [[ ! -f "$_out_dir/build.ninja" ]]; then
   install_rustup
   write_gn_args
-  sed -i 's/^is_official_build=true/is_official_build=false/' "$_out_dir/args.gn"
   fix_tool_downloading
   setup_toolchain
   gn_gen
 fi
 export RUSTC_BOOTSTRAP=1
 export RUSTFLAGS='-Clink-args=-Wl,-z,origin -Clink-args=-Wl,-rpath,$ORIGIN/../lib'
+mapfile -t patched < <(sed -n 's|^+++ b/\(.*\)|../../\1^|p' /stophium/*.patch)
+ninja -C "$_out_dir" -j "$JOBS" -k 0 "${patched[@]}"
 ninja -C "$_out_dir" -j "$JOBS" chrome
