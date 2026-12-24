@@ -48,13 +48,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "m.stripe.com",
         "online-metrix.net",
         "perimeterx.net",
+        "px-client.net",
         "px-cloud.net",
         "riskified.com",
         "sift.com",
         "siftscience.com",
         "signifyd.com",
     ];
-    let allowed = bot_and_fraud_checks.map(|host| format!("@@||{host}^"));
+    let mut allowed = bot_and_fraud_checks
+        .map(|host| format!("@@||{host}^"))
+        .to_vec();
+    allowed.push("@@/akam/13/".to_owned());
     set.add_filter_list(allowed.join("\n"), options);
     let output = PathBuf::from(env::var("OUT_DIR")?).join("rules.bin");
     fs::write(output, Engine::new_with_filter_set(set).serialize())?;

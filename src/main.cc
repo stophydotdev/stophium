@@ -11,7 +11,7 @@
         "--disable-component-update", "--disable-sync",
         "--disable-component-extensions-with-background-pages",
 #ifdef STOPHIUM_NATIVE
-        "--dump-dom", "--stophium-block",
+        "--dump-dom",
 #else
         "--remote-debugging-pipe",
 #endif

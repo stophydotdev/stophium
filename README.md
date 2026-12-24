@@ -38,15 +38,16 @@ and its ungoogled-chromium patches under `.tools/source`, applies the Stophium
 patches, builds Chromium and runs the same loopback test. Rerun the command
 to resume Ninja. Upstream Docker packages and toolchain downloads can change.
 
-The native launcher enables `--stophium-block`. Chromium loads
-`libstophium_filter.so` beside its executable and filters initial HTTP(S)
-subresource requests in its URL loader factory. Top-level documents, later
-redirect hops and WebSockets are outside this hook.
+The native browser blocks ads and trackers by default. Pass `--stophium-no-block`
+to load everything. Chromium needs `libstophium_filter.so` beside its executable
+and filters initial HTTP(S) subresource requests on a thread of its own.
+Top-level documents, later redirect hops and WebSockets are outside this hook.
 
 The native browser hides automation by itself, for any CDP client that runs
 `chrome --headless`. `tests/stealth.py` checks what a page sees.
 Give it a GPU at `/dev/dri/renderD128` when you can. Without one, software
-rendering draws pixels the GPU it names would not. For Widevine, put Chrome's
+rendering draws pixels the GPU it names would not. Chromium calls that
+software path, SwiftShader, unsafe for untrusted pages. For Widevine, put Chrome's
 `WidevineCdm` folder beside `chrome`. Google's license does not let you ship it.
 
 ## Network rules
