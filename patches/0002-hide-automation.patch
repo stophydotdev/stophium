@@ -1,0 +1,120 @@
+--- a/chrome/app/chrome_main_delegate.cc
++++ b/chrome/app/chrome_main_delegate.cc
+@@ -439,3 +439,3 @@
+   } else {
+-    printf("%s %s %s\n", PRODUCT_FULLNAME_STRING, CHROME_VERSION_STRING,
++    printf("%s %s %s\n", "Stophium", CHROME_VERSION_STRING,
+            chrome::GetChannelName(chrome::WithExtendedStable(true)).c_str());
+--- a/chrome/browser/headless/headless_mode_init.cc
++++ b/chrome/browser/headless/headless_mode_init.cc
+@@ -102,4 +102,4 @@
+         !command_line.HasSwitch(switches::kOzoneOverrideScreenSize)) {
+-      command_line.AppendSwitchASCII(switches::kOzoneOverrideScreenSize,
+-                                     "800,600");
++      command_line.AppendSwitchASCII(switches::kScreenInfo,
++                                     "{0,0 1920x1080 workAreaBottom=48}");
+     }
+@@ -111,2 +111,5 @@
+         !command_line.HasSwitch(switches::kEnableGPU)) {
++      if (!command_line.HasSwitch(::switches::kDisableGpu)) {
++        command_line.AppendSwitch(::switches::kEnableUnsafeSwiftShader);
++      }
+       ConfigureHeadlessSwiftShaderCommandLine(command_line);
+--- a/components/embedder_support/user_agent_utils.cc
++++ b/components/embedder_support/user_agent_utils.cc
+@@ -160,6 +160,3 @@
+   DCHECK(parse_result);
+-  std::optional<std::string> brand;
+-#if !BUILDFLAG(CHROMIUM_BRANDING)
+-  brand = version_info::GetProductName();
+-#endif
++  std::optional<std::string> brand = "Google Chrome";
+ 
+@@ -448,5 +445,2 @@
+   std::string product = GetProductAndVersion();
+-  if (base::CommandLine::ForCurrentProcess()->HasSwitch(kHeadless)) {
+-    product.insert(0, "Headless");
+-  }
+ 
+--- a/components/permissions/permission_request_manager.cc
++++ b/components/permissions/permission_request_manager.cc
+@@ -234,3 +234,3 @@
+   if (display::Screen::Get()->IsHeadless()) {
+-    request->PermissionDenied();
++    request->Cancelled();
+     return;
+--- a/third_party/blink/common/features.cc
++++ b/third_party/blink/common/features.cc
+@@ -681,3 +681,3 @@
+ // trials.
+-BASE_FEATURE(kFencedFrames, base::FEATURE_ENABLED_BY_DEFAULT);
++BASE_FEATURE(kFencedFrames, base::FEATURE_DISABLED_BY_DEFAULT);
+ 
+--- a/third_party/blink/renderer/core/frame/navigator.cc
++++ b/third_party/blink/renderer/core/frame/navigator.cc
+@@ -81,8 +81,3 @@
+ bool Navigator::webdriver() const {
+-  if (RuntimeEnabledFeatures::AutomationControlledEnabled())
+-    return true;
+-
+-  bool automation_enabled = false;
+-  probe::ApplyAutomationOverride(GetExecutionContext(), automation_enabled);
+-  return automation_enabled;
++  return false;
+ }
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -4144,2 +4144,10 @@
+ 
++static String MaskSwiftShader(gpu::gles2::GLES2Interface* gl,
++                              GLenum name,
++                              const char* mask) {
++  return String(gl->GetString(GL_RENDERER)).contains("SwiftShader")
++             ? String(mask)
++             : String(gl->GetString(name));
++}
++
+ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+@@ -4358,3 +4366,5 @@
+         return WebGLAny(script_state,
+-                        String(ContextGL()->GetString(GL_RENDERER)));
++                        MaskSwiftShader(ContextGL(), GL_RENDERER,
++                                        "ANGLE (Intel, Mesa Intel(R) UHD "
++                                        "Graphics 630 (CFL GT2), OpenGL 4.6)"));
+       }
+@@ -4367,3 +4377,4 @@
+         return WebGLAny(script_state,
+-                        String(ContextGL()->GetString(GL_VENDOR)));
++                        MaskSwiftShader(ContextGL(), GL_VENDOR,
++                                        "Google Inc. (Intel)"));
+       }
+--- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
++++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+@@ -3702,3 +3702,3 @@
+       name: "GlobalPrivacyControlApi",
+-      status: "experimental",
++      status: "stable",
+     },
+@@ -3785,3 +3785,2 @@
+       name: "HrefTranslate",
+-      depends_on: ["TranslateService"],
+       origin_trial_feature_name: "HrefTranslate",
+--- a/ui/base/pointer/pointer_device_linux.cc
++++ b/ui/base/pointer/pointer_device_linux.cc
+@@ -35,3 +35,3 @@
+   int hover_types = HOVER_TYPE_NONE;
+-  if (IsMouseOrTouchpadPresent()) {
++  if (!pointer_types || IsMouseOrTouchpadPresent()) {
+     pointer_types |= POINTER_TYPE_FINE;
+--- a/v8/src/inspector/value-mirror.cc
++++ b/v8/src/inspector/value-mirror.cc
+@@ -342,3 +342,3 @@
+   }
+-  if (!descriptor->IsObject()) return object->Get(context, name);
++  if (!descriptor->IsObject()) return {};
+ 
+@@ -347,3 +347,3 @@
+       descriptorObject->HasOwnProperty(context, toV8String(isolate, "get"));
+-  if (hasGet.IsNothing()) {
++  if (hasGet.FromMaybe(true)) {
+     return v8::MaybeLocal<v8::Value>();

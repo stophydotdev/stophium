@@ -26,3 +26,4 @@ docker run --rm --init -u "$(id -u):$(id -g)" -v "$repo:/repo" -v "$PWD/patches:
 
 install -m 755 filter/target/release/libstophium_filter.so "$out/"
 ctest --test-dir build/native --output-on-failure
+python3 tests/stealth.py "$out/chrome"
