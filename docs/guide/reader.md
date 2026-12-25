@@ -4,6 +4,8 @@ Many pages already have their text in the HTML. `stophium.py` comes with the bro
 It returns that text without drawing the page, and loads the page normally when the
 text is not there.
 
+Install stophwright as in the [quick start](quick-start.md), then save this as `read.py`:
+
 ```python
 import asyncio
 import os

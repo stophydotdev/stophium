@@ -11,7 +11,7 @@ Stophium changes Chromium itself, so there is no script for a page to find.
 | Screen, taskbar and scrollbars | like a 1920 x 1080 desktop |
 | Mouse, clicks and keys | curved paths, held 40 to 60 ms |
 | Google's voices | all 19 listed |
-| WebRTC | local address masked, and none shown behind a proxy |
+| WebRTC | local address masked, and none shown behind a proxy. With stophwright, none is ever shown |
 
 ## Use it with stophwright
 
@@ -37,7 +37,8 @@ Sites also judge your IP address and behavior, so your results can differ.
 ## Known gaps
 
 - **No GPU:** it names an Intel graphics card but draws in software, and a site can
-  notice. Give it `/dev/dri/renderD128` when you can. Chromium also calls software
+  notice. Let its user write to `/dev/dri/renderD128` when you can. We
+  have not tested a GPU in Docker. Chromium also calls software
   drawing unsafe for untrusted pages.
 - **ARM:** it says it is ARM, as Chrome does there, but still names the Intel card.
   Bot checks have not been run on ARM.

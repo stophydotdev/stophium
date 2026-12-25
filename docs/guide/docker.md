@@ -7,7 +7,7 @@ docker run -d --security-opt seccomp=unconfined --shm-size 512m \
 
 ```python
 browser = p.chromium.connect_over_cdp("http://127.0.0.1:9222")
-page = browser.new_context().new_page()
+page = browser.new_context(no_viewport=True).new_page()
 ```
 
 - **Keep port 9222 on localhost.** Anyone who can reach it controls the browser.
@@ -15,8 +15,9 @@ page = browser.new_context().new_page()
 - **`--shm-size`** gives large pages enough shared memory.
 
 Joining a running browser uses Playwright's own code, so stophwright hides nothing
-there. Stophium still hides itself, but a page can spot Playwright's traces when you
-call `evaluate`. For the best stealth, install both in one container and use `launch()`.
+there. Without `no_viewport=True`, pages see a 1280 x 720 screen. A page can also spot
+Playwright's traces when you call `evaluate`. For the best stealth, install both in one
+container and use `launch()`.
 
 Pass browser options after `serve`:
 

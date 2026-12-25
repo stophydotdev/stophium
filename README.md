@@ -28,6 +28,8 @@ Keep port 9222 on localhost. Anyone who can reach it controls the browser.
 
 ## Use
 
+Needs Python 3.11.4 or later, in a virtual environment:
+
 ```sh
 pip install stophwright
 ```
@@ -43,7 +45,8 @@ with sync_playwright() as p:
     print(page.title())
 ```
 
-With Docker, use `p.chromium.connect_over_cdp("http://127.0.0.1:9222")` instead.
+With Docker, use `p.chromium.connect_over_cdp("http://127.0.0.1:9222")` and
+`browser.new_page(no_viewport=True)` instead. It hides less: see [Docker](docs/guide/docker.md).
 
 ## Results
 

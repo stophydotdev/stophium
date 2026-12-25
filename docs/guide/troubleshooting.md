@@ -4,7 +4,8 @@
 and Ubuntu:
 
 ```sh
-stophwright install-deps
+stophwright install-deps        # Python
+npx stophwright install-deps    # Node.js or Puppeteer
 ```
 
 On other systems, install your distribution's Chromium dependencies or use Docker.
