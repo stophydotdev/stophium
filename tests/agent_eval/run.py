@@ -4,8 +4,9 @@
     python3 tests/agent_eval/run.py rehearse   the pilot and full commands with the stand-in, up to the money limit
     python3 tests/agent_eval/run.py pilot   3 tasks on both browsers with the real model, to measure the cost
     python3 tests/agent_eval/run.py full    36 tasks on both browsers, for as many full rounds as the money allows
+    python3 tests/agent_eval/run.py normal  30 tasks on ordinary sites without a bot wall, after full, in the same way
 
-pilot and full need STOPHIUM_EVAL_KEY and spend money. Together they stop at $9.50.
+pilot, full and normal need STOPHIUM_EVAL_KEY and spend money. Together they stop at $9.50.
 """
 
 import argparse
@@ -29,6 +30,7 @@ sys.path.insert(0, str(HERE))
 import egress
 import fixtures
 import jail
+import normal
 import report
 import tasks
 from gate import EFFORT, LIMIT, MAX_OUTPUT, MODEL, UnixServer
@@ -174,6 +176,10 @@ class Harness:
                                                          "hosts": [[*key, count] for key, count in self.logs[slot].items()]}, indent=1))  # fmt: skip
         # Links could point out of the folder, so only plain files count.
         downloads = {f.name: "" for f in (files / "downloads").glob("*") if f.is_file() and not f.is_symlink()}
+        # Kept for the review of answers that were read from a screenshot.
+        pictures = [f for f in sorted((files / ".browser-use/screenshots").glob("*.jpg")) if f.is_file() and not f.is_symlink()]
+        for picture in pictures[:STEPS * 3]:
+            shutil.copy(picture, folder / picture.name, follow_symlinks=False)
         shutil.rmtree(folder / "work", ignore_errors=True)
         return {"phase": self.phase, "round": round_number, "task": task.name, "group": task.group, "browser": browser,
                 **judge(task, output, site, truth, downloads), **self.costs(run)}  # fmt: skip
@@ -252,20 +258,20 @@ def judge(task, output, site, truth, downloads):
     final = " ".join(f"{page['title']} {page['text']} {page.get('frames', '')}" for page in output.get("pages", []))
     row = {
         "steps": output.get("steps"), "seconds": output.get("seconds"),
-        "block": tasks.block_in(" ".join([*shown, final])), "sandboxed": sandboxed(output.get("processes", [])),
+        "block": tasks.block_in(" ".join([*shown, final])) or (task in normal.TASKS and normal.block_in(" ".join([*shown, final]))) or None, "sandboxed": sandboxed(output.get("processes", [])),
     }  # fmt: skip
     error = output.get("error") or ""
     if "budget_exhausted" in error or "limit would be passed" in error:
         return {**row, "outcome": "budget", "reason": "the money limit was reached"}
     if status in (None, "error"):
         return {**row, "outcome": "harness error", "reason": error[:300]}
-    run = tasks.Run(answer, "\n".join(shown), truth, site, downloads)
+    run = tasks.Run(answer, "\n".join(shown), truth, site, downloads, final, sum("[image]" in text for text in shown))
     try:
         correct, reason = task.grade(run)
     except Exception as failure:
         correct, reason = False, f"the grader failed: {failure!r}"[:200]
     if correct and status == "completed":
-        return {**row, "outcome": "correct", "reason": "ok"}
+        return {**row, "outcome": "correct", "reason": reason}
     if row["block"]:
         return {**row, "outcome": "blocked", "reason": f"{row['block']} block page"}
     if status != "completed" or (output.get("steps") or 0) >= STEPS or (output.get("seconds") or 0) >= SECONDS * 0.9:
@@ -284,17 +290,18 @@ def planned(phase, chosen, stand_in=None):
     before = report.load(results)
     if phase == "pilot" and (before or ledger.exists()):
         sys.exit(f"A pilot already ran. Its results are in {results}")
-    if phase == "full":
-        if not ledger.exists() or not any(row["phase"] == "pilot" for row in before):
-            sys.exit("Run the pilot first, in this same container: the ledger of what it spent must be here")
-        if any(row["phase"] == "full" for row in before):
-            sys.exit("A full test already started. Nothing runs twice")
+    if phase != "pilot":
+        earlier = {"full": "pilot", "normal": "full"}[phase]
+        if not ledger.exists() or not any(row["phase"] == earlier for row in before):
+            sys.exit(f"Run {earlier} first, in this same container: the ledger of what it spent must be here")
+        if any(row["phase"] == phase for row in before):
+            sys.exit(f"The {phase} test already started. Nothing runs twice")
     harness, note = Harness(phase, stand_in), None
     try:
         if phase == "pilot":
             harness.round(chosen, 1)
         else:
-            per_round = sum(row["usd"] for row in before) / len({row["task"] for row in before}) * len(chosen)
+            per_round = sum(row["usd"] for row in before) / len({(row["round"], row["task"], row["phase"]) for row in before}) * len(chosen)
             for number in (1, 2, 3):
                 state = Control.call("GET", "/state")
                 left, need = LIMIT - state["spent"] - state["reserved"], per_round * 1.25
@@ -332,7 +339,7 @@ def rehearse():
 
 def check(options):
     stand_in = StandIn()
-    chosen = [task for task in tasks.TASKS if not options.task or task.name in options.task]
+    chosen = [task for task in (normal.TASKS if options.normal else tasks.TASKS) if not options.task or task.name in options.task]
     for name in ("ledger-stand-in.jsonl", "results-stand-in.jsonl"):
         (PRIVATE / name).unlink(missing_ok=True)
     harness = Harness("check", stand_in)
@@ -342,7 +349,7 @@ def check(options):
     finally:
         harness.close()
     if not options.task:
-        report.write(HERE / "results/harness-check.md", "check", rows, state, harness.stop)
+        report.write(HERE / f"results/harness-check{'-normal' if options.normal else ''}.md", "check", rows, state, harness.stop)
     print(json.dumps({key: value for key, value in state.items() if key != "first"}))
     print("What the agent asked for:", json.dumps(next(iter(state["first"].values()), None)))
     print("Requests the real model would refuse:", sorted(set(stand_in.problems)) or "none")
@@ -352,8 +359,9 @@ def check(options):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("phase", choices=("setup", "check", "rehearse", "pilot", "full"))
+    parser.add_argument("phase", choices=("setup", "check", "rehearse", "pilot", "full", "normal"))
     parser.add_argument("--task", action="append", help="check only this task")
+    parser.add_argument("--normal", action="store_true", help="check the tasks on ordinary sites")
     options = parser.parse_args()
     setup()
     if options.phase == "check":
@@ -364,6 +372,8 @@ def main():
         planned("pilot", [task for task in tasks.TASKS if task.name in tasks.PILOT])
     elif options.phase == "full":
         planned("full", tasks.TASKS)
+    elif options.phase == "normal":
+        planned("normal", normal.TASKS)
 
 
 if __name__ == "__main__":

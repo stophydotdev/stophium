@@ -56,7 +56,7 @@ class StandIn:
         plain = without_cache_marks(body)
         messages, setup = plain["messages"], [plain.get("system"), plain["tools"]]
         with self.lock:
-            script = next(((task, code) for task, code in self.scripts.items() if task in json.dumps(messages[0])), None)
+            script = next(((task, code) for task, code in self.scripts.items() if task in json.dumps(messages[0], ensure_ascii=False)), None)
         if script is None:
             raise ValueError("no script for this task")
         turn = sum(message["role"] == "assistant" for message in messages)

@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE))
 import egress
 import gate
 import jail
+import normal
 import run
 import tasks
 
@@ -277,6 +278,20 @@ class GraderTest(unittest.TestCase):
                 self.assertEqual(task.grade(tasks.Run(answer, answer, truth)), (True, "ok"), task.name)
                 self.assertFalse(task.grade(tasks.Run(answer, "Just a moment...", truth))[0], task.name)
 
+    def test_normal_sites(self):
+        for task in normal.TASKS:
+            truth = task.truth(None)
+            for answer in ("", "BLOCKED", "CANNOT, the page did not load", "42", "The answer is on the page."):
+                self.assertFalse(task.grade(tasks.Run(answer, f"{answer} {truth}", truth, images=1))[0], f"{task.name}: {answer!r}")
+
+    def test_an_answer_from_a_screenshot_counts(self):
+        task = next(task for task in normal.TASKS if task.name == "oeis")
+        run_of = lambda **evidence: tasks.Run("It is A000105.", evidence.pop("seen", ""), "A000105", **evidence)
+        self.assertEqual(task.grade(run_of(seen="A000105 Number of free polyominoes")), (True, "ok"))
+        self.assertEqual(task.grade(run_of(final="A000105")), (True, "ok"))
+        self.assertEqual(task.grade(run_of(images=1)), (True, "ok, shown only in a screenshot"))
+        self.assertFalse(task.grade(run_of())[0])
+
     def test_values_stand_alone(self):
         self.assertTrue(tasks.has("It has 1,234 items.", "1234"))
         for text in ("142", "42.5", "x42", "4.42"):
@@ -286,6 +301,8 @@ class GraderTest(unittest.TestCase):
         self.assertEqual(tasks.block_in("Just a moment..."), "Cloudflare")
         self.assertEqual(tasks.block_in("Access Denied\nYou don't have permission to access this"), "Akamai")
         self.assertEqual(tasks.block_in("Client Challenge Enter the characters seen in the image below:"), "Other")
+        self.assertEqual(normal.block_in("Checking your browser before accessing the site"), "Other")
+        self.assertIsNone(normal.block_in("How browsers check a page"))
         self.assertIsNone(tasks.block_in("An article about captchas and how robots are blocked"))
 
 

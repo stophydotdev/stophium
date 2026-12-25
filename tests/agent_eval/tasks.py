@@ -31,6 +31,8 @@ class Run:
     truth: object
     site: object = None
     files: dict = dataclasses.field(default_factory=dict)
+    final: str = ""  # the start of what the open tabs held at the end
+    images: int = 0  # how many answers of the browser tool held a screenshot
 
 
 @dataclasses.dataclass
