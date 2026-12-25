@@ -93,7 +93,7 @@
 +          gfx::PointF(start.x() + path.x() * along - path.y() * aside,
 +                      start.y() + path.y() * along + path.x() * aside))));
 +      mouse_time_ = std::max(mouse_time_, base::TimeTicks::Now()) +
-+                    base::Milliseconds(8 + base::RandFloat() * 8);
++                    base::Milliseconds(4 + base::RandFloat() * 4);
 +      QueueMouseEvent(std::move(move),
 +                      std::make_unique<IgnoreMouseEventCallback>());
 +    }

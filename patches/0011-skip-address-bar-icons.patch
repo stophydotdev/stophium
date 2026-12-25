@@ -1,0 +1,33 @@
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -141,6 +141,7 @@
+ #include "ui/color/color_provider.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/compositor/paint_recorder.h"
++#include "ui/display/screen.h"
+ #include "ui/events/event.h"
+ #include "ui/gfx/animation/slide_animation.h"
+ #include "ui/gfx/canvas.h"
+@@ -504,8 +505,11 @@
+   selected_keyword_view_ = AddChildView(std::make_unique<SelectedKeywordView>(
+       this, profile_, omnibox_controller_.get(), font_list));
+ 
+-  std::vector<std::unique_ptr<ContentSettingImageModel>> models =
+-      ContentSettingImageModel::GenerateContentSettingImageModels();
++  const bool headless = display::Screen::Get()->IsHeadless();
++  std::vector<std::unique_ptr<ContentSettingImageModel>> models;
++  if (!headless) {
++    models = ContentSettingImageModel::GenerateContentSettingImageModels();
++  }
+   for (auto& model : models) {
+     auto image_view = std::make_unique<ContentSettingImageView>(
+         std::move(model), this, this, browser_, page_action_font_list);
+@@ -515,7 +519,7 @@
+   }
+ 
+   std::vector<actions::ActionItem*> page_action_items = {};
+-  if (browser_) {
++  if (browser_ && !headless) {
+     page_action_items = page_actions::GetActivePageActionItems(*browser_);
+   }
+ 

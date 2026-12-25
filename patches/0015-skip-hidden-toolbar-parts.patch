@@ -1,0 +1,47 @@
+--- a/chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.cc
+@@ -158,7 +158,11 @@
+       ->SetInteriorMargin(is_active ? kActiveInteriorMargins
+                                     : kInactiveInteriorMargins);
+ 
++  const bool was_visible = GetVisible();
+   SetVisible(!is_highlighted);
++  if (!was_visible && GetVisible()) {
++    UpdateContents();
++  }
+ 
+   favicon_->SetVisible(!is_active);
+   domain_label_->SetVisible(!is_active);
+@@ -166,6 +170,9 @@
+ }
+ 
+ void MultiContentsViewMiniToolbar::UpdateContents() {
++  if (!GetVisible()) {
++    return;
++  }
+   auto* const interface = GetTabInterface(web_contents_);
+   if (!interface) {
+     return;
+--- a/chrome/browser/ui/views/location_bar/icon_label_bubble_view.cc
++++ b/chrome/browser/ui/views/location_bar/icon_label_bubble_view.cc
+@@ -68,9 +68,6 @@
+ IconLabelBubbleView::SeparatorView::SeparatorView(IconLabelBubbleView* owner) {
+   CHECK(owner, base::NotFatalUntil::M162);
+   owner_ = owner;
+-
+-  SetPaintToLayer();
+-  layer()->SetFillsBoundsOpaquely(false);
+ }
+ 
+ void IconLabelBubbleView::SeparatorView::OnPaint(gfx::Canvas* canvas) {
+@@ -97,6 +94,10 @@
+   if (!GetVisible()) {
+     return;
+   }
++  if (!layer()) {
++    SetPaintToLayer();
++    layer()->SetFillsBoundsOpaquely(false);
++  }
+ 
+   // When using focus rings are visible we should hide the separator instantly
+   // when the IconLabelBubbleView is focused. Otherwise we should follow the

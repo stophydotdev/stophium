@@ -3,10 +3,15 @@ use adblock::request::Request;
 use std::ffi::{CStr, c_char};
 use std::sync::LazyLock;
 
+#[repr(align(8))]
+struct Aligned<const N: usize>([u8; N]);
+
+static RULES: &[u8] = &Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/rules.bin"))).0;
+
+#[expect(unsafe_code, reason = "RULES never changes")]
 static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
     let mut engine = Engine::default();
-    engine
-        .deserialize(include_bytes!(concat!(env!("OUT_DIR"), "/rules.bin")))
+    unsafe { engine.deserialize_from_owner(RULES) }
         .expect("the same adblock version compiled the embedded rules");
     engine
 });
@@ -43,7 +48,12 @@ pub unsafe extern "C" fn stophium_blocks(
 
 #[cfg(test)]
 mod tests {
-    use super::blocks;
+    use super::{RULES, blocks};
+
+    #[test]
+    fn rules_are_aligned_for_use_in_place() {
+        assert!(RULES.as_ptr().cast::<u64>().is_aligned());
+    }
 
     #[test]
     fn distinguishes_same_origin_trackers_from_content() {
@@ -72,6 +82,12 @@ mod tests {
             "cdn4.forter.com",
         ] {
             assert!(!blocks(&format!("https://{host}/"), source, "script"));
+        }
+        for url in [
+            "https://collector-pxabc.px-client.net/api/v2/collector",
+            "https://shop.example/akam/13/abc123",
+        ] {
+            assert!(!blocks(url, "https://shop.example/", "xmlhttprequest"));
         }
     }
 }
