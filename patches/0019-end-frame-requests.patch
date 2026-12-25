@@ -1,0 +1,145 @@
+--- a/content/browser/devtools/render_frame_devtools_agent_host.cc
++++ b/content/browser/devtools/render_frame_devtools_agent_host.cc
+@@ -80,10 +80,12 @@
+ #include "content/public/browser/web_contents_delegate.h"
+ #include "content/public/common/child_process_id_util.h"
+ #include "content/public/common/content_features.h"
++#include "services/network/public/cpp/url_loader_completion_status.h"
+ #include "services/network/public/mojom/network_service.mojom.h"
+ #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/mojom/devtools/devtools_agent.mojom.h"
++#include "third_party/blink/public/mojom/loader/resource_load_info.mojom.h"
+ #include "third_party/blink/public/public_buildflags.h"
+ 
+ #if BUILDFLAG(IS_ANDROID)
+@@ -570,6 +572,18 @@ void RenderFrameDevToolsAgentHost::ReadyToCommitNavigation(
+   }
+ 
+   if (request->frame_tree_node() != frame_tree_node_) {
++    // The frame still shows its old document, so this finds the agent that
++    // reported the request. A failed request has been reported as such.
++    if (IsAttached() && request->NeedsUrlLoader() &&
++        request->GetNetErrorCode() == net::OK && request->GetRenderFrameHost() &&
++        request->GetRenderFrameHost()->is_local_root_subframe() &&
++        GetFrameTreeNodeAncestor(request->frame_tree_node()) ==
++            frame_tree_node_) {
++      moved_requests_.insert_or_assign(
++          request->GetGlobalRequestID(),
++          MovedRequest{request->GetRenderFrameHost(),
++                       request->devtools_navigation_token().ToString()});
++    }
+     if (ShouldForceCreation() && request->GetRenderFrameHost() &&
+         request->GetRenderFrameHost()->is_local_root_subframe()) {
+       // An agent may have been created earlier if auto attach is on.
+@@ -718,7 +732,42 @@ void RenderFrameDevToolsAgentHost::FrameDeleted(
+   }
+ }
+ 
++void RenderFrameDevToolsAgentHost::ResourceLoadComplete(
++    RenderFrameHost* render_frame_host,
++    const GlobalRequestID& request_id,
++    const GURL& original_url,
++    const blink::mojom::ResourceLoadInfo& resource_load_info) {
++  auto moved = moved_requests_.extract(request_id);
++  if (!moved) {
++    return;
++  }
++  network::URLLoaderCompletionStatus status(resource_load_info.net_error);
++  status.encoded_data_length = resource_load_info.total_received_bytes;
++  status.encoded_body_length = resource_load_info.raw_body_bytes;
++  for (auto* network : protocol::NetworkHandler::ForAgentHost(this)) {
++    network->LoadingComplete(moved.mapped().devtools_request_id,
++                             protocol::Network::ResourceTypeEnum::Document,
++                             status);
++  }
++}
++
+ void RenderFrameDevToolsAgentHost::RenderFrameDeleted(RenderFrameHost* rfh) {
++  std::erase_if(moved_requests_, [&](const auto& entry) {
++    if (entry.second.frame_host != rfh) {
++      return false;
++    }
++    // Before the commit, the navigation itself reports that it was aborted.
++    if (static_cast<RenderFrameHostImpl*>(rfh)
++            ->has_committed_any_navigation()) {
++      for (auto* network : protocol::NetworkHandler::ForAgentHost(this)) {
++        network->LoadingComplete(
++            entry.second.devtools_request_id,
++            protocol::Network::ResourceTypeEnum::Document,
++            network::URLLoaderCompletionStatus(net::ERR_ABORTED));
++      }
++    }
++    return true;
++  });
+   if (rfh == frame_host_) {
+     if (frame_tree_node_) {
+       render_frame_alive_ = false;
+--- a/content/browser/devtools/render_frame_devtools_agent_host.h
++++ b/content/browser/devtools/render_frame_devtools_agent_host.h
+@@ -5,8 +5,10 @@
+ #ifndef CONTENT_BROWSER_DEVTOOLS_RENDER_FRAME_DEVTOOLS_AGENT_HOST_H_
+ #define CONTENT_BROWSER_DEVTOOLS_RENDER_FRAME_DEVTOOLS_AGENT_HOST_H_
+ 
++#include <map>
+ #include <memory>
+ #include <optional>
++#include <string>
+ #include <vector>
+ 
+ #include "base/containers/flat_set.h"
+@@ -165,6 +167,11 @@ class CONTENT_EXPORT RenderFrameDevToolsAgentHost
+                               RenderFrameHost* new_host) override;
+   void FrameDeleted(FrameTreeNodeId frame_tree_node_id) override;
+   void RenderFrameDeleted(RenderFrameHost* rfh) override;
++  void ResourceLoadComplete(
++      RenderFrameHost* render_frame_host,
++      const GlobalRequestID& request_id,
++      const GURL& original_url,
++      const blink::mojom::ResourceLoadInfo& resource_load_info) override;
+   void OnVisibilityChanged(content::Visibility visibility) override;
+ 
+   // RenderProcessHostObserver overrides.
+@@ -197,6 +204,13 @@ class CONTENT_EXPORT RenderFrameDevToolsAgentHost
+   raw_ptr<RenderFrameHostImpl> frame_host_ = nullptr;
+   base::flat_set<raw_ptr<NavigationRequest, CtnExperimental>>
+       navigation_requests_;
++  // Documents requested in this agent's frames that load in a target of their
++  // own, which is the only one the renderer tells how the request ended.
++  struct MovedRequest {
++    raw_ptr<RenderFrameHost> frame_host;
++    std::string devtools_request_id;
++  };
++  std::map<GlobalRequestID, MovedRequest> moved_requests_;
+   bool is_initial_provisional_navigation_ = false;
+   bool render_frame_alive_ = false;
+   bool render_frame_crashed_ = false;
+--- a/content/renderer/render_frame_impl.cc
++++ b/content/renderer/render_frame_impl.cc
+@@ -2557,6 +2557,26 @@ void RenderFrameImpl::NotifyResourceLoadCompleted(
+     blink::mojom::ResourceLoadInfoPtr resource_load_info,
+     const network::URLLoaderCompletionStatus& status) {
+   DidCompleteResponse(resource_load_info->request_id, status);
++  if (frame_->Parent() && blink::IsRequestDestinationFrame(
++                              resource_load_info->request_destination)) {
++    // This tells the DevTools clients of the parent that the request ended.
++    // Those of this frame hear it when the current task ends, and Playwright
++    // and Puppeteer need that to come first: they ask whichever target ended a
++    // request for its body.
++    GetTaskRunner(blink::TaskType::kInternalLoading)
++        ->PostTask(FROM_HERE,
++                   base::BindOnce(
++                       [](base::WeakPtr<RenderFrameImpl> frame,
++                          blink::mojom::ResourceLoadInfoPtr info) {
++                         if (frame) {
++                           frame->GetFrameHost()->ResourceLoadComplete(
++                               std::move(info));
++                         }
++                       },
++                       weak_factory_.GetWeakPtr(),
++                       std::move(resource_load_info)));
++    return;
++  }
+   GetFrameHost()->ResourceLoadComplete(std::move(resource_load_info));
+ }
+ 

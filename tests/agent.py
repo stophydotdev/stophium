@@ -38,6 +38,7 @@ SHOP = """<!doctype html><title>Shop</title>
 <div id=list><div style="height: 2000px">Rows</div></div>
 <iframe src="http://localhost:%d/frame"></iframe>
 <div style="height: 3000px"></div><p id=lazy>waiting</p>
+<iframe src="http://localhost:%d/moved"></iframe>
 <script>
   const pen = canvas.getContext("2d");
   pen.fillStyle = "rgb(0, 255, 0)";
@@ -71,17 +72,28 @@ def colors():
 STEPS = {
     "open": "new_tab(ROOT + '/'); wait_for_load(); assert page_info()['title'] == 'Shop'",
     "visible": "assert js('return document.visibilityState === \"visible\" && document.hasFocus()')",
-    "frames": """
-js("frames_seen = 0; tick = () => { frames_seen++; requestAnimationFrame(tick); }; tick()")
-until("frames_seen > 10", 1)
-""",
-    "animation": "left = js('box.offsetLeft'); until(f'box.offsetLeft !== {left}', 1)",
     "read": """
 page = bu.state()
 for text in ("Add to cart", "Search", "Size", "Next page", "Rows"):
     assert text in page, f"{text} is missing"
 assert "Menu shown" not in page, "hidden text was read"
 """,
+    "ended requests": """
+started, ended = set(), set()
+for event in drain_events():
+    request = (event.get("session_id"), event["params"].get("requestId"))
+    if event["method"] == "Network.requestWillBeSent" and event["params"].get("type") == "Document":
+        started.add(request)
+    elif event["method"] in ("Network.loadingFinished", "Network.loadingFailed"):
+        ended.add(request)
+assert len(started) >= 3, "the page and its frames were not requested"
+assert started <= ended, f"{len(started - ended)} requests never ended"
+""",
+    "frames": """
+js("frames_seen = 0; tick = () => { frames_seen++; requestAnimationFrame(tick); }; tick()")
+until("frames_seen > 10", 1)
+""",
+    "animation": "left = js('box.offsetLeft'); until(f'box.offsetLeft !== {left}', 1)",
     "click": """
 bu.click(find("Add to cart"))
 assert js("count.textContent") == "1"
@@ -136,17 +148,22 @@ assert seen == [(0, 0, 1), (0, 1, 0)], seen
     "back": "js('history.back()'); until(\"document.title === 'Shop' && document.readyState === 'complete'\")",
 }
 
+# browser-use reads a page at once when its requests have ended, and otherwise waits 800 ms or more.
+LIMITS = {"read": 600}
+
 
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         port = self.server.server_port
         kind, body = {
-            "/": ("text/html", SHOP % port),
+            "/": ("text/html", SHOP % (port, port)),
             "/frame": ("text/html", "<button>Embedded</button>"),
+            "/outer": ("text/html", f"<iframe src='http://127.0.0.1:{port}/inner'></iframe>"),
             "/next": ("text/html", "<title>Next</title><p>Next page</p>"),
             "/report": ("text/plain", "the report"),
         }.get(self.path, ("text/plain", ""))
-        self.send_response(200)
+        self.send_response(302 if self.path == "/moved" else 200)
+        self.send_header("Location", "/outer")
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -177,9 +194,12 @@ async def main(chrome, options):
             for name, code in STEPS.items():
                 started = time.monotonic()
                 result = await repl.call("exec", code, 15)
-                print(f"{name:22} {(time.monotonic() - started) * 1000:6.0f} ms")
+                took = (time.monotonic() - started) * 1000
+                print(f"{name:22} {took:6.0f} ms")
                 if result["error"]:
                     failed.append(f"{name}: {result['error'].strip().splitlines()[-1]}")
+                elif took > LIMITS.get(name, took):
+                    failed.append(f"{name}: took {took:.0f} ms, over {LIMITS[name]} ms")
         finally:
             if repl:
                 await repl.close()
