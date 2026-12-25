@@ -32,12 +32,14 @@ async def new_page(context):
         context._stophium_id = None
     async with context._stophium_lock:
         if not context._stophium_id:
-            page = await context.new_page()
+            opened = context.pages
+            page = opened[0] if opened else await context.new_page()
             session = await context.new_cdp_session(page)
             info = await session.send("Target.getTargetInfo")
             await session.detach()
             context._stophium_id = info["targetInfo"]["browserContextId"]
-            return page
+            if not opened:
+                return page
     url = f"about:blank#{uuid.uuid4()}"
     params = {"url": url, "browserContextId": context._stophium_id, "newWindow": True}
     browser = await context.browser.new_browser_cdp_session()

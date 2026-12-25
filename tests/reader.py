@@ -91,7 +91,11 @@ async def check_windows(browser, root):
     assert await pages[3].evaluate("document.cookie") == "a=b", "cookies are not shared"
     for page in pages:
         await page.close()
-    await (await new_page(context)).goto(f"{root}/buttons")
+    await context.close()
+    context = await browser.new_context()
+    pages = [await context.new_page(), await new_page(context)]
+    times = await asyncio.gather(*map(frame_time, pages))
+    assert max(times) < 200, f"a page draws slowly: {times}"
     await context.close()
 
 
