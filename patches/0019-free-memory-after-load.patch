@@ -1,0 +1,75 @@
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -2619,6 +2619,10 @@
+   child_process_->SetBatterySaverMode(battery_saver_mode_enabled);
+ }
+ 
++void RenderProcessHostImpl::FreeMemory() {
++  child_process_->OnMemoryPressure(base::MEMORY_PRESSURE_LEVEL_CRITICAL);
++}
++
+ #if BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
+ void RenderProcessHostImpl::CreateOOPVideoDecoder(
+     mojo::PendingReceiver<media::mojom::VideoDecoder> receiver) {
+--- a/content/browser/renderer_host/render_process_host_impl.h
++++ b/content/browser/renderer_host/render_process_host_impl.h
+@@ -377,6 +377,7 @@
+                            base::ScopedFD log_file_descriptor) override;
+ #endif
+   void SetBatterySaverMode(bool battery_saver_mode_enabled) override;
++  void FreeMemory();
+   uint64_t GetPrivateMemoryFootprint() override;
+   bool IsOnlyHostingPrerenderedFramesOrEmpty() override;
+   bool HasLoadingFrames() const override;
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -10714,6 +10714,8 @@
+ 
+   SCOPED_UMA_HISTOGRAM_TIMER("WebContentsObserver.DidStopLoading");
+   observers_.NotifyObservers(&WebContentsObserver::DidStopLoading);
++  free_memory_timer_.Start(FROM_HERE, base::Seconds(5), this,
++                           &WebContentsImpl::FreeMemory);
+ 
+   // WebContentsImpl Loading
+   auto loading_track =
+@@ -10739,6 +10741,20 @@
+ #endif
+ }
+ 
++void WebContentsImpl::FreeMemory() {
++  std::set<RenderProcessHostImpl*> processes;
++  GetPrimaryMainFrame()->ForEachRenderFrameHostImpl(
++      [&processes](RenderFrameHostImpl* frame) {
++        if (frame->IsRenderFrameLive()) {
++          processes.insert(
++              static_cast<RenderProcessHostImpl*>(frame->GetProcess()));
++        }
++      });
++  for (RenderProcessHostImpl* process : processes) {
++    process->FreeMemory();
++  }
++}
++
+ ui::AXTreeUpdate WebContentsImpl::RequestAXTreeSnapshotWithinBrowserProcess() {
+   ui::BrowserAccessibilityManager* root_manager =
+       GetRootBrowserAccessibilityManager();
+--- a/content/browser/web_contents/web_contents_impl.h
++++ b/content/browser/web_contents/web_contents_impl.h
+@@ -29,6 +29,7 @@
+ #include "base/process/kill.h"
+ #include "base/scoped_observation.h"
+ #include "base/time/time.h"
++#include "base/timer/timer.h"
+ #include "base/trace_event/trace_session_observer.h"
+ #include "base/types/pass_key.h"
+ #include "build/build_config.h"
+@@ -2993,6 +2994,9 @@
+   // True while `SetColorProviderSource()` is updating the observed source.
+   bool is_setting_color_provider_source_ = false;
+ 
++  void FreeMemory();
++  base::OneShotTimer free_memory_timer_;
++
+   base::WeakPtrFactory<WebContentsImpl> loading_weak_factory_{this};
+   base::WeakPtrFactory<WebContentsImpl> weak_factory_{this};
+ };

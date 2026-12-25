@@ -10,6 +10,7 @@ if [[ ! -f "$_out_dir/build.ninja" ]]; then
   write_gn_args
   sed -i "s/^chrome_pgo_phase=0$/chrome_pgo_phase=2/" "$_out_dir/args.gn"
   sed -i "s/^enable_mdns=false$/enable_mdns=true/" "$_out_dir/args.gn"
+  echo "allow_critical_memory_pressure_handling_in_foreground=true" >> "$_out_dir/args.gn"
   fix_tool_downloading
   setup_toolchain
   gn_gen
