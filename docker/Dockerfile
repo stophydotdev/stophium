@@ -1,4 +1,5 @@
 FROM debian:trixie-slim
+LABEL org.opencontainers.image.source=https://github.com/stophydotdev/stophium
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates socat tini xz-utils \
     libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcups2t64 libdbus-1-3 \
