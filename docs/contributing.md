@@ -1,5 +1,19 @@
 # Contributing
 
+Bug fixes and detection fixes are welcome. Open an issue before you write a new feature.
+
+## Pull requests
+
+- `main` changes only through a pull request, with CI passing.
+- Fix one problem. Title it `type(scope): summary` in lowercase, such as
+  `fix(stealth): report the right screen size`.
+- Show that it works: what you ran and what you saw. "Tests pass" is not enough.
+- A change to `patches/` needs a [native build](#native-browser) and `tests/stealth.py` on it. CI
+  only runs the stock browser, so say so if you could not build.
+- If an agent did the work, end with its model and tool.
+
+## Local checks
+
 Install Clang, clang-format, clang-tidy, CMake 3.25+, Ninja, stable Rust from
 [rustup](https://rustup.rs) with Clippy and rustfmt, Python 3, patch, curl, xz
 and Chromium runtime libraries.
