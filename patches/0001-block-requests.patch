@@ -54,7 +54,13 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  #include "services/network/public/mojom/url_loader_factory.mojom.h"
  #include "services/network/public/mojom/web_transport.mojom.h"
  #include "services/network/public/mojom/websocket.mojom.h"
-@@ -1792,8 +1801,140 @@
+@@ -459,4 +468,5 @@
+ #include "third_party/blink/public/common/storage_key/storage_key.h"
+ #include "third_party/blink/public/common/switches.h"
++#include "third_party/blink/public/mojom/loader/resource_load_info.mojom.h"
+ #include "third_party/blink/public/mojom/navigation/navigation_params.mojom-forward.h"
+ #include "third_party/blink/public/mojom/navigation/navigation_params.mojom.h"
+@@ -1792,8 +1802,145 @@
    factory_builder.SetTargetNetwork(bound_network);
  }
  
@@ -118,7 +124,10 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
 +      return "csp_report";
 +    case Destination::kEmpty:
 +    case Destination::kJson:
-+      return request.keepalive ? "ping" : "xmlhttprequest";
++      return request.resource_type ==
++                     static_cast<int>(blink::mojom::ResourceType::kPing)
++                 ? "ping"
++                 : "xmlhttprequest";
 +    default:
 +      return "other";
 +  }
@@ -130,7 +139,9 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
 +    return false;
 +  }
 +  const GURL source = request.request_initiator
-+                          ? request.request_initiator->GetURL()
++                          ? request.request_initiator
++                                ->GetTupleOrPrecursorTupleIfOpaque()
++                                .GetURL()
 +                          : request.referrer;
 +  return StophiumFilter()(request.url.spec().c_str(), source.spec().c_str(),
 +                          type);

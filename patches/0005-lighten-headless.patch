@@ -11,12 +11,14 @@
  // eTLD+1.
 --- a/ui/views/view.cc
 +++ b/ui/views/view.cc
-@@ -3132,7 +3132,7 @@
+@@ -3132,7 +3132,9 @@
  }
  
  bool View::IsPaintLocked() const {
 -  if (paint_lock_count_ > 0) {
-+  if (paint_lock_count_ > 0 || display::Screen::Get()->IsHeadless()) {
++  if (paint_lock_count_ > 0 ||
++      (display::Screen::HasScreen() &&
++       display::Screen::Get()->IsHeadless())) {
      return true;
    }
  

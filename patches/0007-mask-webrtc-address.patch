@@ -1,25 +1,40 @@
+--- a/chrome/browser/net/proxy_config_monitor.cc
++++ b/chrome/browser/net/proxy_config_monitor.cc
+@@ -131,8 +131,3 @@
+       const net::ProxyConfig& config = proxy_config.value();
+-      // Intentionally check `config.has_pac_url()` rather than
+-      // `config.HasAutomaticSettings()`. On Windows, WPAD auto-detection
+-      // (`config.auto_detect()`) is enabled by default in OS settings even when
+-      // no proxy exists on the network, which would otherwise cause almost all
+-      // Windows connections to report a proxy as configured.
+-      return !config.proxy_rules().empty() || config.has_pac_url() ||
++      return !config.proxy_rules().empty() || config.HasAutomaticSettings() ||
+              !config.proxy_override_rules().empty() ||
 --- a/chrome/browser/renderer_preferences_util.cc
 +++ b/chrome/browser/renderer_preferences_util.cc
-@@ -26,6 +26,8 @@
+@@ -18,3 +18,5 @@
+ #include "chrome/browser/net/convert_explicitly_allowed_network_ports_pref.h"
++#include "chrome/browser/net/profile_network_context_service.h"
++#include "chrome/browser/net/profile_network_context_service_factory.h"
+ #if BUILDFLAG(IS_CHROMEOS)
+ #include "chrome/browser/ash/login/demo_mode/demo_session.h"
+@@ -26,6 +28,7 @@
  #include "components/language/core/browser/pref_names.h"
  #include "components/prefs/pref_service.h"
-+#include "components/proxy_config/proxy_config_pref_names.h"
  #include "components/universal_optout/features.h"
  #include "components/universal_optout/prefs.h"
 +#include "content/public/browser/devtools_manager_delegate.h"
  #include "content/public/browser/renderer_preferences_util.h"
  #include "media/media_buildflags.h"
-@@ -172,4 +174,16 @@
+@@ -172,4 +175,14 @@
        pref_service->GetString(prefs::kWebRTCIPHandlingPolicy));
  
-+  auto env = base::Environment::Create();
++  const auto* network =
++      ProfileNetworkContextServiceFactory::GetForContext(profile);
 +  if (pref_service->FindPreference(prefs::kWebRTCIPHandlingPolicy)
 +          ->IsDefaultValue() &&
-+      pref_service->FindPreference(proxy_config::prefs::kProxy)
-+          ->IsDefaultValue() &&
-+      !profile->GetUserData(content::kDevToolsProxyKey) &&
-+      !env->HasVar("all_proxy") && !env->HasVar("auto_proxy") &&
-+      !env->HasVar("http_proxy") && !env->HasVar("https_proxy")) {
++      network && network->IsProxyConfigured() == false &&
++      !profile->GetUserData(content::kDevToolsProxyKey)) {
 +    prefs->webrtc_ip_handling_policy =
 +        blink::mojom::WebRtcIpHandlingPolicy::kDefault;
 +  }
