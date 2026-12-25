@@ -43,6 +43,12 @@ The native launcher enables `--stophium-block`. Chromium loads
 subresource requests in its URL loader factory. Top-level documents, later
 redirect hops and WebSockets are outside this hook.
 
+The native browser hides automation by itself, for any CDP client that runs
+`chrome --headless`. `tests/stealth.py` checks what a page sees.
+Give it a GPU at `/dev/dri/renderD128` when you can. Without one, software
+rendering draws pixels the GPU it names would not. For Widevine, put Chrome's
+`WidevineCdm` folder beside `chrome`. Google's license does not let you ship it.
+
 ## Network rules
 
 Both paths use Brave's [adblock-rust](https://github.com/brave/adblock-rust)
@@ -57,3 +63,7 @@ before distributing compiled lists.
 
 Use trusted URLs only. This launcher can reach private networks and has no
 tenant isolation. Dynamic content arriving after load may be missing.
+
+## License
+
+[MIT](LICENSE). Chromium, adblock-rust and the filter lists keep their own licenses.

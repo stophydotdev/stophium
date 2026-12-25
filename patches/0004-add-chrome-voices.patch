@@ -1,0 +1,19 @@
+--- a/chrome/browser/extensions/component_loader.cc
++++ b/chrome/browser/extensions/component_loader.cc
+@@ -774,4 +774,6 @@
+ #endif  // BUILDFLAG(ENABLE_HANGOUT_SERVICES_EXTENSION)
+ 
++  AddNetworkSpeechSynthesisExtension();
++
+   if (should_disable_background_extensions) {
+     return;
+@@ -814,9 +816,4 @@
+   AddGlicExtension();
+   AddContextualTasksExtension();
+-
+-// http://crbug.com/41070702
+-#if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
+-  AddNetworkSpeechSynthesisExtension();
+-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
+ }
+ 

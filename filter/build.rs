@@ -37,6 +37,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let text = fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
         set.add_filter_list(network_rules(&text), options);
     }
+    let bot_and_fraud_checks = [
+        "c.paypal.com",
+        "datadome.co",
+        "forter.com",
+        "fpjs.io",
+        "fpjscdn.net",
+        "fpnpmcdn.net",
+        "iesnare.com",
+        "m.stripe.com",
+        "online-metrix.net",
+        "perimeterx.net",
+        "px-cloud.net",
+        "riskified.com",
+        "sift.com",
+        "siftscience.com",
+        "signifyd.com",
+    ];
+    let allowed = bot_and_fraud_checks.map(|host| format!("@@||{host}^"));
+    set.add_filter_list(allowed.join("\n"), options);
     let output = PathBuf::from(env::var("OUT_DIR")?).join("rules.bin");
     fs::write(output, Engine::new_with_filter_set(set).serialize())?;
     Ok(())

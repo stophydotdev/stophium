@@ -1,0 +1,19 @@
+--- a/content/public/common/content_features.cc
++++ b/content/public/common/content_features.cc
+@@ -1278,5 +1278,5 @@
+ // spare renderer process around for the most recently requested BrowserContext.
+ // This feature is only consulted in site-per-process mode.
+-BASE_FEATURE(kSpareRendererForSitePerProcess, base::FEATURE_ENABLED_BY_DEFAULT);
++BASE_FEATURE(kSpareRendererForSitePerProcess, base::FEATURE_DISABLED_BY_DEFAULT);
+ 
+ // Controls whether site isolation should use origins instead of scheme and
+--- a/ui/views/view.cc
++++ b/ui/views/view.cc
+@@ -3239,4 +3239,7 @@
+ 
+ void View::PaintFromPaintRoot(const ui::PaintContext& parent_context) {
++  if (display::Screen::Get()->IsHeadless()) {
++    return;
++  }
+   PaintInfo paint_info = PaintInfo::CreateRootPaintInfo(
+       parent_context, layer() ? layer()->size() : size());

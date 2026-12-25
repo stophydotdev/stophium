@@ -1,0 +1,291 @@
+--- a/chrome/app/chrome_main_delegate.cc
++++ b/chrome/app/chrome_main_delegate.cc
+@@ -439,3 +439,3 @@
+   } else {
+-    printf("%s %s %s\n", PRODUCT_FULLNAME_STRING, CHROME_VERSION_STRING,
++    printf("%s %s %s\n", "Stophium", CHROME_VERSION_STRING,
+            chrome::GetChannelName(chrome::WithExtendedStable(true)).c_str());
+--- a/chrome/browser/headless/headless_mode_init.cc
++++ b/chrome/browser/headless/headless_mode_init.cc
+@@ -102,4 +102,4 @@
+         !command_line.HasSwitch(switches::kOzoneOverrideScreenSize)) {
+-      command_line.AppendSwitchASCII(switches::kOzoneOverrideScreenSize,
+-                                     "800,600");
++      command_line.AppendSwitchASCII(switches::kScreenInfo,
++                                     "{0,0 1920x1080 workAreaBottom=48}");
+     }
+@@ -111,3 +111,9 @@
+         !command_line.HasSwitch(switches::kEnableGPU)) {
+-      ConfigureHeadlessSwiftShaderCommandLine(command_line);
++      command_line.RemoveSwitch(::switches::kDisableGpu);
++      command_line.AppendSwitch(::switches::kEnableUnsafeSwiftShader);
++      if (base::PathIsWritable(base::FilePath("/dev/dri/renderD128"))) {
++        command_line.AppendSwitch(switches::kEnableGPU);
++      } else {
++        ConfigureHeadlessSwiftShaderCommandLine(command_line);
++      }
+     }
+--- a/components/embedder_support/user_agent_utils.cc
++++ b/components/embedder_support/user_agent_utils.cc
+@@ -160,6 +160,3 @@
+   DCHECK(parse_result);
+-  std::optional<std::string> brand;
+-#if !BUILDFLAG(CHROMIUM_BRANDING)
+-  brand = version_info::GetProductName();
+-#endif
++  std::optional<std::string> brand = "Google Chrome";
+ 
+@@ -450,5 +447,2 @@
+   std::string product = GetProductAndVersion();
+-  if (base::CommandLine::ForCurrentProcess()->HasSwitch(kHeadless)) {
+-    product.insert(0, "Headless");
+-  }
+ 
+--- a/components/permissions/permission_request_manager.cc
++++ b/components/permissions/permission_request_manager.cc
+@@ -234,3 +234,3 @@
+   if (display::Screen::Get()->IsHeadless()) {
+-    request->PermissionDenied();
++    request->Cancelled();
+     return;
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -4233,6 +4233,2 @@
+ 
+-  if (command_line.HasSwitch(switches::kHideScrollbars)) {
+-    prefs.hide_scrollbars = true;
+-  }
+-
+   prefs.payment_request_enabled =
+--- a/third_party/blink/common/features.cc
++++ b/third_party/blink/common/features.cc
+@@ -690,3 +690,3 @@
+ // trials.
+-BASE_FEATURE(kFencedFrames, base::FEATURE_ENABLED_BY_DEFAULT);
++BASE_FEATURE(kFencedFrames, base::FEATURE_DISABLED_BY_DEFAULT);
+ 
+--- a/third_party/blink/renderer/core/frame/navigator.cc
++++ b/third_party/blink/renderer/core/frame/navigator.cc
+@@ -81,8 +81,3 @@
+ bool Navigator::webdriver() const {
+-  if (RuntimeEnabledFeatures::AutomationControlledEnabled())
+-    return true;
+-
+-  bool automation_enabled = false;
+-  probe::ApplyAutomationOverride(GetExecutionContext(), automation_enabled);
+-  return automation_enabled;
++  return false;
+ }
+--- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+@@ -5069,3 +5069,3 @@
+     ContextGL()->GetInteger64v(pname, &value);
+-  return WebGLAny(script_state, value);
++  return WebGLAny(script_state, LimitOfNamedGpu(pname, value));
+ }
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -4000,2 +4000,8 @@
+     return false;
++  const String name(tracker->ExtensionName());
++  if ((name == "WEBGL_polygon_mode" || name == "OVR_multiview2" ||
++       name == "EXT_shader_texture_lod") &&
++      IsSwiftShader()) {
++    return false;
++  }
+   return true;
+@@ -4144,2 +4150,53 @@
+ 
++bool WebGLRenderingContextBase::IsSwiftShader() {
++  return !isContextLost() &&
++         String(ContextGL()->GetString(GL_RENDERER)).contains("SwiftShader");
++}
++
++GLint64 WebGLRenderingContextBase::LimitOfNamedGpu(GLenum pname,
++                                                   GLint64 value) {
++  if (!IsSwiftShader()) {
++    return value;
++  }
++  switch (pname) {
++    case GL_MAX_COLOR_ATTACHMENTS:
++    case GL_MAX_DRAW_BUFFERS:
++    case GL_MAX_SAMPLES:
++      return 8;
++    case GL_MAX_FRAGMENT_UNIFORM_BLOCKS:
++    case GL_MAX_VERTEX_UNIFORM_BLOCKS:
++      return 15;
++    case GL_MAX_VARYING_VECTORS:
++      return 32;
++    case GL_MAX_COMBINED_UNIFORM_BLOCKS:
++      return 45;
++    case GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS:
++      return 64;
++    case GL_MAX_VARYING_COMPONENTS:
++      return 128;
++    case GL_MAX_FRAGMENT_UNIFORM_VECTORS:
++    case GL_MAX_VERTEX_UNIFORM_VECTORS:
++      return 1024;
++    case GL_MAX_ELEMENTS_INDICES:
++    case GL_MAX_ELEMENTS_VERTICES:
++      return 3000;
++    case GL_MAX_FRAGMENT_UNIFORM_COMPONENTS:
++    case GL_MAX_VERTEX_UNIFORM_COMPONENTS:
++      return 4096;
++    case GL_MAX_RENDERBUFFER_SIZE:
++    case GL_MAX_TEXTURE_SIZE:
++    case GL_MAX_VIEWPORT_DIMS:
++      return 16384;
++    case GL_MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS:
++    case GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS:
++      return 262144;
++    case GL_MAX_ELEMENT_INDEX:
++      return 4294967294;
++    case GL_MAX_SERVER_WAIT_TIMEOUT:
++      return 9223372034707292159;
++    default:
++      return value;
++  }
++}
++
+ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+@@ -4360,3 +4417,6 @@
+         return WebGLAny(script_state,
+-                        String(ContextGL()->GetString(GL_RENDERER)));
++                        IsSwiftShader()
++                            ? String("ANGLE (Intel, Mesa Intel(R) UHD Graphics "
++                                     "(CML GT2), OpenGL ES 3.2)")
++                            : String(ContextGL()->GetString(GL_RENDERER)));
+       }
+@@ -4371,3 +4431,5 @@
+         return WebGLAny(script_state,
+-                        String(ContextGL()->GetString(GL_VENDOR)));
++                        IsSwiftShader()
++                            ? String("Google Inc. (Intel)")
++                            : String(ContextGL()->GetString(GL_VENDOR)));
+       }
+@@ -4667,2 +4729,9 @@
+ 
++  if (IsSwiftShader()) {
++    const bool is_float = precision_type == GL_LOW_FLOAT ||
++                          precision_type == GL_MEDIUM_FLOAT ||
++                          precision_type == GL_HIGH_FLOAT;
++    precision_type = is_float ? GL_HIGH_FLOAT : GL_HIGH_INT;
++  }
++
+   GLint range[2] = {0, 0};
+@@ -8142,3 +8211,4 @@
+   }
+-  return WebGLAny(script_state, value);
++  return WebGLAny(script_state,
++                  static_cast<GLint>(LimitOfNamedGpu(pname, value)));
+ }
+@@ -8173,2 +8243,7 @@
+     case GL_ALIASED_LINE_WIDTH_RANGE:
++      if (IsSwiftShader()) {
++        value[1] = pname == GL_ALIASED_POINT_SIZE_RANGE ? 255 : 7.375;
++      }
++      length = 2;
++      break;
+     case GL_DEPTH_RANGE:
+@@ -8196,2 +8271,4 @@
+     case GL_MAX_VIEWPORT_DIMS:
++      value[0] = static_cast<GLint>(LimitOfNamedGpu(pname, value[0]));
++      value[1] = static_cast<GLint>(LimitOfNamedGpu(pname, value[1]));
+       length = 2;
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
+@@ -1162,2 +1162,4 @@
+   ScriptValue GetInt64Parameter(ScriptState*, GLenum);
++  bool IsSwiftShader();
++  GLint64 LimitOfNamedGpu(GLenum pname, GLint64 value);
+   ScriptValue GetUnsignedIntParameter(ScriptState*, GLenum);
+--- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
++++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
+@@ -3711,3 +3711,3 @@
+       name: "GlobalPrivacyControlApi",
+-      status: "experimental",
++      status: "stable",
+     },
+@@ -3794,3 +3794,2 @@
+       name: "HrefTranslate",
+-      depends_on: ["TranslateService"],
+       origin_trial_feature_name: "HrefTranslate",
+--- a/ui/base/pointer/pointer_device_linux.cc
++++ b/ui/base/pointer/pointer_device_linux.cc
+@@ -35,3 +35,3 @@
+   int hover_types = HOVER_TYPE_NONE;
+-  if (IsMouseOrTouchpadPresent()) {
++  if (!pointer_types || IsMouseOrTouchpadPresent()) {
+     pointer_types |= POINTER_TYPE_FINE;
+--- a/v8/src/inspector/v8-stack-trace-impl.h
++++ b/v8/src/inspector/v8-stack-trace-impl.h
+@@ -56,3 +56,3 @@
+  public:
+-  static constexpr int kDefaultMaxCallStackSizeToCapture = 200;
++  static constexpr int kDefaultMaxCallStackSizeToCapture = 10;
+ 
+--- a/v8/src/inspector/value-mirror.cc
++++ b/v8/src/inspector/value-mirror.cc
+@@ -342,3 +342,3 @@
+   }
+-  if (!descriptor->IsObject()) return object->Get(context, name);
++  if (!descriptor->IsObject()) return {};
+ 
+@@ -347,3 +347,3 @@
+       descriptorObject->HasOwnProperty(context, toV8String(isolate, "get"));
+-  if (hasGet.IsNothing()) {
++  if (hasGet.FromMaybe(true)) {
+     return v8::MaybeLocal<v8::Value>();
+@@ -370,2 +370,24 @@
+ 
++// The `stack` getter would run or skip `Error.prepareStackTrace`, and a page can
++// see either.
++String16 framesOfError(v8::Isolate* isolate, v8::Local<v8::Object> error) {
++  String16Builder frames;
++  v8::Local<v8::StackTrace> trace = v8::Exception::GetStackTrace(error);
++  for (int i = 0; !trace.IsEmpty() && i < trace->GetFrameCount(); ++i) {
++    v8::Local<v8::StackFrame> frame = trace->GetFrame(isolate, i);
++    String16 name =
++        toProtocolStringWithTypeCheck(isolate, frame->GetFunctionName());
++    String16 url = toProtocolStringWithTypeCheck(
++        isolate, frame->GetScriptNameOrSourceURL());
++    String16 place = String16::concat(
++        url.isEmpty() ? String16("<anonymous>") : url, ':',
++        String16::fromInteger(frame->GetLineNumber()), ':',
++        String16::fromInteger(frame->GetColumn()));
++    frames.append(String16::concat(
++        "\n    at ",
++        name.isEmpty() ? place : String16::concat(name, " (", place, ')')));
++  }
++  return frames.toString();
++}
++
+ // Build a description from an exception using the following pattern:
+@@ -396,17 +418,3 @@
+ 
+-  std::optional<String16> stack;
+-  {
+-    v8::Local<v8::Value> stackValue;
+-    if (getErrorProperty(context, object, toV8String(isolate, "stack"))
+-            .ToLocal(&stackValue) &&
+-        stackValue->IsString()) {
+-      String16 stackString =
+-          toProtocolString(isolate, stackValue.As<v8::String>());
+-      size_t pos = stackString.find("\n    at ");
+-      if (pos != String16::kNotFound) {
+-        stack = stackString.substring(pos);
+-      }
+-    }
+-    if (tryCatch.HasTerminated()) return String16();
+-  }
++  std::optional<String16> stack = framesOfError(isolate, object);
+ 
+@@ -1497,4 +1505,8 @@
+   // side-effect free, and call all getters which do not produce side effects.
++  if (object->IsNativeError()) return true;
+   if (!name->IsString()) return false;
+   v8::Isolate* isolate = v8::Isolate::GetCurrent();
++  if (name.As<v8::String>()->StringEquals(toV8String(isolate, "stack"))) {
++    return true;
++  }
+   if (!name.As<v8::String>()->StringEquals(toV8String(isolate, "body"))) {

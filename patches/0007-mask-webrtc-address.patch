@@ -1,0 +1,54 @@
+--- a/chrome/browser/renderer_preferences_util.cc
++++ b/chrome/browser/renderer_preferences_util.cc
+@@ -26,6 +26,8 @@
+ #include "components/language/core/browser/pref_names.h"
+ #include "components/prefs/pref_service.h"
++#include "components/proxy_config/proxy_config_pref_names.h"
+ #include "components/universal_optout/features.h"
+ #include "components/universal_optout/prefs.h"
++#include "content/public/browser/devtools_manager_delegate.h"
+ #include "content/public/browser/renderer_preferences_util.h"
+ #include "media/media_buildflags.h"
+@@ -172,4 +174,16 @@
+       pref_service->GetString(prefs::kWebRTCIPHandlingPolicy));
+ 
++  auto env = base::Environment::Create();
++  if (pref_service->FindPreference(prefs::kWebRTCIPHandlingPolicy)
++          ->IsDefaultValue() &&
++      pref_service->FindPreference(proxy_config::prefs::kProxy)
++          ->IsDefaultValue() &&
++      !profile->GetUserData(content::kDevToolsProxyKey) &&
++      !env->HasVar("all_proxy") && !env->HasVar("auto_proxy") &&
++      !env->HasVar("http_proxy") && !env->HasVar("https_proxy")) {
++    prefs->webrtc_ip_handling_policy =
++        blink::mojom::WebRtcIpHandlingPolicy::kDefault;
++  }
++
+   for (const base::Value& entry :
+        pref_service->GetList(prefs::kWebRTCIPHandlingUrl)) {
+--- a/content/browser/devtools/protocol/target_handler.cc
++++ b/content/browser/devtools/protocol/target_handler.cc
+@@ -1614,4 +1614,6 @@
+ 
+   if (pending_proxy_config_) {
++    context->SetUserData(kDevToolsProxyKey,
++                         std::make_unique<base::SupportsUserData::Data>());
+     contexts_with_overridden_proxy_[context->UniqueId()] =
+         std::move(*pending_proxy_config_);
+@@ -1708,4 +1710,6 @@
+   // the browser context. Account for this use case.
+   if (pending_proxy_config_) {
++    browser_context->SetUserData(
++        kDevToolsProxyKey, std::make_unique<base::SupportsUserData::Data>());
+     context_params->initial_proxy_config =
+         net::ProxyConfigWithAnnotation(std::move(*pending_proxy_config_),
+--- a/content/public/browser/devtools_manager_delegate.h
++++ b/content/public/browser/devtools_manager_delegate.h
+@@ -26,4 +26,7 @@
+ namespace content {
+ 
++// User data key on a BrowserContext that a DevTools client gave its own proxy.
++inline constexpr char kDevToolsProxyKey[] = "devtools_proxy";
++
+ class DevToolsAgentHostClientChannel;
+ class MediaStreamUI;

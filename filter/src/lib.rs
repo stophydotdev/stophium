@@ -64,5 +64,14 @@ mod tests {
                 "{kind} {path}"
             );
         }
+        for host in [
+            "js.datadome.co",
+            "client.perimeterx.net",
+            "a.px-cloud.net",
+            "m.stripe.com",
+            "cdn4.forter.com",
+        ] {
+            assert!(!blocks(&format!("https://{host}/"), source, "script"));
+        }
     }
 }
