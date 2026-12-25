@@ -1,8 +1,9 @@
-"""Read pages through stophwright without drawing them when their HTML has the answer."""
+"""Faster ways to open and read pages through stophwright."""
 
 import asyncio
 import contextlib
 import re
+import uuid
 
 from stophwright.async_api import Error
 
@@ -19,6 +20,33 @@ _FIND = r"""([body, type, selector]) => {
     return null;
   }
 }"""
+
+
+async def new_page(context):
+    """Open a page in a window of its own, sharing the context's cookies.
+
+    Chromium draws tabs behind another about once a second, and every click waits for that.
+    """
+    if not hasattr(context, "_stophium_lock"):
+        context._stophium_lock = asyncio.Lock()
+        context._stophium_id = None
+    async with context._stophium_lock:
+        if not context._stophium_id:
+            page = await context.new_page()
+            session = await context.new_cdp_session(page)
+            info = await session.send("Target.getTargetInfo")
+            await session.detach()
+            context._stophium_id = info["targetInfo"]["browserContextId"]
+            return page
+    url = f"about:blank#{uuid.uuid4()}"
+    params = {"url": url, "browserContextId": context._stophium_id, "newWindow": True}
+    browser = await context.browser.new_browser_cdp_session()
+    try:
+        async with context.expect_page(lambda page: page.url == url) as opened:
+            await browser.send("Target.createTarget", params)
+        return await opened.value
+    finally:
+        await browser.detach()
 
 
 class _Parser:

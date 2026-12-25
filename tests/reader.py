@@ -12,7 +12,7 @@ import time
 from stophwright.async_api import Error, async_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "python"))
-from stophium import Reader
+from stophium import Reader, new_page
 
 HTML = "text/html; charset=utf-8"
 PAGES = {
@@ -30,6 +30,12 @@ PAGES = {
     ),
     "/denied": (403, HTML, b"<b>denied</b><script src=/app.js></script>"),
     "/none": (404, HTML, b"<b>nothing</b>"),
+    "/buttons": (
+        200,
+        HTML,
+        b"<button id=a>a</button><button id=b style='margin:400px'>b</button>"
+        b"<script>clicks = 0; onclick = (e) => { clicks += e.isTrusted; }</script>",
+    ),
     "/app.js": (200, "text/javascript", b"document.body.innerHTML += '<p>added</p>'"),
 }
 seen = collections.Counter()
@@ -57,12 +63,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+async def frame_time(page):
+    return await page.evaluate("""() => new Promise((resolve) => {
+      const start = performance.now();
+      let frames = 0;
+      const next = () => ++frames === 10 ? resolve((performance.now() - start) / 10) : requestAnimationFrame(next);
+      next();
+    })""")
+
+
+async def check_windows(browser, root):
+    context = await browser.new_context()
+    pages = await asyncio.gather(*(new_page(context) for _ in range(4)))
+    assert len(set(pages)) == len(context.pages) == 4, "a page was mixed up"
+
+    async def click(page):
+        await page.goto(f"{root}/buttons")
+        for _ in range(3):
+            await page.click("#a")
+            await page.click("#b")
+        assert await page.evaluate("clicks") == 6
+
+    await asyncio.gather(*map(click, pages))
+    times = await asyncio.gather(*map(frame_time, pages))
+    assert max(times) < 200, f"a page draws slowly: {times}"
+    await pages[0].evaluate("document.cookie = 'a=b'")
+    assert await pages[3].evaluate("document.cookie") == "a=b", "cookies are not shared"
+    for page in pages:
+        await page.close()
+    await (await new_page(context)).goto(f"{root}/buttons")
+    await context.close()
+
+
 async def main():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     root = f"http://127.0.0.1:{server.server_port}"
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=sys.argv[1])
+        await check_windows(browser, root)
         context = await browser.new_context()
         reader = await Reader.open(context)
         assert await reader.read(f"{root}/plain", "p") == ["café", "two"]

@@ -29,3 +29,17 @@ asyncio.run(main())
 - **Close every context you open.**
 - **Pages that need no login can share a context.** Opening tabs in one is faster than
   a new context each time.
+
+## Clicking in several pages of one context
+
+Chromium draws tabs behind another only about once a second, and each click waits for
+that. `new_page` from `stophium.py` gives every page its own window, with the same cookies:
+
+```python
+from stophium import new_page
+
+page = await new_page(context)
+```
+
+Four or more pages clicking at once took about 0.23 s per click instead of 1.6 s. Set
+`PYTHONPATH` as in [Reading pages faster](reader.md). Contexts with one page do not need it.
