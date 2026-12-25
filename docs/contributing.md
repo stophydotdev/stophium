@@ -1,4 +1,4 @@
-# Development
+# Contributing
 
 Install Clang, clang-format, clang-tidy, CMake 3.25+, Ninja, stable Rust from
 [rustup](https://rustup.rs) with Clippy and rustfmt, Python 3, patch, curl, xz

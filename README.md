@@ -1,8 +1,8 @@
 # Stophium
 
 A stealthy, lighter Chromium for browser agents and scraping. Works with
-[stophwright](https://github.com/stophydotdev/stophwright), Puppeteer, browser-use
-and any CDP client.
+[stophwright](https://github.com/stophydotdev/stophwright), Puppeteer and any
+CDP client.
 
 - **Fast:** reads about 3x more articles per minute than Chromium
 - **Stealthy:** hides automation in the browser itself, with no plugins
@@ -20,7 +20,8 @@ curl -fsSL https://raw.githubusercontent.com/stophydotdev/stophium/main/install.
 Or Docker:
 
 ```sh
-docker run -d --security-opt seccomp=unconfined -p 127.0.0.1:9222:9222 ghcr.io/stophydotdev/stophium
+docker run -d --security-opt seccomp=unconfined --shm-size 512m \
+  -p 127.0.0.1:9222:9222 ghcr.io/stophydotdev/stophium
 ```
 
 Keep port 9222 on localhost. Anyone who can reach it controls the browser.
@@ -54,10 +55,10 @@ With Docker, use `p.chromium.connect_over_cdp("http://127.0.0.1:9222")` instead.
 
 reCAPTCHA v3 scored it 0.9, and it passed Cloudflare Turnstile. No browser passes
 everywhere: CreepJS still calls it 38% "like headless".
-[How we tested, and known gaps](docs/results.md)
+How we tested: [speed](docs/benchmarks.md), [stealth and known gaps](docs/stealth.md).
 
 ## More
 
-[Read pages faster](docs/reader.md) · [Troubleshooting](docs/troubleshooting.md) · [Build it yourself](docs/development.md)
+[Docs](docs/README.md) · [Read pages faster](docs/guide/reader.md) · [Troubleshooting](docs/guide/troubleshooting.md) · [Build it yourself](docs/contributing.md)
 
 [MIT](LICENSE), with [third-party notices](NOTICE.md). Not made or endorsed by Google.

@@ -1,0 +1,29 @@
+# Docker
+
+```sh
+docker run -d --security-opt seccomp=unconfined --shm-size 512m \
+  -p 127.0.0.1:9222:9222 ghcr.io/stophydotdev/stophium
+```
+
+```python
+browser = p.chromium.connect_over_cdp("http://127.0.0.1:9222")
+page = browser.new_context().new_page()
+```
+
+- **Keep port 9222 on localhost.** Anyone who can reach it controls the browser.
+- **`seccomp=unconfined`** lets Chromium start its own sandbox. Docker's default profile blocks it.
+- **`--shm-size`** gives large pages enough shared memory.
+
+Joining a running browser uses Playwright's own code, so stophwright hides nothing
+there. Stophium still hides itself, but a page can spot Playwright's traces when you
+call `evaluate`. For the best stealth, install both in one container and use `launch()`.
+
+Pass browser options after `serve`:
+
+```sh
+docker run -d --security-opt seccomp=unconfined --shm-size 512m \
+  -p 127.0.0.1:9222:9222 ghcr.io/stophydotdev/stophium serve --stophium-no-block
+```
+
+The image runs on Intel/AMD and ARM. To stay on one version, use its tag, such as
+`ghcr.io/stophydotdev/stophium:159.0.8154.112-1`.
