@@ -1,0 +1,56 @@
+--- a/content/browser/devtools/protocol/page_handler.cc
++++ b/content/browser/devtools/protocol/page_handler.cc
+@@ -2195,12 +2195,15 @@
+   if (state == Page::SetWebLifecycleState::StateEnum::Frozen) {
+     // TODO(fmeawad): Instead of forcing a visibility change, only allow
+     // freezing a page if it was already hidden.
++    web_contents->SetAsleep(true);
+     web_contents->WasHidden();
+     web_contents->SetPageFrozen(true);
+     return Response::Success();
+   }
+   if (state == Page::SetWebLifecycleState::StateEnum::Active) {
++    web_contents->SetAsleep(false);
+     web_contents->SetPageFrozen(false);
++    web_contents->WasShown();
+     return Response::Success();
+   }
+   return Response::ServerError("Unidentified lifecycle state");
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -2876,6 +2876,7 @@
+     ++hidden_capturer_count_;
+   } else {
+     ++visible_capturer_count_;
++    asleep_ = false;
+   }
+ 
+   if (stay_awake) {
+@@ -5332,6 +5333,9 @@
+   // Only hide the page if there are no entities capturing screenshots
+   // or video (e.g. mirroring or WebXR). If there are, apply the correct state
+   // of kHidden or kHiddenButPainting.
++  if (asleep_) {
++    return PageVisibilityState::kHidden;
++  }
+   bool web_contents_visible_in_vr = false;
+ #if BUILDFLAG(ENABLE_VR)
+   web_contents_visible_in_vr =
+--- a/content/browser/web_contents/web_contents_impl.h
++++ b/content/browser/web_contents/web_contents_impl.h
+@@ -538,6 +538,7 @@
+   void SyncRendererPrefs() override;
+   void Stop() override;
+   void SetPageFrozen(bool frozen) override;
++  void SetAsleep(bool asleep) { asleep_ = asleep; }
+   std::unique_ptr<WebContents> Clone() override;
+   void ReloadFocusedFrame() override;
+   void Undo() override;
+@@ -2547,6 +2548,7 @@
+   // the underlying Page is set to fully visible. Otherwise, it is set
+   // to be hidden but still paint.
+   int visible_capturer_count_ = 0;
++  bool asleep_ = false;
+   int hidden_capturer_count_ = 0;
+ 
+   // The last notified Capture Handle configuration.
