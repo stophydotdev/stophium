@@ -116,6 +116,14 @@ upload_file("#file", os.path.abspath("cv.txt"))
 until("sent.textContent === 'my cv'")
 """,
     "screenshot": "seen = colors(); assert seen == [(0, 0, 1), (0, 1, 0)], seen",
+    "fresh screenshot": """
+for n in (40, 200):
+    js(f"document.querySelector('div').style.background = 'rgb({n}, {n}, {n})'")
+    time.sleep(0.2)
+    seen = Image.open(screenshot()).convert("RGB").getpixel((50, 10))
+    assert all(abs(part - n) < 9 for part in seen), seen
+js("document.querySelector('div').style.background = 'rgb(0, 0, 255)'")
+""",
     "scroll a list": """
 x, y = js("const { x, y } = list.getBoundingClientRect(); return [x + 20, y + 20]")
 scroll(x, y, dy=300)
