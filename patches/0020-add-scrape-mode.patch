@@ -1,0 +1,34 @@
+--- a/chrome/browser/headless/headless_mode_init.cc
++++ b/chrome/browser/headless/headless_mode_init.cc
+@@ -79,6 +79,10 @@
+       command_line.AppendSwitch(::switches::kNoFirstRun);
+     }
+ 
++    if (command_line.HasSwitch("stophium-scrape")) {
++      command_line.AppendSwitch(::switches::kDisableSiteIsolation);
++    }
++
+     // Explicitly specify unique user data dir because if there is no one
+     // provided, Chrome will fall back to the default one which will prevent
+     // parallel headless processes execution, see https://crbug.com/40280278.
+--- a/content/browser/devtools/protocol/emulation_handler.cc
++++ b/content/browser/devtools/protocol/emulation_handler.cc
+@@ -7,6 +7,7 @@
+ #include <utility>
+ 
+ #include "base/check_deref.h"
++#include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/notreached.h"
+@@ -1049,6 +1050,10 @@
+ }
+ 
+ Response EmulationHandler::SetFocusEmulationEnabled(bool enabled) {
++  // Playwright keeps every tab visible with this.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch("stophium-scrape")) {
++    return Response::Success();
++  }
+   if (host_) {
+     host_->render_view_host()->GetWidget()->SetFocusEmulationEnabled(enabled);
+   }

@@ -29,3 +29,27 @@ asyncio.run(main())
 - **Close every context you open.**
 - **Pages that need no login can share a context.** Opening tabs in one is faster than
   a new context each time.
+
+## Scrape mode
+
+`--stophium-scrape` trades safety and some page features for speed. It is off by default.
+Use it with one context, and open a tab for each page:
+
+```python
+browser = await p.chromium.launch(executable_path=path, args=["--stophium-scrape"])
+context = await browser.new_context()
+```
+
+It suits reading many public pages. Do not log in with it, or let an agent click around.
+
+In a test build it opened 16% more pages a minute than the same tabs without it, with 14%
+less CPU and 18% less memory (median of 5 runs, 8 tabs, 4 cores, local pages).
+
+- **Sites are not kept apart.** Pages from different sites can share a process, so one that
+  breaks out of the page can read the others. Chromium's sandbox stays on.
+- **Only the newest tab is shown.** The others see `visibilityState` "hidden", no focus and
+  no animation frames. A site can check for that.
+- **Hidden tabs do not scroll with the wheel or load lazy content.** In them `click`,
+  `mouse.wheel` and `scroll_into_view_if_needed` wait until they time out. Reading, `fill`,
+  `select_option`, `screenshot` and `pdf` work.
+- **`await page.bring_to_front()`** shows a tab when you need the rest.

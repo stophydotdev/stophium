@@ -51,6 +51,8 @@ python tests/agent.py .tools/source/build/src/out/Default/chrome
 A browser without patch 0019, such as release 159.0.8154.112-1, fails its `read`
 limit and its `ended requests` step.
 
+`tests/scrape.py` checks `--stophium-scrape` the same way, with Playwright.
+
 Give it a GPU at `/dev/dri/renderD128` when you can. Without one, software
 rendering draws pixels the GPU it names would not. Chromium calls that
 software path, SwiftShader, unsafe for untrusted pages.
