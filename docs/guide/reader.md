@@ -28,10 +28,10 @@ PYTHONPATH=~/.local/share/stophium/current python read.py
 
 | | |
 |---|---|
-| `Reader.open(context)` | Opens a reader. It uses two tabs |
+| `Reader.open(context)` | Opens a reader in its own tab. Readers in a context share one more |
 | `reader.read(url, selector, timeout=30)` | The text of every match, as a list |
 | `reader.page` | The page, when it had to load normally |
-| `reader.close()` | Closes both tabs |
+| `reader.close()` | Closes its tab, and the shared one after the last reader |
 
 `read` raises `TimeoutError` when nothing matches in time, and `ConnectionError` when
 the page cannot load.

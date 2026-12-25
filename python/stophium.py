@@ -7,7 +7,7 @@ import re
 from playwright.async_api import Error
 
 _FIND = r"""([body, type, selector]) => {
-  const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+  const bytes = Uint8Array.fromBase64(body);
   const start = new TextDecoder("latin1").decode(bytes.subarray(0, 1024));
   const charset = /charset=["']?([\w-]+)/i.exec(type) ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(start);
   try {
@@ -19,6 +19,48 @@ _FIND = r"""([body, type, selector]) => {
     return null;
   }
 }"""
+
+
+class _Parser:
+    """One blank tab that every reader in a context shares."""
+
+    def __init__(self, context):
+        self._context = context
+        self._lock = asyncio.Lock()
+        self._page = None
+        self._readers = 0
+
+    @classmethod
+    def of(cls, context):
+        if not hasattr(context, "_stophium_parser"):
+            context._stophium_parser = cls(context)
+        return context._stophium_parser
+
+    async def join(self):
+        await self._open()
+        self._readers += 1
+
+    async def leave(self):
+        self._readers -= 1
+        if not self._readers and self._page:
+            page, self._page = self._page, None
+            await page.close()
+
+    async def find(self, *args):
+        page = await self._open()
+        return await page.evaluate(_FIND, args)
+
+    async def _open(self):
+        async with self._lock:
+            if not self._page:
+                self._page = await self._context.new_page()
+                self._page.once("crash", self._crashed)
+            return self._page
+
+    async def _crashed(self, page):
+        if self._page is page:
+            self._page = None
+        await page.close()
 
 
 class Reader:
@@ -36,14 +78,17 @@ class Reader:
     @classmethod
     async def open(cls, context):
         page = await context.new_page()
-        parser = await context.new_page()
         session = await context.new_cdp_session(page)
         tree = await session.send("Page.getFrameTree")
+        parser = _Parser.of(context)
+        await parser.join()
         return cls(page, parser, session, tree["frameTree"]["frame"]["id"])
 
     async def close(self):
+        parser, self._parser = self._parser, None
         await self.page.close()
-        await self._parser.close()
+        if parser:
+            await parser.leave()
 
     async def read(self, url, selector, timeout=30):
         """Return the text of every element that matches selector.
@@ -114,4 +159,4 @@ class Reader:
         body = await self._session.send(
             "Fetch.getResponseBody", {"requestId": response["requestId"]}
         )
-        return await self._parser.evaluate(_FIND, [body["body"], kind, selector])
+        return await self._parser.find(body["body"], kind, selector)

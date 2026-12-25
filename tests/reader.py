@@ -2,13 +2,14 @@
 
 import asyncio
 import collections
+import contextlib
 import http.server
 import pathlib
 import sys
 import threading
 import time
 
-from playwright.async_api import async_playwright
+from playwright.async_api import Error, async_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "python"))
 from stophium import Reader
@@ -97,6 +98,25 @@ async def main():
             return_exceptions=True,
         )
         assert isinstance(slow, TimeoutError) and isinstance(waiting, TimeoutError)
+        assert await reader.read(f"{root}/plain", "p") == ["café", "two"]
+        readers = await asyncio.gather(*(Reader.open(context) for _ in range(3)))
+        assert len(context.pages) == 5, "readers do not share a parser"
+        texts = await asyncio.gather(*(r.read(f"{root}/plain", "p") for r in readers))
+        assert texts == [["café", "two"]] * 3
+        await readers[0].close()
+        await readers[0].close()
+        assert await readers[1].read(f"{root}/plain", "p") == ["café", "two"]
+        parser = next(p for p in context.pages if p not in [r.page for r in [reader, *readers]])
+        closed = asyncio.Event()
+        parser.once("close", lambda _: closed.set())
+        with contextlib.suppress(Error):
+            await parser.goto("chrome://crash")
+        await asyncio.wait_for(closed.wait(), 5)
+        assert await reader.read(f"{root}/plain", "p") == ["café", "two"]
+        for each in (reader, *readers[1:]):
+            await each.close()
+        assert not context.pages, "a tab stayed open"
+        reader = await Reader.open(context)
         assert await reader.read(f"{root}/plain", "p") == ["café", "two"]
         await reader.close()
         await browser.close()
