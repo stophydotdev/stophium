@@ -11,7 +11,7 @@ import time
 from playwright.async_api import async_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "python"))
-from stophium import Reader
+from stophium import Reader, free_memory
 
 HTML = "text/html; charset=utf-8"
 PAGES = {
@@ -99,6 +99,14 @@ async def main():
         assert isinstance(slow, TimeoutError) and isinstance(waiting, TimeoutError)
         assert await reader.read(f"{root}/plain", "p") == ["café", "two"]
         await reader.close()
+        page = await context.new_page()
+        await page.goto(f"{root}/plain")
+        await page.evaluate("unused = new WeakRef(new Array(1e6)); ticks = 0; setInterval(() => ticks++, 20)")
+        assert await page.evaluate("unused.deref() !== undefined")
+        await free_memory(browser)
+        assert await page.evaluate("unused.deref() === undefined"), "unused memory was kept"
+        before = await page.evaluate("ticks")
+        await page.wait_for_function("before => ticks > before + 2", arg=before, timeout=2000)
         await browser.close()
 
 

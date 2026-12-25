@@ -1,4 +1,4 @@
-"""Read pages through Playwright without drawing them when their HTML has the answer."""
+"""Read pages without drawing them, and free the memory of open pages, through Playwright."""
 
 import asyncio
 import contextlib
@@ -19,6 +19,21 @@ _FIND = r"""([body, type, selector]) => {
     return null;
   }
 }"""
+
+
+async def free_memory(browser):
+    """Give back memory that the browser's open pages no longer use. They keep running."""
+    pages = [page for context in browser.contexts for page in context.pages]
+    await asyncio.gather(*(_free(page) for page in pages if not page.is_closed()))
+
+
+async def _free(page):
+    session = await page.context.new_cdp_session(page)
+    try:
+        await session.send("HeapProfiler.collectGarbage")
+        await session.send("Memory.simulatePressureNotification", {"level": "critical"})
+    finally:
+        await session.detach()
 
 
 class Reader:
