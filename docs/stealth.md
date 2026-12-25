@@ -18,10 +18,7 @@ Stophium hides the browser, and stophwright hides the library driving it. On the
 page, plain Playwright reported a 1280 x 720 screen and left its name in `evaluate`
 stacks. stophwright did neither.
 
-stophwright also moves the mouse along curved paths and holds keys and buttons for 40 to
-60 ms. The browser adds none of this itself, so Puppeteer, plain Playwright and
-`connect_over_cdp` click and type like a script. Where no site checks,
-`launch(input="fast")` turns it off.
+Mouse and keys act as the script tells them, as in Chrome. Neither adds delays or paths.
 
 ## Results
 
