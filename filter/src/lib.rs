@@ -90,4 +90,30 @@ mod tests {
             assert!(!blocks(url, "https://shop.example/", "xmlhttprequest"));
         }
     }
+
+    #[test]
+    fn lets_through_bot_checks_served_by_the_site_itself() {
+        for (site, path) in [
+            ("https://www.walmart.com", "/px/PXu6b0qd2S/init.js"),
+            ("https://www.samsclub.com", "/px/PXsLC3j22K/init.js"),
+            ("https://www.bloomberg.com", "/8FCGYgk4/init.js"),
+            (
+                "https://www.fiverr.com",
+                "/px/client/PXK3bezZfO/main.min.js",
+            ),
+            ("https://shop.example", "/px/client/main.min.js"),
+        ] {
+            assert!(
+                !blocks(&format!("{site}{path}"), site, "script"),
+                "{site}{path}"
+            );
+        }
+        let source = "https://www.walmart.com/";
+        assert!(blocks("https://beacon.walmart.com/a.gif", source, "image"));
+        assert!(blocks(
+            "https://www.google-analytics.com/analytics.js",
+            source,
+            "script"
+        ));
+    }
 }
