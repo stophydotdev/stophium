@@ -1,0 +1,22 @@
+--- a/chrome/browser/devtools/protocol/target_handler.cc
++++ b/chrome/browser/devtools/protocol/target_handler.cc
+@@ -29,6 +29,7 @@
+ #include "ui/base/base_window.h"
+ #include "ui/base/mojom/window_open_disposition.mojom.h"
+ #include "ui/base/page_transition_types.h"
++#include "ui/display/screen.h"
+ #include "ui/gfx/geometry/rect.h"
+ 
+ namespace {
+@@ -130,7 +131,10 @@
+     }
+   }
+ 
+-  bool create_new_window = new_window.value_or(false);
++  // Tabs behind another draw about once a second, and input waits for that.
++  bool create_new_window =
++      new_window.value_or(display::Screen::Get()->IsHeadless() &&
++                          !background.value_or(false));
+   const bool should_focus = focus.value_or(!background.value_or(false));
+   const bool create_in_background =
+       background.value_or(false) || (focus.has_value() && !focus.value());
