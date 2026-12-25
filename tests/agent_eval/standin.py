@@ -49,6 +49,8 @@ class StandIn:
             raise ValueError("a forced tool_choice is not supported for this model")
         if (body.get("thinking") or {"type": "adaptive"})["type"] != "adaptive":
             raise ValueError("thinking must be adaptive")
+        if (body.get("output_config") or {}).get("effort") != "medium":
+            raise ValueError("the effort is not set")
         if body["messages"][-1]["role"] == "assistant":
             raise ValueError("a prefilled answer is not supported")
         plain = without_cache_marks(body)

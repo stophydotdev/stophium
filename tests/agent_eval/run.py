@@ -31,7 +31,7 @@ import fixtures
 import jail
 import report
 import tasks
-from gate import LIMIT, MAX_OUTPUT, MODEL, UnixServer
+from gate import EFFORT, LIMIT, MAX_OUTPUT, MODEL, UnixServer
 from standin import StandIn
 
 BASE, PRIVATE = jail.BASE, pathlib.Path("/var/tmp/stophium-eval-private")
@@ -46,7 +46,7 @@ BROWSERS = {
 }
 SLOTS, STEPS, SECONDS, SEED = 2, 15, 240, 20261225
 SETTINGS = {
-    "model": MODEL, "max_tokens": MAX_OUTPUT, "mode": "ultrafast", "reasoning": "medium", "steps": STEPS, "seconds": SECONDS,
+    "model": MODEL, "max_tokens": MAX_OUTPUT, "mode": "ultrafast", "reasoning": EFFORT, "steps": STEPS, "seconds": SECONDS,
     "gate": f"http://127.0.0.1:{jail.PORTS['gate']}", "proxy": f"http://127.0.0.1:{jail.PORTS['egress']}",
 }  # fmt: skip
 
@@ -321,6 +321,8 @@ def rehearse():
     stand_in = StandIn()
     planned("pilot", [task for task in tasks.LOCAL if task.name in ("form", "table", "menu")], stand_in)
     stand_in.usage = {"output_tokens": 8000, "cache_creation_input_tokens": 8000}
+    with open(PRIVATE / "ledger-stand-in.jsonl", "a") as ledger:
+        ledger.write(json.dumps({"event": "carry", "usd": 5.0}) + "\n")
     rows, state, stop = planned("full", tasks.LOCAL, stand_in)
     assert stop == "the money limit was reached", stop
     assert state["spent"] + state["reserved"] <= LIMIT, state

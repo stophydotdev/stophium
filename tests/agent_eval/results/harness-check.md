@@ -7,19 +7,19 @@ spent, so this says nothing about how well an AI agent does. Dollar amounts are 
 
 | | Stophium | Chrome |
 |-|-|-|
-| correct | 32 | 30 |
+| correct | 32 | 31 |
 | wrong | 0 | 0 |
 | gave up | 0 | 0 |
-| blocked | 4 | 6 |
+| blocked | 4 | 5 |
 | limit | 0 | 0 |
 | harness error | 0 | 0 |
-| runs that met a block page | 4 | 6 |
+| runs that met a block page | 4 | 5 |
 | median steps | 2 | 2 |
-| median seconds | 3.05 | 3.5 |
-| median cost, $ | 0.0403 | 0.0403 |
+| median seconds | 3.15 | 3.2 |
+| median cost, $ | 0.0201 | 0.0201 |
 
-- Finished: only Stophium 2, only Chrome 0. Difference in share, 95% interval +0% to +14%; exact paired test p = 0.50.
-- Met a block page: only Stophium 0, only Chrome 2. Difference in share, 95% interval -14% to +0%; exact paired test p = 0.50.
+- Finished: only Stophium 1, only Chrome 0. Difference in share, 95% interval +0% to +8%; exact paired test p = 1.00.
+- Met a block page: only Stophium 0, only Chrome 1. Difference in share, 95% interval -8% to +0%; exact paired test p = 1.00.
 
 | Round | Task | Kind | Stophium | Chrome |
 |-|-|-|-|-|
@@ -55,7 +55,7 @@ spent, so this says nothing about how well an AI agent does. Dollar amounts are 
 | 0 | crates | reference | correct | correct |
 | 0 | gutenberg | reference | correct | correct |
 | 0 | hackernews | reference | correct | correct |
-| 0 | pypi ⚠ | reference | correct | blocked (Other) |
+| 0 | pypi | reference | correct | correct |
 | 0 | rfc | reference | correct | correct |
 | 0 | wikipedia | reference | correct | correct |
 | 0 | worldbank | reference | blocked (Cloudflare) | blocked (Cloudflare) |

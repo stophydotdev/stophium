@@ -21,12 +21,13 @@ import urllib.error
 import urllib.request
 import uuid
 
-MODEL = "claude-opus-5-6"
+MODEL = "claude-sonnet-5-6"
+EFFORT = "medium"  # set on every request, the same for both browsers
 LIMIT = 9.50
 UPSTREAM = "https://api.anthropic.com"
 PRICING = "https://platform.claude.com/docs/en/about-claude/pricing.md"
 # Dollars per million tokens. The whole 1M context has one price. `check_prices` compares them with the live page.
-PRICES = {"input": 4.0, "write_5m": 5.0, "write_1h": 8.0, "read": 0.20, "output": 20.0}
+PRICES = {"input": 2.0, "write_5m": 2.5, "write_1h": 4.0, "read": 0.10, "output": 10.0}
 US_ONLY = 1.1  # the price multiplier when inference is kept in the US
 MAX_OUTPUT = 8192
 IMAGE_TOKENS = 5000  # above the most visual tokens one image can cost
@@ -44,7 +45,7 @@ class Refused(Exception):
 def check_prices():
     request = urllib.request.Request(PRICING, headers={"User-Agent": "agent-eval/1.0"})
     page = urllib.request.urlopen(request, timeout=30).read().decode()
-    row = re.search(r"^\| Claude Opus 5\.6 \|(.+)$", page, re.M)
+    row = re.search(r"^\| Claude Sonnet 5\.6 \|(.+)$", page, re.M)
     live = [float(price) for price in re.findall(r"\$([\d.]+) / MTok", row[1])] if row else []
     expected = [PRICES[name] for name in ("input", "write_5m", "write_1h", "read", "output")]
     if live != expected:
@@ -153,6 +154,12 @@ class Gate:
             raise Refused(400, "invalid_request_error", "The gate does not stream")
         if not isinstance(body.get("max_tokens"), int) or not 0 < body["max_tokens"] <= MAX_OUTPUT:
             raise Refused(400, "invalid_request_error", f"max_tokens must be 1 to {MAX_OUTPUT}")
+        if body.get("output_config") != {"effort": EFFORT}:
+            raise Refused(400, "invalid_request_error", f"The effort must be {EFFORT}")
+        if body.get("thinking", {"type": "adaptive"}).get("type") != "adaptive":
+            raise Refused(400, "invalid_request_error", "The model only takes adaptive thinking")
+        if (body.get("tool_choice") or {"type": "auto"}).get("type") not in ("auto", "none"):
+            raise Refused(400, "invalid_request_error", "The model does not take a forced tool_choice")
         if any(tool.get("type", "custom") != "custom" for tool in body.get("tools") or []):
             raise Refused(400, "invalid_request_error", "The gate only allows custom tools")
 

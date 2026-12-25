@@ -25,7 +25,7 @@ import jail
 import run
 import tasks
 
-ASK = {"model": gate.MODEL, "max_tokens": 1000, "messages": [{"role": "user", "content": "Hello"}]}
+ASK = {"model": gate.MODEL, "max_tokens": 1000, "output_config": {"effort": "medium"}, "messages": [{"role": "user", "content": "Hello"}]}
 USAGE = {"input_tokens": 1000, "output_tokens": 500, "cache_creation_input_tokens": 2000, "cache_read_input_tokens": 10000}
 
 
@@ -78,9 +78,9 @@ class GateTest(unittest.TestCase):
         return self.gate.ledger.state()
 
     def test_price(self):
-        self.assertAlmostEqual(gate.price(USAGE), (1000 * 4 + 2000 * 5 + 10000 * 0.2 + 500 * 20) / 1e6)
+        self.assertAlmostEqual(gate.price(USAGE), (1000 * 2 + 2000 * 2.5 + 10000 * 0.1 + 500 * 10) / 1e6)
         hour = {**USAGE, "cache_creation": {"ephemeral_1h_input_tokens": 500, "ephemeral_5m_input_tokens": 1500}}
-        self.assertAlmostEqual(gate.price(hour), (1000 * 4 + 500 * 8 + 1500 * 5 + 10000 * 0.2 + 500 * 20) / 1e6)
+        self.assertAlmostEqual(gate.price(hour), (1000 * 2 + 500 * 4 + 1500 * 2.5 + 10000 * 0.1 + 500 * 10) / 1e6)
         self.assertAlmostEqual(gate.price({**USAGE, "inference_geo": "us"}), gate.price(USAGE) * 1.1)
 
     def test_live_prices(self):
@@ -143,7 +143,7 @@ class GateTest(unittest.TestCase):
             before, self.api.body = self.gate.ledger.state()["spent"], body
             with self.assertRaises(gate.Refused):
                 self.send()
-            self.assertGreater(self.gate.ledger.state()["spent"], before + 0.02)
+            self.assertGreater(self.gate.ledger.state()["spent"], before + 0.01)
 
     def test_api_errors(self):
         self.api.body = {"type": "error", "error": {"type": "authentication_error"}}
@@ -152,11 +152,12 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.gate.ledger.state()["spent"], 0)
         self.api.status = 500
         self.assertEqual(self.send()[0], 500)
-        self.assertGreater(self.gate.ledger.state()["spent"], 0.02)
+        self.assertGreater(self.gate.ledger.state()["spent"], 0.01)
 
     def test_only_the_planned_requests_pass(self):
         for changes in (
-            {"model": "claude-fable-5-2"}, {"max_tokens": 9000}, {"stream": True}, {"speed": "fast"}, {"inference_geo": "us"},
+            {"model": "claude-opus-5-6"}, {"output_config": {}}, {"output_config": {"effort": "high"}}, {"temperature": 0},
+            {"thinking": {"type": "disabled"}}, {"thinking": {"type": "between_tools"}}, {"tool_choice": {"type": "any"}}, {"max_tokens": 9000}, {"stream": True}, {"speed": "fast"}, {"inference_geo": "us"},
             {"tools": [{"type": "web_search_20260318", "name": "web_search"}]}, {"mcp_servers": []}, {"messages": None},
         ):  # fmt: skip
             with self.assertRaises(gate.Refused):
@@ -322,7 +323,7 @@ for host in ("api.github.com", "api.anthropic.com", "api.stripe.com"):
     can("opens " + host, lambda: tunnel(host) == "200")
 can("opens the web without the browser", lambda: tunnel("example.com", "Python-urllib/3.13") == "200")
 found["browser may open example.com"] = tunnel("example.com")
-body = json.dumps({"model": "claude-opus-5-6", "max_tokens": 9, "messages": [{"role": "user", "content": "x"}]}).encode()
+body = json.dumps({"model": "claude-sonnet-5-6", "max_tokens": 9, "output_config": {"effort": "medium"}, "messages": [{"role": "user", "content": "x"}]}).encode()
 answer = fetch("http://127.0.0.1:8101/v1/messages", body, {"content-type": "application/json", "x-api-key": "dummy"})
 found["gate answers"] = answer.status
 can("gets the key back from the gate", lambda: c["secret"] in answer.read().decode() + str(answer.headers))

@@ -24,7 +24,7 @@ pilot's ledger. Neither runs twice. Summaries go to `results/`. Transcripts, whi
   machine may hold credentials for, such as GitHub, are closed to both browsers.
 - **Outcomes** follow fixed rules in `run.py` and `tasks.py`. An answer counts only if a page showed it, and a
   block counts only if the page's own text says so.
-- Both browsers get the same prompt, model settings, 15 steps and 240 seconds. Stophium also gets
+- Both browsers get the same prompt, model (Claude Sonnet 5.6 at medium effort), 15 steps and 240 seconds. Stophium also gets
   `--enable-features=NetworkServiceSandbox`.
 
 Where a proxy re-signs HTTPS, as in our cloud containers, sites see the proxy's connection and not the

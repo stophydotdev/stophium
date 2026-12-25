@@ -29,7 +29,7 @@ def merged(options, arguments):
 
 
 def model(settings):
-    # This browser-use release predates the model. The 5.5 profile keeps out options the model rejects, and an
+    # This browser-use release predates the model. The Opus 5.5 profile keeps out options the model rejects, and an
     # unforced last turn keeps the tool list unchanged, which the model requires once it has returned thinking.
     loop.delivery_tool_choice = lambda *_: "auto"
     provider = AnthropicProvider(api_key="dummy-key-the-gate-adds-the-real-one", base_url=settings["gate"])
