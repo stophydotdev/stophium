@@ -40,6 +40,14 @@ Top-level documents, later redirect hops and WebSockets are outside this hook.
 
 The native browser hides automation by itself, for any CDP client that runs
 `chrome --headless`. `tests/stealth.py` checks what a page sees.
+`tests/agent.py` checks what a [browser-use](https://github.com/browser-use/browser-use)
+agent needs, without a model, and times each step. It is not part of `scripts/check`:
+
+```sh
+pip install browser-use==1.0.12
+python tests/agent.py .tools/source/build/src/out/Default/chrome
+```
+
 Give it a GPU at `/dev/dri/renderD128` when you can. Without one, software
 rendering draws pixels the GPU it names would not. Chromium calls that
 software path, SwiftShader, unsafe for untrusted pages.
