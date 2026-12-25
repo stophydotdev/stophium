@@ -94,7 +94,7 @@
 +    return false;
 +  }
    return true;
-@@ -4144,2 +4150,53 @@
+@@ -4144,2 +4150,45 @@
  
 +bool WebGLRenderingContextBase::IsSwiftShader() {
 +  return !isContextLost() &&
@@ -107,10 +107,6 @@
 +    return value;
 +  }
 +  switch (pname) {
-+    case GL_MAX_COLOR_ATTACHMENTS:
-+    case GL_MAX_DRAW_BUFFERS:
-+    case GL_MAX_SAMPLES:
-+      return 8;
 +    case GL_MAX_FRAGMENT_UNIFORM_BLOCKS:
 +    case GL_MAX_VERTEX_UNIFORM_BLOCKS:
 +      return 15;
@@ -131,10 +127,6 @@
 +    case GL_MAX_FRAGMENT_UNIFORM_COMPONENTS:
 +    case GL_MAX_VERTEX_UNIFORM_COMPONENTS:
 +      return 4096;
-+    case GL_MAX_RENDERBUFFER_SIZE:
-+    case GL_MAX_TEXTURE_SIZE:
-+    case GL_MAX_VIEWPORT_DIMS:
-+      return 16384;
 +    case GL_MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS:
 +    case GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS:
 +      return 262144;
@@ -148,7 +140,7 @@
 +}
 +
  ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
-@@ -4360,3 +4417,6 @@
+@@ -4360,3 +4412,6 @@
          return WebGLAny(script_state,
 -                        String(ContextGL()->GetString(GL_RENDERER)));
 +                        IsSwiftShader()
@@ -156,14 +148,14 @@
 +                                     "(CML GT2), OpenGL ES 3.2)")
 +                            : String(ContextGL()->GetString(GL_RENDERER)));
        }
-@@ -4371,3 +4431,5 @@
+@@ -4371,3 +4426,5 @@
          return WebGLAny(script_state,
 -                        String(ContextGL()->GetString(GL_VENDOR)));
 +                        IsSwiftShader()
 +                            ? String("Google Inc. (Intel)")
 +                            : String(ContextGL()->GetString(GL_VENDOR)));
        }
-@@ -4667,2 +4729,9 @@
+@@ -4667,2 +4724,9 @@
  
 +  if (IsSwiftShader()) {
 +    const bool is_float = precision_type == GL_LOW_FLOAT ||
@@ -173,13 +165,13 @@
 +  }
 +
    GLint range[2] = {0, 0};
-@@ -8142,3 +8211,4 @@
+@@ -8142,3 +8206,4 @@
    }
 -  return WebGLAny(script_state, value);
 +  return WebGLAny(script_state,
 +                  static_cast<GLint>(LimitOfNamedGpu(pname, value)));
  }
-@@ -8173,2 +8243,7 @@
+@@ -8173,2 +8238,7 @@
      case GL_ALIASED_LINE_WIDTH_RANGE:
 +      if (IsSwiftShader()) {
 +        value[1] = pname == GL_ALIASED_POINT_SIZE_RANGE ? 255 : 7.375;
@@ -187,7 +179,7 @@
 +      length = 2;
 +      break;
      case GL_DEPTH_RANGE:
-@@ -8196,2 +8271,4 @@
+@@ -8196,2 +8266,4 @@
      case GL_MAX_VIEWPORT_DIMS:
 +      value[0] = static_cast<GLint>(LimitOfNamedGpu(pname, value[0]));
 +      value[1] = static_cast<GLint>(LimitOfNamedGpu(pname, value[1]));

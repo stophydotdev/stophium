@@ -3,27 +3,41 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh
 export PATH="$PWD/.tools/venv/bin:$PATH"
+arch=${ARCH:-x64}
+[[ $arch == x64 || $arch == arm64 ]] || { echo "Unknown ARCH $arch. Use x64 or arm64." >&2; exit 1; }
 scripts/filters
 
 repo=$PWD/.tools/source
+cpu=x86_64 debian=amd64
+if [[ $arch == arm64 ]]; then
+  repo+=-arm64 cpu=aarch64 debian=arm64
+fi
+rustup target add "$cpu-unknown-linux-gnu"
 if [[ ! -d "$repo/.git" ]]; then
   git clone --depth 1 --branch "$version" --recurse-submodules --shallow-submodules \
     https://github.com/ungoogled-software/ungoogled-chromium-portablelinux.git "$repo"
 fi
 [[ $(git -C "$repo" rev-parse HEAD) == ce17c04d895ea10bec896f9bad096842bae99fce ]] || {
-  echo 'Unexpected portablelinux revision. Check .tools/source.' >&2
+  echo "Unexpected portablelinux revision. Check $repo." >&2
   exit 1
 }
-git -C "$repo" diff --quiet HEAD -- || { echo 'Local changes in .tools/source' >&2; exit 1; }
+git -C "$repo" diff --quiet HEAD -- || { echo "Local changes in $repo" >&2; exit 1; }
 export CXX="${CXX:-clang++}"
 out=$repo/build/src/out/Default
-cmake -S . -B build/native -G Ninja -DSTOPHIUM="$out/chrome" -DCMAKE_BUILD_TYPE=Release
-cmake --build build/native
 image="stophium-builder:$version"
 docker buildx build --load -t "$image" -f "$repo/docker/build.Dockerfile" "$repo/docker"
 docker run --rm --init -u "$(id -u):$(id -g)" -v "$repo:/repo" -v "$PWD/patches:/stophium:ro" \
-  -e JOBS="${JOBS:-2}" "$image" bash -eu -o pipefail /stophium/build.sh
+  -e JOBS="${JOBS:-2}" -e ARCH="$arch" "$image" bash -eu -o pipefail /stophium/build.sh
 
-install -m 755 filter/target/release/libstophium_filter.so "$out/"
+src=$repo/build/src
+RUSTFLAGS="-Clinker=$src/third_party/llvm-build/Release+Asserts/bin/clang -Clink-arg=--target=$cpu-linux-gnu -Clink-arg=-fuse-ld=lld -Clink-arg=--sysroot=$src/build/linux/debian_bullseye_$debian-sysroot" \
+  cargo build --manifest-path filter/Cargo.toml --release --locked --target "$cpu-unknown-linux-gnu"
+install -m 755 "filter/target/$cpu-unknown-linux-gnu/release/libstophium_filter.so" "$out/"
+if [[ $arch != $(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/') ]]; then
+  echo "Built $out for $arch. Run tests/stealth.py on an $arch machine."
+  exit
+fi
+cmake -S . -B build/native -G Ninja -DSTOPHIUM="$out/chrome" -DCMAKE_BUILD_TYPE=Release
+cmake --build build/native
 ctest --test-dir build/native --output-on-failure
 python3 tests/stealth.py "$out/chrome"

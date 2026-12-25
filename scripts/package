@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/common.sh
+arch=${ARCH:-x64}
+source=.tools/source
+[[ $arch == x64 ]] || source+=-$arch
+from=${1:-$source/build/src/out/Default}
+name=stophium-$version-linux-$arch
+out=dist/$name
+[[ ! -e $out ]] || { echo "$out already exists." >&2; exit 1; }
+mkdir -p "$out/locales" "$out/licenses/lists"
+cp -r "$from"/{chrome,chrome_crashpad_handler,chrome_{1,2}00_percent.pak,headless_command_resources.pak,icudtl.dat,lib{EGL,GLESv2,qt5_shim,qt6_shim,stophium_filter,vk_swiftshader}.so,libvulkan.so.1,resources,resources.pak,snapshot_blob.bin,v8_context_snapshot.bin,vk_swiftshader_icd.json} "$out/"
+cp "$from"/locales/*.pak "$out/locales/"
+objcopy=$source/build/src/third_party/llvm-build/Release+Asserts/bin/llvm-objcopy
+[[ -x $objcopy ]] || objcopy=objcopy
+for file in "$out"/chrome{,_crashpad_handler} "$out"/*.so{,.1}; do
+  "$objcopy" --strip-all "$file"
+done
+cp LICENSE NOTICE.md python/stophium.py "$out/"
+cp "$source/LICENSE" "$out/licenses/ungoogled-chromium-portablelinux.txt"
+cp "$source/ungoogled-chromium/LICENSE" "$out/licenses/ungoogled-chromium.txt"
+cp .tools/lists/{easylist,easyprivacy}.txt "$out/licenses/lists/"
+cargo metadata --manifest-path filter/Cargo.toml --format-version 1 --locked | python3 -c '
+import json, pathlib, sys
+for package in json.load(sys.stdin)["packages"]:
+    print("=" * 72, package["name"], package["version"], package["license"] or "", ", ".join(package["authors"]), sep="\n")
+    if package["name"] == "stophium-filter":
+        continue
+    texts = sorted(pathlib.Path(package["manifest_path"]).parent.glob("LICENSE*"))
+    texts += pathlib.Path("filter/licenses").glob(package["name"] + ".txt")
+    if not texts:
+        sys.exit("No license text for " + package["name"])
+    for text in texts:
+        print(text.read_text(errors="replace"))
+' > "$out/licenses/filter-libraries.txt"
+tar -C dist -cf - "$name" | xz -T0 -6 > "dist/$name.tar.xz"
+( cd dist && sha256sum "$name.tar.xz" | tee "$name.tar.xz.sha256" )

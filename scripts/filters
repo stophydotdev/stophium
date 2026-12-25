@@ -2,9 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh
-base=https://raw.githubusercontent.com/uBlockOrigin
-cdn=$base/uAssetsCDN/cdf1284bf958155aea5dd876c87c84e78fbc1140/thirdparties
+cdn=https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/cdf1284bf958155aea5dd876c87c84e78fbc1140/thirdparties
 fetch .tools/lists/easylist.txt 7eeed05563556f2de693abc2ec916faa3b08757909c407c245474e63d90bf597 "$cdn/easylist.txt"
 fetch .tools/lists/easyprivacy.txt 49557844f32958ff8c9b288063c26ca4f89fdb7c805f0476640616fb53c25a66 "$cdn/easyprivacy.txt"
-fetch .tools/lists/ublock.txt 9f3eb678e6cd535bd393edfd4a110582a80c2ea6b05d868569172bdab959199f "$base/uAssets/edcc2a5c904d08100ac95b7b68d1d8c60c1a64ed/filters/filters.txt"
 cargo build --manifest-path filter/Cargo.toml --release --locked

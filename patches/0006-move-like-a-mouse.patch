@@ -24,6 +24,17 @@
 +#include "ui/gfx/geometry/vector2d_f.h"
  #include "ui/gfx/range/range.h"
  
+@@ -484,8 +489,8 @@
+     wheel_event->delta_y = static_cast<float>(scaled_delta_y);
+     if (wheel_event->delta_x != 0.0f) {
+-      wheel_event->wheel_ticks_x = wheel_event->delta_x > 0.0f ? 1.0f : -1.0f;
++      wheel_event->wheel_ticks_x = -delta_x.value() / 120;
+     }
+     if (wheel_event->delta_y != 0.0f) {
+-      wheel_event->wheel_ticks_y = wheel_event->delta_y > 0.0f ? 1.0f : -1.0f;
++      wheel_event->wheel_ticks_y = -delta_y.value() / 120;
+     }
+     wheel_event->phase = blink::WebMouseWheelEvent::kPhaseBegan;
 @@ -507,5 +512,7 @@
    mouse_event->click_count = click_count.value_or(0);
    mouse_event->pointer_type = GetPointerType(pointer_type.value_or(""));
@@ -33,9 +44,13 @@
 +  }
    mouse_event->tangential_pressure = tangential_pressure.value_or(0);
    mouse_event->tilt_x = tilt_x.value_or(0);
-@@ -646,4 +653,12 @@
+@@ -646,4 +653,16 @@
  }
  
++base::TimeDelta HoldTime() {
++  return base::Milliseconds(40 + base::RandFloat() * 20);
++}
++
 +class IgnoreMouseEventCallback
 +    : public Input::Backend::DispatchMouseEventCallback {
 + public:
@@ -46,7 +61,7 @@
 +
  }  // namespace
  
-@@ -1404,5 +1419,80 @@
+@@ -1404,5 +1423,89 @@
    }
  
 -  HandleMouseEvent(std::move(maybe_event).value(), std::move(callback));
@@ -99,12 +114,21 @@
 +    }
 +  }
 +
-+  if (queued_mouse_events_ == 0) {
++  const base::TimeTicks now = base::TimeTicks::Now();
++  base::TimeTicks time = std::max(mouse_time_, now);
++  if (queued_mouse_events_ > 0) {
++    time += base::Milliseconds(1);
++  }
++  if (is_press) {
++    mouse_release_time_ = time + HoldTime();
++  } else if (event->GetType() == blink::WebInputEvent::Type::kMouseUp) {
++    time = std::max(time, mouse_release_time_);
++  }
++  if (queued_mouse_events_ == 0 && time <= now) {
 +    HandleMouseEvent(std::move(event), std::move(callback));
 +    return;
 +  }
-+  mouse_time_ = std::max(mouse_time_, base::TimeTicks::Now()) +
-+                base::Milliseconds(1);
++  mouse_time_ = time;
 +  QueueMouseEvent(std::move(event), std::move(callback));
 +}
 +
@@ -141,11 +165,12 @@
 +
    void HandleMouseEvent(std::unique_ptr<blink::WebMouseEvent> event,
                          std::unique_ptr<DispatchMouseEventCallback> callback);
-@@ -356,4 +362,7 @@
+@@ -356,4 +362,8 @@
        injectors_;
    int last_id_ = 0;
 +  std::optional<gfx::PointF> mouse_position_;
 +  base::TimeTicks mouse_time_;
++  base::TimeTicks mouse_release_time_;
 +  int queued_mouse_events_ = 0;
    bool ignore_input_events_ = false;
    std::optional<content::WebContents::ScopedIgnoreInputEvents>

@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..ParseOptions::default()
     };
     let mut set = FilterSet::new(false);
-    for list in ["easylist", "easyprivacy", "ublock"] {
+    for list in ["easylist", "easyprivacy"] {
         let path = format!("../.tools/lists/{list}.txt");
         println!("cargo::rerun-if-changed={path}");
         let text = fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;

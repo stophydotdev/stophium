@@ -1,0 +1,96 @@
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -1234,4 +1234,61 @@
+     std::unique_ptr<Array<std::string>> commands,
+     std::unique_ptr<DispatchKeyEventCallback> callback) {
++  const base::TimeTicks now = base::TimeTicks::Now();
++  base::TimeTicks time = std::max(key_time_, now);
++  if (queued_key_events_ > 0) {
++    time += base::Milliseconds(1);
++  }
++  if (type == Input::DispatchKeyEvent::TypeEnum::KeyDown ||
++      type == Input::DispatchKeyEvent::TypeEnum::RawKeyDown) {
++    key_release_time_ = time + HoldTime();
++  } else if (type == Input::DispatchKeyEvent::TypeEnum::KeyUp) {
++    time = std::max(time, key_release_time_);
++  }
++  if (queued_key_events_ == 0 && time <= now) {
++    HandleKeyEvent(type, modifiers, timestamp, text, unmodified_text,
++                   key_identifier, code, key, windows_virtual_key_code,
++                   native_virtual_key_code, auto_repeat, is_keypad,
++                   is_system_key, location, std::move(commands),
++                   std::move(callback));
++    return;
++  }
++  key_time_ = time;
++  ++queued_key_events_;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(
++          [](base::WeakPtr<InputHandler> self, base::OnceClosure send) {
++            if (self) {
++              --self->queued_key_events_;
++              std::move(send).Run();
++            }
++          },
++          weak_factory_.GetWeakPtr(),
++          base::BindOnce(&InputHandler::HandleKeyEvent,
++                         weak_factory_.GetWeakPtr(), type, modifiers, timestamp,
++                         text, unmodified_text, key_identifier, code, key,
++                         windows_virtual_key_code, native_virtual_key_code,
++                         auto_repeat, is_keypad, is_system_key, location,
++                         std::move(commands), std::move(callback))),
++      time - now);
++}
++
++void InputHandler::HandleKeyEvent(
++    const std::string& type,
++    std::optional<int> modifiers,
++    std::optional<double> timestamp,
++    std::optional<std::string> text,
++    std::optional<std::string> unmodified_text,
++    std::optional<std::string> key_identifier,
++    std::optional<std::string> code,
++    std::optional<std::string> key,
++    std::optional<int> windows_virtual_key_code,
++    std::optional<int> native_virtual_key_code,
++    std::optional<bool> auto_repeat,
++    std::optional<bool> is_keypad,
++    std::optional<bool> is_system_key,
++    std::optional<int> location,
++    std::unique_ptr<Array<std::string>> commands,
++    std::unique_ptr<DispatchKeyEventCallback> callback) {
+   blink::WebInputEvent::Type web_event_type;
+ 
+--- a/content/browser/devtools/protocol/input_handler.h
++++ b/content/browser/devtools/protocol/input_handler.h
+@@ -353,4 +353,21 @@
+   RenderWidgetHostViewBase* GetRootView();
+ 
++  void HandleKeyEvent(const std::string& type,
++                      std::optional<int> modifiers,
++                      std::optional<double> timestamp,
++                      std::optional<std::string> text,
++                      std::optional<std::string> unmodified_text,
++                      std::optional<std::string> key_identifier,
++                      std::optional<std::string> code,
++                      std::optional<std::string> key,
++                      std::optional<int> windows_virtual_key_code,
++                      std::optional<int> native_virtual_key_code,
++                      std::optional<bool> auto_repeat,
++                      std::optional<bool> is_keypad,
++                      std::optional<bool> is_system_key,
++                      std::optional<int> location,
++                      std::unique_ptr<Array<std::string>> commands,
++                      std::unique_ptr<DispatchKeyEventCallback> callback);
++
+   float ScaleFactor();
+ 
+@@ -372,4 +389,7 @@
+   DragController drag_controller_;
+   const bool allow_file_access_;
++  base::TimeTicks key_time_;
++  base::TimeTicks key_release_time_;
++  int queued_key_events_ = 0;
+   const bool allow_sending_input_to_browser_ = false;
+   std::set<int> pointer_ids_;
