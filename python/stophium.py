@@ -1,10 +1,10 @@
-"""Read pages through Playwright without drawing them when their HTML has the answer."""
+"""Read pages through stophwright without drawing them when their HTML has the answer."""
 
 import asyncio
 import contextlib
 import re
 
-from playwright.async_api import Error
+from stophwright.async_api import Error
 
 _FIND = r"""([body, type, selector]) => {
   const bytes = Uint8Array.fromBase64(body);

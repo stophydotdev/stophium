@@ -1,4 +1,4 @@
-"""Checks python/stophium.py against a real browser. Needs Playwright: reader.py <chrome>."""
+"""Checks python/stophium.py against a real browser. Needs stophwright: reader.py <chrome>."""
 
 import asyncio
 import collections
@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from playwright.async_api import Error, async_playwright
+from stophwright.async_api import Error, async_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "python"))
 from stophium import Reader
