@@ -48,7 +48,7 @@ ADDRESSES = """new Promise((resolve) => {
   peer.createOffer().then((offer) => peer.setLocalDescription(offer));
 })"""
 
-PRESS = "moves = 0; onpointermove = () => { moves++; }; onpointerdown = ({ pressure }) => { pressed = pressure === 0.5 && moves > 2; }; 0"
+PRESS = "moves = 0; onpointermove = () => { moves++; }; onpointerdown = ({ pressure }) => { pressed = pressure === 0.5 && moves < 3; }; 0"
 
 PROBE = f"""(async () => {{
   const page = ({LOOK})();

@@ -31,7 +31,8 @@ build, scope a profile to `.tools/source/build/src/out/Default/chrome` as well.
 The script checks out [portablelinux](https://github.com/ungoogled-software/ungoogled-chromium-portablelinux)
 and its ungoogled-chromium patches under `.tools/source`, applies the Stophium
 patches, builds Chromium and runs the same loopback test. Rerun the command
-to resume Ninja. Upstream Docker packages and toolchain downloads can change.
+to resume Ninja. A patch that was changed or removed stays in sources it was applied
+to, so then start with a new `.tools/source`. Upstream Docker packages and toolchain downloads can change.
 
 The native browser blocks ads and trackers by default. Pass `--stophium-no-block`
 to load everything. Chromium needs `libstophium_filter.so` beside its executable

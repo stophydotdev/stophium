@@ -6,7 +6,7 @@ CDP client.
 
 - **Fast:** reads about 3x more articles per minute than Chromium
 - **Stealthy:** hides automation in the browser itself, with no plugins
-- **Human:** curved mouse paths, natural clicks and typing
+- **Human:** curved mouse paths, natural clicks and typing, through stophwright
 - **Clean:** blocks ads and trackers by default
 
 ## Install

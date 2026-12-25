@@ -1,0 +1,22 @@
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -484,8 +484,8 @@
+     wheel_event->delta_y = static_cast<float>(scaled_delta_y);
+     if (wheel_event->delta_x != 0.0f) {
+-      wheel_event->wheel_ticks_x = wheel_event->delta_x > 0.0f ? 1.0f : -1.0f;
++      wheel_event->wheel_ticks_x = -delta_x.value() / 120;
+     }
+     if (wheel_event->delta_y != 0.0f) {
+-      wheel_event->wheel_ticks_y = wheel_event->delta_y > 0.0f ? 1.0f : -1.0f;
++      wheel_event->wheel_ticks_y = -delta_y.value() / 120;
+     }
+     wheel_event->phase = blink::WebMouseWheelEvent::kPhaseBegan;
+@@ -507,5 +507,7 @@
+   mouse_event->click_count = click_count.value_or(0);
+   mouse_event->pointer_type = GetPointerType(pointer_type.value_or(""));
+-  mouse_event->force = force.value_or(0);
++  if (force) {
++    mouse_event->force = *force;
++  }
+   mouse_event->tangential_pressure = tangential_pressure.value_or(0);
+   mouse_event->tilt_x = tilt_x.value_or(0);

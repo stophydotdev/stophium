@@ -9,7 +9,6 @@ Stophium changes Chromium itself, so there is no script for a page to find.
 | Browser name | Google Chrome, like its TLS and HTTP/2 fingerprints |
 | DevTools reading what the page logs | hidden |
 | Screen, taskbar and scrollbars | like a 1920 x 1080 desktop |
-| Mouse, clicks and keys | curved paths, held 40 to 60 ms |
 | Google's voices | all 19 listed |
 | WebRTC | local address masked, and none shown behind a proxy. With stophwright, none is ever shown |
 
@@ -18,6 +17,11 @@ Stophium changes Chromium itself, so there is no script for a page to find.
 Stophium hides the browser, and stophwright hides the library driving it. On the same
 page, plain Playwright reported a 1280 x 720 screen and left its name in `evaluate`
 stacks. stophwright did neither.
+
+stophwright also moves the mouse along curved paths and holds keys and buttons for 40 to
+60 ms. The browser adds none of this itself, so Puppeteer, plain Playwright and
+`connect_over_cdp` click and type like a script. Where no site checks,
+`launch(input="fast")` turns it off.
 
 ## Results
 
