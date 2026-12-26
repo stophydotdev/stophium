@@ -1,5 +1,6 @@
 FROM debian:trixie-slim
 LABEL org.opencontainers.image.source=https://github.com/stophydotdev/stophium
+COPY docker/requirements.txt docker/no-http.cjs /opt/stophwright/
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates python3-venv socat tini xz-utils \
     libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcups2t64 libdbus-1-3 \
@@ -7,7 +8,7 @@ RUN apt-get update \
     fonts-dejavu-core fonts-liberation fonts-noto-cjk fonts-noto-color-emoji fonts-noto-core \
   && rm -rf /var/lib/apt/lists/* \
   && python3 -m venv /opt/stophwright \
-  && /opt/stophwright/bin/pip install --no-cache-dir stophwright==0.1.1 playwright==1.65.2 \
+  && /opt/stophwright/bin/pip install --no-cache-dir --require-hashes -r /opt/stophwright/requirements.txt \
   && useradd -m stophium
 ARG TARGETARCH VERSION
 COPY dist/stophium-${VERSION}-linux-*.tar.xz /tmp/

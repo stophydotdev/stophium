@@ -10,7 +10,9 @@ browser = p.chromium.connect_over_cdp("http://127.0.0.1:9222")
 page = browser.new_context(no_viewport=True).new_page()
 ```
 
-- **Keep port 9222 on localhost.** Anyone who can reach it controls the browser.
+- **Keep port 9222 on localhost.** Anyone who can reach it controls the browser. Other
+  containers on the same Docker network can, whatever `-p` says. Give it a network of its
+  own, or [set a token](#with-a-password-and-better-hidden).
 - **`seccomp=unconfined`** lets Chromium start its own sandbox. Docker's default profile blocks it.
 - **`--shm-size`** gives large pages enough shared memory.
 
