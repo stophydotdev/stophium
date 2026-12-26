@@ -1,0 +1,32 @@
+name: Bug report
+description: Stophium crashes, fails, breaks a page or does something other than its docs say.
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+      description: What you expected, and what happened instead. For a broken page, say if --stophium-no-block fixes it.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to repeat it
+      description: The page address or the smallest program that fails. Remove passwords, cookies and proxy logins.
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed with
+      options: [install.sh, Release download, Docker, Built it myself]
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: The output of `stophium --version`, your Linux version, Intel/AMD or ARM, and the library that drives it.
+    validations:
+      required: true

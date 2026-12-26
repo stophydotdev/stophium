@@ -1,0 +1,25 @@
+name: Detection report
+description: A public test page tells Stophium from a person's Chrome.
+labels: [detection]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Page
+      description: The address of a public test page.
+    validations:
+      required: true
+  - type: textarea
+    id: sign
+    attributes:
+      label: What it finds
+      description: The sign it names, and what normal Chrome shows on the same page.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: The output of `stophium --version`, Intel/AMD or ARM, headless or with a window, GPU or none, the library that drives it, and whether you used a proxy.
+    validations:
+      required: true
