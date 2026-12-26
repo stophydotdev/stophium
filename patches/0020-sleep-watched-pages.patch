@@ -1,18 +1,30 @@
 --- a/content/browser/devtools/protocol/page_handler.cc
 +++ b/content/browser/devtools/protocol/page_handler.cc
-@@ -2195,12 +2195,15 @@
+@@ -13,6 +13,7 @@
+ #include <vector>
+ 
+ #include "base/check_op.h"
++#include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+ #include "base/memory/ref_counted.h"
+@@ -2195,12 +2196,19 @@
    if (state == Page::SetWebLifecycleState::StateEnum::Frozen) {
      // TODO(fmeawad): Instead of forcing a visibility change, only allow
      // freezing a page if it was already hidden.
-+    web_contents->SetAsleep(true);
++    if (base::CommandLine::ForCurrentProcess()->HasSwitch("stophium-sleep")) {
++      web_contents->SetAsleep(true);
++    }
      web_contents->WasHidden();
      web_contents->SetPageFrozen(true);
      return Response::Success();
    }
    if (state == Page::SetWebLifecycleState::StateEnum::Active) {
-+    web_contents->SetAsleep(false);
      web_contents->SetPageFrozen(false);
-+    web_contents->WasShown();
++    if (base::CommandLine::ForCurrentProcess()->HasSwitch("stophium-sleep")) {
++      web_contents->SetAsleep(false);
++      web_contents->WasShown();
++    }
      return Response::Success();
    }
    return Response::ServerError("Unidentified lifecycle state");
