@@ -31,12 +31,12 @@ jobs:
         run: |
           python3 -m venv v; v/bin/pip -q install stophwright==0.1.1 playwright==1.65.2
           T=$(openssl rand -hex 24)
-          docker run -d --name s --security-opt seccomp=unconfined --shm-size 512m -e STOPHIUM_TOKEN=$T -p 127.0.0.1:9222:9222 st; sleep 8
-          v/bin/python tests/tmp/dock.py $T || { docker logs s; exit 1; }
-          docker top s | grep 'chrome ' | grep -c -- --no-sandbox && exit 1 || echo "sandbox on"
-          docker logs s | sed "s/$T/LEAKED/"; docker rm -f s
+          docker run -d --name srv --security-opt seccomp=unconfined --shm-size 512m -e STOPHIUM_TOKEN=$T -p 127.0.0.1:9222:9222 st; sleep 8
+          v/bin/python tests/tmp/dock.py $T || { docker logs srv; exit 1; }
+          docker top srv | grep 'chrome ' | grep -c -- --no-sandbox && exit 1 || echo "sandbox on"
+          docker logs srv | sed "s/$T/LEAKED/"; docker rm -f srv
           docker run --rm -e STOPHIUM_TOKEN=short st && exit 1 || echo "short token refused"
-          docker run -d --name c --security-opt seccomp=unconfined --shm-size 512m -p 127.0.0.1:9222:9222 st
+          docker run -d --name cdp --security-opt seccomp=unconfined --shm-size 512m -p 127.0.0.1:9222:9222 st
           curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9222/json/version | head -3; docker images st
       - name: host browser
         run: |

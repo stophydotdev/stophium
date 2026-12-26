@@ -128,6 +128,7 @@ async def open_profile(playwright, folder, proxy=None, lookup="https://ipinfo.io
     """
     options = {
         "executable_path": pathlib.Path(__file__).with_name("chrome"),
+        "chromium_sandbox": True,
         "no_viewport": True,
         **options,
     }
@@ -135,14 +136,14 @@ async def open_profile(playwright, folder, proxy=None, lookup="https://ipinfo.io
         saved = pathlib.Path(folder, "stophium.json")
         place = json.loads(saved.read_text()) if saved.exists() else {}
         if place.get("server") != proxy["server"]:
-            place = {"server": proxy["server"], **await _place(playwright, proxy, lookup, options["executable_path"])}
+            place = {"server": proxy["server"], **await _place(playwright, proxy, lookup, options)}
             saved.parent.mkdir(parents=True, exist_ok=True)
             saved.write_text(json.dumps(place))
         options = {"proxy": proxy, "timezone_id": place["timezone"], "locale": place["locale"], **options}
     return await playwright.chromium.launch_persistent_context(folder, **options)
 
 
-async def _place(playwright, proxy, lookup, executable):
+async def _place(playwright, proxy, lookup, options):
     request = await playwright.request.new_context(proxy=proxy)
     try:
         answer = await request.get(lookup)
@@ -151,7 +152,9 @@ async def _place(playwright, proxy, lookup, executable):
         found = await answer.json()
     finally:
         await request.dispose()
-    browser = await playwright.chromium.launch(executable_path=executable)
+    browser = await playwright.chromium.launch(
+        executable_path=options["executable_path"], chromium_sandbox=options["chromium_sandbox"]
+    )
     try:
         page = await browser.new_page()
         language = await page.evaluate("(country) => new Intl.Locale('und-' + country).maximize().language", found["country"])
