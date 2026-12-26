@@ -1,0 +1,48 @@
+name: Update
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for a new version
+        id: look
+        run: |
+          scripts/update
+          source scripts/common.sh
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          git diff --quiet || echo "new=true" >> "$GITHUB_OUTPUT"
+      - name: Try the patches on it
+        if: steps.look.outputs.new
+        run: |
+          scripts/setup
+          if patches/apply.sh .tools/patch-check > patches.log 2>&1; then
+            echo 'All patches apply.' > result.md
+          else
+            { echo 'A patch no longer applies:'; echo '```'; tail -n 20 patches.log; echo '```'; } > result.md
+          fi
+      - name: Open an issue
+        if: steps.look.outputs.new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.look.outputs.version }}
+        run: |
+          title="Update to $VERSION"
+          found=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --search "in:title \"$title\"" --json title --jq '.[].title')
+          if grep -Fxq "$title" <<< "$found"; then
+            exit
+          fi
+          { cat result.md; printf '\nRun `scripts/update %s`, `scripts/setup` and `scripts/check`, then `scripts/build-browser`.\n' "$VERSION"; } > body.md
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md
