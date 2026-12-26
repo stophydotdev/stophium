@@ -14,6 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "python"))
 from stophium import open_profile
 
 seen = []
+SCREEN = "[screen.width, screen.height, outerWidth, outerHeight, innerWidth]"
 PLACE = """async () => {
   const look = "[Intl.DateTimeFormat().resolvedOptions().timeZone, navigator.language]";
   const worker = new Worker(URL.createObjectURL(new Blob([`postMessage(${look})`])));
@@ -52,6 +53,7 @@ async def main(site):
     proxy = {"server": f"http://127.0.0.1:{site.server_port}"}
     async with async_playwright() as playwright:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            saved, sizes = pathlib.Path(folder, "stophium.json"), set()
             for run in range(2):
                 context = await open_profile(
                     playwright, folder, proxy, lookup="http://where.test/json", executable_path=sys.argv[1]
@@ -60,8 +62,12 @@ async def main(site):
                 await page.goto("http://site.test/")
                 assert await page.evaluate(PLACE) == ["Europe/Berlin", "de-DE"] * 2
                 assert await page.evaluate("localStorage.run ?? null") == (str(run - 1) if run else None)
+                width, height = map(int, json.loads(saved.read_text())["screen"].split("x"))
+                assert await page.evaluate(SCREEN) == [width, height, width, height - 48, width]
+                sizes.add((width, height))
                 await page.evaluate("(run) => { localStorage.run = run; }", run)
                 await context.close()
+            assert len(sizes) == 1, "A profile keeps its screen"
             assert lookups() == 1, "The place is asked for once"
             context = await open_profile(
                 playwright,
@@ -72,7 +78,7 @@ async def main(site):
             )
             await context.close()
             assert lookups() == 2, "Another username can be another place"
-            assert "secret" not in pathlib.Path(folder, "stophium.json").read_text()
+            assert "secret" not in saved.read_text()
         assert all(language.startswith("de") for path, language in seen if path == "http://site.test/")
         seen.clear()
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:

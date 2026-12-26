@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import pathlib
+import random
 import re
 
 from playwright.async_api import Error
@@ -21,6 +22,10 @@ _FIND = r"""([body, type, selector]) => {
     return null;
   }
 }"""
+
+
+# Common sizes of a Linux desktop at 100% scale.
+_SCREENS = ("1920x1080", "2560x1440", "1366x768", "1600x900", "1440x900", "1680x1050", "1920x1200")
 
 
 class Reader:
@@ -123,8 +128,8 @@ async def open_profile(playwright, folder, proxy=None, lookup="https://ipinfo.io
     """Open a saved profile whose time zone and language fit where its proxy is.
 
     The first time, or when the proxy's server or username changes, this asks the lookup
-    address through the proxy where it is, and keeps the answer in the folder. Without a
-    proxy it asks nobody.
+    address through the proxy where it is. Without a proxy it asks nobody. Without a window,
+    each profile also gets its own screen size. Both are kept in the folder.
     Other options go to launch_persistent_context, and win over what this chose.
     """
     options = {
@@ -133,15 +138,24 @@ async def open_profile(playwright, folder, proxy=None, lookup="https://ipinfo.io
         "no_viewport": True,
         **options,
     }
+    saved = pathlib.Path(folder, "stophium.json")
+    known = json.loads(saved.read_text()) if saved.exists() else {}
+    profile = {"screen": random.choice(_SCREENS), **known}
     if proxy:
-        saved = pathlib.Path(folder, "stophium.json")
-        place = json.loads(saved.read_text()) if saved.exists() else {}
         used = [proxy["server"], proxy.get("username")]
-        if place.get("proxy") != used:
-            place = {"proxy": used, **await _place(playwright, proxy, lookup, options)}
-            saved.parent.mkdir(parents=True, exist_ok=True)
-            saved.write_text(json.dumps(place))
-        options = {"proxy": proxy, "timezone_id": place["timezone"], "locale": place["locale"], **options}
+        if profile.get("proxy") != used:
+            profile |= {"proxy": used, **await _place(playwright, proxy, lookup, options)}
+        options = {"proxy": proxy, "timezone_id": profile["timezone"], "locale": profile["locale"], **options}
+    if profile != known:
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(json.dumps(profile))
+    if options.get("headless") is not False:
+        width, height = map(int, profile["screen"].split("x"))
+        options["args"] = [
+            f"--screen-info={{0,0 {width}x{height} workAreaBottom=48}}",
+            f"--window-size={width},{height - 48}",
+            *(options.get("args") or []),
+        ]
     return await playwright.chromium.launch_persistent_context(folder, **options)
 
 
