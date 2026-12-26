@@ -23,16 +23,19 @@
    bool HasLoadingFrames() const override;
 --- a/content/browser/web_contents/web_contents_impl.cc
 +++ b/content/browser/web_contents/web_contents_impl.cc
-@@ -10714,6 +10714,8 @@
+@@ -10714,6 +10714,11 @@
  
    SCOPED_UMA_HISTOGRAM_TIMER("WebContentsObserver.DidStopLoading");
    observers_.NotifyObservers(&WebContentsObserver::DidStopLoading);
-+  free_memory_timer_.Start(FROM_HERE, base::Seconds(5), this,
-+                           &WebContentsImpl::FreeMemory);
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "stophium-free-memory")) {
++    free_memory_timer_.Start(FROM_HERE, base::Seconds(5), this,
++                             &WebContentsImpl::FreeMemory);
++  }
  
    // WebContentsImpl Loading
    auto loading_track =
-@@ -10739,6 +10741,20 @@
+@@ -10739,6 +10744,20 @@
  #endif
  }
  
