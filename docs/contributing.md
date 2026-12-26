@@ -67,6 +67,12 @@ docker run --security-opt seccomp=unconfined -p 127.0.0.1:9222:9222 stophium
 Publishing a GitHub release with both packages runs
 [the image workflow](../.github/workflows/image.yml), which tests and publishes the Docker image.
 
+## New Chromium versions
+
+A daily workflow opens an issue when ungoogled-chromium has a new version, and says if the
+patches still apply. `scripts/update` moves the repository to it. Then run `scripts/setup`,
+`scripts/check` and `scripts/build-browser`.
+
 ## Network rules
 
 Both paths use Brave's [adblock-rust](https://github.com/brave/adblock-rust)

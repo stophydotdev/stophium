@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Moves the pinned browser to another version: scripts/update [version]. Default: the newest.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/common.sh
+upstream=https://github.com/ungoogled-software/ungoogled-chromium-portablelinux
+raw=https://raw.githubusercontent.com/chromium/chromium
+tags=$(git ls-remote --tags "$upstream")
+new=${1:-$(sed -nE 's|.*refs/tags/([0-9]+(\.[0-9]+){3}-[0-9]+)$|\1|p' <<<"$tags" | sort -V | tail -1)}
+[[ -n $new ]] || { echo 'Found no version.' >&2; exit 1; }
+if [[ $new == "$version" ]]; then
+  echo "Already on $version."
+  exit
+fi
+
+commit=$(awk -v tag="refs/tags/$new" '$2 == tag || $2 == tag "^{}" { found = $1 } END { print found }' <<<"$tags")
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Upstream has no $new." >&2; exit 1; }
+v8=$(curl -fsSL --retry 2 "$raw/${new%-*}/DEPS" | sed -nE "s/.*'v8_revision': '([0-9a-f]{40})'.*/\1/p")
+[[ -n $v8 ]] || { echo "Found no V8 revision for $new." >&2; exit 1; }
+archive=$(mktemp)
+trap 'rm -f "$archive"' EXIT
+curl -fsSL --retry 2 -o "$archive" \
+  "$upstream/releases/download/$new/ungoogled-chromium-$new-x86_64_linux.tar.xz"
+digest=$(sha256sum "$archive" | cut -d ' ' -f 1)
+
+sed -i -E "s/(version\.tar\.xz\" )[0-9a-f]{64}/\1$digest/; s|(v8/v8/)[0-9a-f]{40}|\1$v8|" scripts/setup
+sed -i -E "s/(rev-parse HEAD\) == )[0-9a-f]{40}/\1$commit/" scripts/build-browser
+sed -i "s/${version//./\\.}/$new/g" scripts/common.sh docs/guide/docker.md docs/contributing.md
+echo "Moved from $version to $new. Run scripts/setup, scripts/check and scripts/build-browser."

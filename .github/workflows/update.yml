@@ -1,0 +1,68 @@
+name: Update
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.look.outputs.version }}
+      patches: ${{ steps.try.outputs.patches }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for a new version
+        id: look
+        run: |
+          scripts/update
+          source scripts/common.sh
+          git diff --quiet || echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Try the patches on it
+        id: try
+        if: steps.look.outputs.version
+        run: |
+          scripts/setup
+          if patches/apply.sh .tools/patch-check; then
+            echo "patches=apply" >> "$GITHUB_OUTPUT"
+          else
+            echo "patches=fail" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Apart from the job above, which runs the new browser before anyone has looked at it.
+  report:
+    needs: check
+    if: needs.check.outputs.version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+      PATCHES: ${{ needs.check.outputs.patches }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open an issue
+        run: |
+          [[ $VERSION =~ ^[0-9]+(\.[0-9]+){3}-[0-9]+$ ]] || { echo 'Not a version.' >&2; exit 1; }
+          title="Update to $VERSION"
+          found=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --search "in:title \"$title\"" --json title --jq '.[].title')
+          if grep -Fxq "$title" <<< "$found"; then
+            exit
+          fi
+          if [[ $PATCHES == apply ]]; then
+            result='All patches apply.'
+          else
+            result="A patch no longer applies. See [the log]($RUN)."
+          fi
+          printf '%s\n\nRun `scripts/update %s`, `scripts/setup` and `scripts/check`, then `scripts/build-browser`.\n' "$result" "$VERSION" > body.md
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md
