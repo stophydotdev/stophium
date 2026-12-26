@@ -1,4 +1,5 @@
 import json
+import pathlib
 import socket
 import subprocess
 import sys
@@ -101,7 +102,7 @@ def call(id, method, session=None, **params):
 with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
     threading.Thread(target=site.serve_forever, daemon=True).start()
     pipe = theirs.fileno()
-    subprocess.Popen(
+    browser = subprocess.Popen(
         ["sh", "-c", f'exec "$@" 3<&{pipe} 4>&{pipe}', "sh", chrome, "--headless", "--hide-scrollbars", "--disable-gpu",
          "--disable-component-extensions-with-background-pages", "--remote-debugging-pipe", f"--user-data-dir={profile}"], pass_fds=[pipe])
     theirs.close()
@@ -124,17 +125,22 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
     call(13, "Runtime.evaluate", session, expression=PRESS)
     call(14, "Input.dispatchMouseEvent", session, type="mousePressed", x=600, y=300, button="left", clickCount=1)
     pressed = call(15, "Runtime.evaluate", session, expression="pressed")
+    stored = session
     context = call(16, "Target.createBrowserContext", proxyServer="127.0.0.1:9")["browserContextId"]
     target = call(17, "Target.createTarget", url="about:blank", browserContextId=context)["targetId"]
     session = call(18, "Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
     proxied = call(19, "Runtime.evaluate", session, expression=ADDRESSES, awaitPromise=True, returnByValue=True)
-    call(20, "Browser.close")
+    call(20, "Runtime.evaluate", stored, expression="localStorage.a = 1")
+    call(21, "Browser.close")
+    browser.wait(20)
+    storage = pathlib.Path(profile, "Default", "LocalStorage").exists()
     site.shutdown()
 
 hidden = seen["result"]["value"]
 hidden["embedded cookies"] = cookie["result"]["value"] == "a=b"
 hidden["webrtc"] = bool(addresses["result"]["value"]) and all(a.endswith(".local") for a in addresses["result"]["value"])
 hidden["webrtc behind proxy"] = proxied["result"]["value"] == []
+hidden["storage"] = storage
 hidden["press"] = pressed["result"].get("value") is True
 hidden["version"] = subprocess.check_output([chrome, "--version"]).startswith(b"Stophium ")
 if "\n    at " not in thrown["exceptionDetails"]["exception"]["description"]:

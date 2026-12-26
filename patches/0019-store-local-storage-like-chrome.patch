@@ -1,0 +1,7 @@
+--- a/components/services/storage/dom_storage/features.cc
++++ b/components/services/storage/dom_storage/features.cc
+@@ -45,3 +45,3 @@
+     &kDomStorageSqliteNewDatabases,
+-    DomStorageSqliteRolloutStage::kUseLevelDbForNewDatabases,
++    DomStorageSqliteRolloutStage::kUseSqliteForNewDatabases,
+     &kDomStorageSqliteNewDatabasesStages);
