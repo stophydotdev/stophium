@@ -32,6 +32,9 @@ One round in December 2026, on Intel, headless, from an AWS address, without a l
 | CreepJS | 0% headless, 38% "like headless" |
 | Incolumitas | Fails `WEBDRIVER`, 35 other checks OK |
 
+The Incolumitas failure is a false alarm: Chrome fails the same check with
+`navigator.webdriver` set to false, because the check only looks for the property.
+
 Sites also judge your IP address and behavior, so your results can differ.
 
 ## Known gaps
