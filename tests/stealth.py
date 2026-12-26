@@ -1,10 +1,10 @@
 import json
-import os
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
+from os import W_OK, access
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 LOOK = """() => {
@@ -133,7 +133,7 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
 
 hidden = seen["result"]["value"]
 gpu, worker_gpu = hidden.pop("gpu"), hidden.pop("worker gpu")
-hidden["graphics"] = gpu == worker_gpu and "SwiftShader" not in gpu and (gpu != "none") == os.access("/dev/dri/renderD128", os.W_OK)
+hidden["graphics"] = gpu == worker_gpu and "SwiftShader" not in gpu and (gpu != "none") == access("/dev/dri/renderD128", W_OK)
 hidden["embedded cookies"] = cookie["result"]["value"] == "a=b"
 hidden["webrtc"] = bool(addresses["result"]["value"]) and all(a.endswith(".local") for a in addresses["result"]["value"])
 hidden["webrtc behind proxy"] = proxied["result"]["value"] == []
