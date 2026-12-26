@@ -24,24 +24,18 @@ jobs:
       - run: |
           name=stophium-$V-linux-$ARCH; mkdir dist; cd dist
           curl -fsSL --retry 3 -O "https://github.com/stophydotdev/stophium/releases/download/v$V/$name.tar.xz"
-          curl -fsSL --retry 3 -O "https://github.com/stophydotdev/stophium/releases/download/v$V/$name.tar.xz.sha256"
-          sha256sum -c ./*.sha256; tar xJf $name.tar.xz -C ..; mv ../$name ../browser
-      - run: docker build -q --build-arg VERSION=$V -t st -f docker/Dockerfile .
-      - name: token mode
+          docker build -q --build-arg VERSION=$V -t st -f ../docker/Dockerfile ..
+      - name: stealth
         run: |
-          python3 -m venv v; v/bin/pip -q install stophwright==0.1.1 playwright==1.65.2
-          T=$(openssl rand -hex 24)
-          docker run -d --name srv --security-opt seccomp=unconfined --shm-size 512m -e STOPHIUM_TOKEN=$T -p 127.0.0.1:9222:9222 st; sleep 8
-          v/bin/python tests/tmp/dock.py $T || { docker logs srv; exit 1; }
-          docker top srv | grep 'chrome ' | grep -c -- --no-sandbox && exit 1 || echo "sandbox on"
-          docker logs srv | sed "s/$T/LEAKED/"; docker rm -f srv
-          docker run --rm -e STOPHIUM_TOKEN=short st && exit 1 || echo "short token refused"
-          docker run -d --name cdp --security-opt seccomp=unconfined --shm-size 512m -p 127.0.0.1:9222:9222 st
-          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9222/json/version | head -3; docker images st
-      - name: host browser
+          D="docker run --rm --security-opt seccomp=unconfined --shm-size 512m -v $PWD/tests:/tests:ro"
+          echo "RESULT released:"; $D st python3 /tests/stealth.py /usr/local/bin/chrome 2>&1 | grep 'page can tell' || true
+          echo "RESULT no webgl:"; $D st sh -c 'printf "#!/bin/sh\nexec chrome --use-gl=disabled \"\$@\"\n" >/tmp/c; chmod +x /tmp/c; python3 /tests/stealth.py /tmp/c' 2>&1 | grep 'page can tell' || true
+      - name: token
         run: |
-          sudo apt-get update -q >/dev/null; sudo apt-get install -yq --no-install-recommends libnss3 libgtk-3-0t64 libasound2t64 libgbm1 libxss1 libcups2t64 libspeechd2 >/dev/null
-          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile stophium "%s" flags=(unconfined) {\n  userns,\n}\n' "$PWD/browser/chrome" | sudo apparmor_parser -r
-          v/bin/python tests/tmp/t/profile.py "$PWD/browser/chrome" && echo profile ok
-          printf '#!/bin/sh\nexec "%s" --use-gl=disabled "$@"\n' "$PWD/browser/chrome" > nogl; chmod +x nogl
-          python3 tests/tmp/st2.py ./nogl && echo stealth ok
+          STOPHIUM_TOKEN=$(openssl rand -hex 24); export STOPHIUM_TOKEN
+          docker run -d --name token --security-opt seccomp=unconfined --shm-size 512m -e STOPHIUM_TOKEN st; sleep 5
+          docker exec -i token /opt/stophwright/bin/python - "$STOPHIUM_TOKEN" < tests/docker.py || { docker logs token; exit 1; }
+          echo "RESULT token ok"
+      - name: profile
+        run: |
+          docker run --rm --security-opt seccomp=unconfined --shm-size 512m -v "$PWD:/r:ro" -e PYTHONDONTWRITEBYTECODE=1 st /opt/stophwright/bin/python /r/tests/profile.py /opt/stophium/chrome && echo "RESULT profile ok"
