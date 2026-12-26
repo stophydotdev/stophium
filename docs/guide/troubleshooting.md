@@ -20,12 +20,13 @@ Avoid `--no-sandbox` on pages you do not trust.
 **A page is missing something**: try `--stophium-no-block`. If that fixes it, open an
 issue with the address.
 
-**Protected video does not play**: Widevine is not included, because Google does not
-allow it, and its license requires an agreement with Google to use it. If you may use it,
-copy the folder from an installed Google Chrome, then restart Stophium:
+**Protected video does not play**: it needs Google's Widevine module, which Stophium does
+not include. Its license requires an agreement with Google to use it. To download it from
+Google and install it, run:
 
 ```sh
-cp -r /opt/google/chrome/WidevineCdm ~/.local/share/stophium/current/
+curl -fsSL https://raw.githubusercontent.com/stophydotdev/stophium/main/install.sh | sh -s -- --widevine
 ```
 
-Each Stophium update installs to a new folder, so copy it again after updating.
+Then restart Stophium. Later updates with `install.sh` refresh it too. To remove it, delete
+`~/.local/share/stophium/current/WidevineCdm`. Some streaming services may still refuse.
