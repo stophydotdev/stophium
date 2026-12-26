@@ -5,15 +5,19 @@ if [ -n "$STOPHIUM_TOKEN" ]; then
   esac
   [ "${#STOPHIUM_TOKEN}" -ge 24 ] || { echo 'STOPHIUM_TOKEN needs at least 24 characters.' >&2; exit 1; }
   umask 077
-  python3 -c '
+  # Playwright's server skips what stophwright changes in launch(), so ask it for the same options.
+  /opt/stophwright/bin/python -c '
 import json, os, sys
+from stophwright._options import launch_options
+options = launch_options({"args": sys.argv[1:]})
 json.dump({
     "executablePath": "/opt/stophium/chrome",
-    "chromiumSandbox": True,
     "host": "0.0.0.0",
     "port": 9222,
-    "wsPath": "/" + os.environ["STOPHIUM_TOKEN"],
-    "args": sys.argv[1:],
+    "wsPath": "/" + os.environ.pop("STOPHIUM_TOKEN"),
+    "args": options["args"],
+    "ignoreDefaultArgs": options["ignore_default_args"],
+    "chromiumSandbox": options["chromium_sandbox"],
 }, sys.stdout)' "$@" > "$HOME/server.json" || exit 1
   unset STOPHIUM_TOKEN
   exec /opt/stophwright/bin/stophwright launch-server --browser chromium --config "$HOME/server.json" >/dev/null
