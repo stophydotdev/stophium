@@ -14,15 +14,16 @@
 +      command_line.AppendSwitchASCII(switches::kScreenInfo,
 +                                     "{0,0 1920x1080 workAreaBottom=48}");
      }
-@@ -111,3 +111,9 @@
+@@ -111,3 +111,10 @@
          !command_line.HasSwitch(switches::kEnableGPU)) {
 -      ConfigureHeadlessSwiftShaderCommandLine(command_line);
-+      command_line.RemoveSwitch(::switches::kDisableGpu);
-+      command_line.AppendSwitch(::switches::kEnableUnsafeSwiftShader);
-+      if (base::PathIsWritable(base::FilePath("/dev/dri/renderD128"))) {
++      if (command_line.HasSwitch(::switches::kEnableUnsafeSwiftShader)) {
++        ConfigureHeadlessSwiftShaderCommandLine(command_line);
++      } else if (base::PathIsWritable(base::FilePath("/dev/dri/renderD128"))) {
++        command_line.RemoveSwitch(::switches::kDisableGpu);
 +        command_line.AppendSwitch(switches::kEnableGPU);
 +      } else {
-+        ConfigureHeadlessSwiftShaderCommandLine(command_line);
++        command_line.AppendSwitchASCII(switches::kUseGL, "disabled");
 +      }
      }
 --- a/components/embedder_support/user_agent_utils.cc
@@ -76,121 +77,6 @@
 -  return automation_enabled;
 +  return false;
  }
---- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
-+++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
-@@ -5069,3 +5069,3 @@
-     ContextGL()->GetInteger64v(pname, &value);
--  return WebGLAny(script_state, value);
-+  return WebGLAny(script_state, LimitOfNamedGpu(pname, value));
- }
---- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-+++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-@@ -4000,2 +4000,8 @@
-     return false;
-+  const String name(tracker->ExtensionName());
-+  if ((name == "WEBGL_polygon_mode" || name == "OVR_multiview2" ||
-+       name == "EXT_shader_texture_lod") &&
-+      IsSwiftShader()) {
-+    return false;
-+  }
-   return true;
-@@ -4144,2 +4150,45 @@
- 
-+bool WebGLRenderingContextBase::IsSwiftShader() {
-+  return !isContextLost() &&
-+         String(ContextGL()->GetString(GL_RENDERER)).contains("SwiftShader");
-+}
-+
-+GLint64 WebGLRenderingContextBase::LimitOfNamedGpu(GLenum pname,
-+                                                   GLint64 value) {
-+  if (!IsSwiftShader()) {
-+    return value;
-+  }
-+  switch (pname) {
-+    case GL_MAX_FRAGMENT_UNIFORM_BLOCKS:
-+    case GL_MAX_VERTEX_UNIFORM_BLOCKS:
-+      return 15;
-+    case GL_MAX_VARYING_VECTORS:
-+      return 32;
-+    case GL_MAX_COMBINED_UNIFORM_BLOCKS:
-+      return 45;
-+    case GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS:
-+      return 64;
-+    case GL_MAX_VARYING_COMPONENTS:
-+      return 128;
-+    case GL_MAX_FRAGMENT_UNIFORM_VECTORS:
-+    case GL_MAX_VERTEX_UNIFORM_VECTORS:
-+      return 1024;
-+    case GL_MAX_ELEMENTS_INDICES:
-+    case GL_MAX_ELEMENTS_VERTICES:
-+      return 3000;
-+    case GL_MAX_FRAGMENT_UNIFORM_COMPONENTS:
-+    case GL_MAX_VERTEX_UNIFORM_COMPONENTS:
-+      return 4096;
-+    case GL_MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS:
-+    case GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS:
-+      return 262144;
-+    case GL_MAX_ELEMENT_INDEX:
-+      return 4294967294;
-+    case GL_MAX_SERVER_WAIT_TIMEOUT:
-+      return 9223372034707292159;
-+    default:
-+      return value;
-+  }
-+}
-+
- ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
-@@ -4360,3 +4412,6 @@
-         return WebGLAny(script_state,
--                        String(ContextGL()->GetString(GL_RENDERER)));
-+                        IsSwiftShader()
-+                            ? String("ANGLE (Intel, Mesa Intel(R) UHD Graphics "
-+                                     "(CML GT2), OpenGL ES 3.2)")
-+                            : String(ContextGL()->GetString(GL_RENDERER)));
-       }
-@@ -4371,3 +4426,5 @@
-         return WebGLAny(script_state,
--                        String(ContextGL()->GetString(GL_VENDOR)));
-+                        IsSwiftShader()
-+                            ? String("Google Inc. (Intel)")
-+                            : String(ContextGL()->GetString(GL_VENDOR)));
-       }
-@@ -4667,2 +4724,9 @@
- 
-+  if (IsSwiftShader()) {
-+    const bool is_float = precision_type == GL_LOW_FLOAT ||
-+                          precision_type == GL_MEDIUM_FLOAT ||
-+                          precision_type == GL_HIGH_FLOAT;
-+    precision_type = is_float ? GL_HIGH_FLOAT : GL_HIGH_INT;
-+  }
-+
-   GLint range[2] = {0, 0};
-@@ -8142,3 +8206,4 @@
-   }
--  return WebGLAny(script_state, value);
-+  return WebGLAny(script_state,
-+                  static_cast<GLint>(LimitOfNamedGpu(pname, value)));
- }
-@@ -8173,2 +8238,7 @@
-     case GL_ALIASED_LINE_WIDTH_RANGE:
-+      if (IsSwiftShader()) {
-+        value[1] = pname == GL_ALIASED_POINT_SIZE_RANGE ? 255 : 7.375;
-+      }
-+      length = 2;
-+      break;
-     case GL_DEPTH_RANGE:
-@@ -8196,2 +8266,4 @@
-     case GL_MAX_VIEWPORT_DIMS:
-+      value[0] = static_cast<GLint>(LimitOfNamedGpu(pname, value[0]));
-+      value[1] = static_cast<GLint>(LimitOfNamedGpu(pname, value[1]));
-       length = 2;
---- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
-+++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
-@@ -1162,2 +1162,4 @@
-   ScriptValue GetInt64Parameter(ScriptState*, GLenum);
-+  bool IsSwiftShader();
-+  GLint64 LimitOfNamedGpu(GLenum pname, GLint64 value);
-   ScriptValue GetUnsignedIntParameter(ScriptState*, GLenum);
 --- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
 +++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
 @@ -3711,3 +3711,3 @@

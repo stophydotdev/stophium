@@ -42,10 +42,8 @@ Sites also judge your IP address and behavior, so your results can differ.
 
 ## Known gaps
 
-- **No GPU:** it names an Intel graphics card but draws in software, and a site can
-  notice, for one by speed: a heavy WebGL frame took 170 to 370 ms on 4 cores. Let its user write to `/dev/dri/renderD128` when you can. We
-  have not tested a GPU in Docker. Chromium also calls software
-  drawing unsafe for untrusted pages.
-- **ARM:** it says it is ARM, as Chrome does there, but still names the Intel card,
-  which is an unlikely pair. The checks above did not flag it, but another site could.
+- **No GPU:** Stophium reports only graphics the machine has. Without a GPU there is no
+  WebGL or WebGPU, as in Chrome on Linux since version 139, and a site can notice. Let its
+  user write to `/dev/dri/renderD128` to use a real one. WebGPU then works on the cards
+  Chrome allows. We have not tested a GPU yet.
 - **Widevine** is missing, and a page can check for it.
