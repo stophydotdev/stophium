@@ -13,7 +13,6 @@ It is ungoogled-chromium plus our patches.
 
 - `patches/`: our changes to Chromium. This is the product.
 - `filter/`: ad and tracker blocking. The only Rust.
-- `python/stophium.py`: the reader helper that ships with the browser.
 - `src/`: a small C++20 launcher for local checks. Trusted URLs only.
 - `scripts/`, `docker/`, `install.sh`: build, package and install.
 - `docs/`: for users, except `docs/contributing.md`.
@@ -33,7 +32,6 @@ It is ungoogled-chromium plus our patches.
 
 - `scripts/setup` once per clone, `scripts/format` before each commit, `scripts/check` once at the end.
 - Changed what a page sees? Compare with real Chrome of the same version.
-- Changed `stophium.py`? Run `tests/reader.py`.
 - Changed speed? Give the workload, correct pages per minute, CPU and peak memory.
 - Changed the docs? Run every example you touched.
 
