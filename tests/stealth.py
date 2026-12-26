@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 LOOK = """() => {
   const gl = new OffscreenCanvas(1, 1).getContext("webgl");
   const info = gl?.getExtension("WEBGL_debug_renderer_info");
-  const gpu = gl ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "none";
+  const gpu = gl ? `${gl.getParameter(info.UNMASKED_RENDERER_WEBGL)} ${gl.getParameter(gl.MAX_TEXTURE_SIZE)}` : "none";
   const limits = !gl || gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 16384 && gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.LOW_FLOAT).precision === 23;
   const logged = new Error();
   console.debug(logged);
@@ -137,7 +137,7 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
 hidden = seen["result"]["value"]
 gpu, worker_gpu = hidden.pop("gpu"), hidden.pop("worker gpu")
 if software:
-    hidden["graphics"] = gpu == worker_gpu == "ANGLE (Intel, Mesa Intel(R) UHD Graphics (CML GT2), OpenGL ES 3.2)"
+    hidden["graphics"] = gpu == worker_gpu == "ANGLE (Intel, Mesa Intel(R) UHD Graphics (CML GT2), OpenGL ES 3.2) 16384"
 else:
     hidden["graphics"] = gpu == worker_gpu and "SwiftShader" not in gpu and (gpu != "none") == access("/dev/dri/renderD128", W_OK)
 hidden["embedded cookies"] = cookie["result"]["value"] == "a=b"
