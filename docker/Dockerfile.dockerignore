@@ -1,3 +1,5 @@
 *
 !dist/*.tar.xz
 !docker/serve
+!docker/requirements.txt
+!docker/no-http.cjs
