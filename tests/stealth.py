@@ -4,12 +4,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+from os import W_OK, access
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 LOOK = """() => {
   const gl = new OffscreenCanvas(1, 1).getContext("webgl");
   const info = gl?.getExtension("WEBGL_debug_renderer_info");
-  const gpu = [gl?.getParameter(info.UNMASKED_VENDOR_WEBGL), gl?.getParameter(info.UNMASKED_RENDERER_WEBGL)].join();
+  const gpu = gl ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "none";
   const logged = new Error();
   console.debug(logged);
   let formatted = 0;
@@ -27,8 +28,7 @@ LOOK = """() => {
   cost(10);
   return {
     agent: !navigator.userAgent.includes("Headless"),
-    webgl: gpu.includes("ANGLE") && !gpu.includes("SwiftShader"),
-    limits: gl?.getParameter(gl.MAX_TEXTURE_SIZE) >= 16384 && gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.LOW_FLOAT).precision === 23,
+    gpu,
     devtools: early === 0 && formatted === 1,
     depth: cost(150) < 3 * cost(10),
   };
@@ -132,6 +132,8 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
     site.shutdown()
 
 hidden = seen["result"]["value"]
+gpu, worker_gpu = hidden.pop("gpu"), hidden.pop("worker gpu")
+hidden["graphics"] = gpu == worker_gpu and "SwiftShader" not in gpu and (gpu != "none") == access("/dev/dri/renderD128", W_OK)
 hidden["embedded cookies"] = cookie["result"]["value"] == "a=b"
 hidden["webrtc"] = bool(addresses["result"]["value"]) and all(a.endswith(".local") for a in addresses["result"]["value"])
 hidden["webrtc behind proxy"] = proxied["result"]["value"] == []

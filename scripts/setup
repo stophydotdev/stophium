@@ -25,7 +25,6 @@ fetch .tools/include/nlohmann/json.hpp aaf127c04cb31c406e5b04a63f1ae89369fccde6d
 sed -n 's|^+++ b/||p' patches/*.patch | sort -u | while read -r file; do
   source=chromium/chromium/${version%-*}/$file
   [[ $file != v8/* ]] || source=v8/v8/ac27cdef9f6b34eb0df0842974001cc4fcca4dbc/${file#v8/}
-  [[ $file != third_party/swiftshader/* ]] || source=google/swiftshader/cddb5c91b23ff70a1f607ea31610aa0d7f4b5ad5/${file#third_party/swiftshader/}
   curl -fsSL --retry 2 --create-dirs -o ".tools/patch-check/$file" "https://raw.githubusercontent.com/$source"
 done
 scripts/filters
