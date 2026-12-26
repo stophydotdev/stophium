@@ -28,3 +28,17 @@ docker run -d --security-opt seccomp=unconfined --shm-size 512m \
 
 The image runs on Intel/AMD and ARM. To stay on one version, use its tag, such as
 `ghcr.io/stophydotdev/stophium:159.0.8154.112-1`.
+
+## Real devices
+
+Stophium lists only the cameras and microphones the machine has. Pass real ones in, with
+the group that may use them:
+
+```sh
+docker run -d --security-opt seccomp=unconfined --shm-size 512m \
+  --device /dev/video0 --group-add "$(stat -c %g /dev/video0)" \
+  --device /dev/snd --group-add "$(stat -c %g /dev/snd/timer)" \
+  -p 127.0.0.1:9222:9222 ghcr.io/stophydotdev/stophium
+```
+
+Leave out the lines for devices you do not have. We tested a camera this way, not a microphone.

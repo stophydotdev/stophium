@@ -45,5 +45,8 @@ Sites also judge your IP address and behavior, so your results can differ.
 - **No GPU:** Stophium reports only graphics the machine has. Without a GPU there is no
   WebGL or WebGPU, as in Chrome on Linux since version 139, and a site can notice. Let its
   user write to `/dev/dri/renderD128` to use a real one. WebGPU then works on the cards
-  Chrome allows. We have not tested a GPU yet.
+  Chrome allows. We have not tested a GPU yet. The results above are from a release that
+  still named an Intel card. Without WebGL, Sannysoft marks its two WebGL rows red.
+- **No camera or microphone:** a server has none, and Stophium does not invent them. You can
+  [pass real ones in](guide/docker.md).
 - **Widevine** is missing, and a page can check for it.
