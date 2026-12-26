@@ -1,0 +1,47 @@
+name: ARM probe
+on:
+  push:
+    branches: [claude/quirky-sagan-cp3791]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    env:
+      V: 159.0.8154.112-1
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          name=stophium-$V-linux-$ARCH; mkdir dist; cd dist
+          curl -fsSL --retry 3 -O "https://github.com/stophydotdev/stophium/releases/download/v$V/$name.tar.xz"
+          curl -fsSL --retry 3 -O "https://github.com/stophydotdev/stophium/releases/download/v$V/$name.tar.xz.sha256"
+          sha256sum -c ./*.sha256; tar xJf $name.tar.xz -C ..; mv ../$name ../browser
+      - run: docker build -q --build-arg VERSION=$V -t st -f docker/Dockerfile .
+      - name: token mode
+        run: |
+          python3 -m venv v; v/bin/pip -q install stophwright==0.1.1 playwright==1.65.2
+          T=$(openssl rand -hex 24)
+          docker run -d --name s --security-opt seccomp=unconfined --shm-size 512m -e STOPHIUM_TOKEN=$T -p 127.0.0.1:9222:9222 st; sleep 8
+          v/bin/python tests/tmp/dock.py $T || { docker logs s; exit 1; }
+          docker top s | grep 'chrome ' | grep -c -- --no-sandbox && exit 1 || echo "sandbox on"
+          docker logs s | sed "s/$T/LEAKED/"; docker rm -f s
+          docker run --rm -e STOPHIUM_TOKEN=short st && exit 1 || echo "short token refused"
+          docker run -d --name c --security-opt seccomp=unconfined --shm-size 512m -p 127.0.0.1:9222:9222 st
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9222/json/version | head -3; docker images st
+      - name: host browser
+        run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq --no-install-recommends libnss3 libgtk-3-0t64 libasound2t64 libgbm1 libxss1 libcups2t64 libspeechd2 >/dev/null
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile stophium "%s" flags=(unconfined) {\n  userns,\n}\n' "$PWD/browser/chrome" | sudo apparmor_parser -r
+          v/bin/python tests/tmp/t/profile.py "$PWD/browser/chrome" && echo profile ok
+          printf '#!/bin/sh\nexec "%s" --use-gl=disabled "$@"\n' "$PWD/browser/chrome" > nogl; chmod +x nogl
+          python3 tests/tmp/st2.py ./nogl && echo stealth ok
