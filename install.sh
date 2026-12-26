@@ -25,6 +25,31 @@ install_widevine() {
   fi
   dir=$home/$name/WidevineCdm
   if ! grep -qsF "\"version\": \"$version\"" "$dir/manifest.json"; then
+    if [ "$widevine" = ask ]; then
+      cat <<'EOF'
+
+Install Widevine to play protected content?
+
+Widevine is closed-source DRM software from Google. Some sites need it to play
+protected video and audio. If you continue, Stophium will download it from Google
+and install it now. Sites that use Widevine can see which protected formats your
+device supports, which could help them fingerprint and track you.
+
+By installing Widevine, you agree to Google's terms of use. Stophium cannot
+inspect or verify the contents of Widevine, and is not responsible for any loss
+or damage from your use of it.
+
+EOF
+      # Standard input is this script under "curl | sh", so ask the terminal.
+      if (: </dev/tty) 2>/dev/null; then
+        printf 'Continue? [y/N] ' >/dev/tty
+        read -r answer </dev/tty || answer=
+        case "$answer" in
+          [Yy]*) ;;
+          *) echo 'Widevine was not installed.'; return 0 ;;
+        esac
+      fi
+    fi
     echo "Downloading Widevine $version from Google"
     curl -fL --progress-bar -o "$tmp/widevine.zip" "$url" || return 1
     echo "$digest  $tmp/widevine.zip" | sha256sum -c - >/dev/null 2>&1 || { echo 'The Widevine download is damaged. Try again.' >&2; return 1; }
@@ -38,14 +63,14 @@ install_widevine() {
     rm -rf "$dir" && mv "$tmp/widevine" "$dir" || return 1
   fi
   echo "Installed Widevine $version. Restart Stophium to use it."
-  echo "It belongs to Google, whose license requires an agreement to use it: $dir/LICENSE"
+  echo "Google's license: $dir/LICENSE"
 }
 
 main() {
   widevine=
   for option; do
     case "$option" in
-      --widevine) widevine=1 ;;
+      --widevine) widevine=ask ;;
       *) echo "Unknown option $option. The only option is --widevine." >&2; exit 2 ;;
     esac
   done
@@ -62,7 +87,7 @@ main() {
   bin=$HOME/.local/bin
 
   mkdir -p "$home" "$bin"
-  [ ! -d "$home/current/WidevineCdm" ] || widevine=1
+  [ ! -d "$home/current/WidevineCdm" ] || widevine=${widevine:-update}
   tmp=$(mktemp -d "$home/.download.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
   if [ ! -x "$home/$name/chrome" ]; then

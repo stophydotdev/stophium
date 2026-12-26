@@ -23,3 +23,14 @@ Its source is `filter/`. `scripts/filters` names the exact lists, and each
 release includes them.
 
 Stophium is not made or endorsed by Google. It does not include Widevine.
+
+## Widevine
+
+Widevine is closed-source DRM software from Google. Some sites need it to play protected
+video and audio. `install.sh --widevine` downloads it from Google and installs it. Sites
+that use Widevine can see which protected formats your device supports, which could help
+them fingerprint and track you.
+
+By installing Widevine, you agree to Google's terms of use. Stophium cannot inspect or
+verify the contents of Widevine, and is not responsible for any loss or damage from your
+use of it.
