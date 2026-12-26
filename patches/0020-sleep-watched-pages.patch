@@ -37,15 +37,7 @@
    if (stay_hidden) {
      // A hidden capture should not have side effect on the web contents, so it
      // should not pass a non-empty |capture_size| which will cause side effect.
-@@ -3217,6 +3218,7 @@
- 
- void WebContentsImpl::WasShown() {
-   TRACE_EVENT0("content", "WebContentsImpl::WasShown");
-+  asleep_ = false;
-   UpdateVisibilityAndNotifyPageAndView(Visibility::VISIBLE);
- }
- 
-@@ -5336,6 +5338,9 @@
+@@ -5336,6 +5337,9 @@
    // Only hide the page if there are no entities capturing screenshots
    // or video (e.g. mirroring or WebXR). If there are, apply the correct state
    // of kHidden or kHiddenButPainting.
@@ -55,6 +47,16 @@
    bool web_contents_visible_in_vr = false;
  #if BUILDFLAG(ENABLE_VR)
    web_contents_visible_in_vr =
+@@ -5378,6 +5382,9 @@
+     }
+   }
+ 
++  if (new_visibility == Visibility::VISIBLE) {
++    asleep_ = false;
++  }
+   PageVisibilityState page_visibility =
+       CalculatePageVisibilityState(new_visibility);
+ 
 --- a/content/browser/web_contents/web_contents_impl.h
 +++ b/content/browser/web_contents/web_contents_impl.h
 @@ -537,6 +537,7 @@
