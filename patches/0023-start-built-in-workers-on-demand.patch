@@ -1,0 +1,80 @@
+--- a/extensions/browser/api/runtime/runtime_api.cc
++++ b/extensions/browser/api/runtime/runtime_api.cc
+@@ -924,6 +924,10 @@
+     content::BrowserContext* browser_context,
+     const Extension* extension,
+     const base::Version& previous_version) {
++  if (extension->location() == mojom::ManifestLocation::kComponent) {
++    return;
++  }
++
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+       FROM_HERE,
+       base::BindOnce(&RuntimeEventRouter::DispatchOnInstalledEvent,
+--- a/extensions/browser/event_router.cc
++++ b/extensions/browser/event_router.cc
+@@ -48,6 +48,7 @@
+ #include "extensions/browser/process_manager.h"
+ #include "extensions/browser/process_map.h"
+ #include "extensions/browser/script_injection_tracker.h"
++#include "extensions/common/api/speech/tts_engine_manifest_handler.h"
+ #include "extensions/common/api/web_request/web_request_constants.h"
+ #include "extensions/common/constants.h"
+ #include "extensions/common/extension.h"
+@@ -1906,6 +1907,12 @@
+ 
+   std::set<std::string> registered_worker_events =
+       GetRegisteredEvents(extension->id(), RegisteredEventType::kServiceWorker);
++  if (extension->location() == mojom::ManifestLocation::kComponent &&
++      BackgroundInfo::IsServiceWorkerBased(extension) &&
++      TtsEngine::GetTtsVoices(extension)) {
++    registered_worker_events.insert({"ttsEngine.onPause", "ttsEngine.onResume",
++                                     "ttsEngine.onSpeak", "ttsEngine.onStop"});
++  }
+   RemoveOrphanedWebRequestEvents(extension->id(), registered_worker_events,
+                                  RegisteredEventType::kServiceWorker);
+   listeners_.LoadUnfilteredLazyListeners(browser_context, extension->id(),
+--- a/extensions/browser/extension_registrar.cc
++++ b/extensions/browser/extension_registrar.cc
+@@ -1285,7 +1285,9 @@
+ 
+   // If the extension's not being reloaded (`is_newly_added` == true),
+   // only wake it up if it hasn't fully started.
+-  if (is_newly_added && !needs_spinup_because_hasnt_started) {
++  if (is_newly_added &&
++      (extension->location() == mojom::ManifestLocation::kComponent ||
++       !needs_spinup_because_hasnt_started)) {
+     return;
+   }
+ 
+--- a/extensions/browser/service_worker/service_worker_task_queue.cc
++++ b/extensions/browser/service_worker/service_worker_task_queue.cc
+@@ -358,6 +358,17 @@
+     // //content layer. `DidRegisterServiceWorker()` will start the worker to
+     // run the `task` later.
+     AddPendingTaskForContext(std::move(task), context_id);
++    const Extension* extension =
++        ExtensionRegistry::Get(browser_context_)
++            ->enabled_extensions()
++            .GetByID(lazy_context_id.extension_id());
++    if (worker_state && extension &&
++        extension->location() == mojom::ManifestLocation::kComponent &&
++        worker_state->registration_state() ==
++            RegistrationState::kNotRegistered) {
++      RegisterServiceWorker(RegistrationReason::REGISTER_ON_EXTENSION_LOAD,
++                            context_id, *extension);
++    }
+     return;
+   }
+ 
+@@ -430,6 +441,10 @@
+   if (service_worker_already_registered) {
+     worker_state->SetRegistrationState(RegistrationState::kRegistered);
+     VerifyRegistration(service_worker_context, context_id, extension->url());
++    return;
++  }
++
++  if (extension->location() == mojom::ManifestLocation::kComponent) {
+     return;
+   }
+ 

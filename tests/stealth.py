@@ -120,6 +120,7 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
       frame.src = "http://localhost:{site.server_port}/";
     }})""")
     cookie = call(11, "Runtime.evaluate", attached[-1], expression="document.cookie = 'a=b; SameSite=None; Secure'; document.cookie")
+    workers = [target["url"] for target in call(40, "Target.getTargets")["targetInfos"] if target["type"] == "service_worker"]
     addresses = call(12, "Runtime.evaluate", session, expression=ADDRESSES, awaitPromise=True, returnByValue=True)
     call(13, "Runtime.evaluate", session, expression=PRESS)
     call(14, "Input.dispatchMouseEvent", session, type="mousePressed", x=600, y=300, button="left", clickCount=1)
@@ -137,6 +138,8 @@ hidden["webrtc"] = bool(addresses["result"]["value"]) and all(a.endswith(".local
 hidden["webrtc behind proxy"] = proxied["result"]["value"] == []
 hidden["press"] = pressed["result"].get("value") is True
 hidden["version"] = subprocess.check_output([chrome, "--version"]).startswith(b"Stophium ")
+if workers:
+    sys.exit(f"Built-in extensions run without being used: {workers}")
 if "\n    at " not in thrown["exceptionDetails"]["exception"]["description"]:
     sys.exit("Errors reach the client without their stack")
 if not all(hidden.values()):
