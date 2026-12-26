@@ -1,5 +1,5 @@
 #!/bin/sh
-if [ -n "$STOPHIUM_TOKEN" ]; then
+if [ -n "${STOPHIUM_TOKEN+set}" ]; then
   case "$STOPHIUM_TOKEN" in
     *[!A-Za-z0-9_-]*) echo 'STOPHIUM_TOKEN can use only letters, digits, - and _.' >&2; exit 1 ;;
   esac
@@ -20,7 +20,9 @@ json.dump({
     "chromiumSandbox": options["chromium_sandbox"],
 }, sys.stdout)' "$@" > "$HOME/server.json" || exit 1
   unset STOPHIUM_TOKEN
+  export NODE_OPTIONS="--require /opt/stophwright/no-http.cjs"
   exec /opt/stophwright/bin/stophwright launch-server --browser chromium --config "$HOME/server.json" >/dev/null
 fi
+echo 'Port 9222 has no password: anyone who can reach it controls the browser. Set STOPHIUM_TOKEN.' >&2
 socat TCP-LISTEN:9222,fork,reuseaddr TCP:127.0.0.1:9221 &
 exec chrome --headless --no-first-run --remote-debugging-port=9221 --user-data-dir="$HOME/profile" "$@" about:blank
