@@ -18,8 +18,8 @@ with the path `/home/*/.local/share/stophium/*/chrome`.
 Avoid `--no-sandbox` on pages you do not trust.
 
 **Maps or 3D do not show**: the machine has no GPU that Stophium can use. Let its user
-write to `/dev/dri/renderD128`. For pages you trust, `--use-angle=swiftshader-webgl` draws
-them slowly in software.
+write to `/dev/dri/renderD128`. `--use-angle=swiftshader-webgl` draws them slowly in
+software and names an Intel card. Chromium calls that unsafe for untrusted pages.
 
 **A page is missing something**: try `--stophium-no-block`. If that fixes it, open an
 issue with the address.

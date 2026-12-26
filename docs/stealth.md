@@ -47,6 +47,8 @@ Sites also judge your IP address and behavior, so your results can differ.
   user write to `/dev/dri/renderD128` to use a real one. WebGPU then works on the cards
   Chrome allows. We have not tested a GPU yet. The results above are from a release that
   still named an Intel card. Without WebGL, Sannysoft marks its two WebGL rows red.
+- **Software WebGL:** `--use-angle=swiftshader-webgl` turns it on and names an Intel card. A
+  site can notice that it is slow, or that an ARM machine has an Intel card.
 - **No camera or microphone:** a server has none, and Stophium does not invent them. You can
   [pass real ones in](guide/docker.md).
 - **Widevine** is missing, and a page can check for it.

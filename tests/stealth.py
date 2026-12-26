@@ -11,6 +11,7 @@ LOOK = """() => {
   const gl = new OffscreenCanvas(1, 1).getContext("webgl");
   const info = gl?.getExtension("WEBGL_debug_renderer_info");
   const gpu = gl ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "none";
+  const limits = !gl || gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 16384 && gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.LOW_FLOAT).precision === 23;
   const logged = new Error();
   console.debug(logged);
   let formatted = 0;
@@ -29,6 +30,7 @@ LOOK = """() => {
   return {
     agent: !navigator.userAgent.includes("Headless"),
     gpu,
+    limits,
     devtools: early === 0 && formatted === 1,
     depth: cost(150) < 3 * cost(10),
   };
@@ -80,7 +82,8 @@ PROBE = f"""(async () => {{
   }};
 }})()"""
 
-chrome = sys.argv[1]
+chrome, *switches = sys.argv[1:]
+software = "--use-angle=swiftshader-webgl" in switches
 ours, theirs = socket.socketpair()
 ours.settimeout(20)
 replies = ours.makefile("rb")
@@ -103,7 +106,7 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
     pipe = theirs.fileno()
     subprocess.Popen(
         ["sh", "-c", f'exec "$@" 3<&{pipe} 4>&{pipe}', "sh", chrome, "--headless", "--hide-scrollbars", "--disable-gpu",
-         "--disable-component-extensions-with-background-pages", "--remote-debugging-pipe", f"--user-data-dir={profile}"], pass_fds=[pipe])
+         "--disable-component-extensions-with-background-pages", "--enable-unsafe-swiftshader", *switches, "--remote-debugging-pipe", f"--user-data-dir={profile}"], pass_fds=[pipe])
     theirs.close()
     target = call(1, "Target.createTarget", url="about:blank")["targetId"]
     session = call(2, "Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
@@ -133,7 +136,7 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
 
 hidden = seen["result"]["value"]
 gpu, worker_gpu = hidden.pop("gpu"), hidden.pop("worker gpu")
-hidden["graphics"] = gpu == worker_gpu and "SwiftShader" not in gpu and (gpu != "none") == access("/dev/dri/renderD128", W_OK)
+hidden["graphics"] = gpu == worker_gpu and "SwiftShader" not in gpu and (gpu != "none") == (software or access("/dev/dri/renderD128", W_OK))
 hidden["embedded cookies"] = cookie["result"]["value"] == "a=b"
 hidden["webrtc"] = bool(addresses["result"]["value"]) and all(a.endswith(".local") for a in addresses["result"]["value"])
 hidden["webrtc behind proxy"] = proxied["result"]["value"] == []

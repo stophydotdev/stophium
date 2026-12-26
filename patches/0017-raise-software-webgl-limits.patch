@@ -1,0 +1,19 @@
+--- a/third_party/swiftshader/src/Device/Config.hpp
++++ b/third_party/swiftshader/src/Device/Config.hpp
+@@ -19,3 +19,3 @@
+ 
+-constexpr int OUTLINE_RESOLUTION = 8192;  // Maximum vertical resolution of the render target
++constexpr int OUTLINE_RESOLUTION = 16384;  // Maximum vertical resolution of the render target
+ constexpr int MIPMAP_LEVELS = 15;
+--- a/third_party/swiftshader/src/Vulkan/VkPhysicalDevice.cpp
++++ b/third_party/swiftshader/src/Vulkan/VkPhysicalDevice.cpp
+@@ -797,3 +797,3 @@
+ 		16,                                          // maxPerStageDescriptorStorageImages
+-		sw::MAX_COLOR_BUFFERS,                       // maxPerStageDescriptorInputAttachments
++		sw::MAX_COLOR_BUFFERS + 2,                   // maxPerStageDescriptorInputAttachments
+ 		200,                                         // maxPerStageResources
+@@ -806,3 +806,3 @@
+ 		144,                                         // maxDescriptorSetStorageImages
+-		sw::MAX_COLOR_BUFFERS,                       // maxDescriptorSetInputAttachments
++		sw::MAX_COLOR_BUFFERS + 2,                   // maxDescriptorSetInputAttachments
+ 		16,                                          // maxVertexInputAttributes
