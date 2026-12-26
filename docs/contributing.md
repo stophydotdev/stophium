@@ -44,6 +44,12 @@ Give it a GPU at `/dev/dri/renderD128` when you can. Without one there is no Web
 `--use-angle=swiftshader-webgl` draws WebGL in software under its real name. Chromium calls
 that unsafe for untrusted pages.
 
+## New Chromium versions
+
+A daily workflow opens an issue when ungoogled-chromium has a new version, and says if the
+patches still apply. `scripts/update` moves the repository to it. Then run `scripts/setup`,
+`scripts/check` and `scripts/build-browser`.
+
 ## Packages and Docker
 
 The build runs on x86-64. `ARCH=arm64` cross-compiles the browser and its filter
