@@ -27,8 +27,8 @@ the same `country` and `timezone`, or `locale=` and `timezone_id=` to override i
 to run a script with `stophium.py`, see [reading pages faster](reader.md).
 
 Without a window, each profile also gets its own common screen size and keeps it. Canvas,
-sound, fonts and hardware stay the machine's own, so profiles on one machine still match
-there. Chrome does the same. To keep two logins fully apart, run them on different machines.
+sound and fonts stay the same in every profile, as they do in Chrome. Without a GPU they do
+not single you out: the Docker image drew the same canvas on an Intel and an ARM machine.
 
 Behind a proxy, WebRTC shows no address, so a page cannot use it to find yours. This
 covers proxies set here, by flag, by environment variable or in the desktop's settings.
