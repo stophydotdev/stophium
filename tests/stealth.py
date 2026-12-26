@@ -57,6 +57,10 @@ PROBE = f"""(async () => {{
     worker.postMessage(0);
   }});
   document.body.style.height = "9999px";
+  document.body.insertAdjacentHTML("beforeend", "<p lang=en style='width: 90px; hyphens: auto'>incomprehensibilities");
+  const word = document.body.lastChild;
+  const hyphenated = word.offsetHeight;
+  word.style.hyphens = "none";
   const voices = await new Promise((resolve) => {{
     const check = () => speechSynthesis.getVoices().length && resolve(speechSynthesis.getVoices());
     speechSynthesis.onvoiceschanged = check;
@@ -72,6 +76,7 @@ PROBE = f"""(async () => {{
     scrollbar: innerWidth > document.documentElement.clientWidth,
     cores: navigator.hardwareConcurrency <= 16,
     mouse: matchMedia("(hover: hover) and (pointer: fine)").matches,
+    hyphens: hyphenated > word.offsetHeight,
     notifications: await Notification.requestPermission() !== "denied",
     voices: voices.filter(({{ name }}) => /^Google\\s/.test(name)).length === 19,
     fence: !("Fence" in window),

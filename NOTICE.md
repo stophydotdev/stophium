@@ -9,6 +9,9 @@ The browser is built from other projects that keep their own licenses:
 - **[ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium)**
   and its [Linux build](https://github.com/ungoogled-software/ungoogled-chromium-portablelinux),
   BSD-3-Clause.
+- **[Hyphenation patterns](https://android.googlesource.com/platform/external/hyphenation-patterns/)**
+  from the TeX project, in `hyphen-data`. Each language has its own license, listed in
+  `licenses/hyphenation-patterns.txt`.
 
 `libstophium_filter.so` is built from:
 
