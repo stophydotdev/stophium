@@ -23,15 +23,7 @@
    bool HasLoadingFrames() const override;
 --- a/content/browser/web_contents/web_contents_impl.cc
 +++ b/content/browser/web_contents/web_contents_impl.cc
-@@ -10683,6 +10683,7 @@
-                     GetPrimaryFrameTree().root()->frame_tree_node_id());
-   SCOPED_UMA_HISTOGRAM_TIMER("WebContentsObserver.DidStartLoading");
-   observers_.NotifyObservers(&WebContentsObserver::DidStartLoading);
-+  free_memory_timer_.Stop();
- 
-   // Reset the focus state from DidStartNavigation to false if a new load starts
-   // afterward, in case loading logic triggers a FocusLocationBarByDefault call.
-@@ -10718,6 +10719,11 @@
+@@ -10718,6 +10718,11 @@
  
    SCOPED_UMA_HISTOGRAM_TIMER("WebContentsObserver.DidStopLoading");
    observers_.NotifyObservers(&WebContentsObserver::DidStopLoading);
@@ -43,11 +35,14 @@
  
    // WebContentsImpl Loading
    auto loading_track =
-@@ -10743,6 +10749,20 @@
+@@ -10743,6 +10748,23 @@
  #endif
  }
  
 +void WebContentsImpl::FreeMemory() {
++  if (IsLoading()) {
++    return;
++  }
 +  std::set<RenderProcessHostImpl*> processes;
 +  GetPrimaryMainFrame()->ForEachRenderFrameHostImpl(
 +      [&processes](RenderFrameHostImpl* frame) {
