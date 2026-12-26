@@ -17,7 +17,7 @@ objcopy=$source/build/src/third_party/llvm-build/Release+Asserts/bin/llvm-objcop
 for file in "$out"/chrome{,_crashpad_handler} "$out"/*.so{,.1}; do
   "$objcopy" --strip-all "$file"
 done
-cp LICENSE NOTICE.md python/stophium.py "$out/"
+cp LICENSE NOTICE.md "$out/"
 cp "$source/LICENSE" "$out/licenses/ungoogled-chromium-portablelinux.txt"
 cp "$source/ungoogled-chromium/LICENSE" "$out/licenses/ungoogled-chromium.txt"
 cp .tools/lists/{easylist,easyprivacy}.txt "$out/licenses/lists/"
