@@ -125,22 +125,23 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
     call(13, "Runtime.evaluate", session, expression=PRESS)
     call(14, "Input.dispatchMouseEvent", session, type="mousePressed", x=600, y=300, button="left", clickCount=1)
     pressed = call(15, "Runtime.evaluate", session, expression="pressed")
-    stored = session
+    first = session
     context = call(16, "Target.createBrowserContext", proxyServer="127.0.0.1:9")["browserContextId"]
     target = call(17, "Target.createTarget", url="about:blank", browserContextId=context)["targetId"]
     session = call(18, "Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
     proxied = call(19, "Runtime.evaluate", session, expression=ADDRESSES, awaitPromise=True, returnByValue=True)
-    call(20, "Runtime.evaluate", stored, expression="localStorage.a = 1")
+    written = call(20, "Runtime.evaluate", first, expression="localStorage.a = 1; localStorage.a")
     call(21, "Browser.close")
     browser.wait(20)
-    storage = pathlib.Path(profile, "Default", "LocalStorage").exists()
+    storage = pathlib.Path(profile, "Default", "LocalStorage")
+    stored = storage.is_file() and storage.read_bytes().startswith(b"SQLite format 3\0")
     site.shutdown()
 
 hidden = seen["result"]["value"]
 hidden["embedded cookies"] = cookie["result"]["value"] == "a=b"
 hidden["webrtc"] = bool(addresses["result"]["value"]) and all(a.endswith(".local") for a in addresses["result"]["value"])
 hidden["webrtc behind proxy"] = proxied["result"]["value"] == []
-hidden["storage"] = storage
+hidden["storage"] = stored and written["result"].get("value") == "1"
 hidden["press"] = pressed["result"].get("value") is True
 hidden["version"] = subprocess.check_output([chrome, "--version"]).startswith(b"Stophium ")
 if "\n    at " not in thrown["exceptionDetails"]["exception"]["description"]:
