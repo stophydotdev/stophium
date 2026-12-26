@@ -35,11 +35,14 @@
  
    // WebContentsImpl Loading
    auto loading_track =
-@@ -10743,6 +10748,22 @@
+@@ -10743,6 +10748,25 @@
  #endif
  }
  
 +void WebContentsImpl::FreeMemory() {
++  if (IsLoading()) {
++    return;
++  }
 +  std::set<RenderProcessHostImpl*> processes;
 +  GetPrimaryMainFrame()->ForEachRenderFrameHostImpl(
 +      [&processes](RenderFrameHostImpl* frame) {
