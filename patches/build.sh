@@ -3,6 +3,11 @@ source /repo/scripts/shared.sh
 setup_paths
 fetch_sources false false ""
 apply_patches
+languages=$_main_repo/patches/extra/ungoogled-chromium/enable-extra-locales.patch
+if ! patch -d "$_src_dir" --dry-run -sfp1 < "$languages" >/dev/null; then
+  patch -d "$_src_dir" -Rsfp1 < "$languages"
+  rm -rf "$_out_dir/locales"
+fi
 apply_domsub
 /stophium/apply.sh "$_src_dir"
 if [[ ! -f "$_out_dir/build.ninja" ]]; then
