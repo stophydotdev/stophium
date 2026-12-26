@@ -136,7 +136,10 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
 
 hidden = seen["result"]["value"]
 gpu, worker_gpu = hidden.pop("gpu"), hidden.pop("worker gpu")
-hidden["graphics"] = gpu == worker_gpu and "SwiftShader" not in gpu and (gpu != "none") == (software or access("/dev/dri/renderD128", W_OK))
+if software:
+    hidden["graphics"] = gpu == worker_gpu == "ANGLE (Intel, Mesa Intel(R) UHD Graphics (CML GT2), OpenGL ES 3.2)"
+else:
+    hidden["graphics"] = gpu == worker_gpu and "SwiftShader" not in gpu and (gpu != "none") == access("/dev/dri/renderD128", W_OK)
 hidden["embedded cookies"] = cookie["result"]["value"] == "a=b"
 hidden["webrtc"] = bool(addresses["result"]["value"]) and all(a.endswith(".local") for a in addresses["result"]["value"])
 hidden["webrtc behind proxy"] = proxied["result"]["value"] == []
