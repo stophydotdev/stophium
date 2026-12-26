@@ -22,9 +22,9 @@ context = await open_profile(
 
 It asks [ipinfo.io](https://ipinfo.io) through the proxy where the proxy is, then uses that
 time zone and the country's main language. It asks once per profile, and again if the
-proxy's server changes. Pass `lookup=` to use another address that answers with the same
-`country` and `timezone`, or `locale=` and `timezone_id=` to override it. For how to run a
-script with `stophium.py`, see [reading pages faster](reader.md).
+proxy's server or username changes. Pass `lookup=` to use another address that answers with
+the same `country` and `timezone`, or `locale=` and `timezone_id=` to override it. For how
+to run a script with `stophium.py`, see [reading pages faster](reader.md).
 
 Behind a proxy, WebRTC shows no address, so a page cannot use it to find yours. This
 covers proxies set here, by flag, by environment variable or in the desktop's settings.

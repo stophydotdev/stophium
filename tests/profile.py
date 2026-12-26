@@ -44,6 +44,10 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def lookups():
+    return sum(path == "http://where.test/json" for path, _ in seen)
+
+
 async def main(site):
     proxy = {"server": f"http://127.0.0.1:{site.server_port}"}
     async with async_playwright() as playwright:
@@ -58,8 +62,17 @@ async def main(site):
                 assert await page.evaluate("localStorage.run ?? null") == (str(run - 1) if run else None)
                 await page.evaluate("(run) => { localStorage.run = run; }", run)
                 await context.close()
-        lookups = [path for path, _ in seen if path == "http://where.test/json"]
-        assert len(lookups) == 1, "The place is asked for once"
+            assert lookups() == 1, "The place is asked for once"
+            context = await open_profile(
+                playwright,
+                folder,
+                {**proxy, "username": "other", "password": "secret"},
+                lookup="http://where.test/json",
+                executable_path=sys.argv[1],
+            )
+            await context.close()
+            assert lookups() == 2, "Another username can be another place"
+            assert "secret" not in pathlib.Path(folder, "stophium.json").read_text()
         assert all(language.startswith("de") for path, language in seen if path == "http://site.test/")
         seen.clear()
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:

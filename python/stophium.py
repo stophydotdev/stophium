@@ -122,8 +122,9 @@ class Reader:
 async def open_profile(playwright, folder, proxy=None, lookup="https://ipinfo.io/json", **options):
     """Open a saved profile whose time zone and language fit where its proxy is.
 
-    The first time, or when the proxy's server changes, this asks the lookup address through
-    the proxy where it is, and keeps the answer in the folder. Without a proxy it asks nobody.
+    The first time, or when the proxy's server or username changes, this asks the lookup
+    address through the proxy where it is, and keeps the answer in the folder. Without a
+    proxy it asks nobody.
     Other options go to launch_persistent_context, and win over what this chose.
     """
     options = {
@@ -135,8 +136,9 @@ async def open_profile(playwright, folder, proxy=None, lookup="https://ipinfo.io
     if proxy:
         saved = pathlib.Path(folder, "stophium.json")
         place = json.loads(saved.read_text()) if saved.exists() else {}
-        if place.get("server") != proxy["server"]:
-            place = {"server": proxy["server"], **await _place(playwright, proxy, lookup, options)}
+        used = [proxy["server"], proxy.get("username")]
+        if place.get("proxy") != used:
+            place = {"proxy": used, **await _place(playwright, proxy, lookup, options)}
             saved.parent.mkdir(parents=True, exist_ok=True)
             saved.write_text(json.dumps(place))
         options = {"proxy": proxy, "timezone_id": place["timezone"], "locale": place["locale"], **options}
