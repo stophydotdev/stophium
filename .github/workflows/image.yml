@@ -35,6 +35,17 @@ jobs:
         run: |
           docker run -d --name stophium --security-opt seccomp=unconfined -p 127.0.0.1:9222:9222 "$IMAGE:${TAG#v}-${{ matrix.arch }}"
           curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9222/json/version || { docker logs stophium; exit 1; }
+      - name: Check what a page can tell
+        run: >
+          docker run --rm --security-opt seccomp=unconfined --shm-size 512m -v "$PWD/tests:/tests:ro"
+          "$IMAGE:${TAG#v}-${{ matrix.arch }}" python3 /tests/stealth.py /usr/local/bin/chrome
+      - name: Check the token
+        run: |
+          STOPHIUM_TOKEN=$(openssl rand -hex 24)
+          export STOPHIUM_TOKEN
+          docker run -d --name token --security-opt seccomp=unconfined --shm-size 512m -e STOPHIUM_TOKEN "$IMAGE:${TAG#v}-${{ matrix.arch }}"
+          sleep 5
+          docker exec -i token /opt/stophwright/bin/python - "$STOPHIUM_TOKEN" < tests/docker.py || { docker logs token; exit 1; }
       - name: Push
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
