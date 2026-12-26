@@ -1,7 +1,9 @@
-"""Read pages through Playwright without drawing them when their HTML has the answer."""
+"""Playwright helpers: read pages without drawing them, and open profiles that fit their proxy."""
 
 import asyncio
 import contextlib
+import json
+import pathlib
 import re
 
 from playwright.async_api import Error
@@ -115,3 +117,44 @@ class Reader:
             "Fetch.getResponseBody", {"requestId": response["requestId"]}
         )
         return await self._parser.evaluate(_FIND, [body["body"], kind, selector])
+
+
+async def open_profile(playwright, folder, proxy=None, lookup="https://ipinfo.io/json", **options):
+    """Open a saved profile whose time zone and language fit where its proxy is.
+
+    The first time, or when the proxy's server changes, this asks the lookup address through
+    the proxy where it is, and keeps the answer in the folder. Without a proxy it asks nobody.
+    Other options go to launch_persistent_context, and win over what this chose.
+    """
+    options = {
+        "executable_path": pathlib.Path(__file__).with_name("chrome"),
+        "no_viewport": True,
+        **options,
+    }
+    if proxy:
+        saved = pathlib.Path(folder, "stophium.json")
+        place = json.loads(saved.read_text()) if saved.exists() else {}
+        if place.get("server") != proxy["server"]:
+            place = {"server": proxy["server"], **await _place(playwright, proxy, lookup, options["executable_path"])}
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_text(json.dumps(place))
+        options = {"proxy": proxy, "timezone_id": place["timezone"], "locale": place["locale"], **options}
+    return await playwright.chromium.launch_persistent_context(folder, **options)
+
+
+async def _place(playwright, proxy, lookup, executable):
+    request = await playwright.request.new_context(proxy=proxy)
+    try:
+        answer = await request.get(lookup)
+        if not answer.ok:
+            raise ConnectionError(f"{lookup} answered {answer.status}")
+        found = await answer.json()
+    finally:
+        await request.dispose()
+    browser = await playwright.chromium.launch(executable_path=executable)
+    try:
+        page = await browser.new_page()
+        language = await page.evaluate("(country) => new Intl.Locale('und-' + country).maximize().language", found["country"])
+    finally:
+        await browser.close()
+    return {"timezone": found["timezone"], "locale": f"{language}-{found['country']}"}
