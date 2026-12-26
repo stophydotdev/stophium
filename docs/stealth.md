@@ -35,15 +35,17 @@ One round in December 2026, on Intel, headless, from an AWS address, without a l
 The Incolumitas failure is a false alarm: Chrome fails the same check with
 `navigator.webdriver` set to false, because the check only looks for the property.
 
+The same release on ARM, from a GitHub runner, matched Intel on Device and Browser Info,
+Sannysoft, Rebrowser, CreepJS and Incolumitas. reCAPTCHA and Turnstile were not run there.
+
 Sites also judge your IP address and behavior, so your results can differ.
 
 ## Known gaps
 
-- **No GPU:** it names an Intel graphics card but draws in software, and a site can
-  notice. Let its user write to `/dev/dri/renderD128` when you can. We
-  have not tested a GPU in Docker. Chromium also calls software
-  drawing unsafe for untrusted pages.
-- **ARM:** it says it is ARM, as Chrome does there, but still names the Intel card.
-  Bot checks have not been run on ARM.
+- **No GPU:** Stophium reports only graphics the machine has. Without a GPU there is no
+  WebGL or WebGPU, as in Chrome on Linux since version 139, and a site can notice. Let its
+  user write to `/dev/dri/renderD128` to use a real one. WebGPU then works on the cards
+  Chrome allows. We have not tested a GPU yet. The results above are from a release that
+  still named an Intel card. Without WebGL, Sannysoft marks its two WebGL rows red.
 - **Widevine** is missing, and a page can check for it. You can
   [add Chrome's copy](guide/troubleshooting.md).
