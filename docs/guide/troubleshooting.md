@@ -21,4 +21,11 @@ Avoid `--no-sandbox` on pages you do not trust.
 issue with the address.
 
 **Protected video does not play**: Widevine is not included, because Google does not
-allow it. Put Chrome's `WidevineCdm` folder beside Stophium's `chrome`.
+allow it, and its license requires an agreement with Google to use it. If you may use it,
+copy the folder from an installed Google Chrome, then restart Stophium:
+
+```sh
+cp -r /opt/google/chrome/WidevineCdm ~/.local/share/stophium/current/
+```
+
+Each Stophium update installs to a new folder, so copy it again after updating.

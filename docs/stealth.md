@@ -45,4 +45,5 @@ Sites also judge your IP address and behavior, so your results can differ.
   drawing unsafe for untrusted pages.
 - **ARM:** it says it is ARM, as Chrome does there, but still names the Intel card.
   Bot checks have not been run on ARM.
-- **Widevine** is missing, and a page can check for it.
+- **Widevine** is missing, and a page can check for it. You can
+  [add Chrome's copy](guide/troubleshooting.md).
