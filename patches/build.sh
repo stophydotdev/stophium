@@ -4,6 +4,7 @@ setup_paths
 fetch_sources false false ""
 apply_patches
 apply_domsub
+sed -i 's/9oo91e\.qjz9zk/google.com/' "$_src_dir"/chrome/browser/resources/glic/extension/{manifest.json,background.ts}
 /stophium/apply.sh "$_src_dir"
 if [[ ! -f "$_out_dir/build.ninja" ]]; then
   install_rustup
