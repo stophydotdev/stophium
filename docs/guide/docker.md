@@ -14,6 +14,20 @@ page = browser.new_context(no_viewport=True).new_page()
 - **`seccomp=unconfined`** lets Chromium start its own sandbox. Docker's default profile blocks it.
 - **`--shm-size`** gives large pages enough shared memory.
 
+## Real devices
+
+Stophium lists only the cameras and microphones the machine has. Pass real ones in, with
+the group that may use them:
+
+```sh
+docker run -d --security-opt seccomp=unconfined --shm-size 512m \
+  --device /dev/video0 --group-add "$(stat -c %g /dev/video0)" \
+  --device /dev/snd --group-add "$(stat -c %g /dev/snd/timer)" \
+  -p 127.0.0.1:9222:9222 ghcr.io/stophydotdev/stophium
+```
+
+Leave out the lines for devices you do not have. We tested a camera this way, not a microphone.
+
 ## With a password, and better hidden
 
 Set `STOPHIUM_TOKEN` to a secret of 24 or more letters and digits. The container then runs
