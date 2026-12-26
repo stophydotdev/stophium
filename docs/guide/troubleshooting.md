@@ -21,7 +21,7 @@ Avoid `--no-sandbox` on pages you do not trust.
 issue with the address.
 
 **Maps or 3D do not show**: the machine has no GPU that Stophium can use. Let its user
-write to `/dev/dri/renderD128`. For pages you trust, `--enable-unsafe-swiftshader` draws
+write to `/dev/dri/renderD128`. For pages you trust, `--use-angle=swiftshader-webgl` draws
 them slowly in software.
 
 **Protected video does not play**: Widevine is not included, because Google does not

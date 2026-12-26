@@ -41,7 +41,7 @@ Top-level documents, later redirect hops and WebSockets are outside this hook.
 The native browser hides automation by itself, for any CDP client that runs
 `chrome --headless`. `tests/stealth.py` checks what a page sees.
 Give it a GPU at `/dev/dri/renderD128` when you can. Without one there is no WebGL.
-`--enable-unsafe-swiftshader` draws WebGL in software under its real name. Chromium calls
+`--use-angle=swiftshader-webgl` draws WebGL in software under its real name. Chromium calls
 that unsafe for untrusted pages.
 
 ## Packages and Docker
