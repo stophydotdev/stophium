@@ -1,4 +1,5 @@
 import json
+import pathlib
 import socket
 import subprocess
 import sys
@@ -114,6 +115,14 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
     call(7, "Runtime.enable", attached[-1])
     seen = call(8, "Runtime.evaluate", session, expression=PROBE, awaitPromise=True, returnByValue=True)
     thrown = call(9, "Runtime.evaluate", session, expression="throw new Error()")
+    kept = set(pathlib.Path.home().glob(".config/*/Crash Reports/*/*.dmp"))
+    target = call(30, "Target.createTarget", url="about:blank")["targetId"]
+    crashed = call(31, "Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+    call(32, "Inspector.enable", crashed)
+    ours.sendall(json.dumps({"id": 33, "method": "Page.navigate", "params": {"url": "chrome://crash"}, "sessionId": crashed}).encode() + b"\0")
+    while json.loads(b"".join(iter(lambda: replies.read(1), b"\0"))).get("method") != "Inspector.targetCrashed":
+        pass
+    dumps = set(pathlib.Path.home().glob(".config/*/Crash Reports/*/*.dmp")) - kept
     call(10, "Runtime.evaluate", session, awaitPromise=True, expression=f"""new Promise((resolve) => {{
       const frame = document.body.appendChild(document.createElement("iframe"));
       frame.onload = resolve;
@@ -139,5 +148,7 @@ hidden["press"] = pressed["result"].get("value") is True
 hidden["version"] = subprocess.check_output([chrome, "--version"]).startswith(b"Stophium ")
 if "\n    at " not in thrown["exceptionDetails"]["exception"]["description"]:
     sys.exit("Errors reach the client without their stack")
+if dumps:
+    sys.exit("A crashed page leaves its memory on disk")
 if not all(hidden.values()):
     sys.exit(f"A page can tell: {[name for name, ok in hidden.items() if not ok]}")

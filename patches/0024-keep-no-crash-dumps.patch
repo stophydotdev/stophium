@@ -1,0 +1,17 @@
+--- a/third_party/crashpad/crashpad/handler/linux/crash_report_exception_handler.cc
++++ b/third_party/crashpad/crashpad/handler/linux/crash_report_exception_handler.cc
+@@ -188,13 +188,7 @@
+     process_snapshot->SetClientID(client_id);
+   }
+ 
+-  return write_minidump_to_database_
+-             ? WriteMinidumpToDatabase(process_snapshot.get(),
+-                                       sanitized_snapshot.get(),
+-                                       write_minidump_to_log_,
+-                                       local_report_id)
+-             : WriteMinidumpToLog(process_snapshot.get(),
+-                                  sanitized_snapshot.get());
++  return true;
+ }
+ 
+ bool CrashReportExceptionHandler::WriteMinidumpToDatabase(
