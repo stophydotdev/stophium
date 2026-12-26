@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 LOOK = """() => {
   const gl = new OffscreenCanvas(1, 1).getContext("webgl");
   const info = gl?.getExtension("WEBGL_debug_renderer_info");
-  const gpu = gl ? `${gl.getParameter(info.UNMASKED_RENDERER_WEBGL)} ${gl.getParameter(gl.MAX_TEXTURE_SIZE)}` : "none";
+  const gpu = gl ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) + " " + gl.getParameter(gl.MAX_TEXTURE_SIZE) : "none";
   const limits = !gl || gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 16384 && gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.LOW_FLOAT).precision === 23;
   const logged = new Error();
   console.debug(logged);
