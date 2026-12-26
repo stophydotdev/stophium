@@ -28,29 +28,8 @@ jobs:
           docker build -q --build-arg VERSION=$V -t st -f ../docker/Dockerfile ..
       - run: |
           D="docker run --rm --security-opt seccomp=unconfined --shm-size 512m -v $PWD:/r:ro -e PYTHONDONTWRITEBYTECODE=1"
-          P=/opt/stophwright/bin/python
-          echo "RESULT cpu $(nproc) $(grep -m1 'model name' /proc/cpuinfo)"
-          $D st $P /r/tests/profile.py /opt/stophium/chrome && echo "RESULT profile ok"
-          $D st $P /r/tests/tmp/fpc.py /opt/stophium/chrome | head -2
-          sudo apt-get update -q >/dev/null; sudo apt-get install -yq "linux-modules-extra-$(uname -r)" >/dev/null 2>&1 || echo "RESULT no extra modules"
-          sudo modprobe snd-dummy && echo "RESULT snd-dummy"; sudo modprobe vivid && echo "RESULT vivid"
-          ls -ln /dev/snd /dev/video* 2>&1 | sed 's/^/RESULT /' | head -12
-          [ -e /dev/snd ] || exit 0
-          A="--device /dev/snd --group-add $(stat -c %g /dev/snd/timer)"
-          [ ! -e /dev/video0 ] || A="$A --device /dev/video0 --group-add $(stat -c %g /dev/video0)"
-          echo "RESULT with devices"; $D $A st $P /r/tests/tmp/fpc.py /opt/stophium/chrome | head -1
-  update:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          scripts/update; scripts/update 159.0.8154.107-1; source scripts/common.sh; git diff --quiet || echo "RESULT new $version"
-          sudo apt-get install -yq ninja-build clang-format-18 >/dev/null; export CLANG_FORMAT=clang-format-18
-          scripts/setup >/dev/null
-          if patches/apply.sh .tools/patch-check > patches.log 2>&1; then echo "RESULT applies"; else tail -20 patches.log | sed 's/^/RESULT /'; fi
-          gh issue list --repo "$GITHUB_REPOSITORY" --state all --search 'in:title "Update to 1"' --json title --jq '.[].title' && echo "RESULT issue search ok"
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq "linux-modules-extra-$(uname -r)" 2>&1 | tail -2 | sed 's/^/RESULT /'
+          sudo modprobe vivid; sleep 1; for m in snd-dummy snd-aloop; do sudo modprobe $m 2>&1 | sed 's/^/RESULT /'; done
+          A="--device /dev/video0 --group-add $(stat -c %g /dev/video0)"
+          [ ! -e /dev/snd ] || A="$A --device /dev/snd --group-add $(stat -c %g /dev/snd/timer)"
+          echo "RESULT $A"; $D $A st /opt/stophwright/bin/python /r/tests/tmp/cam.py
