@@ -10,7 +10,7 @@ name=stophium-$version-linux-$arch
 out=dist/$name
 [[ ! -e $out ]] || { echo "$out already exists." >&2; exit 1; }
 mkdir -p "$out/locales" "$out/licenses/lists"
-cp -r "$from"/{chrome,chrome_crashpad_handler,chrome_{1,2}00_percent.pak,headless_command_resources.pak,icudtl.dat,lib{EGL,GLESv2,qt5_shim,qt6_shim,stophium_filter,vk_swiftshader}.so,libvulkan.so.1,resources,resources.pak,snapshot_blob.bin,v8_context_snapshot.bin,vk_swiftshader_icd.json} "$out/"
+cp -r "$from"/{chrome,chrome_crashpad_handler,chrome_{1,2}00_percent.pak,headless_command_resources.pak,icudtl.dat,lib{EGL,GLESv2,stophium_filter,vk_swiftshader}.so,libvulkan.so.1,resources,resources.pak,snapshot_blob.bin,v8_context_snapshot.bin,vk_swiftshader_icd.json} "$out/"
 cp "$from"/locales/*.pak "$out/locales/"
 objcopy=$source/build/src/third_party/llvm-build/Release+Asserts/bin/llvm-objcopy
 [[ -x $objcopy ]] || objcopy=objcopy

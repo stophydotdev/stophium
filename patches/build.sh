@@ -10,6 +10,7 @@ if [[ ! -f "$_out_dir/build.ninja" ]]; then
   write_gn_args
   sed -i "s/^chrome_pgo_phase=0$/chrome_pgo_phase=2/" "$_out_dir/args.gn"
   sed -i "s/^enable_mdns=false$/enable_mdns=true/" "$_out_dir/args.gn"
+  printf '%s=false\n' enable_webui_generate_code_cache use_qt5 use_qt6 >> "$_out_dir/args.gn"
   fix_tool_downloading
   setup_toolchain
   gn_gen
