@@ -62,6 +62,6 @@ How we tested: [speed](docs/benchmarks.md), [stealth and known gaps](docs/stealt
 
 ## More
 
-[Docs](docs/README.md) · [Read pages faster](docs/guide/reader.md) · [Troubleshooting](docs/guide/troubleshooting.md) · [Build it yourself](docs/contributing.md)
+[Docs](docs/README.md) · [Troubleshooting](docs/guide/troubleshooting.md) · [Build it yourself](docs/contributing.md)
 
 [MIT](LICENSE), with [third-party notices](NOTICE.md). Not made or endorsed by Google.
