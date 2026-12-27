@@ -7,7 +7,7 @@ curl -fsSL https://raw.githubusercontent.com/stophydotdev/stophium/main/install.
 ```
 
 It works on Linux, Intel/AMD or ARM, and needs no root. It checks the download and
-adds `stophium` to `~/.local/bin`. Run it again to update.
+adds `stophium` to `~/.local/bin`. Run it again to [update](updates.md).
 
 A fresh server also needs Chromium's libraries. After installing stophwright below, see
 [Troubleshooting](troubleshooting.md).

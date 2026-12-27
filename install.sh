@@ -66,13 +66,39 @@ install_widevine() {
   echo "Google's license: $dir/LICENSE"
 }
 
+# A rename replaces the link in one step, so stophium always starts some version.
+link() {
+  [ "$(readlink "$2")" != "$1" ] || return 0
+  ln -s "$1" "$tmp/link"
+  mv -fT "$tmp/link" "$2"
+}
+
+# Keeps the version before this one, and any that a process of this user still runs.
+remove_old_versions() {
+  running=$(for exe in /proc/[0-9]*/exe; do readlink "$exe" || :; done 2>/dev/null)
+  root=$(cd "$home" && pwd -P)
+  for old in "$root"/stophium-*-linux-"$arch"; do
+    case "${old##*/}" in "$name" | "$previous") continue ;; esac
+    case "$running" in *"$old/"*) continue ;; esac
+    rm -rf "$old"
+    echo "Removed ${old##*/}"
+  done
+}
+
 main() {
   widevine=
-  for option; do
-    case "$option" in
+  tag=
+  while [ $# -gt 0 ]; do
+    case "$1" in
       --widevine) widevine=ask ;;
-      *) echo "Unknown option $option. The only option is --widevine." >&2; exit 2 ;;
+      --version)
+        [ -n "${2:-}" ] || { echo '--version needs a version, such as 159.0.8154.112-1.' >&2; exit 2; }
+        tag=v${2#v}
+        shift
+        ;;
+      *) echo "Unknown option $1. The options are --version and --widevine." >&2; exit 2 ;;
     esac
+    shift
   done
   repo=https://github.com/stophydotdev/stophium
   case "$(uname -sm)" in
@@ -80,13 +106,19 @@ main() {
     'Linux aarch64') arch=arm64 ;;
     *) echo "Stophium runs on Linux x86-64 and ARM64, not $(uname -sm)." >&2; exit 1 ;;
   esac
-  tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
-  tag=${tag##*/}
+  if [ -z "$tag" ]; then
+    tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$repo/releases/latest") || { echo 'Could not find the newest release.' >&2; exit 1; }
+    tag=${tag##*/}
+  fi
+  case "$tag" in
+    *[!0-9.v-]* | '') echo "\"$tag\" is not a Stophium version." >&2; exit 1 ;;
+  esac
   name=stophium-${tag#v}-linux-$arch
   home=${XDG_DATA_HOME:-$HOME/.local/share}/stophium
   bin=$HOME/.local/bin
 
   mkdir -p "$home" "$bin"
+  previous=$(readlink "$home/current" || :)
   if [ -d "$home/current/WidevineCdm" ]; then
     widevine=update
   elif [ -z "$widevine" ] && [ ! -e "$home/current" ] && [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
@@ -94,19 +126,25 @@ main() {
   fi
   tmp=$(mktemp -d "$home/.download.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  state='Already current: '
+  [ "$previous" = "$name" ] || state='Installed '
   if [ ! -x "$home/$name/chrome" ]; then
+    state='Installed '
     echo "Downloading $name"
     curl -fL --progress-bar -o "$tmp/$name.tar.xz" "$repo/releases/download/$tag/$name.tar.xz"
     curl -fsSL -o "$tmp/$name.tar.xz.sha256" "$repo/releases/download/$tag/$name.tar.xz.sha256"
     (cd "$tmp" && sha256sum -c "$name.tar.xz.sha256" >/dev/null) || { echo 'The download is damaged. Try again.' >&2; exit 1; }
     tar -xJf "$tmp/$name.tar.xz" -C "$tmp"
     [ "$widevine" != update ] || cp -r "$home/current/WidevineCdm" "$tmp/$name/"
-    mv "$tmp/$name" "$home/"
+    rm -rf "${home:?}/$name"
+    mv -T "$tmp/$name" "$home/$name"
   fi
-  ln -sfn "$name" "$home/current"
-  ln -sfn "$home/current/chrome" "$bin/stophium"
+  link "$name" "$home/current"
+  link "$home/current/chrome" "$bin/stophium"
 
-  echo "Installed Stophium ${tag#v}: $bin/stophium"
+  echo "${state}Stophium ${tag#v}: $bin/stophium"
+  [ "$previous" = "$name" ] || remove_old_versions
   missing=$(ldd "$home/current/chrome" | awk '/not found/ { print $1 }' | tr '\n' ' ')
   [ -z "$missing" ] || echo "Missing system libraries: $missing"
   [ "$widevine" != ask ] || ask_widevine || widevine=

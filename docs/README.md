@@ -5,6 +5,7 @@ Start with the [quick start](guide/quick-start.md).
 **Guide**
 
 - [Docker](guide/docker.md): run it on a server
+- [Updating](guide/updates.md): on a schedule, or staying on one version
 - [Opening many pages at once](guide/many-pages.md)
 - [Proxies](guide/proxies.md): a proxy per context, with its language and time zone
 - [Staying logged in](guide/logins.md): keep cookies between runs
