@@ -8,6 +8,7 @@ Start with the [quick start](guide/quick-start.md).
 - [Opening many pages at once](guide/many-pages.md)
 - [Proxies](guide/proxies.md): a proxy per context, with its language and time zone
 - [Staying logged in](guide/logins.md): keep cookies between runs
+- [Extensions](guide/extensions.md): from the Chrome Web Store or a file
 - [Blocking](guide/blocking.md): what is blocked, and how to turn it off
 - [Reading pages faster](guide/reader.md): text without drawing the page
 - [Troubleshooting](guide/troubleshooting.md)
