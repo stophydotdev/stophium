@@ -27,7 +27,8 @@ docker run -d --security-opt seccomp=unconfined --shm-size 512m \
 Keep port 9222 on localhost. Anyone who can reach it controls the browser.
 
 **Netflix, Spotify and other protected media** need Widevine, closed-source DRM software
-from Google that Stophium does not include. To download it from Google, add `--widevine`:
+from Google that Stophium does not include. A first install in a terminal asks if you want
+it. To download it from Google later or from a script, add `--widevine`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/stophydotdev/stophium/main/install.sh | sh -s -- --widevine

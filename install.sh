@@ -1,6 +1,31 @@
 #!/bin/sh
 set -eu
 
+ask_widevine() {
+  cat <<'EOF'
+
+Install Widevine to play protected content?
+
+Widevine is closed-source DRM software from Google. Some sites need it to play
+protected video and audio. If you continue, Stophium will download it from Google
+and install it now. Sites that use Widevine can see which protected formats your
+device supports, which could help them fingerprint and track you.
+
+By installing Widevine, you agree to Google's terms of use. Stophium cannot
+inspect or verify the contents of Widevine, and is not responsible for any loss
+or damage from your use of it.
+
+EOF
+  # Standard input is this script under "curl | sh", so ask the terminal.
+  (: </dev/tty) 2>/dev/null || return 0
+  printf 'Continue? [y/N] ' >/dev/tty
+  read -r answer </dev/tty || answer=
+  case "$answer" in
+    [Yy]*) ;;
+    *) echo 'Widevine was not installed.'; return 1 ;;
+  esac
+}
+
 # Google serves the module itself, so Stophium never hosts or ships a copy.
 install_widevine() {
   if ! command -v python3 >/dev/null && ! command -v unzip >/dev/null; then
@@ -25,31 +50,6 @@ install_widevine() {
   fi
   dir=$home/$name/WidevineCdm
   if ! grep -qsF "\"version\": \"$version\"" "$dir/manifest.json"; then
-    if [ "$widevine" = ask ]; then
-      cat <<'EOF'
-
-Install Widevine to play protected content?
-
-Widevine is closed-source DRM software from Google. Some sites need it to play
-protected video and audio. If you continue, Stophium will download it from Google
-and install it now. Sites that use Widevine can see which protected formats your
-device supports, which could help them fingerprint and track you.
-
-By installing Widevine, you agree to Google's terms of use. Stophium cannot
-inspect or verify the contents of Widevine, and is not responsible for any loss
-or damage from your use of it.
-
-EOF
-      # Standard input is this script under "curl | sh", so ask the terminal.
-      if (: </dev/tty) 2>/dev/null; then
-        printf 'Continue? [y/N] ' >/dev/tty
-        read -r answer </dev/tty || answer=
-        case "$answer" in
-          [Yy]*) ;;
-          *) echo 'Widevine was not installed.'; return 0 ;;
-        esac
-      fi
-    fi
     echo "Downloading Widevine $version from Google"
     curl -fL --progress-bar -o "$tmp/widevine.zip" "$url" || return 1
     echo "$digest  $tmp/widevine.zip" | sha256sum -c - >/dev/null 2>&1 || { echo 'The Widevine download is damaged. Try again.' >&2; return 1; }
@@ -87,7 +87,11 @@ main() {
   bin=$HOME/.local/bin
 
   mkdir -p "$home" "$bin"
-  [ ! -d "$home/current/WidevineCdm" ] || widevine=${widevine:-update}
+  if [ -d "$home/current/WidevineCdm" ]; then
+    widevine=update
+  elif [ -z "$widevine" ] && [ ! -e "$home/current" ] && [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
+    widevine=ask
+  fi
   tmp=$(mktemp -d "$home/.download.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
   if [ ! -x "$home/$name/chrome" ]; then
@@ -96,6 +100,7 @@ main() {
     curl -fsSL -o "$tmp/$name.tar.xz.sha256" "$repo/releases/download/$tag/$name.tar.xz.sha256"
     (cd "$tmp" && sha256sum -c "$name.tar.xz.sha256" >/dev/null) || { echo 'The download is damaged. Try again.' >&2; exit 1; }
     tar -xJf "$tmp/$name.tar.xz" -C "$tmp"
+    [ "$widevine" != update ] || cp -r "$home/current/WidevineCdm" "$tmp/$name/"
     mv "$tmp/$name" "$home/"
   fi
   ln -sfn "$name" "$home/current"
@@ -104,7 +109,8 @@ main() {
   echo "Installed Stophium ${tag#v}: $bin/stophium"
   missing=$(ldd "$home/current/chrome" | awk '/not found/ { print $1 }' | tr '\n' ' ')
   [ -z "$missing" ] || echo "Missing system libraries: $missing"
-  [ -z "$widevine" ] || install_widevine || { echo 'Stophium is installed, but Widevine is not. Run this again with --widevine.' >&2; exit 1; }
+  [ "$widevine" != ask ] || ask_widevine || widevine=
+  [ -z "$widevine" ] || install_widevine || { echo 'Stophium is installed, but installing or updating Widevine failed. Run this again with --widevine.' >&2; exit 1; }
   case ":$PATH:" in
     *":$bin:"*) ;;
     *) echo "Add $bin to your PATH to run it as stophium." ;;
