@@ -22,6 +22,7 @@ The browser is built from other projects that keep their own licenses:
 Its source is `filter/`. `scripts/filters` names the exact lists, and each
 release includes them.
 
-`stophium-launch` contains **[libsodium](https://github.com/jedisct1/libsodium)**, ISC.
+`stophium-launch` contains **[libsodium](https://github.com/jedisct1/libsodium)**, ISC,
+and **[JSON for Modern C++](https://github.com/nlohmann/json)**, MIT.
 
 Stophium is not made or endorsed by Google. It does not include Widevine.

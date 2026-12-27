@@ -26,14 +26,17 @@ docker run -d --security-opt seccomp=unconfined --shm-size 512m \
   -p 127.0.0.1:9222:9222 ghcr.io/stophydotdev/stophium serve --stophium-no-block
 ```
 
-To [encrypt the profile](logins.md#encrypted-profiles), mount a folder for it that user 1000
-can write to, and the key:
+To keep [logins](logins.md) when you replace the container, keep the profile in a folder that
+user 1000 can write to, and its key in a file of its own:
 
 ```sh
 docker run -d --security-opt seccomp=unconfined --shm-size 1g -p 127.0.0.1:9222:9222 \
   -v "$PWD/profiles:/profiles" -v "$PWD/shop.key:/run/shop.key:ro" ghcr.io/stophydotdev/stophium \
-  serve --stophium-profile=/profiles/shop.sealed --stophium-key-file=/run/shop.key
+  serve --user-data-dir=/profiles/shop --stophium-key-file=/run/shop.key
 ```
+
+Without `--stophium-key-file`, the key would be lost with the container, so Stophium refuses to
+start a new profile in a volume. Mount `/home/stophium/.config/stophium` as well, or pass the key.
 
 The image runs on Intel/AMD and ARM. To stay on one version, use its tag, such as
 `ghcr.io/stophydotdev/stophium:159.0.8154.112-1`.

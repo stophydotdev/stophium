@@ -35,9 +35,10 @@ RUSTFLAGS="-Clinker=$clang -Clink-arg=--target=$cpu-linux-gnu -Clink-arg=-fuse-l
   cargo build --manifest-path filter/Cargo.toml --release --locked --target "$cpu-unknown-linux-gnu"
 install -m 755 "filter/target/$cpu-unknown-linux-gnu/release/libstophium_filter.so" "$out/"
 flags=(--target="$cpu-linux-gnu" -fuse-ld=lld --sysroot="$src/build/linux/debian_bullseye_$debian-sysroot")
+json
 sodium "$cpu-bullseye" --host="$cpu-linux-gnu" CC="$clang ${flags[*]}"
-"$clang++" "${flags[@]}" -std=c++20 -O2 -isystem ".tools/sodium/$cpu-bullseye/include" \
-  src/launch.cc src/profile.cc ".tools/sodium/$cpu-bullseye/lib/libsodium.a" -o "$out/stophium-launch"
+"$clang++" "${flags[@]}" -std=c++20 -O2 -isystem ".tools/sodium/$cpu-bullseye/include" -isystem .tools/include \
+  src/{launch,profile,keys,folder}.cc ".tools/sodium/$cpu-bullseye/lib/libsodium.a" -o "$out/stophium-launch"
 if [[ $arch != $(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/') ]]; then
   echo "Built $out for $arch. Run tests/stealth.py on an $arch machine."
   exit

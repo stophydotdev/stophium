@@ -46,13 +46,16 @@ software path, SwiftShader, unsafe for untrusted pages.
 
 ## Encrypted profiles
 
-`stophium-launch` ships beside `chrome` and starts in its place. Without a `--stophium-profile`
-option it only runs `chrome`. With one, `src/launch.cc` opens the profile in `/dev/shm` and
-runs two processes: one passes signals on and exits like the browser, the other encrypts and
-cleans up even when a client kills the first. `tests/sealed.py` checks this in a real browser.
+`stophium-launch` ships beside `chrome` and starts in its place. It only runs `chrome` when
+there is no `--user-data-dir`, when a client made that folder for one run (`src/folder.cc` has
+their names), or when it holds an unencrypted profile. Otherwise `src/launch.cc` opens the
+profile in `/dev/shm` and runs two processes: one passes signals on and exits like the browser,
+the other encrypts and cleans up even when a client kills the first. `src/keys.cc` keeps the
+keys. `tests/sealed.py` checks this in a real browser.
 
-`src/profile.cc` has the file format: a name, a version byte, then a libsodium secretstream
-(XChaCha20-Poly1305) in 64 KiB messages. Raise the version when the format changes.
+`src/profile.cc` has the file format: a name, a version byte, a random id that names the key,
+then a libsodium secretstream (XChaCha20-Poly1305) in 64 KiB messages. Raise the version when
+the format changes.
 
 ## Packages and Docker
 

@@ -6,12 +6,14 @@
 #include <unistd.h>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "file.h"
@@ -53,7 +55,7 @@ void Append(Bytes& out, unsigned char type, const std::string& path, const std::
 
 /// Seals entries that Seal would never write, as someone with the key could.
 File Forge(const Bytes& entries, const Secret& key) {
-  std::string prefix = "stophium-profile\1";
+  std::string prefix = "stophium-profile\2" + std::string(ProfileId().size(), 'i');
   std::array<unsigned char, crypto_secretstream_xchacha20poly1305_HEADERBYTES> header{};
   crypto_secretstream_xchacha20poly1305_state state{};
   crypto_secretstream_xchacha20poly1305_init_push(&state, header.data(), key.get());
@@ -86,7 +88,10 @@ void Keeps(const fs::path& root, const Secret& key) {
 
   const fs::path sealed = root / "sealed";
   File file(Check(memfd_create("sealed", MFD_CLOEXEC), "memfd_create"));
-  Seal(from, {key.get(), kKeySize}, file.get());
+  const ProfileId id = MakeId();
+  Seal(from, id, {key.get(), kKeySize}, file.get());
+  Check(lseek(file.get(), 0, SEEK_SET) < 0 ? -1 : 0, "lseek");
+  Expect(ReadId(file.get()) == id, "A sealed profile shows its id");
   std::ofstream(sealed) << "old";
   std::ofstream(root / "sealed.part") << "left by a crash";
   Replace(sealed, file.get());
@@ -99,6 +104,22 @@ void Keeps(const fs::path& root, const Secret& key) {
   Expect(!fs::exists(to / "Default/Cache"), "Caches stay out");
   Expect(!fs::exists(fs::symlink_status(to / "SingletonLock")) && !fs::exists(to / "pipe"),
          "Links and special files stay out");
+}
+
+void Notices(const fs::path& root) {
+  const fs::path folder = root / "watched";
+  fs::create_directories(folder / "Default/Cache");
+  std::ofstream(folder / "Default/Cookies") << "one";
+  Expect(!Fingerprint(folder), "A fresh change is not settled");
+  const auto settle = [] { std::this_thread::sleep_for(std::chrono::milliseconds(50)); };
+  settle();
+  const auto before = Fingerprint(folder);
+  std::ofstream(folder / "Default/Cache/page") << "again";
+  settle();
+  Expect(before && Fingerprint(folder) == before, "Caches do not count as a change");
+  std::ofstream(folder / "Default/Cookies") << "two";
+  settle();
+  Expect(Fingerprint(folder) != before, "A change of the same size counts");
 }
 
 void Refuses(const fs::path& root, const Secret& key) {
@@ -154,6 +175,7 @@ int main() {
     randombytes_buf(key.get(), kKeySize);
     const fs::path root = Temporary();
     Keeps(root, key);
+    Notices(root);
     Refuses(root, key);
     fs::remove_all(root);
   } catch (const std::exception& error) {

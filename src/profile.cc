@@ -2,14 +2,17 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 #include "file.h"
 
@@ -17,12 +20,12 @@ namespace {
 namespace fs = std::filesystem;
 using Bytes = std::span<const unsigned char>;
 
-// A sealed profile is kMagic, the version, the header of a libsodium secretstream, then its
+// A sealed profile is kMagic, the version, the id, the header of a libsodium secretstream, then its
 // messages. Every message holds kChunk bytes, except the last one, which is marked final.
 // The decrypted stream is a list of entries: type, path size, file size, path, contents.
 constexpr std::string_view kMagic = "stophium-profile";
-constexpr unsigned char kVersion = 1;
-constexpr size_t kPrefix = kMagic.size() + 1;
+constexpr unsigned char kVersion = 2;
+constexpr size_t kPrefix = kMagic.size() + 1 + std::tuple_size_v<ProfileId>;
 constexpr size_t kChunk = 65536;
 constexpr size_t kTag = crypto_secretstream_xchacha20poly1305_ABYTES;
 constexpr size_t kEntry = 1 + 2 + 8;
@@ -33,7 +36,8 @@ enum Type : unsigned char { kEnd, kFolder, kFile };
 constexpr auto kSkippedAtTop = std::to_array<std::string_view>(
     {"BrowserMetrics", "BrowserMetrics-spare.pma", "Crash Reports", "Crashpad",
      "DevToolsActivePort", "GPUPersistentCache", "GrShaderCache", "GraphiteDawnCache",
-     "ShaderCache", "component_crx_cache", "extensions_crx_cache", kOpenMarker});
+     "ShaderCache", "component_crx_cache", "extensions_crx_cache", "NativeMessagingHosts",
+     kOpenMarker});
 constexpr auto kSkippedInProfile = std::to_array<std::string_view>(
     {"Cache", "Code Cache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "GPUCache",
      "Shared Dictionary", "blob_storage"});
@@ -76,16 +80,36 @@ void WriteFull(int fd, Bytes data, const char* what) {
   }
 }
 
-std::array<unsigned char, kPrefix> Prefix() {
-  std::array<unsigned char, kPrefix> prefix{};
+using Prefix = std::array<unsigned char, kPrefix>;
+
+Prefix MakePrefix(const ProfileId& id) {
+  Prefix prefix{};
   std::ranges::copy(kMagic, prefix.begin());
-  prefix.back() = kVersion;
+  prefix.at(kMagic.size()) = kVersion;
+  std::ranges::copy(id, prefix.begin() + kMagic.size() + 1);
+  return prefix;
+}
+
+Prefix ReadPrefix(int fd) {
+  Prefix prefix{};
+  const size_t size = ReadFull(fd, prefix, "Cannot read the encrypted profile");
+  if (!std::equal(kMagic.begin(), kMagic.end(), prefix.begin())) {
+    throw std::runtime_error("This is not an encrypted Stophium profile");
+  }
+  if (const int version = prefix.at(kMagic.size()); version != kVersion) {
+    throw std::runtime_error("The encrypted profile has format " + std::to_string(version) +
+                             ", but this Stophium reads format " + std::to_string(kVersion));
+  }
+  if (size != prefix.size()) {
+    throw std::runtime_error("The encrypted profile is cut off");
+  }
   return prefix;
 }
 
 class Stream {
  public:
-  Stream() : state_(MakeSecret(sizeof(State))), plain_(MakeSecret(kChunk)) {}
+  explicit Stream(const Prefix& prefix)
+      : state_(MakeSecret(sizeof(State))), plain_(MakeSecret(kChunk)), prefix_(prefix) {}
 
  protected:
   using State = crypto_secretstream_xchacha20poly1305_state;
@@ -94,13 +118,13 @@ class Stream {
   Secret state_;
   Secret plain_;
   std::array<unsigned char, kChunk + kTag> sealed_{};
-  std::array<unsigned char, kPrefix> prefix_ = Prefix();
+  Prefix prefix_;
   size_t used_ = 0;
 };
 
 class Writer : Stream {
  public:
-  Writer(int fd, Bytes key) : fd_(fd) {
+  Writer(int fd, const ProfileId& id, Bytes key) : Stream(MakePrefix(id)), fd_(fd) {
     std::array<unsigned char, crypto_secretstream_xchacha20poly1305_HEADERBYTES> header{};
     crypto_secretstream_xchacha20poly1305_init_push(state(), header.data(), key.data());
     WriteFull(fd_, prefix_, kError);
@@ -136,16 +160,7 @@ class Writer : Stream {
 
 class Reader : Stream {
  public:
-  Reader(int fd, Bytes key) : fd_(fd) {
-    std::array<unsigned char, kPrefix> prefix{};
-    ReadFull(fd_, prefix, kError);
-    if (!std::equal(kMagic.begin(), kMagic.end(), prefix.begin())) {
-      throw std::runtime_error("This is not an encrypted Stophium profile");
-    }
-    if (prefix.back() != kVersion) {
-      throw std::runtime_error("The encrypted profile has format " + std::to_string(prefix.back()) +
-                               ", but this Stophium reads format " + std::to_string(kVersion));
-    }
+  Reader(int fd, Bytes key) : Stream(ReadPrefix(fd)), fd_(fd) {
     std::array<unsigned char, crypto_secretstream_xchacha20poly1305_HEADERBYTES> header{};
     if (ReadFull(fd_, header, kError) != header.size()) {
       throw std::runtime_error(kCutOff);
@@ -270,12 +285,30 @@ Secret ReadKey(int fd) {
   return key;
 }
 
-void Seal(const fs::path& folder, std::span<const unsigned char> key, int fd) {
-  Writer out(fd, key);
+ProfileId MakeId() {
+  ProfileId id{};
+  randombytes_buf(id.data(), id.size());
+  return id;
+}
+
+ProfileId ReadId(int fd) {
+  const Prefix prefix = ReadPrefix(fd);
+  Check(lseek(fd, 0, SEEK_SET) < 0 ? -1 : 0, "Cannot read the encrypted profile");
+  ProfileId id{};
+  std::copy(prefix.begin() + kMagic.size() + 1, prefix.end(), id.begin());
+  return id;
+}
+
+void Seal(const fs::path& folder,
+          const ProfileId& id,
+          std::span<const unsigned char> key,
+          int fd,
+          const std::function<bool(const fs::path&)>& keep) {
+  Writer out(fd, id, key);
   for (auto entry = fs::recursive_directory_iterator(folder);
        entry != fs::recursive_directory_iterator(); ++entry) {
     const fs::path path = entry->path().lexically_relative(folder);
-    if (Skipped(path)) {
+    if (Skipped(path) || (keep && entry.depth() == 0 && !keep(entry->path()))) {
       entry.disable_recursion_pending();
       continue;
     }
@@ -334,6 +367,43 @@ void Unseal(int fd, std::span<const unsigned char> key, const fs::path& folder) 
     }
   }
   in.Finish();
+}
+
+std::optional<uint64_t> Fingerprint(const fs::path& folder) {
+  // The kernel stamps changes with a clock that moves every few milliseconds.
+  constexpr int64_t kSettled = 20'000'000;
+  const auto nanoseconds = [](const timespec& time) {
+    return int64_t{time.tv_sec} * 1'000'000'000 + time.tv_nsec;
+  };
+  timespec now{};
+  clock_gettime(CLOCK_REALTIME, &now);
+  uint64_t sum = 0;
+  for (auto entry = fs::recursive_directory_iterator(folder);
+       entry != fs::recursive_directory_iterator(); ++entry) {
+    const fs::path path = entry->path().lexically_relative(folder);
+    if (Skipped(path)) {
+      entry.disable_recursion_pending();
+      continue;
+    }
+    struct stat info {};
+    if (lstat(entry->path().c_str(), &info) != 0 || !S_ISREG(info.st_mode)) {
+      continue;
+    }
+    const int64_t changed = nanoseconds(info.st_ctim);
+    if (changed > nanoseconds(now) - kSettled) {
+      return std::nullopt;
+    }
+    const std::string line = path.native() + '\0' + std::to_string(info.st_ino) + ' ' +
+                             std::to_string(info.st_size) + ' ' + std::to_string(changed);
+    uint64_t hash = 0;
+    static_assert(sizeof(hash) == crypto_shorthash_BYTES);
+    constexpr std::array<unsigned char, crypto_shorthash_KEYBYTES> kNoKey{};
+    crypto_shorthash(reinterpret_cast<unsigned char*>(&hash),
+                     reinterpret_cast<const unsigned char*>(line.data()), line.size(),
+                     kNoKey.data());
+    sum += hash;
+  }
+  return sum;
 }
 
 void Replace(const fs::path& file, int fd) {

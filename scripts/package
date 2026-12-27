@@ -21,6 +21,7 @@ cp LICENSE NOTICE.md python/stophium.py "$out/"
 cp "$source/LICENSE" "$out/licenses/ungoogled-chromium-portablelinux.txt"
 cp "$source/ungoogled-chromium/LICENSE" "$out/licenses/ungoogled-chromium.txt"
 tar -xzOf .tools/libsodium.tar.gz --wildcards '*/LICENSE' > "$out/licenses/libsodium.txt"
+cp src/licenses/json.txt "$out/licenses/"
 cp .tools/lists/{easylist,easyprivacy}.txt "$out/licenses/lists/"
 cargo metadata --manifest-path filter/Cargo.toml --format-version 1 --locked | python3 -c '
 import json, pathlib, sys

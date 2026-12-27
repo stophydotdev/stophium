@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 COOKIE, STORAGE, DATABASE = (f"{name}{secrets.token_hex(8)}" for name in ("cookie", "storage", "database"))
@@ -141,6 +142,10 @@ def refused(*args):
     return errors
 
 
+def command(*args):
+    return subprocess.run([launcher, *args], check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+
+
 def until(check):
     deadline = time.monotonic() + 20
     while not check():
@@ -168,6 +173,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site, tempfile.TemporaryDire
     url = f"http://127.0.0.1:{site.server_port}/"
     home = pathlib.Path(temporary)
     os.environ |= {"HOME": temporary, "TMPDIR": temporary}
+    for name in ("DBUS_SESSION_BUS_ADDRESS", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"):
+        os.environ.pop(name, None)
     shutil.copy(launcher, home / "stophium-launch")
     launcher = str(home / "stophium-launch")
     (home / "chrome").symlink_to(os.path.realpath(chrome))
@@ -193,9 +200,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site, tempfile.TemporaryDire
         (good[:40] + bytes([good[40] ^ 1]) + good[41:], "key is wrong"),
         (good[:-1] + bytes([good[-1] ^ 1]), "changed or is cut off"),
         (good[:-9], "changed or is cut off"),
-        (good[: 41 + 65553], "is cut off"),
+        (good[: 57 + 65553], "is cut off"),
         (good + b"\0", "changed or is cut off"),
-        (good[:16] + b"\2" + good[17:], "format 2"),
+        (good[:16] + b"\1" + good[17:], "format 1"),
         (b"", "not an encrypted"),
     ):
         sealed.write_bytes(damage)
@@ -233,12 +240,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site, tempfile.TemporaryDire
     assert not open_folders() and not leaks(home) and not list(home.rglob("*.dmp"))
     print("Killed the client's process, then crashed the browser. Both saved, and left no copy or crash dump")
 
-    before = sealed.stat().st_ino
     browser = Browser(*profile, "--stophium-save-every=1")
-    browser.run(browser.open(url), PUT)
-    until(lambda: sealed.stat().st_ino != before)
-    before = sealed.stat().st_ino
-    until(lambda: sealed.stat().st_ino != before)
+    session = browser.open(url)
+    for _ in range(2):
+        before = sealed.stat().st_ino
+        browser.run(session, PUT)
+        until(lambda: sealed.stat().st_ino != before)
     guard = pathlib.Path(f"/proc/{browser.process.pid}/task/{browser.process.pid}/children").read_text().split()
     os.kill(int(guard[0]), signal.SIGKILL)
     assert browser.wait()[0] == -signal.SIGKILL and len(open_folders()) == 1
@@ -250,20 +257,97 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site, tempfile.TemporaryDire
     assert code == 1 and "Kept the last saved profile" in errors, errors
     print("Saved while open. Removed the folder that a killed run left, and never saved an emptied one")
 
+    data = home / "data"
+    keys = home / ".config/stophium/keys"
+    auto = data / "stophium.sealed"
+    ordinary = f"--user-data-dir={data}"
+    (data / "Default").mkdir(parents=True)
+    (data / "Default/Preferences").write_text('{"stophium_test": {"from": "client"}}')
+    (data / "Local State").write_text("{}")
+    (data / "notes.txt").write_text("not the browser's")
+    browser = Browser(ordinary, "--remote-debugging-port=0")
+    browser.log_in()
+    port, path = (data / "DevToolsActivePort").read_text().split()
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version") as answer:
+        assert json.load(answer)["webSocketDebuggerUrl"].endswith(path)
+    assert "Another browser" in refused(ordinary)
+    assert browser.close()[0] == 0
+    assert sorted(os.listdir(data)) == ["notes.txt", "stophium.sealed", "stophium.sealed.lock"] and not leaks(home)
+    (stored,) = keys.iterdir()
+    assert keys.stat().st_mode & 0o777 == 0o700 and stored.stat().st_mode & 0o777 == 0o600
+    assert command(ordinary, "--stophium-show-key") == f"{stored}\n"
+    browser = Browser(ordinary)
+    assert browser.logged_in()
+    assert json.loads((browser.folder() / "Default/Preferences").read_text())["stophium_test"] == {"from": "client"}
+    assert browser.close()[0] == 0
+    print("A folder is encrypted with no option. The port file and the client's settings work")
+
+    shutil.copytree(data, home / "copied")
+    data.rename(home / "moved")
+    for folder in ("copied", "moved"):
+        browser = Browser(f"--user-data-dir={home / folder}")
+        assert browser.logged_in()
+        assert browser.close()[0] == 0
+    (home / "moved").rename(data)
+    assert len(list(keys.iterdir())) == 1
+    good = auto.read_bytes()
+    stored.rename(home / "backup")
+    errors = refused(ordinary)
+    assert "is missing" in errors and str(stored) in errors, errors
+    assert auto.read_bytes() == good and not stored.exists()
+    browser = Browser(ordinary, f"--stophium-key-file={home / 'backup'}")
+    assert browser.logged_in()
+    assert browser.close()[0] == 0
+    (home / "backup").rename(stored)
+    assert "Cannot open" in refused(f"--user-data-dir={home / 'new'}", "--stophium-key-file=/none") and not (home / "new").exists()
+    print("Opened after a move and a copy. Refused without the key, and opened with its backup")
+
+    assert "--stophium-decrypt" in refused(ordinary, "--stophium-no-encrypt")
+    command(ordinary, "--stophium-decrypt")
+    assert leaks(data) and not auto.exists() and not (data / "stophium.decrypted").exists()
+    before = sorted(path.name for path in data.iterdir())
+    browser = Browser(ordinary)
+    assert browser.logged_in() and not open_folders()
+    assert "Close the browser" in refused(ordinary, "--stophium-encrypt")
+    code, errors = browser.close()
+    assert code == 0 and errors.count("--stophium-encrypt") == 1 and leaks(data), errors
+    command(ordinary, "--stophium-encrypt")
+    assert not leaks(home) and (data / "notes.txt").exists() and not (data / "Default").exists()
+    browser = Browser(ordinary)
+    assert browser.logged_in()
+    assert browser.close()[0] == 0
+    print("Decrypted a folder, ran it unencrypted with a notice, and encrypted it again")
+
+    known = len(list(keys.iterdir()))
+    for name in ("playwright_chromiumdev_profile-abc", "puppeteer_dev_chrome_profile-abc", "browser-use-chrome-abc/profile"):
+        browser = Browser(f"--user-data-dir={home / name}")
+        browser.log_in()
+        assert not open_folders() and leaks(home / name)
+        code, errors = browser.close()
+        assert code == 0 and "Stophium:" not in errors
+        shutil.rmtree(home / name)
+    assert len(list(keys.iterdir())) == known
+    browser = Browser(f"--user-data-dir={home / 'deleted'}")
+    browser.log_in()
+    shutil.rmtree(home / "deleted")
+    code, errors = browser.close()
+    assert code == 0 and "nothing was saved" in errors and len(list(keys.iterdir())) == known
+    print("Left the clients' throwaway folders alone. Kept no key for a deleted folder")
+
     plain = home / "plain"
-    browser = Browser(f"--user-data-dir={plain}")
+    browser = Browser(f"--user-data-dir={plain}", "--stophium-no-encrypt")
     browser.log_in()
     assert os.path.realpath(f"/proc/{browser.process.pid}/exe") == os.path.realpath(chrome)
     imported = [f"--stophium-profile={home / 'imported.sealed'}", f"--stophium-key-file={right}"]
     assert "Close the browser" in refused(*imported, f"--stophium-import={plain}")
     assert browser.close()[0] == 0
     assert "unencrypted profile" in refused(*imported, f"--user-data-dir={plain}")
-    subprocess.run([launcher, *imported, f"--stophium-import={plain}"], check=True, stderr=subprocess.DEVNULL)
+    command(*imported, f"--stophium-import={plain}")
     shutil.rmtree(plain)
-    subprocess.run([launcher, *imported, f"--stophium-new-key-file={wrong}"], check=True, stderr=subprocess.DEVNULL)
+    command(*imported, f"--stophium-new-key-file={wrong}")
     assert "key is wrong" in refused(*imported)
     browser = Browser(imported[0], f"--stophium-key-file={wrong}")
     assert browser.logged_in()
     assert browser.close()[0] == 0 and not open_folders()
-    print("Ran without the options as before. Imported that profile and changed its key")
+    print("Switched encryption off. Imported that profile and changed its key")
     site.shutdown()
