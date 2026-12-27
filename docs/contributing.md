@@ -38,6 +38,9 @@ to load everything. Chromium needs `libstophium_filter.so` beside its executable
 and filters initial HTTP(S) subresource requests on a thread of its own.
 Top-level documents, later redirect hops and WebSockets are outside this hook.
 
+A new profile searches with Google and sends nothing while you type. A saved
+choice or a policy wins.
+
 The native browser hides automation by itself, for any CDP client that runs
 `chrome --headless`. `tests/stealth.py` checks what a page sees.
 Give it a GPU at `/dev/dri/renderD128` when you can. Without one, software

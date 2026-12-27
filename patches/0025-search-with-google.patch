@@ -1,0 +1,23 @@
+--- a/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
++++ b/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
+@@ -173,15 +173,11 @@
+     },
+ 
+     "google": {
+-      "name": "No Search",
+-      "keyword": "nosearch",
+-      "favicon_url": "about:blank",
+-      "search_url": "http://{searchTerms}",
+-      "new_tab_url": "about:blank",
+-      "type": "SEARCH_ENGINE_GOOGLE",
+-      "preconnect_to_search_url" : "ALLOWED",
+-      "prefetch_likely_navigations" : "ALLOWED",
+-      "send_x_geo_header": true,
++      "name": "Google",
++      "keyword": "google.com",
++      "favicon_url": "https://www.google.com/images/branding/product/ico/googleg_alldp.ico",
++      "search_url": "https://www.google.com/search?q={searchTerms}&{google:originalQueryForSuggestion}{google:assistedQueryStats}{google:sourceId}ie={inputEncoding}",
++      "type": "SEARCH_ENGINE_OTHER",
+       "id": 1
+     },
+ 

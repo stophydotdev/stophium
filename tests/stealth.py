@@ -48,6 +48,13 @@ ADDRESSES = """new Promise((resolve) => {
   peer.createOffer().then((offer) => peer.setLocalDescription(offer));
 })"""
 
+SEARCH = """(async () => {
+  const { sendWithPromise } = await import("chrome://resources/js/cr.js");
+  const { defaults } = await sendWithPromise("getSearchEnginesList");
+  const { value } = await chrome.settingsPrivate.getPref("search.suggest_enabled");
+  return !value && defaults.find((engine) => engine.default)?.url;
+})()"""
+
 PRESS = "moves = 0; onpointermove = () => { moves++; }; onpointerdown = ({ pressure }) => { pressed = pressure === 0.5 && moves > 2; }; 0"
 
 PROBE = f"""(async () => {{
@@ -124,11 +131,13 @@ with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as site, tempfile.Temp
     call(13, "Runtime.evaluate", session, expression=PRESS)
     call(14, "Input.dispatchMouseEvent", session, type="mousePressed", x=600, y=300, button="left", clickCount=1)
     pressed = call(15, "Runtime.evaluate", session, expression="pressed")
-    context = call(16, "Target.createBrowserContext", proxyServer="127.0.0.1:9")["browserContextId"]
-    target = call(17, "Target.createTarget", url="about:blank", browserContextId=context)["targetId"]
-    session = call(18, "Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-    proxied = call(19, "Runtime.evaluate", session, expression=ADDRESSES, awaitPromise=True, returnByValue=True)
-    call(20, "Browser.close")
+    call(16, "Page.navigate", session, url="chrome://settings/downloads")
+    search = call(17, "Runtime.evaluate", session, expression=SEARCH, awaitPromise=True, returnByValue=True)
+    context = call(18, "Target.createBrowserContext", proxyServer="127.0.0.1:9")["browserContextId"]
+    target = call(19, "Target.createTarget", url="about:blank", browserContextId=context)["targetId"]
+    session = call(20, "Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+    proxied = call(21, "Runtime.evaluate", session, expression=ADDRESSES, awaitPromise=True, returnByValue=True)
+    call(22, "Browser.close")
     site.shutdown()
 
 hidden = seen["result"]["value"]
@@ -139,5 +148,7 @@ hidden["press"] = pressed["result"].get("value") is True
 hidden["version"] = subprocess.check_output([chrome, "--version"]).startswith(b"Stophium ")
 if "\n    at " not in thrown["exceptionDetails"]["exception"]["description"]:
     sys.exit("Errors reach the client without their stack")
+if not str(search["result"].get("value")).startswith("https://www.google.com/search?q=%s&"):
+    sys.exit(f"A new profile does not search with Google: {search['result']}")
 if not all(hidden.values()):
     sys.exit(f"A page can tell: {[name for name, ok in hidden.items() if not ok]}")
