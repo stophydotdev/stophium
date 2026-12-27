@@ -1,0 +1,39 @@
+--- a/components/search_engines/template_url_prepopulate_data.cc
++++ b/components/search_engines/template_url_prepopulate_data.cc
+@@ -355,7 +355,7 @@
+     const std::vector<raw_ptr<const PrepopulatedEngine>>&
+         regional_prepopulated_engines) {
+   return FindPrepopulatedEngineInternal(prefs, regional_prepopulated_engines,
+-                                        google.id,
++                                        brave.id,
+                                         /*use_first_as_fallback=*/true);
+ }
+ 
+--- a/third_party/search_engines_data/resources/definitions/regional_settings.json
++++ b/third_party/search_engines_data/resources/definitions/regional_settings.json
+@@ -369,7 +369,7 @@
+         "&baidu",
+         "&bing",
+         "&sogou",
+-        "&so_360",
++        "&brave",
+         "&google"
+       ]
+     },
+@@ -743,7 +743,7 @@
+       "search_engines": [
+         "&google",
+         "&yahoo_jp",
+-        "&perplexity",
++        "&brave",
+         "&bing",
+         "&duckduckgo"
+       ]
+@@ -1420,6 +1420,7 @@
+     "ZZ": {
+       "search_engines": [
+         "&google",
++        "&brave",
+         "&bing",
+         "&yahoo"
+       ]

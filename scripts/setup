@@ -26,6 +26,12 @@ sed -n 's|^+++ b/||p' patches/*.patch | sort -u | while read -r file; do
   source=chromium/chromium/${version%-*}/$file
   [[ $file != v8/* ]] || source=v8/v8/ac27cdef9f6b34eb0df0842974001cc4fcca4dbc/${file#v8/}
   [[ $file != third_party/swiftshader/* ]] || source=google/swiftshader/cddb5c91b23ff70a1f607ea31610aa0d7f4b5ad5/${file#third_party/swiftshader/}
+  if [[ $file == third_party/search_engines_data/resources/* ]]; then
+    mkdir -p ".tools/patch-check/$(dirname "$file")"
+    curl -fsSL --retry 2 "https://chromium.googlesource.com/external/search_engines_data/+/54e52a25f58421c226805a39507a42e2ff364b28/${file#third_party/search_engines_data/resources/}?format=TEXT" |
+      base64 -d >".tools/patch-check/$file"
+    continue
+  fi
   curl -fsSL --retry 2 --create-dirs -o ".tools/patch-check/$file" "https://raw.githubusercontent.com/$source"
 done
 scripts/filters
