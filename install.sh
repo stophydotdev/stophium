@@ -26,10 +26,13 @@ main() {
     mv "$tmp/$name" "$home/"
   fi
   ln -sfn "$name" "$home/current"
-  ln -sfn "$home/current/chrome" "$bin/stophium"
+  # Releases before encrypted profiles have no launcher.
+  start=stophium-launch
+  [ -x "$home/current/$start" ] || start=chrome
+  ln -sfn "$home/current/$start" "$bin/stophium"
 
   echo "Installed Stophium ${tag#v}: $bin/stophium"
-  missing=$(ldd "$home/current/chrome" | awk '/not found/ { print $1 }' | tr '\n' ' ')
+  missing=$(ldd "$home/current/chrome" "$home/current/$start" | awk '/not found/ { print $1 }' | sort -u | tr '\n' ' ')
   [ -z "$missing" ] || echo "Missing system libraries: $missing"
   case ":$PATH:" in
     *":$bin:"*) ;;

@@ -10,3 +10,19 @@ fetch() {
   echo "$digest  $file.part" | sha256sum -c -
   mv "$file.part" "$file"
 }
+
+# Builds the static library into .tools/sodium/<name>. The rest goes to its configure script.
+sodium() {
+  local out=$PWD/.tools/sodium/$1 build
+  shift
+  fetch .tools/libsodium.tar.gz 7a43b97568d3a6b6dbfe1ccef8f13a7a0a04d8ec06499c0353014d5bfe47adf4 \
+    https://github.com/jedisct1/libsodium/releases/download/1.0.23-RELEASE/libsodium-1.0.23.tar.gz
+  [[ ! -f $out/lib/libsodium.a ]] || return 0
+  build=$(mktemp -d "$PWD/.tools/sodium.XXXXXX")
+  tar -xzf .tools/libsodium.tar.gz -C "$build" --strip-components=1
+  ( cd "$build"
+    ./configure --quiet --disable-shared --prefix="$out" "$@"
+    make -s -j "$(nproc)" install >/dev/null
+  )
+  rm -rf "$build"
+}

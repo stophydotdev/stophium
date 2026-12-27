@@ -28,5 +28,6 @@ sed -n 's|^+++ b/||p' patches/*.patch | sort -u | while read -r file; do
   [[ $file != third_party/swiftshader/* ]] || source=google/swiftshader/cddb5c91b23ff70a1f607ea31610aa0d7f4b5ad5/${file#third_party/swiftshader/}
   curl -fsSL --retry 2 --create-dirs -o ".tools/patch-check/$file" "https://raw.githubusercontent.com/$source"
 done
+sodium x86_64 CC="${CC:-clang}"
 scripts/filters
 git config --local core.hooksPath .githooks

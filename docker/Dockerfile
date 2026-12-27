@@ -13,7 +13,7 @@ RUN arch=$([ "$TARGETARCH" = amd64 ] && echo x64 || echo "$TARGETARCH") \
   && mkdir /opt/stophium \
   && tar -xJf "/tmp/stophium-$VERSION-linux-$arch.tar.xz" -C /opt/stophium --strip-components=1 \
   && rm /tmp/*.tar.xz \
-  && ln -s /opt/stophium/chrome /usr/local/bin/chrome
+  && ln -s /opt/stophium/stophium-launch /usr/local/bin/chrome
 COPY docker/serve /usr/local/bin/serve
 USER stophium
 EXPOSE 9222

@@ -26,5 +26,14 @@ docker run -d --security-opt seccomp=unconfined --shm-size 512m \
   -p 127.0.0.1:9222:9222 ghcr.io/stophydotdev/stophium serve --stophium-no-block
 ```
 
+To [encrypt the profile](logins.md#encrypted-profiles), mount a folder for it that user 1000
+can write to, and the key:
+
+```sh
+docker run -d --security-opt seccomp=unconfined --shm-size 1g -p 127.0.0.1:9222:9222 \
+  -v "$PWD/profiles:/profiles" -v "$PWD/shop.key:/run/shop.key:ro" ghcr.io/stophydotdev/stophium \
+  serve --stophium-profile=/profiles/shop.sealed --stophium-key-file=/run/shop.key
+```
+
 The image runs on Intel/AMD and ARM. To stay on one version, use its tag, such as
 `ghcr.io/stophydotdev/stophium:159.0.8154.112-1`.

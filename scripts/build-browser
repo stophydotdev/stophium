@@ -30,9 +30,14 @@ docker run --rm --init -u "$(id -u):$(id -g)" -v "$repo:/repo" -v "$PWD/patches:
   -e JOBS="${JOBS:-2}" -e ARCH="$arch" "$image" bash -eu -o pipefail /stophium/build.sh
 
 src=$repo/build/src
-RUSTFLAGS="-Clinker=$src/third_party/llvm-build/Release+Asserts/bin/clang -Clink-arg=--target=$cpu-linux-gnu -Clink-arg=-fuse-ld=lld -Clink-arg=--sysroot=$src/build/linux/debian_bullseye_$debian-sysroot" \
+clang=$src/third_party/llvm-build/Release+Asserts/bin/clang
+RUSTFLAGS="-Clinker=$clang -Clink-arg=--target=$cpu-linux-gnu -Clink-arg=-fuse-ld=lld -Clink-arg=--sysroot=$src/build/linux/debian_bullseye_$debian-sysroot" \
   cargo build --manifest-path filter/Cargo.toml --release --locked --target "$cpu-unknown-linux-gnu"
 install -m 755 "filter/target/$cpu-unknown-linux-gnu/release/libstophium_filter.so" "$out/"
+flags=(--target="$cpu-linux-gnu" -fuse-ld=lld --sysroot="$src/build/linux/debian_bullseye_$debian-sysroot")
+sodium "$cpu-bullseye" --host="$cpu-linux-gnu" CC="$clang ${flags[*]}"
+"$clang++" "${flags[@]}" -std=c++20 -O2 -isystem ".tools/sodium/$cpu-bullseye/include" \
+  src/launch.cc src/profile.cc ".tools/sodium/$cpu-bullseye/lib/libsodium.a" -o "$out/stophium-launch"
 if [[ $arch != $(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/') ]]; then
   echo "Built $out for $arch. Run tests/stealth.py on an $arch machine."
   exit
@@ -41,3 +46,4 @@ cmake -S . -B build/native -G Ninja -DSTOPHIUM="$out/chrome" -DCMAKE_BUILD_TYPE=
 cmake --build build/native
 ctest --test-dir build/native --output-on-failure
 python3 tests/stealth.py "$out/chrome"
+python3 tests/sealed.py "$out/stophium-launch" "$out/chrome"

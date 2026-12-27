@@ -1,6 +1,6 @@
 # Contributing
 
-Install Clang, clang-format, clang-tidy, CMake 3.25+, Ninja, stable Rust from
+Install Clang, clang-format, clang-tidy, CMake 3.25+, Ninja, Make, stable Rust from
 [rustup](https://rustup.rs) with Clippy and rustfmt, Python 3, patch, curl, xz
 and Chromium runtime libraries.
 See [CI](../.github/workflows/ci.yml) for the Ubuntu sandbox profile.
@@ -11,7 +11,7 @@ scripts/check
 build/check/stophium https://example.com
 ```
 
-Setup verifies the pinned browser, JSON header and filter downloads, then
+Setup verifies the pinned browser, libsodium, JSON header and filter downloads, then
 enables the formatting hook. The prebuilt browser uses a private DevTools pipe
 to pause requests in the page while the launcher checks them. The
 local path waits up to 30 seconds for browser responses. The filter
@@ -43,6 +43,16 @@ The native browser hides automation by itself, for any CDP client that runs
 Give it a GPU at `/dev/dri/renderD128` when you can. Without one, software
 rendering draws pixels the GPU it names would not. Chromium calls that
 software path, SwiftShader, unsafe for untrusted pages.
+
+## Encrypted profiles
+
+`stophium-launch` ships beside `chrome` and starts in its place. Without a `--stophium-profile`
+option it only runs `chrome`. With one, `src/launch.cc` opens the profile in `/dev/shm` and
+runs two processes: one passes signals on and exits like the browser, the other encrypts and
+cleans up even when a client kills the first. `tests/sealed.py` checks this in a real browser.
+
+`src/profile.cc` has the file format: a name, a version byte, then a libsodium secretstream
+(XChaCha20-Poly1305) in 64 KiB messages. Raise the version when the format changes.
 
 ## Packages and Docker
 
